@@ -24,6 +24,7 @@ let failures = 0, checks = 0;
 const ok = (cond, what) => { checks++; if (!cond) { failures++; console.log("  ✗ " + what); } };
 const DL = "https://github.com/ivLis-Studio/nearclip/releases/download/v1.0.0/";
 const STORE = "https://apps.microsoft.com/detail/9PNQ3Z9S83QS";
+const GOOGLE_PLAY = "https://play.google.com/store/apps/details?id=studio.ivlis.nearclip";
 const APP_STORE = "https://apps.apple.com/app/id6826568136";
 const MAC_APP_STORE = APP_STORE + "?platform=mac";
 const RELEASE = { tag_name: "v1.0.0", published_at: "2026-10-24T12:00:00Z",
@@ -78,7 +79,7 @@ for (const lang of ["en", "ko"]) {
         win: [...document.querySelectorAll("#dl-win .btns a")].map((a) => a.getAttribute("href")), or: document.querySelector("#dl-win .dl-or").textContent,
         star: [...document.querySelectorAll(".star-mini, .star-cta")].map((a) => a.getAttribute("href") + " " + (a.querySelector(".star-count").hidden ? "-" : a.querySelector(".star-count").textContent)),
         maker: document.querySelectorAll('a[href="https://ivlis.kr"]').length,
-        soon: ["android"].map((p) => { const s = document.querySelector("#dl-" + p + " .btns .btn.soon"); return !!s && s.tagName === "SPAN" && s.getAttribute("aria-disabled") === "true" && s === document.querySelector("#dl-" + p + " .btns > :first-child"); }),
+        googlePlay: document.querySelector("#dl-android .btns > :first-child").getAttribute("href"),
         macAppStore: document.querySelector("#dl-mac .btns > :first-child").getAttribute("href"),
         macSoon: !!document.querySelector("#dl-mac .btn.soon"),
         appStore: document.querySelector("#dl-ios .btns > :first-child").getAttribute("href"),
@@ -93,13 +94,13 @@ for (const lang of ["en", "ko"]) {
     if (lang === "en" && os === "mac") console.log("languages and platforms"), ok(r.missing.length === 0, "every data-t key has Korean: missing " + r.missing.join(", ")), ok(r.unused.length === 0, "no unused Korean keys: " + r.unused.join(", "));
     ok(r.lang === lang, tag + " html lang");
     ok(lang === "ko" ? /여기서/.test(r.h1) && /여기서/.test(r.title) : /Copy here/.test(r.h1), tag + " headline and title in the language");
-    const want = { mac: MAC_APP_STORE, win: STORE, android: DL + "Nearclip-Android.apk", ios: APP_STORE }[os];
+    const want = { mac: MAC_APP_STORE, win: STORE, android: GOOGLE_PLAY, ios: APP_STORE }[os];
     ok(r.main === want, tag + " main download → " + r.main);
     ok(r.label === (await page.evaluate(([l, o]) => window.SITE_X[l]["dl." + o], [lang, os])), tag + " download label " + r.label);
-    ok(r.icon === (["mac", "win", "ios"].includes(os) ? "shopping-bag" : "download") && r.painted, tag + " main download icon " + r.icon);
+    ok(r.icon === "shopping-bag" && r.painted, tag + " main download icon " + r.icon);
     ok(r.win.join() === [STORE, DL + "Nearclip-Windows-x64.zip", DL + "Nearclip-Windows-arm64.zip"].join(), tag + " Windows: the Store first, then the ZIPs from GitHub (" + r.win.join(", ") + ")");
     ok(/GitHub/.test(r.or), tag + " Windows says where the direct download comes from: " + r.or);
-    ok(r.soon.every(Boolean), tag + " the pending Android store remains marked coming soon (" + r.soon.join(", ") + ")");
+    ok(r.googlePlay === GOOGLE_PLAY, tag + " Android leads with the published Google Play listing");
     ok(r.macAppStore === MAC_APP_STORE && !r.macSoon, tag + " Mac leads with the published native Mac App Store listing");
     ok(r.appStore === APP_STORE && !r.iosSoon, tag + " iPhone/iPad lead with the published App Store listing");
     ok(r.announcement === MAC_APP_STORE, tag + " the launch announcement opens the Mac App Store");

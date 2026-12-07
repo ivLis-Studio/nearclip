@@ -7,9 +7,12 @@
   var LANGS = ["en", "ko"];
   var REPO = "ivLis-Studio/nearclip";
   var DL = "https://github.com/" + REPO + "/releases/latest/download/";
-  // Published store versions lead; ZIP and IPA alternatives stay in the download list.
-  var STORE = { mac: "https://apps.apple.com/app/id6826568136?platform=mac", win: "https://apps.microsoft.com/detail/9PNQ3Z9S83QS", ios: "https://apps.apple.com/app/id6826568136" };
-  var ASSET = { android: "Nearclip-Android.apk" };
+  var STORE = {
+    mac: "https://apps.apple.com/app/id6826568136?platform=mac",
+    win: "https://apps.microsoft.com/detail/9PNQ3Z9S83QS",
+    android: "https://play.google.com/store/apps/details?id=studio.ivlis.nearclip",
+    ios: "https://apps.apple.com/app/id6826568136"
+  };
   // The star count shows next to the Star buttons once there's a real crowd behind it.
   var STAR_MIN = 10;
   var stored = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -78,16 +81,15 @@
     applyLang(e.target.value);
   });
 
-  // ---- download buttons follow this device: published stores, otherwise the latest direct release
+  // ---- download buttons follow this device: its store or the list of downloads
   function assetURL(name) {
     var a = release && release.assets.filter(function (x) { return x.name === name; })[0];
     return a ? a.browser_download_url : DL + name;
   }
-  function mainURL() { return STORE[os] || (ASSET[os] ? assetURL(ASSET[os]) : "#download"); }
   function renderPlatform() {
     var icon = STORE[os] ? "shopping-bag" : "download";
     $$(".dl-main").forEach(function (a) {
-      a.setAttribute("href", mainURL());
+      a.setAttribute("href", STORE[os] || "#download");
       var n = a.querySelector(".ico");
       if (n.dataset.i !== icon) { n.dataset.i = icon; paint(n); }
     });

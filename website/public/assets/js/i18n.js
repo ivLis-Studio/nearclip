@@ -7,7 +7,7 @@ window.SITE_META = {
 
 window.SITE_X = {
   en: {
-    "dl.mac": "Download on the Mac App Store", "dl.win": "Get it from Microsoft Store", "dl.android": "Download for Android", "dl.ios": "Download on the App Store", "dl.other": "Download",
+    "dl.mac": "Download on the Mac App Store", "dl.win": "Get it from Microsoft Store", "dl.android": "Get it on Google Play", "dl.ios": "Download on the App Store", "dl.other": "Download",
     "dl.version": "Version %@ · free and open source", "dl.latest": "Version %@ · released %@",
     "film.play": "Play the film with sound", "film.pause": "Pause", "film.resume": "Play",
     "toast.receiving": "Receiving an image from %@…", "toast.copied": "Copied from %@", "toast.image": "Image · %@ MB", "toast.preparing": "Preparing…",
@@ -16,7 +16,7 @@ window.SITE_X = {
     "star.count": "%@ stars on GitHub",
   },
   ko: {
-    "dl.mac": "Mac App Store에서 받기", "dl.win": "Microsoft Store에서 받기", "dl.android": "Android용 다운로드", "dl.ios": "App Store에서 받기", "dl.other": "다운로드",
+    "dl.mac": "Mac App Store에서 받기", "dl.win": "Microsoft Store에서 받기", "dl.android": "Google Play에서 받기", "dl.ios": "App Store에서 받기", "dl.other": "다운로드",
     "dl.version": "버전 %@ · 무료 오픈 소스", "dl.latest": "버전 %@ · %@ 출시",
     "film.play": "소리와 함께 영상 재생", "film.pause": "일시정지", "film.resume": "재생",
     "toast.receiving": "%@에서 이미지 받는 중…", "toast.copied": "%@에서 복사됨", "toast.image": "이미지 · %@MB", "toast.preparing": "준비 중…",
@@ -212,7 +212,6 @@ window.SITE_I18N = {
     "dl.here": "지금 이 기기",
     "dl.mac.req": "macOS 14 이상 · Apple 실리콘·Intel",
     "dl.mac.store": "Mac App Store에서 받기",
-    "dl.soon": "등록 준비 중",
     "dl.direct": "직접 다운로드",
     "dl.mac.1": "<b>Mac App Store</b>에서 설치하세요. 업데이트도 자동으로 받을 수 있어요.",
     "dl.mac.2": "메뉴 막대에서 사용할 수 있어요. ZIP으로 받았다면 압축을 풀고 <b>Nearclip</b>을 응용 프로그램 폴더로 옮기세요.",
@@ -224,9 +223,9 @@ window.SITE_I18N = {
     "dl.win.2": "ZIP으로 받았다면 아무 곳에나 압축을 풀고 <b>Nearclip.exe</b>를 실행하세요. SmartScreen이 뜨면 <b>추가 정보 › 실행</b>을 누르세요.",
     "dl.win.3": "ZIP 버전은 방화벽이 물어보면 <b>개인 네트워크</b>에서 허용하세요.",
     "dl.android.req": "Android 8 이상",
-    "dl.android.store": "Google Play",
-    "dl.android.1": "휴대폰에서 APK 파일을 여세요.",
-    "dl.android.2": "물어보면 브라우저의 <b>알 수 없는 앱 설치</b>를 허용하세요.",
+    "dl.android.store": "Google Play에서 받기",
+    "dl.android.1": "<b>Google Play</b>에서 설치하면 업데이트도 자동으로 받을 수 있어요.",
+    "dl.android.2": "APK를 직접 받았다면 휴대폰에서 열고, 안내가 뜨면 브라우저의 <b>알 수 없는 앱 설치</b>를 허용하세요.",
     "dl.android.3": "알림을 허용하면 백그라운드 연결이 유지돼요.",
     "dl.ios.name": "iPhone &amp; iPad",
     "dl.ios.req": "iOS 17 이상",
