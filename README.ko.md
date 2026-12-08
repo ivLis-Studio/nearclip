@@ -20,8 +20,11 @@
 <p align="center"><b>Mac·Windows·Android·iPhone 모두 무료</b> — 계정도, 서버도 없이 종단 간 암호화.</p>
 
 <p align="center">
-  <a href="https://github.com/ivLis-Studio/nearclip/releases/latest"><b>다운로드</b></a> ·
+  <a href="https://apps.apple.com/app/id6826568136?platform=mac"><b>Mac App Store</b></a> ·
   <a href="https://apps.microsoft.com/detail/9PNQ3Z9S83QS"><b>Microsoft Store</b></a> ·
+  <a href="https://play.google.com/store/apps/details?id=studio.ivlis.nearclip"><b>Google Play</b></a> ·
+  <a href="https://apps.apple.com/app/id6826568136"><b>App Store</b></a> ·
+  <a href="https://github.com/ivLis-Studio/nearclip/releases/latest"><b>직접 다운로드</b></a> ·
   <a href="https://ivlis-studio.github.io/nearclip/?lang=ko"><b>웹사이트</b></a> ·
   <a href="#설치">설치</a> ·
   <a href="#동작-방식">동작 방식</a> ·
@@ -107,9 +110,8 @@ Electron도, 웹뷰도 없습니다. 앱마다 그 플랫폼의 컨트롤, 글�
 
 ### Mac
 
-1. [릴리스](https://github.com/ivLis-Studio/nearclip/releases/latest)에서 **Nearclip-macOS.zip**을 내려받아 압축을 풀고,
-   Nearclip을 응용 프로그램 폴더로 옮기세요.
-2. 여세요. Apple의 서명과 공증을 받은 앱이라 다른 앱처럼 바로 열립니다. 메뉴 막대에서 지내며, <kbd>⌃⌘V</kbd>로 기록을 엽니다.
+1. [**Mac App Store**](https://apps.apple.com/app/id6826568136?platform=mac)에서 설치하세요. [릴리스](https://github.com/ivLis-Studio/nearclip/releases/latest)에서 **Nearclip-macOS.zip**을 받았다면 압축을 풀고 응용 프로그램 폴더로 옮기세요.
+2. Nearclip을 열면 메뉴 막대에서 사용할 수 있습니다. <kbd>⌃⌘V</kbd>로 기록을 엽니다.
 3. Nearclip이 처음 클립보드를 읽을 때 macOS가 묻습니다. **항상 허용**을 고르세요(시스템 설정 › 개인정보 보호 및 보안 ›
    다른 앱에서 붙여넣기). **로컬 네트워크** 접근도 허용하세요.
 
@@ -132,9 +134,8 @@ Windows 10 1809 이상 또는 Windows 11(x64, Arm64)에서 동작합니다. ZIP 
 
 ### Android
 
-1. 휴대폰에서 [릴리스](https://github.com/ivLis-Studio/nearclip/releases/latest)의 **Nearclip-Android.apk**를 내려받아
-   여세요. 물어보면 브라우저의 알 수 없는 앱 설치를 허용하세요.
-2. 알림을 허용하세요. 백그라운드 연결을 유지하고 도착한 내용을 보여 줍니다.
+1. [**Google Play**](https://play.google.com/store/apps/details?id=studio.ivlis.nearclip)에서 설치하세요. [릴리스](https://github.com/ivLis-Studio/nearclip/releases/latest)에서 **Nearclip-Android.apk**를 받았다면 휴대폰에서 열고, 안내가 뜨면 브라우저의 알 수 없는 앱 설치를 허용하세요.
+2. 앱을 닫아도 클립을 받으려면 **백그라운드에서 연결 유지**를 켜 두세요. 알림에서 연결 상태와 받은 클립을 확인할 수 있습니다.
 3. 선택: 설정 › **복사한 항목 바로 Nearclip에 불러오기**를 켜면 [Shizuku](https://shizuku.rikka.app)로 텍스트와 링크를
    복사하자마자 보냅니다. 설정 화면이 과정을 안내하며, 켜기 전에는 아무것도 바뀌지 않습니다.
 
@@ -142,7 +143,7 @@ Android 8 이상에서 동작합니다.
 
 ### iPhone과 iPad
 
-아직 App Store에는 없습니다. 그 전까지는 IPA를 AltStore나 SideStore로 설치하거나, 직접 빌드하세요.
+[**App Store**](https://apps.apple.com/app/id6826568136)에서 설치하세요. IPA를 AltStore나 SideStore로 설치하거나 직접 빌드할 수도 있습니다.
 
 **AltStore·SideStore로 설치**
 
@@ -325,7 +326,7 @@ Visual Studio는 필요 없습니다).
 원격 연결에는 오픈 소스 소프트웨어가 들어 있습니다: Tailscale(BSD-3-Clause), wireguard-go(MIT), gVisor(Apache-2.0),
 Go 표준 라이브러리(BSD-3-Clause) 및 기타 Go 모듈. 라이선스 전문은
 [tailnet/notices/THIRD_PARTY_NOTICES.txt](tailnet/notices/THIRD_PARTY_NOTICES.txt)와 각 앱의 정보 › 오픈 소스 라이선스에
-있습니다. Android의 선택 기능인 즉시 불러오기는 Shizuku API(MIT)와 Android Hidden API Bypass(Apache-2.0)를 쓰며,
+있습니다. Android의 선택 기능인 즉시 불러오기는 Shizuku API(MIT)를 쓰며,
 라이선스 전문은 Android 앱의 설정 › 오픈 소스 라이선스에 있습니다. 웹사이트는 [Lucide](https://lucide.dev) 아이콘(ISC)을 씁니다.
 
 ## 라이선스

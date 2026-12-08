@@ -86,8 +86,7 @@ window.SITE_I18N = {
     "lang.label": "언어",
     "bar.star": "GitHub에서 Nearclip에 Star 누르기",
 
-    "hero.newtag": "정식 출시",
-    "hero.new": "Mac용 Nearclip, 이제 App Store에서",
+    "hero.allDownloads": "다른 기기에 설치",
     "hero.title": "여기서 복사하고,<br><span class=\"two\">저기서 붙여넣기.</span>",
     "hero.lede": "제조사가 달라도 클립보드는 하나로. Mac에서 복사하고 Windows PC, 갤럭시, iPhone에서 바로 붙여넣으세요. 계정도 서버도 없이, 종단 간 암호화로 오가요.",
     "cta.film": "영상 보기",
@@ -226,7 +225,7 @@ window.SITE_I18N = {
     "dl.android.store": "Google Play에서 받기",
     "dl.android.1": "<b>Google Play</b>에서 설치하면 업데이트도 자동으로 받을 수 있어요.",
     "dl.android.2": "APK를 직접 받았다면 휴대폰에서 열고, 안내가 뜨면 브라우저의 <b>알 수 없는 앱 설치</b>를 허용하세요.",
-    "dl.android.3": "알림을 허용하면 백그라운드 연결이 유지돼요.",
+    "dl.android.3": "앱을 닫아도 클립을 받으려면 <b>백그라운드에서 연결 유지</b>를 켜 두세요. 알림에서 연결 상태와 받은 클립을 확인할 수 있어요.",
     "dl.ios.name": "iPhone &amp; iPad",
     "dl.ios.req": "iOS 17 이상",
     "dl.ios.store": "App Store에서 받기",

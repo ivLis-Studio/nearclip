@@ -84,7 +84,7 @@ for (const lang of ["en", "ko"]) {
         macSoon: !!document.querySelector("#dl-mac .btn.soon"),
         appStore: document.querySelector("#dl-ios .btns > :first-child").getAttribute("href"),
         iosSoon: !!document.querySelector("#dl-ios .btn.soon"),
-        announcement: document.querySelector(".hero-new").getAttribute("href"),
+        allDownloads: document.querySelector(".hero-new").getAttribute("href"),
         direct: ["mac", "android", "ios"].map((p) => document.querySelector("#dl-" + p + " .btns a[data-asset]").getAttribute("href")),
         version: document.querySelector(".dl-version").textContent, here: [...document.querySelectorAll(".dl.here")].map((n) => n.id),
         imgs: [...document.querySelectorAll("[data-src-l]")].map((i) => i.getAttribute("src")),
@@ -103,7 +103,7 @@ for (const lang of ["en", "ko"]) {
     ok(r.googlePlay === GOOGLE_PLAY, tag + " Android leads with the published Google Play listing");
     ok(r.macAppStore === MAC_APP_STORE && !r.macSoon, tag + " Mac leads with the published native Mac App Store listing");
     ok(r.appStore === APP_STORE && !r.iosSoon, tag + " iPhone/iPad lead with the published App Store listing");
-    ok(r.announcement === MAC_APP_STORE, tag + " the launch announcement opens the Mac App Store");
+    ok(r.allDownloads === "#download", tag + " the hero links to all device downloads");
     ok(r.direct.join() === [DL + "Nearclip-macOS.zip", DL + "Nearclip-Android.apk", DL + "Nearclip-iOS.ipa"].join(), tag + " …with the direct download under it (" + r.direct.join(", ") + ")");
     ok(/1\.0\.0/.test(r.version), tag + " release version shown: " + r.version);
     ok(r.star.length === 2 && r.star.every((x) => x === REPO_URL + " 1,234"), tag + " the Star buttons go to GitHub with the count (" + r.star.join(", ") + ")");

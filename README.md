@@ -20,8 +20,11 @@
 <p align="center"><b>Free for Mac, Windows, Android and iPhone</b> — no account, no server, end-to-end encrypted.</p>
 
 <p align="center">
-  <a href="https://github.com/ivLis-Studio/nearclip/releases/latest"><b>Download</b></a> ·
+  <a href="https://apps.apple.com/app/id6826568136?platform=mac"><b>Mac App Store</b></a> ·
   <a href="https://apps.microsoft.com/detail/9PNQ3Z9S83QS"><b>Microsoft Store</b></a> ·
+  <a href="https://play.google.com/store/apps/details?id=studio.ivlis.nearclip"><b>Google Play</b></a> ·
+  <a href="https://apps.apple.com/app/id6826568136"><b>App Store</b></a> ·
+  <a href="https://github.com/ivLis-Studio/nearclip/releases/latest"><b>Direct downloads</b></a> ·
   <a href="https://ivlis-studio.github.io/nearclip/"><b>Website</b></a> ·
   <a href="#install">Install</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -109,9 +112,9 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 
 ### Mac
 
-1. Download **Nearclip-macOS.zip** from [Releases](https://github.com/ivLis-Studio/nearclip/releases/latest), unzip it
-   and move Nearclip to Applications.
-2. Open it. Nearclip is signed and notarized by Apple, so it opens like any other app. It lives in the menu bar, and
+1. Install from the [**Mac App Store**](https://apps.apple.com/app/id6826568136?platform=mac), or download **Nearclip-macOS.zip** from
+   [Releases](https://github.com/ivLis-Studio/nearclip/releases/latest), unzip it and move Nearclip to Applications.
+2. Open Nearclip. It lives in the menu bar, and
    <kbd>⌃⌘V</kbd> opens your history.
 3. The first time Nearclip reads the clipboard, macOS asks: choose **Always Allow** (System Settings › Privacy & Security
    › Paste from Other Apps). Allow **Local Network** when asked, too.
@@ -136,9 +139,9 @@ and no .NET to install. Nearclip lives in the notification area; <kbd>Win</kbd> 
 
 ### Android
 
-1. On your phone, download **Nearclip-Android.apk** from [Releases](https://github.com/ivLis-Studio/nearclip/releases/latest)
-   and open it. Allow your browser to install unknown apps when asked.
-2. Allow notifications: they keep the connection alive in the background and show what arrived.
+1. Install from [**Google Play**](https://play.google.com/store/apps/details?id=studio.ivlis.nearclip), or open **Nearclip-Android.apk**
+   from [Releases](https://github.com/ivLis-Studio/nearclip/releases/latest). For the APK, allow installation from your browser if prompted.
+2. **Stay connected in the background** lets you receive when Nearclip is closed. Notifications show the connection and incoming clips.
 3. Optional: Settings › **Bring copies into Nearclip instantly** sends text and links the moment you copy them, with
    [Shizuku](https://shizuku.rikka.app). The setup sheet walks you through it; nothing changes until you turn it on.
 
@@ -146,7 +149,7 @@ Requires Android 8 or later.
 
 ### iPhone and iPad
 
-Nearclip isn't on the App Store yet. Until it is, install the IPA with AltStore or SideStore, or build it yourself.
+Install from the [**App Store**](https://apps.apple.com/app/id6826568136). You can also install the IPA with AltStore or SideStore, or build it yourself.
 
 **With AltStore or SideStore**
 
@@ -345,8 +348,8 @@ only, no Visual Studio needed).
 Remote connection embeds open-source software: Tailscale (BSD-3-Clause), wireguard-go (MIT), gVisor (Apache-2.0), the Go
 standard library (BSD-3-Clause) and other Go modules. Their license texts are in
 [tailnet/notices/THIRD_PARTY_NOTICES.txt](tailnet/notices/THIRD_PARTY_NOTICES.txt) and in each app under About ›
-Open-source licenses. Optional Android instant capture uses the Shizuku API (MIT) and Android Hidden API Bypass
-(Apache-2.0); their license texts are in the Android app under Settings › Open-source licenses. The website uses
+Open-source licenses. Optional Android instant capture uses the Shizuku API (MIT). Its license is in the Android
+app under Settings › Open-source licenses. The website uses
 [Lucide](https://lucide.dev) icons (ISC).
 
 ## License

@@ -30,7 +30,8 @@ node tools/shot.mjs <url> <out.png> [width] [height] [fullPage] [light|dark] [wa
 - iPhone/iPad lead with the published App Store listing (`apps.apple.com/app/id6826568136`), including the main
   device-aware button and FAQ. The IPA and AltStore/SideStore sources remain optional alternatives.
 - Mac leads with the published native Mac App Store page (`apps.apple.com/app/id6826568136?platform=mac`), including
-  the main device-aware button and launch announcement. The native ZIP remains the direct download below the store button.
+  the main device-aware button. The native ZIP remains the direct download below the store button.
+- The hero's "Install on another device" link jumps to all downloads even when the mobile header has no section menu.
 - Download buttons link to `releases/latest/download/<file>`, so the release assets keep these names:
   `Nearclip-macOS.zip`, `Nearclip-Windows-x64.zip`, `Nearclip-Windows-arm64.zip`, `Nearclip-Android.apk`, `Nearclip-iOS.ipa`.
 - `public/assets/media/` is made by `tools/media.sh` from the promo film (`promo/`): the 16:9 and 9:16 cuts with their
