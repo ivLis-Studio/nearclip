@@ -31,7 +31,8 @@ public sealed record MemberRecord(
     string? App,
     long AddedAt,
     long UpdatedAt,
-    bool Removed);
+    bool Removed,
+    string? HistoryToken = null);
 
 /// <summary>Wire form of a clip (PROTOCOL.md §6.1). <see cref="Otp"/>: a verification code a phone found in a message
 /// (§6.7), offered rather than copied by the devices that receive it.</summary>
@@ -47,7 +48,9 @@ public sealed record Clip(
     int? W = null,
     int? H = null,
     bool? Otp = null,
-    string[]? Recipients = null)
+    string[]? Recipients = null,
+    string[]? HistoryFor = null,
+    bool? Receipt = null)
 {
     public bool IsImage => Kind == "image";
     public bool IsText => Kind == "text";
@@ -65,8 +68,11 @@ public sealed record StoredClip(
     long ReceivedAt,
     string? SrcName,
     string? SrcPlatform,
-    bool LocalOnly = false)
+    bool LocalOnly = false,
+    long? LocalOrder = null,
+    bool? Delivered = null)
 {
+    public long OrderingTs => LocalOrder ?? Math.Min(Clip.Ts, ReceivedAt > 0 ? ReceivedAt : Clip.Ts);
     public string Id => Clip.Id;
 }
 
@@ -145,6 +151,7 @@ public abstract record NodeEvent
     /// <summary><paramref name="Local"/>: produced on this device. <paramref name="Apply"/>: a live clip from another device
     /// that is newer than anything copied here, i.e. it should go to the system clipboard.</summary>
     public sealed record ClipAdded(StoredClip Clip, bool Live, bool Apply, bool Local) : NodeEvent;
+    public sealed record FileTransfersChanged : NodeEvent;
     /// <summary>Progress of a live image from another device (PROTOCOL.md §6.6).</summary>
     public sealed record TransferChanged(IncomingTransfer Transfer) : NodeEvent;
     public sealed record ClipsDeleted(IReadOnlyList<string> Ids) : NodeEvent;

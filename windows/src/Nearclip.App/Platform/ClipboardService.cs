@@ -10,7 +10,7 @@ internal abstract record CopiedContent
     /// <param name="Key">What the text holds (<see cref="ContentKey"/>).</param>
     public sealed record Text(string Value, string Key) : CopiedContent;
     /// <param name="Announced">The id from <see cref="ClipboardService.ImageStarting"/> (PROTOCOL.md §6.6), if announced.</param>
-    public sealed record Image(byte[] Data, string Mime, int Width, int Height, bool TooLarge, string? Announced = null) : CopiedContent;
+    public sealed record Image(byte[] Data, string Mime, int Width, int Height, string? Announced = null) : CopiedContent;
 }
 
 /// <summary>Watches the Windows clipboard (AddClipboardFormatListener) and writes clips that arrive from other devices.
@@ -224,19 +224,7 @@ internal sealed class ClipboardService
                 ImageCancelled(announced);
                 return;
             }
-            if (png.Length <= Wire.MaxImage)
-            {
-                Copied?.Invoke(new CopiedContent.Image(png, "image/png", bmp.W, bmp.H, false, announced));
-                return;
-            }
-            // Too big as PNG: send a JPEG (quality 0.9) when that fits (PROTOCOL.md §7).
-            var jpeg = await ImageCodec.EncodeAsync(bmp.Bgra, bmp.W, bmp.H, jpeg: true, 0.9);
-            if (generation != _generation)
-            {
-                ImageCancelled(announced);
-                return;
-            }
-            Copied?.Invoke(new CopiedContent.Image(jpeg, "image/jpeg", bmp.W, bmp.H, jpeg.Length > Wire.MaxImage, announced));
+            Copied?.Invoke(new CopiedContent.Image(png, "image/png", bmp.W, bmp.H, announced));
         }
         catch (Exception e)
         {

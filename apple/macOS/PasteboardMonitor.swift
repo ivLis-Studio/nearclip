@@ -22,7 +22,6 @@ final class PasteboardMonitor: ClipboardWriter {
     private enum Encoded: Sendable {
         /// `file`: the key of the encoded file (ContentKey.file).
         case image(Data, mime: String, width: Int, height: Int, file: String)
-        case tooLarge
         case unreadable
     }
 
@@ -52,7 +51,6 @@ final class PasteboardMonitor: ClipboardWriter {
     private var lastFileKey: String?
     private var lastKeyChange = -1
     var onCopy: ((Content) -> Void)?
-    var onTooLarge: (() -> Void)?
     /// An image copy is about to be encoded: returns an announcement id (PROTOCOL.md §6.6) or nil.
     var onImageStart: (() -> String?)?
     /// The announced image will not be sent (unreadable, too large, or replaced by a newer copy).
@@ -149,9 +147,6 @@ final class PasteboardMonitor: ClipboardWriter {
         case .image(let data, let mime, let w, let h, let file):
             lastFileKey = file
             onCopy?(.image(data, mime: mime, width: w, height: h, announced: announced))
-        case .tooLarge:
-            onImageCancel?(announced)
-            onTooLarge?()
         case .unreadable:
             onImageCancel?(announced)
         }
@@ -177,12 +172,6 @@ final class PasteboardMonitor: ClipboardWriter {
             mime = "image/jpeg"
         }
         guard let rep = NSBitmapImageRep(data: out) else { return .unreadable }
-        let limit = 32 * 1_048_576
-        if out.count > limit {
-            guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9]), jpeg.count <= limit else { return .tooLarge }
-            out = jpeg
-            mime = "image/jpeg"
-        }
         return .image(out, mime: mime, width: rep.pixelsWide, height: rep.pixelsHigh, file: ContentKey.file(out))
     }
 

@@ -212,12 +212,13 @@ fun AddDeviceSheet(
 }
 
 @Composable
-fun ConnectByAddressDialog(onDismiss: () -> Unit, onConnect: (Endpoint) -> Unit) {
+fun ConnectByAddressDialog(onDismiss: () -> Unit, onConnect: (Endpoint, Boolean) -> Unit) {
+    var includeHistory by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf(false) }
     fun submit() {
         val ep = Endpoint.parse(text, EngineConfig.DEFAULT_PORT)
-        if (ep == null) error = true else onConnect(ep)
+        if (ep == null) error = true else onConnect(ep, includeHistory)
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -226,6 +227,7 @@ fun ConnectByAddressDialog(onDismiss: () -> Unit, onConnect: (Endpoint) -> Unit)
         text = {
             Column {
                 Text(stringResource(R.string.address_body), style = MaterialTheme.typography.bodyMedium)
+                PairHistoryToggle(includeHistory) { includeHistory = it }
                 Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
                     value = text,

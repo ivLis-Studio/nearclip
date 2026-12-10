@@ -29,6 +29,32 @@ def launch(args=""):
     cmd = f'"{EXE}" {args}'.replace("'", "''")
     return guest(f"(Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{cmd}'}}).ReturnValue")
 
+def open_pairing_link(link):
+    launch(f'"{link}"')
+    result = guest(r"""
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $ae = [Windows.Automation.AutomationElement]
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        $findJoin = New-Object Windows.Automation.PropertyCondition($ae::AutomationIdProperty, 'JoinButton')
+        do {
+            foreach ($proc in @(Get-Process Nearclip -ErrorAction SilentlyContinue)) {
+                $byProcess = New-Object Windows.Automation.PropertyCondition($ae::ProcessIdProperty, $proc.Id)
+                foreach ($window in $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $byProcess)) {
+                    $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $findJoin)
+                    if ($null -ne $button -and $button.Current.IsEnabled -and -not $button.Current.IsOffscreen) {
+                        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                        'pairing confirmed'
+                        return
+                    }
+                }
+            }
+            Start-Sleep -Milliseconds 150
+        } while ([DateTime]::UtcNow -lt $deadline)
+    """, timeout=25)
+    if "pairing confirmed" not in result:
+        raise AssertionError("Could not activate Join on the Windows pairing form")
+
+
 class Peer:
     def __init__(self, state, url, extra=()):
         self.events, self.cond = [], threading.Condition()
@@ -103,7 +129,7 @@ def main():
     p = urlsplit(uri)
     q = [(k, HOST if k == "h" else v) for k, v in parse_qsl(p.query, keep_blank_values=True)]
     link = urlunsplit((p.scheme, p.netloc, p.path, urlencode(q, quote_via=quote), ""))
-    launch(link)
+    open_pairing_link(link)
     peer.wait(lambda e: e.get("ev") == "paired", 60)
     peer.wait(lambda e: e.get("ev") == "peer_up", 60)
     print("paired over the LAN", flush=True)

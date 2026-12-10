@@ -11,6 +11,8 @@ internal sealed class LocalVault
         if (_key.Length != 32) throw new CryptographicException("Invalid local history key");
         secrets.Save(_key, "local-history-v1");
     }
+    internal byte[] TransferKey() => HMACSHA256.HashData(_key, "nearclip-transfer-v1"u8);
+
     public byte[] Read(string path) {
         var data = File.ReadAllBytes(path);
         if (data.AsSpan().StartsWith("NCV1"u8)) {

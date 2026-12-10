@@ -24,7 +24,7 @@ internal object Msg {
 
     fun welcome(device: MemberRecord, members: List<MemberRecord>, addrs: List<Endpoint>, extended: Boolean = false) = buildJsonObject {
         put("t", "welcome")
-        if (extended) putJsonArray("features") { add(kotlinx.serialization.json.JsonPrimitive("policy1")); add(kotlinx.serialization.json.JsonPrimitive("rekey1")) }
+        if (extended) putJsonArray("features") { add(kotlinx.serialization.json.JsonPrimitive("policy1")); add(kotlinx.serialization.json.JsonPrimitive("rekey1")); add(kotlinx.serialization.json.JsonPrimitive("file1")); add(kotlinx.serialization.json.JsonPrimitive("filewindow1")); add(kotlinx.serialization.json.JsonPrimitive("freshhistory1")); add(kotlinx.serialization.json.JsonPrimitive("clipreceipt1")) }
         put("device", device.toJson())
         putJsonArray("members") { members.forEach { add(it.toJson()) } }
         putJsonArray("addrs") { addrs.forEach { add(it.toJson()) } }
@@ -35,10 +35,16 @@ internal object Msg {
         putJsonArray("members") { list.forEach { add(it.toJson()) } }
     }
 
-    fun clip(c: Clip, live: Boolean) = buildJsonObject {
+    fun clip(c: Clip, live: Boolean, ageMs: Long? = null) = buildJsonObject {
         put("t", "clip")
         put("live", live)
+        ageMs?.let { put("ageMs", it) }
         put("clip", c.wireJson())
+    }
+
+    fun clipReceipt(id: String) = buildJsonObject {
+        put("t", "clip_receipt")
+        put("id", id)
     }
 
     fun inv(clips: List<Tombstone>, dels: List<Tombstone>) = buildJsonObject {

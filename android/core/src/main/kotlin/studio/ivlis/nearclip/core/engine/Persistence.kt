@@ -2,6 +2,8 @@ package studio.ivlis.nearclip.core.engine
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -54,7 +56,7 @@ internal object Persistence {
             groupId = normalizeId(o.str("groupId")) ?: "",
             groupKey = key,
             joinedAt = o.long("joinedAt") ?: 0,
-            newestLocalTs = o.long("newestLocalTs") ?: 0,
+            newestLocalTs = o.long("clipboardOrder") ?: 0,
         )
         o.arr("members")?.objects()?.forEach { MemberRecord.fromJson(it)?.let { r -> st.members[r.id] = r } }
         o.obj("endpoints")?.forEach { (pid, v) ->
@@ -76,7 +78,7 @@ internal object Persistence {
         st.groupKey?.let { put("groupKey", store.keyProtector.protect(it)) }
         put("keyProtection", store.keyProtector.kind)
         put("joinedAt", st.joinedAt)
-        put("newestLocalTs", st.newestLocalTs)
+        put("clipboardOrder", st.newestLocalTs)
         putJsonArray("members") { st.members.values.forEach { add(it.toJson()) } }
         putJsonObject("endpoints") {
             st.endpoints.forEach { (pid, list) -> put(pid, JsonArray(list.map { it.toJson() })) }
@@ -119,11 +121,15 @@ internal object Persistence {
                     sourcePlatform = c.str("srcPlatform"),
                     localOnly = c.bool("localOnly") ?: false,
                     otp = c.bool("otp") ?: false,
+                    historyFor = c.arr("historyFor")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                    receipt = c.bool("receipt") == true,
+                    delivered = c.bool("delivered") == true,
+                    localOrder = c.long("localOrder"),
                     recipients = c.arr("recipients")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content },
                 ),
             )
         }
-        out.sortByDescending { it.ts }
+        out.sortByDescending { it.orderingTs }
         return out
     }
 
@@ -156,6 +162,10 @@ internal object Persistence {
                     c.sourcePlatform?.let { put("srcPlatform", it) }
                     if (c.localOnly) put("localOnly", true)
                     if (c.otp) put("otp", true)
+                    c.historyFor?.let { put("historyFor", JsonArray(it.map(::JsonPrimitive))) }
+                    if (c.receipt) put("receipt", true)
+                    if (c.delivered) put("delivered", true)
+                    c.localOrder?.let { put("localOrder", it) }
                     c.recipients?.let { put("recipients", JsonArray(it.map { id -> kotlinx.serialization.json.JsonPrimitive(id) })) }
                 },
             )

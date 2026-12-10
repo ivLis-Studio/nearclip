@@ -116,6 +116,9 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onAddDevice: () -> Unit,
     onSendClipboard: () -> Unit,
+    onOpenTransfers: () -> Unit,
+    onSendToDevice: (Clip) -> Unit,
+    onRetryClip: (String) -> Unit,
     onResume: () -> Unit,
     onCopy: (Clip) -> Boolean,
     /** Every clip id behind the row, and the new state. */
@@ -135,7 +138,9 @@ fun HomeScreen(
     val now = rememberNow()
 
     // The same content copied more than once is one row.
-    val groups = remember(snapshot.history, pendingDeletes) { ClipGroups.of(snapshot.history.filter { it.id !in pendingDeletes }) }
+    val groups = remember(snapshot.history, pendingDeletes, snapshot.groupId, snapshot.deviceId) {
+        ClipGroups.of(snapshot.history.filter { it.id !in pendingDeletes }, snapshot.groupId, snapshot.deviceId)
+    }
     val visible = remember(groups, snapshot.members, query, filter) {
         val q = query.trim()
         groups.clips.filter { c ->
@@ -162,8 +167,8 @@ fun HomeScreen(
         }
         val rest = if (pinnedOnTop) visible.filter { !it.pinned } else visible
         val byDay = LinkedHashMap<java.time.LocalDate, MutableList<Clip>>()
-        for (c in rest) byDay.getOrPut(Format.dayKey(c.ts)) { ArrayList() }.add(c)
-        for ((d, clips) in byDay) out.add(HistorySection(d.toString(), Format.dayTitle(context, clips.first().ts, now), clips))
+        for (c in rest) byDay.getOrPut(Format.dayKey(c.orderingTs)) { ArrayList() }.add(c)
+        for ((d, clips) in byDay) out.add(HistorySection(d.toString(), Format.dayTitle(context, clips.first().orderingTs, now), clips))
         out
     }
     val scrolled by remember { derivedStateOf { listState.canScrollBackward } }
@@ -191,6 +196,11 @@ fun HomeScreen(
                     },
                     actions = {
                         DeviceStatusChip(snapshot, settings.paused, onOpenDevices, onAddDevice)
+                        IconButton(onClick = onOpenTransfers) {
+                            val waiting = snapshot.fileTransfers.any { it.status == "offered" }
+                            Sym(if (waiting) R.drawable.ic_download else R.drawable.ic_sync, stringResource(R.string.file_transfers),
+                                tint = if (waiting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                        }
                         IconButton(onClick = onOpenSettings) {
                             Sym(R.drawable.ic_settings, stringResource(R.string.settings))
                         }
@@ -265,6 +275,20 @@ fun HomeScreen(
                 items(section.clips, key = { it.id }) { clip ->
                     ClipRow(
                         clip = clip,
+                        receipts = groups.receiptsOf(clip).mapNotNull { sent ->
+                            val peer = sent.recipients?.singleOrNull() ?: return@mapNotNull null
+                            val name = snapshot.members.firstOrNull { it.id == peer }?.name ?: stringResource(R.string.unknown_device)
+                            val label = stringResource(when {
+                                sent.delivered -> R.string.clip_received_by
+                                peer in snapshot.online && peer !in snapshot.clipReceiptPeers -> R.string.clip_receipt_unavailable
+                                else -> R.string.clip_waiting_for
+                            }, name)
+                            val retry = if (!sent.delivered && !settings.paused && peer in snapshot.clipReceiptPeers) {
+                                stringResource(R.string.clip_retry_to, name)
+                            } else null
+                            ClipReceiptRow(label, retry, sent.id, sent.delivered)
+                        },
+                        onRetryClip = onRetryClip,
                         sourceName = nameOf(clip),
                         sourcePlatform = platformOf(clip),
                         now = now,
@@ -273,6 +297,7 @@ fun HomeScreen(
                         onTogglePin = { onSetPinned(groups.idsOf(clip), !clip.pinned) },
                         onDelete = { onDelete(groups.idsOf(clip)) },
                         onShare = { onShare(clip) },
+                        onSendToDevice = if (snapshot.otherMembers.isNotEmpty() && !clip.isCode) { { onSendToDevice(clip) } } else null,
                         onOpenLink = onOpenLink,
                         onSaveImage = { onSaveImage(clip) },
                         modifier = Modifier

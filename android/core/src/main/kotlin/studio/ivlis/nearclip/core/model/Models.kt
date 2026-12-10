@@ -2,6 +2,7 @@ package studio.ivlis.nearclip.core.model
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import studio.ivlis.nearclip.core.proto.arr
@@ -46,6 +47,7 @@ data class MemberRecord(
     val addedAt: Long,
     val updatedAt: Long,
     val removed: Boolean = false,
+    val historyToken: String? = null,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id)
@@ -56,6 +58,7 @@ data class MemberRecord(
         put("addedAt", addedAt)
         put("updatedAt", updatedAt)
         put("removed", removed)
+        historyToken?.let { put("historyToken", it) }
     }
 
     companion object {
@@ -72,6 +75,7 @@ data class MemberRecord(
                 addedAt = obj.long("addedAt") ?: updatedAt,
                 updatedAt = updatedAt,
                 removed = obj.bool("removed") ?: false,
+                historyToken = normalizeId(obj.str("historyToken")),
             )
         }
 
@@ -118,7 +122,12 @@ data class Clip(
     /** A verification code a phone found in a message (PROTOCOL §6.7): offered, not copied, by the devices receiving it. */
     val otp: Boolean = false,
     val recipients: List<String>? = null,
+    val historyFor: List<String>? = null,
+    val receipt: Boolean = false,
+    val delivered: Boolean = false,
+    val localOrder: Long? = null,
 ) {
+    val orderingTs: Long get() = localOrder ?: minOf(ts, receivedAt.takeIf { it > 0 } ?: ts)
     val isImage: Boolean get() = kind == ClipKind.IMAGE
     val isText: Boolean get() = kind == ClipKind.TEXT
     val isCode: Boolean get() = otp && isText
@@ -131,6 +140,8 @@ data class Clip(
         put("src", src)
         put("kind", kind)
         recipients?.let { put("recipients", JsonArray(it.map(::JsonPrimitive))) }
+        historyFor?.let { put("historyFor", JsonArray(it.map(::JsonPrimitive))) }
+        if (receipt) put("receipt", true)
         when (kind) {
             ClipKind.TEXT -> {
                 put("text", text ?: "")
@@ -162,11 +173,13 @@ data class Clip(
                 val array = rawRecipients as? JsonArray ?: return null
                 if (array.size > 256 || array.any { it !is JsonPrimitive || normalizeId(it.content) == null }) return null
             }
+            val historyFor = obj.arr("historyFor")?.mapNotNull { normalizeId((it as? JsonPrimitive)?.contentOrNull) }
+            val receipt = obj.bool("receipt") == true
             return when (obj.str("kind")) {
                 ClipKind.TEXT -> {
                     val text = obj.str("text") ?: return null
                     if (text.toByteArray(Charsets.UTF_8).size > MAX_TEXT_BYTES) return null
-                    Clip(id, ts, src, ClipKind.TEXT, text = text, groupId = groupId, receivedAt = now, otp = obj.bool("otp") == true, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) })
+                    Clip(id, ts, src, ClipKind.TEXT, text = text, groupId = groupId, receivedAt = now, otp = obj.bool("otp") == true, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) }, historyFor = historyFor, receipt = receipt)
                 }
                 ClipKind.IMAGE -> {
                     val mime = obj.str("mime")?.lowercase() ?: return null
@@ -178,7 +191,7 @@ data class Clip(
                     Clip(
                         id, ts, src, ClipKind.IMAGE, mime = mime, size = size, sha = sha,
                         w = obj.int("w")?.takeIf { it > 0 }, h = obj.int("h")?.takeIf { it > 0 },
-                        groupId = groupId, receivedAt = now, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) },
+                        groupId = groupId, receivedAt = now, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) }, historyFor = historyFor, receipt = receipt,
                     )
                 }
                 else -> null

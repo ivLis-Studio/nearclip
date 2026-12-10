@@ -7,6 +7,7 @@ import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.Platform
+import studio.ivlis.nearclip.core.model.SyncPolicy
 import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.store.FileStore
 import studio.ivlis.nearclip.core.tailnet.PeerRoute
@@ -21,6 +22,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -28,7 +30,11 @@ import kotlin.test.fail
 class LoopbackTest {
     private val nodes = ArrayList<Node>()
 
-    inner class Node(val name: String, val dir: File = Files.createTempDirectory("nearclip-test-").toFile()) {
+    inner class Node(
+        val name: String,
+        val dir: File = Files.createTempDirectory("nearclip-test-").toFile(),
+        private val clock: () -> Long = System::currentTimeMillis,
+    ) {
         val events = CopyOnWriteArrayList<EngineEvent>()
         @Volatile var cursor = 0
         lateinit var engine: NearclipEngine
@@ -47,6 +53,7 @@ class LoopbackTest {
                     platform = Platform.CLI, defaultName = name, port = 0, tickMs = 200, dialIntervalMs = 500,
                     localAddresses = { listOf("127.0.0.1") },
                 ),
+                clock,
             )
             engine.listener = { events.add(it) }
             engine.start()
@@ -116,6 +123,50 @@ class LoopbackTest {
         }
         joiner.await<EngineEvent.Paired>("paired") { it is EngineEvent.Paired && it.peerId == inviter.id }
         joiner.await<EngineEvent.PeerUp>("peer_up") { it is EngineEvent.PeerUp && it.record.id == inviter.id }
+    }
+
+    @Test
+    fun pairingSampleOnlyReachesTheSelectedPeerAndRequiresAnAllowedSession() {
+        val a = Node("Sender")
+        val b = Node("Selected peer")
+        val c = Node("Other peer")
+        pairQr(a, b)
+        pairQr(a, c)
+
+        val sample = "Pairing test sample"
+        assertEquals(1, a.engine.sendText(sample, recipient = b.id).peers)
+        b.clip(sample, live = true)
+        a.engine.sendText("After the pairing test")
+        c.clip("After the pairing test", live = true)
+        assertFalse(c.engine.snapshot().history.any { it.text == sample })
+
+        a.engine.setPolicy(b.id, SyncPolicy(send = false))
+        assertNull(a.engine.sendText("Blocked sample", recipient = b.id).clip)
+        assertFalse(a.engine.snapshot().history.any { it.text == "Blocked sample" })
+    }
+
+    @Test
+    fun devicesWithFastAndSlowClocksDoNotSuppressLaterLiveClips() {
+        val normal = Node("Normal")
+        var offset = 0L
+        val skewed = Node("Skewed", clock = { System.currentTimeMillis() + offset })
+        val receiver = Node("Receiver")
+        pairQr(normal, skewed)
+        pairQr(normal, receiver)
+        skewed.engine.connect(receiver.endpoint)
+        skewed.await<EngineEvent.PeerUp>("receiver connected") { it is EngineEvent.PeerUp && it.record.id == receiver.id }
+
+        offset = 30 * 60_000L
+        skewed.engine.sendText("Clock 30 minutes fast", recipient = receiver.id)
+        assertTrue(receiver.clip("Clock 30 minutes fast", live = true).apply)
+
+        normal.engine.sendText("Copied later on an accurate clock", recipient = receiver.id)
+        assertTrue(receiver.clip("Copied later on an accurate clock", live = true).apply)
+
+        offset = -30 * 60_000L
+        skewed.engine.sendText("Clock 30 minutes slow", recipient = receiver.id)
+        assertTrue(receiver.clip("Clock 30 minutes slow", live = true).apply)
+        assertEquals("Clock 30 minutes slow", receiver.engine.snapshot().history.first().text)
     }
 
     @Test

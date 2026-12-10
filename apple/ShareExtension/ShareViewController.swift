@@ -114,9 +114,9 @@ final class ShareViewController: UITableViewController {
                     image = UIGraphicsImageRenderer(size: size, format: format).pngData { _ in object.draw(in: CGRect(origin: .zero, size: size)) }
                 } else {
                     let data = try await loadData(provider, type: encoded ?? UTType.image.identifier)
-                    guard data.count <= 32 * 1024 * 1024,
+                    guard data.count <= NearclipNode.automaticTransferLimit,
                           let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-                        say(NSLocalizedString("Image is too large", comment: "")); return
+                        say(NSLocalizedString("For images over 30 MB, save the original and send it from Transfers in Nearclip.", comment: "")); return
                     }
                     let type = CGImageSourceGetType(source) as String?
                     if type == UTType.jpeg.identifier { image = data; mime = "image/jpeg" }
@@ -131,7 +131,9 @@ final class ShareViewController: UITableViewController {
                         image = UIImage(cgImage: cg).jpegData(compressionQuality: 0.9); mime = "image/jpeg"
                     }
                 }
-                guard let image, image.count <= 32 * 1024 * 1024 else { say(NSLocalizedString("Image is too large", comment: "")); return }
+                guard let image, image.count <= NearclipNode.automaticTransferLimit else {
+                    say(NSLocalizedString("For images over 30 MB, save the original and send it from Transfers in Nearclip.", comment: "")); return
+                }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                 let item = try await loadItem(provider, type: UTType.url.identifier)
                 if let url = item as? URL { text = url.absoluteString }

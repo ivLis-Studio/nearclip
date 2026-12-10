@@ -15,7 +15,7 @@ import base64, os, shlex, subprocess, sys, tempfile, time
 from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit, quote
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from tools.acceptance.windows_remote import guest, launch, EXE, HOST, CLI
+from tools.acceptance.windows_remote import guest, launch, EXE, HOST, CLI, open_pairing_link
 from tools.acceptance.windows_transfer import settings
 from tools.interop.run import Peer
 
@@ -110,7 +110,7 @@ def run():
     uri = phone.expect("ticket", lambda e: e.get("ev") == "ticket")["uri"]
     p = urlsplit(uri)
     q = [(k, HOST if k == "h" else v) for k, v in parse_qsl(p.query, keep_blank_values=True)]
-    launch(urlunsplit((p.scheme, p.netloc, p.path, urlencode(q, quote_via=quote), "")))
+    open_pairing_link(urlunsplit((p.scheme, p.netloc, p.path, urlencode(q, quote_via=quote), "")))
     phone.expect("paired", lambda e: e.get("ev") == "paired", 60)
     phone.expect("peer up", lambda e: e.get("ev") == "peer_up", 60)
     print("paired with the Windows app", flush=True)

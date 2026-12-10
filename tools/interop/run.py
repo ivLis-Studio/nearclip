@@ -8,7 +8,7 @@ implementation pairs, syncs, catches up, deletes and removes with every other.
   python3 tools/interop/run.py --impl swift=/path/to/cli --impl kotlin="/path/to/cli"
   python3 tools/interop/run.py --only swift,kotlin  # restrict to some implementations
 """
-import argparse, hashlib, itertools, json, os, queue, random, shlex, shutil, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, itertools, json, os, queue, random, shlex, shutil, subprocess, sys, tempfile, threading, time, uuid
 from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit, quote
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -139,19 +139,19 @@ def history_ids(peer):
     peer.send(cmd="list")
     return peer.expect("history", lambda e: e.get("ev") == "history")["clips"]
 
-def pair_qr(inviter, joiner):
+def pair_qr(inviter, joiner, include_history=True):
     inviter.mark(); joiner.mark()
     inviter.send(cmd="ticket")
     uri = inviter.expect("ticket", lambda e: e.get("ev") == "ticket")["uri"]
-    joiner.send(cmd="pair_qr", uri=local_uri(uri))
+    joiner.send(cmd="pair_qr", uri=local_uri(uri), includeHistory=include_history)
     joiner.expect("paired (joiner)", lambda e: e.get("ev") == "paired" and e.get("peer") == inviter.id)
     inviter.expect("paired (inviter)", lambda e: e.get("ev") == "paired" and e.get("peer") == joiner.id)
     joiner.expect("peer_up", lambda e: e.get("ev") == "peer_up" and e.get("id") == inviter.id)
     inviter.expect("peer_up", lambda e: e.get("ev") == "peer_up" and e.get("id") == joiner.id)
 
-def pair_code(inviter, joiner, accept=True):
+def pair_code(inviter, joiner, accept=True, include_history=True):
     inviter.mark(); joiner.mark()
-    joiner.send(cmd="pair_code", host="127.0.0.1", port=inviter.port)
+    joiner.send(cmd="pair_code", host="127.0.0.1", port=inviter.port, includeHistory=include_history)
     prompt = inviter.expect("pair_prompt", lambda e: e.get("ev") == "pair_prompt")
     sas = joiner.expect("pair_sas", lambda e: e.get("ev") == "pair_sas")["sas"]
     assert prompt["sas"] == sas, f"codes differ: inviter {prompt['sas']} joiner {sas}"
@@ -203,6 +203,83 @@ def scenario_pair(x_impl, x_cmd, y_impl, y_cmd, tmp):
         y.expect("left", lambda e: e.get("ev") == "left" and e.get("reason") == "removed", timeout=30)
     finally:
         x.quit(); y.quit()
+
+def scenario_clip_receipts(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    x = Peer(x_impl, x_cmd, f"{x_impl}-sender")
+    y = Peer(y_impl, y_cmd, f"{y_impl}-protected", state=tempfile.mkdtemp(dir=tmp))
+    z = Peer(y_impl, y_cmd, f"{y_impl}-import", state=tempfile.mkdtemp(dir=tmp))
+    try:
+        before = "Copied before pairing"
+        x.send(cmd="send_text", text=before)
+        pair_qr(x, y, include_history=False)
+        pair_code(x, z)
+        z.expect("opt-in history", is_clip(text=before, live=False))
+        x.send(cmd="send_text", text="Live after pairing")
+        y.expect("new live clip", is_clip(text="Live after pairing", live=True))
+        assert all(c.get("text") != before for c in history_ids(y)), "pairing history opt-out ignored"
+
+        y.send(cmd="policy", peer=x.id, receive=False)
+        y.expect("receive disabled", lambda e: e.get("ev") == "policy")
+        x.send(cmd="send_text", text="Tried twice", peer=y.id, receipt=True)
+        pending = next(c for c in history_ids(x) if c.get("text") == "Tried twice")
+        cid = pending["id"]
+        assert not pending.get("delivered"), pending
+
+        y.mark()
+        y.send(cmd="policy", peer=x.id, receive=True)
+        y.expect("receive enabled", lambda e: e.get("ev") == "policy")
+        x.send(cmd="retry_clip", id=cid)
+        assert x.expect("retry queued", lambda e: e.get("ev") == "clip_retried")["ok"]
+        y.expect("retry with original id", is_clip(cid=cid, text="Tried twice"))
+
+        path = os.path.join(tmp, f"receipt-{x_impl}-{y_impl}.png")
+        image = os.urandom(2_097_123)
+        with open(path, "wb") as f:
+            f.write(image)
+        sha = hashlib.sha256(image).hexdigest()
+        y.mark()
+        y.send(cmd="policy", peer=x.id, images=False)
+        y.expect("image receiving disabled", lambda e: e.get("ev") == "policy")
+        x.send(cmd="send_image", path=path, mime="image/png", peer=y.id, receipt=True)
+        image = next(c for c in history_ids(x) if c.get("sha") == sha)
+        assert not image.get("delivered"), image
+        # A later live text on the same session proves the rejected image was already processed.
+        x.send(cmd="send_text", text="After rejected image", peer=y.id)
+        y.expect("image was processed", is_clip(text="After rejected image"))
+        y.mark()
+        y.send(cmd="policy", peer=x.id, images=True)
+        y.expect("image receiving enabled", lambda e: e.get("ev") == "policy")
+        x.send(cmd="retry_clip", id=image["id"])
+        assert x.expect("image retry queued", lambda e: e.get("ev") == "clip_retried")["ok"]
+        received_image = y.expect("fully received image", lambda e: e.get("ev") == "clip" and e.get("sha") == sha)
+        image_id = received_image["id"]
+
+        def wait_delivered(ids):
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                delivered = {c["id"] for c in history_ids(x) if c.get("delivered")}
+                if ids <= delivered:
+                    return
+                time.sleep(0.05)
+            raise AssertionError(f"missing delivery confirmations: {ids - delivered}")
+
+        wait_delivered({cid, image_id})
+        assert {cid, image_id}.isdisjoint(c["id"] for c in history_ids(z)), "targeted send reached another member"
+
+        x.mark()
+        y.quit()
+        x.expect("receiver offline", lambda e: e.get("ev") == "peer_down" and e.get("id") == y.id)
+        x.send(cmd="send_text", text="Copied after pairing while offline", peer=y.id, receipt=True)
+        away = next(c["id"] for c in history_ids(x) if c.get("text") == "Copied after pairing while offline")
+        y.restart()
+        y.expect("catch-up after pairing", is_clip(cid=away, live=False))
+        wait_delivered({away})
+        x.restart()
+        wait_delivered({cid, image_id, away})
+        assert all(c.get("text") != before for c in history_ids(y)), "previous history leaked after restart"
+    finally:
+        x.quit(); y.quit(); z.quit()
+
 
 def scenario_code(x_impl, x_cmd, y_impl, y_cmd, tmp):
     """X invites Y by numeric comparison: decline once, then accept; catch-up of earlier clip; rename gossip."""
@@ -369,11 +446,197 @@ def scenario_transfer(x_impl, x_cmd, y_impl, y_cmd, tmp):
     finally:
         x.quit(); y.quit()
 
+def scenario_files(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """Pending file offers survive a restart, honor the recipient, resume and confirm verified storage."""
+    with tempfile.TemporaryDirectory(dir=tmp, prefix="files-") as root:
+        if x_impl == "swift":
+            x_cmd += " --pace 6291456"
+        x = Peer(x_impl, x_cmd, "files sender", state=os.path.join(root, "sender"))
+        y = Peer(y_impl, y_cmd, "files recipient", state=os.path.join(root, "recipient"))
+        z = Peer(y_impl, y_cmd, "files untargeted", state=os.path.join(root, "untargeted"))
+
+        def list_files(p):
+            p.mark()
+            p.send(cmd="list_files")
+            return p.expect("file journal", lambda e: e.get("ev") == "files", timeout=5)["files"]
+
+        def wait_file(p, cid, check, description):
+            limit = time.monotonic() + 25
+            while time.monotonic() < limit:
+                for item in list_files(p):
+                    if item["id"] == cid and check(item):
+                        return item
+                time.sleep(0.02)
+            raise AssertionError(f"{p.name}: {description} for {cid} not observed")
+
+        def offer(path):
+            x.mark()
+            x.send(cmd="send_file", path=path, peer=y.id)
+            return x.expect("file queued", lambda e: e.get("ev") == "file_queued", timeout=15)["id"]
+
+        def check_received(path, cid):
+            wait_file(x, cid, lambda f: f["status"] == "completed", "receiver-confirmed completion")
+            y.mark()
+            y.send(cmd="received_file", id=cid)
+            received = y.expect("received path", lambda e: e.get("ev") == "file_path" and e["id"] == cid)["path"]
+            with open(received, "rb") as result, open(path, "rb") as source:
+                assert hashlib.file_digest(result, "sha256").digest() == hashlib.file_digest(source, "sha256").digest()
+
+        try:
+            pair_qr(x, y)
+            pair_qr(x, z)
+            z.mark()
+            y.mark()
+            selected_text = "file test - selected recipient only"
+            x.send(cmd="send_text", text=selected_text, peer=y.id)
+            y.expect("targeted text", is_clip(text=selected_text, live=True))
+            assert all(item.get("text") != selected_text for item in history_ids(z))
+
+            data = os.path.join(root, "Quarterly archive.zip")
+            with open(data, "wb") as file:
+                for _ in range(30):
+                    file.write(os.urandom(1_048_576))
+            # 31,457,280 bytes exceeds the 30,000,000-byte approval threshold.
+            y.quit()
+            x.expect("receiver offline", lambda e: e.get("ev") == "peer_down" and e.get("id") == y.id)
+            cid = offer(data)
+            offline_image = os.path.join(root, "offline-image.png")
+            with open(offline_image, "wb") as file:
+                file.truncate(24 * 1_048_576)
+            image_id = str(uuid.uuid4())
+            x.send(cmd="send_image", path=offline_image, id=image_id, peer=y.id)
+            assert any(c["id"] == image_id for c in history_ids(x))
+            wait_file(x, cid, lambda f: f["status"] == "waiting", "offline queue")
+            x.restart()
+            y.restart()
+            y.send(cmd="connect", host="127.0.0.1", port=x.port)
+            offered = wait_file(y, cid, lambda f: f["status"] == "offered", "approval request")
+            assert offered["bytes"] == 0 and offered["name"] == os.path.basename(data)
+            assert not any(os.path.exists(os.path.join(y.state, "transfers", cid + suffix))
+                           for suffix in (".data", ".sealed"))
+            assert all(f["id"] != cid for f in list_files(z))
+            y.cursor = 0
+            y.expect("targeted 24 MiB offline image caught up", is_clip(cid=image_id, live=False), timeout=25)
+            assert all(c["id"] != image_id for c in history_ids(z))
+
+            y.mark()
+            y.send(cmd="accept_file", id=cid)
+            assert y.expect("accepted", lambda e: e.get("ev") == "file_answered" and e["id"] == cid)["accepted"]
+            if x_impl == "swift":
+                active = wait_file(y, cid, lambda f: f["status"] == "active" and f["bytes"] > 0, "partial progress")
+                y.quit()
+                partial = os.path.join(y.state, "transfers", cid + ".sealed")
+                assert active["bytes"] <= os.path.getsize(partial) < offered["size"]
+                y.restart()
+            check_received(data, cid)
+
+            declined_id = offer(data)
+            wait_file(y, declined_id, lambda f: f["status"] == "offered", "second approval request")
+            y.send(cmd="cancel_file", id=declined_id)
+            wait_file(x, declined_id, lambda f: f["status"] == "declined", "decline on sender")
+
+            small = os.path.join(root, "exactly 30 MB.pdf")
+            with open(small, "wb") as file:
+                file.truncate(30_000_000)
+            small_id = offer(small)
+            check_received(small, small_id)
+            assert all(f["id"] != small_id for f in list_files(z))
+        finally:
+            x.quit()
+            y.quit()
+            z.quit()
+
+def scenario_file_recovery(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """Resume with the same session, then preserve, migrate, export and remove an old group's received file."""
+    with tempfile.TemporaryDirectory(dir=tmp, prefix="file-recovery-") as root:
+        x = Peer(x_impl, x_cmd + " --pace 4194304", "policy sender", state=os.path.join(root, "sender"))
+        y = Peer(y_impl, y_cmd, "policy recipient", state=os.path.join(root, "recipient"))
+        z = None
+
+        def query(node, command, event, **args):
+            node.mark()
+            node.send(cmd=command, **args)
+            return node.expect(event, lambda e: e.get("ev") == event, timeout=5)
+
+        def wait_item(peer, cid, condition):
+            until = time.monotonic() + 30
+            while time.monotonic() < until:
+                for item in query(peer, "list_files", "files")["files"]:
+                    if item["id"] == cid and condition(item):
+                        return item
+                time.sleep(0.04)
+            raise AssertionError(f"{peer.name}: condition not reached for {cid}")
+
+        def export():
+            return query(y, "received_file", "file_path", id=cid)["path"]
+
+        try:
+            pair_qr(x, y)
+            source = os.path.join(root, "Private archive.bin")
+            marker = b"Nearclip on-device encryption test marker" * 8
+            with open(source, "wb") as file:
+                file.write(marker)
+                file.truncate(32 * 1_048_576 + 17)
+            cid = query(x, "send_file", "file_queued", peer=y.id, path=source)["id"]
+            wait_item(y, cid, lambda f: f["status"] == "offered")
+            assert query(y, "accept_file", "file_answered", id=cid)["accepted"]
+            wait_item(y, cid, lambda f: 0 < f["bytes"] < f["size"])
+            with y.cond:
+                session_event = len(y.events)
+            query(y, "policy", "policy", peer=x.id, receive=False)
+            parked = wait_item(y, cid, lambda f: f["wait"] == "policy")
+            wait_item(x, cid, lambda f: f["wait"] == "peer_policy")
+            query(y, "policy", "policy", peer=x.id, receive=True)
+            wait_item(y, cid, lambda f: f["bytes"] > parked["bytes"])
+            query(x, "policy", "policy", peer=y.id, send=False)
+            parked = wait_item(y, cid, lambda f: f["wait"] == "peer_policy")
+            query(y, "policy", "policy", peer=x.id, receive=False)
+            # The receiver observes the sender's fresh offer while its own permission remains off.
+            query(x, "policy", "policy", peer=y.id, send=True)
+            query(y, "policy", "policy", peer=x.id, receive=True)
+            wait_item(y, cid, lambda f: f["bytes"] > parked["bytes"])
+            wait_item(x, cid, lambda f: f["status"] == "completed")
+            with y.cond:
+                assert all(e["ev"] != "peer_down" for e in y.events[session_event:]), "reconnected when restoring policy"
+            stage = os.path.join(y.state, "transfers", cid)
+            with open(stage + ".sealed", "rb") as file:
+                assert file.read(len(marker)) != marker
+            assert not os.path.exists(stage + ".data")
+            y.send(cmd="hide_file", id=cid)
+            wait_item(y, cid, lambda f: f["hidden"] and f["inLibrary"])
+            z = Peer(x_impl, x_cmd, "new group", state=os.path.join(root, "new-group"))
+            pair_qr(z, y)
+            wait_item(y, cid, lambda f: f["hidden"] and f["inLibrary"])
+            y.quit()
+            # Emulate the previous on-disk format while preserving the original journal.
+            os.remove(stage + ".sealed")
+            shutil.copyfile(source, stage + ".data")
+            y.restart()
+            result = export()
+            assert result, "could not export after migrating an older stored file"
+            with open(result, "rb") as migrated, open(source, "rb") as original:
+                assert hashlib.file_digest(migrated, "sha256").digest() == hashlib.file_digest(original, "sha256").digest()
+            sealed = stage + ".sealed"
+            assert not os.path.exists(stage + ".data") and os.path.isfile(sealed)
+            with open(sealed, "r+b") as file:
+                file.seek(-1, os.SEEK_END)
+                byte = file.read(1)
+                file.seek(-1, os.SEEK_END)
+                file.write(bytes([byte[0] ^ 1]))
+            assert not export(), "a damaged authentication tag was accepted"
+            y.send(cmd="delete_file", id=cid)
+            assert not export(), "deleted file could still be exported"
+            assert not os.path.exists(stage + ".sealed")
+        finally:
+            x.quit()
+            y.quit()
+            if z: z.quit()
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--impl", action="append", default=[], help="name=command")
     ap.add_argument("--only", default="")
-    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,transfer,mesh,readd,remote")
+    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,mesh,readd,remote")
     ap.add_argument("--keep", action="store_true", help="keep temp state dirs")
     args = ap.parse_args()
     impls = detect()
@@ -392,7 +655,11 @@ def main():
     for (xi, xc), (yi, yc) in itertools.product(names, names):
         cases.append((f"pair-qr+sync  {xi:>6} invites {yi:<6}", scenario_pair, (xi, xc, yi, yc, tmp)))
         cases.append((f"pair-code     {xi:>6} invites {yi:<6}", scenario_code, (xi, xc, yi, yc, tmp)))
+        cases.append((f"clip receipts {xi:>6} sends   {yi:<6}", scenario_clip_receipts, (xi, xc, yi, yc, tmp)))
         cases.append((f"transfer      {xi:>6} sends   {yi:<6}", scenario_transfer, (xi, xc, yi, yc, tmp)))
+        cases.append((f"files         {xi:>6} sends   {yi:<6}", scenario_files, (xi, xc, yi, yc, tmp)))
+        if xi == "swift":
+            cases.append((f"file recovery {xi:>6} sends   {yi:<6}", scenario_file_recovery, (xi, xc, yi, yc, tmp)))
         cases.append((f"remote        {xi:>6} meets   {yi:<6}", scenario_remote, (xi, xc, yi, yc, tmp)))
     if len(names) >= 3:
         for perm in itertools.permutations(names, 3):
@@ -406,7 +673,8 @@ def main():
         cases.append(("re-add        " + names[0][0] + " x3", scenario_readd, ([names[0]] * 3, tmp)))
     if args.scenarios:
         wanted = {"pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
-                  "readd": scenario_readd, "remote": scenario_remote}
+                  "readd": scenario_readd, "remote": scenario_remote, "files": scenario_files, "file-recovery": scenario_file_recovery,
+                  "clip-receipts": scenario_clip_receipts}
         keep = {wanted[s] for s in args.scenarios.split(",") if s in wanted}
         cases = [c for c in cases if c[1] in keep]
     failed = 0

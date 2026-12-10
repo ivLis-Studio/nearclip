@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -20,7 +24,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -39,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.PairPromptInfo
 import studio.ivlis.nearclip.core.engine.Sas
@@ -93,18 +102,33 @@ fun InviterPromptDialog(prompt: PairPromptInfo, onDecline: () -> Unit, onAdd: ()
 }
 
 @Composable
-fun PairingFlowDialogs(state: PairingUi, onJoinLink: () -> Unit, onCancel: () -> Unit, onDismiss: () -> Unit) {
+fun PairingFlowDialogs(
+    state: PairingUi,
+    onJoinLink: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit,
+    onSendTest: suspend (String) -> Boolean,
+    onRetry: () -> Unit,
+    onRescan: () -> Unit,
+    onConnectByAddress: () -> Unit,
+) {
     val fallback = stringResource(R.string.the_other_device)
     when (state) {
         PairingUi.Idle -> Unit
         is PairingUi.ConfirmLink -> {
+            var includeHistory by remember(state.uri) { mutableStateOf(false) }
             val name = state.uri.name.ifBlank { fallback }
             AlertDialog(
                 onDismissRequest = onDismiss,
                 icon = { DeviceAvatar(state.uri.platform, size = 48.dp) },
                 title = { Text(stringResource(R.string.pair_link_title, name), textAlign = TextAlign.Center) },
-                text = { Text(stringResource(R.string.pair_link_body, name)) },
-                confirmButton = { TextButton(onClick = onJoinLink) { Text(stringResource(R.string.pair)) } },
+                text = {
+                    Column {
+                        Text(stringResource(R.string.pair_link_body, name))
+                        PairHistoryToggle(includeHistory) { includeHistory = it }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { onJoinLink(includeHistory) }) { Text(stringResource(R.string.pair)) } },
                 dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
             )
         }
@@ -144,19 +168,46 @@ fun PairingFlowDialogs(state: PairingUi, onJoinLink: () -> Unit, onCancel: () ->
         }
         is PairingUi.Success -> {
             val haptic = LocalHapticFeedback.current
+            val scope = rememberCoroutineScope()
+            var sending by remember(state) { mutableStateOf(false) }
+            var sent by remember(state) { mutableStateOf<Boolean?>(null) }
             LaunchedEffect(state) { haptic.performHapticFeedback(HapticFeedbackType.Confirm) }
             AlertDialog(
                 onDismissRequest = onDismiss,
                 icon = { SuccessCheck() },
                 title = { Text(stringResource(R.string.pair_success_title), textAlign = TextAlign.Center) },
                 text = {
-                    Text(
-                        stringResource(R.string.pair_success, state.peerName.ifBlank { fallback }),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(R.string.pair_success, state.peerName.ifBlank { fallback }), textAlign = TextAlign.Center)
+                        if (sent != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                stringResource(if (sent == true) R.string.pair_test_sent else R.string.pair_test_failed),
+                                textAlign = TextAlign.Center,
+                                color = if (sent == true) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                 },
-                confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) } },
+                confirmButton = {
+                    if (sent == true) {
+                        TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) }
+                    } else {
+                        TextButton(
+                            enabled = !sending,
+                            onClick = {
+                                sending = true
+                                scope.launch {
+                                    sent = onSendTest(state.peerId)
+                                    sending = false
+                                }
+                            },
+                        ) { Text(stringResource(if (sending) R.string.pair_test_sending else R.string.pair_test_send)) }
+                    }
+                },
+                dismissButton = {
+                    if (sent != true) TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) }
+                },
             )
         }
         is PairingUi.Failed -> {
@@ -176,8 +227,24 @@ fun PairingFlowDialogs(state: PairingUi, onJoinLink: () -> Unit, onCancel: () ->
                 onDismissRequest = onDismiss,
                 icon = { Sym(R.drawable.ic_error, null, tint = MaterialTheme.colorScheme.error) },
                 title = { Text(stringResource(R.string.pair_failed_title), textAlign = TextAlign.Center) },
-                text = { Text(message) },
-                confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
+                text = {
+                    Column {
+                        Text(message)
+                        if (state.offerAddress) TextButton(onClick = onConnectByAddress) {
+                            Text(stringResource(R.string.connect_by_address))
+                        }
+                    }
+                },
+                confirmButton = {
+                    when {
+                        state.canScan -> TextButton(onClick = onRescan) { Text(stringResource(R.string.pair_rescan)) }
+                        state.canRetry -> TextButton(onClick = onRetry) { Text(stringResource(R.string.pair_retry)) }
+                        else -> TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) }
+                    }
+                },
+                dismissButton = {
+                    if (state.canScan || state.canRetry) TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                },
             )
         }
     }
@@ -213,4 +280,32 @@ fun SuccessCheck(size: androidx.compose.ui.unit.Dp = 56.dp) {
             @Suppress("UNUSED_VARIABLE") val o = Offset.Zero
         }
     }
+}
+
+@Composable
+fun PairHistoryToggle(includeHistory: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(includeHistory, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(stringResource(R.string.pair_import_history), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.pair_import_history_body), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = includeHistory, onCheckedChange = null)
+    }
+}
+
+@Composable
+fun PairHistoryDialog(name: String, onDismiss: () -> Unit, onPair: (Boolean) -> Unit) {
+    var includeHistory by remember(name) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.pair_link_title, name)) },
+        text = { PairHistoryToggle(includeHistory) { includeHistory = it } },
+        confirmButton = { TextButton(onClick = { onPair(includeHistory) }) { Text(stringResource(R.string.pair)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }

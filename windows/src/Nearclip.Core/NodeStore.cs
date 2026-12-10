@@ -17,7 +17,7 @@ internal sealed class NodeStore : IDisposable
         public Dictionary<string, List<Endpoint>> Endpoints { get; set; } = new();
         public Dictionary<string, long> LastSeen { get; set; } = new();
         public Dictionary<string, long> Tombstones { get; set; } = new();
-        public long NewestLocalTs { get; set; }
+        public long ClipboardOrder { get; set; }
         public Dictionary<string, SyncPolicy> Policies { get; set; } = new();
     }
 
@@ -31,6 +31,8 @@ internal sealed class NodeStore : IDisposable
         public string? SrcPlatform { get; set; }
         public bool LocalOnly { get; set; }
         public bool TextFile { get; set; }
+        public long? LocalOrder { get; set; }
+        public bool? Delivered { get; set; }
     }
 
     sealed class PersistedHistory
@@ -100,10 +102,10 @@ internal sealed class NodeStore : IDisposable
                     try { clip = clip with { Text = System.Text.Encoding.UTF8.GetString(_vault.Read(TextPath(clip.Id))) }; }
                     catch (IOException) { continue; }
                 }
-                var sc = new StoredClip(clip, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly);
+                var sc = new StoredClip(clip, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly, pc.LocalOrder, pc.Delivered);
                 if (_byId.TryAdd(sc.Id, sc)) _history.Add(sc);
             }
-            _history.Sort((a, b) => b.Clip.Ts.CompareTo(a.Clip.Ts));
+            _history.Sort((a, b) => b.OrderingTs.CompareTo(a.OrderingTs));
         }
     }
 
@@ -143,7 +145,7 @@ internal sealed class NodeStore : IDisposable
     {
         if (_byId.ContainsKey(clip.Id)) return;
         if (blob is not null) _vault.Write(RawBlobPath(clip.Id), blob);
-        var idx = _history.FindIndex(c => c.Clip.Ts < clip.Clip.Ts);
+        var idx = _history.FindIndex(c => c.OrderingTs <= clip.OrderingTs);
         if (idx < 0) idx = _history.Count;
         _history.Insert(idx, clip);
         _byId[clip.Id] = clip;
@@ -179,7 +181,7 @@ internal sealed class NodeStore : IDisposable
         if (RetentionDays > 0)
         {
             var cutoff = now - RetentionDays * Wire.DayMs;
-            foreach (var c in _history) if (!c.Pinned && c.Clip.Ts < cutoff) drop.Add(c.Id);
+            foreach (var c in _history) if (!c.Pinned && c.OrderingTs < cutoff) drop.Add(c.Id);
         }
         var unpinned = _history.Where(c => !c.Pinned && !drop.Contains(c.Id)).ToList();
         if (MaxItems > 0 && unpinned.Count > MaxItems)
@@ -225,6 +227,7 @@ internal sealed class NodeStore : IDisposable
             {
                 Clip = clip, GroupId = c.GroupId, Pinned = c.Pinned, ReceivedAt = c.ReceivedAt, SrcName = c.SrcName,
                 SrcPlatform = c.SrcPlatform, LocalOnly = c.LocalOnly, TextFile = textFile,
+                LocalOrder = c.LocalOrder, Delivered = c.Delivered,
             });
         }
         var stateBytes = JsonSerializer.SerializeToUtf8Bytes(State, JsonOptions);

@@ -35,7 +35,7 @@ object ImageTools {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val sniffed = sniff(bytes)
-        if (sniffed != null && bytes.size <= MAX_IMAGE) return Prepared(bytes, sniffed, bounds.outWidth, bounds.outHeight)
+        if (sniffed != null) return Prepared(bytes, sniffed, bounds.outWidth, bounds.outHeight)
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         var out = compress(bmp, Bitmap.CompressFormat.PNG, 100)
         var mime = "image/png"

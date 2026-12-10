@@ -41,6 +41,7 @@
 		58F95B92575F4340079B5B6C /* Observe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74C4024E0539DECB1414799 /* Observe.swift */; };
 		59DD44FB314DE17D9DE3B01A /* CodeGuideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 695C19C6970B6728F9E22DCC /* CodeGuideView.swift */; };
 		5D62B67D689C3FEF41652CEB /* DeviceSyncSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 973588F1769449C8C4CBFF42 /* DeviceSyncSettings.swift */; };
+		60249651C13A0E7C04EDFCF2 /* FileTransferView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4619959EECD4AB4C0A41B293 /* FileTransferView.swift */; };
 		6067512AF4E75A8882F510D9 /* THIRD_PARTY_NOTICES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 8C6A7833E9EAEE8423E7960D /* THIRD_PARTY_NOTICES.txt */; };
 		62CC5315E49D77F1D90BD909 /* NearclipKit in Frameworks */ = {isa = PBXBuildFile; productRef = E6E0DD5AA526C11ABB13B349 /* NearclipKit */; };
 		68103537D393B3736704DE39 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D43EAEA2E8E541FAF46148C0 /* HomeView.swift */; };
@@ -71,6 +72,7 @@
 		A81DCE0C69C4FAD6252BAB03 /* OpenSourceNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD66BBD7DDE56E870E5DD005 /* OpenSourceNotices.swift */; };
 		AAEEFF52D89E4242B786F381 /* THIRD_PARTY_NOTICES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 8C6A7833E9EAEE8423E7960D /* THIRD_PARTY_NOTICES.txt */; };
 		AECA7F7D3000D970AA8F5C11 /* OpenSourceNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD66BBD7DDE56E870E5DD005 /* OpenSourceNotices.swift */; };
+		AF961A55E22E9AB5CEC1579A /* FileTransferView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4619959EECD4AB4C0A41B293 /* FileTransferView.swift */; };
 		BB718426A4ECD365A794FEC4 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D3C41DF8478E4CDD005E811 /* HistoryView.swift */; };
 		BC974FDA8FB8DFEBC60D721E /* MacSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E3B15AE58D2DEEECAC4365 /* MacSystem.swift */; };
 		BFBD21F0D3D3B78C260B4BF7 /* WindowManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E325BAAA0B3E26334FF44B11 /* WindowManager.swift */; };
@@ -82,6 +84,7 @@
 		CDCF4A7BDEC7FB3FCBA75C4E /* HotKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E2EFDC029390C803A86F7E0 /* HotKey.swift */; };
 		D586399D3B44AC6481B41347 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89992E54E093C24B2EF13251 /* OnboardingView.swift */; };
 		D6137FD22034A43188521F1C /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A842106DD543E15C7080D0C /* SettingsView.swift */; };
+		D8F3B36E66CA525348FF0548 /* FileTransferView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4619959EECD4AB4C0A41B293 /* FileTransferView.swift */; };
 		DA214A99EE8F2E157EF53FB4 /* AddDeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 802C839A395CFF5D0A1280F8 /* AddDeviceView.swift */; };
 		DDD955D2C2822A22B9B5C0F8 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AC215835B8FEFED5910C39A7 /* PrivacyInfo.xcprivacy */; };
 		F0887890782066C52E17E1F7 /* QRCode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91262F9110F51C89BB221D5 /* QRCode.swift */; };
@@ -133,6 +136,7 @@
 		390EF43994EBD5101628E2F8 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		3A842106DD543E15C7080D0C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		3C57D763B0454F256D7E5E43 /* ClipPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipPresentation.swift; sourceTree = "<group>"; };
+		4619959EECD4AB4C0A41B293 /* FileTransferView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferView.swift; sourceTree = "<group>"; };
 		488193C6F4E63CE52B3BFDC6 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		537D4ECA837CA73D20C6262B /* RemoteStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteStatus.swift; sourceTree = "<group>"; };
 		551FEA9D92ECA7E972211549 /* HistoryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryPanel.swift; sourceTree = "<group>"; };
@@ -333,6 +337,7 @@
 				390EF43994EBD5101628E2F8 /* AppSettings.swift */,
 				3C57D763B0454F256D7E5E43 /* ClipPresentation.swift */,
 				973588F1769449C8C4CBFF42 /* DeviceSyncSettings.swift */,
+				4619959EECD4AB4C0A41B293 /* FileTransferView.swift */,
 				C631F61D199146524AEC0508 /* Localizable.xcstrings */,
 				CD66BBD7DDE56E870E5DD005 /* OpenSourceNotices.swift */,
 				A91262F9110F51C89BB221D5 /* QRCode.swift */,
@@ -597,6 +602,7 @@
 				228F4B968C8BBDE61A12B052 /* AppSettings.swift in Sources */,
 				2E6E26B9C2B598FCDAD56570 /* ClipPresentation.swift in Sources */,
 				36E0E11A959EE33FEE00F05F /* DeviceSyncSettings.swift in Sources */,
+				60249651C13A0E7C04EDFCF2 /* FileTransferView.swift in Sources */,
 				186CF86D19B3D3189A999BBA /* HistoryPanel.swift in Sources */,
 				BB718426A4ECD365A794FEC4 /* HistoryView.swift in Sources */,
 				CDCF4A7BDEC7FB3FCBA75C4E /* HotKey.swift in Sources */,
@@ -626,6 +632,7 @@
 				860C811185A3AD3AD98CC50F /* AppSettings.swift in Sources */,
 				8C2FAB3466A2879621F8613B /* ClipPresentation.swift in Sources */,
 				F63FDE02274123F915F25C65 /* DeviceSyncSettings.swift in Sources */,
+				D8F3B36E66CA525348FF0548 /* FileTransferView.swift in Sources */,
 				8EC5908F05154A8BF9B0A7FD /* HistoryPanel.swift in Sources */,
 				36CE3427A48B4176F1C6E593 /* HistoryView.swift in Sources */,
 				F175AFD30A991706A89FA415 /* HotKey.swift in Sources */,
@@ -656,6 +663,7 @@
 				59DD44FB314DE17D9DE3B01A /* CodeGuideView.swift in Sources */,
 				5D62B67D689C3FEF41652CEB /* DeviceSyncSettings.swift in Sources */,
 				8EDC640DB0B8AEE7AAF1F4B5 /* DevicesView.swift in Sources */,
+				AF961A55E22E9AB5CEC1579A /* FileTransferView.swift in Sources */,
 				68103537D393B3736704DE39 /* HomeView.swift in Sources */,
 				81148FA1972962F35EEDC37C /* NearclipApp.swift in Sources */,
 				01E973D8C0E1C7A80154573E /* OnboardingView.swift in Sources */,
@@ -756,7 +764,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -772,7 +780,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.2.0;
+				MARKETING_VERSION = 1.3.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -950,7 +958,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -972,7 +980,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.2.0;
+				MARKETING_VERSION = 1.3.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

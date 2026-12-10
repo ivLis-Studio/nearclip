@@ -27,7 +27,8 @@ subprocess.run(['xcrun','simctl','install',args.sim,target+'/Build/Products/Debu
 # Issue the short-lived pairing ticket only after compilation and simulator boot have completed.
 peer=Peer('swift',shlex.quote(str(cli))+' --platform win','CI Windows PC')
 try:
-    peer.send(cmd='send_text',text='History from the paired computer')
+    history_text='History from the paired computer'
+    peer.send(cmd='send_text',text=history_text)
     peer.send(cmd='ticket');link=local_uri(peer.expect('ticket',lambda e:e.get('ev')=='ticket')['uri'])
     message='Nearclip simulator send validation'
     share_url='https://nearclip.invalid/share-acceptance/'+str(uuid.uuid4())
@@ -42,10 +43,12 @@ try:
         '-test-timeouts-enabled','YES','-maximum-test-execution-time-allowance','300',
         'CODE_SIGNING_ALLOWED=YES','CODE_SIGN_IDENTITY=-']
     subprocess.run(command,env=env,check=True,timeout=1200)
+    peer.expect('pairing test clip from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')=='Hello from Nearclip! This is a test clip.',timeout=15)
     peer.expect('text sent from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')==message,timeout=15)
     peer.expect('URL shared through UIKit',lambda e:e.get('ev')=='clip' and e.get('text')==share_url,timeout=15)
     peer.expect('text shared through UIKit',lambda e:e.get('ev')=='clip' and e.get('text')==share_text,timeout=15)
     peer.expect('image shared through UIKit',lambda e:e.get('ev')=='clip' and e.get('kind')=='image',timeout=15)
+    assert not any(e.get('ev')=='clip' and e.get('text')==history_text for e in peer.events), 'history copy was sent back to the paired device'
     print('PASS simulator UI, persisted per-device controls, URL/text/image share extension and real peer delivery',flush=True)
 finally:
     peer.quit()

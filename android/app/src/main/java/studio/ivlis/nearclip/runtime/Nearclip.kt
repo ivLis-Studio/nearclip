@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -54,6 +55,7 @@ sealed interface SendOutcome {
     data object Empty : SendOutcome
     data object Sensitive : SendOutcome
     data object AlreadySynced : SendOutcome
+    data object FileQueued : SendOutcome
     data object TooLarge : SendOutcome
     data object Unreadable : SendOutcome
     data object ImagesOff : SendOutcome
@@ -79,8 +81,8 @@ sealed interface PairingUi {
     data class Joining(val peerName: String, val byCode: Boolean) : PairingUi
     /** Joiner side of code pairing: show the code and wait for the other device. */
     data class CodeConfirm(val peerName: String, val sas: String) : PairingUi
-    data class Success(val peerName: String, val peerPlatform: String) : PairingUi
-    data class Failed(val reason: String, val peerName: String) : PairingUi
+    data class Success(val peerId: String, val peerName: String, val peerPlatform: String) : PairingUi
+    data class Failed(val reason: String, val peerName: String, val canRetry: Boolean, val canScan: Boolean, val offerAddress: Boolean) : PairingUi
 }
 
 /**
@@ -98,6 +100,13 @@ class Nearclip private constructor(val app: Application) {
     val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
     private val _pairing = MutableStateFlow<PairingUi>(PairingUi.Idle)
     val pairing: StateFlow<PairingUi> = _pairing.asStateFlow()
+    private sealed interface PairAttempt {
+        data class Link(val uri: PairingUri, val includeHistory: Boolean) : PairAttempt
+        data class Nearby(val device: DiscoveredService, val includeHistory: Boolean) : PairAttempt
+        data class Address(val endpoint: Endpoint, val includeHistory: Boolean) : PairAttempt
+    }
+    private var pairAttempt: PairAttempt? = null
+    private var pairStartJob: Job? = null
     private val _pendingDeletes = MutableStateFlow<Set<String>>(emptySet())
     val pendingDeletes: StateFlow<Set<String>> = _pendingDeletes.asStateFlow()
     private val deleteJobs = HashMap<Set<String>, Job>()
@@ -128,7 +137,7 @@ class Nearclip private constructor(val app: Application) {
     /** Started MainActivity instances; a counter, because an old instance can stop after a new one started. */
     private var visibleActivities = 0
     val uiVisible: Boolean get() = visibleActivities > 0
-    private var processVisible = false
+    private val processVisible = MutableStateFlow(false)
     @Volatile var serviceRunning = false
         private set
     private var stopJob: Job? = null
@@ -169,6 +178,7 @@ class Nearclip private constructor(val app: Application) {
         )
         engine.setPaused(s.paused)
         engine.setRemoteEnabled(s.remoteEnabled)
+        engine.setInteractive(false)
         discovery = Discovery(app, engine)
         capture = InstantCapture(app, onChanged = ::onClipboardChanged, onPermissionResult = ::onCapturePermission, log = { engine.log(it) })
         codes = CodeForwarding(this)
@@ -176,7 +186,12 @@ class Nearclip private constructor(val app: Application) {
         codes.refresh()
         scope.launch { engine.events.collect { onEvent(it) } }
         scope.launch {
-            engine.state.combine(settings.state) { snap, _ -> advert(snap) }.distinctUntilChanged().collect { discovery.update(it) }
+            engine.state.combine(processVisible) { snap, visible ->
+                val peers = snap.otherMembers
+                DiscoveryState(advert(snap), visible, peers.isNotEmpty(), peers.any { it.id !in snap.online })
+            }.distinctUntilChanged().collect { state ->
+                discovery.update(state.advert, state.visible, state.hasPeers, state.missingPeer)
+            }
         }
         scope.launch { settings.state.map { it.retentionDays }.distinctUntilChanged().collect { engine.setRetention(it) } }
         scope.launch { settings.state.map { it.syncImages }.distinctUntilChanged().collect { engine.setSyncImages(it) } }
@@ -187,7 +202,11 @@ class Nearclip private constructor(val app: Application) {
                 networkJob?.cancel()
                 networkJob = launch {
                     delay(1_000)
-                    val info = withContext(Dispatchers.IO) { NetInfo.json(app) }
+                    val snap = engine.state.value
+                    val info = if (snap.running && !snap.paused && snap.remoteEnabled) {
+                        withContext(Dispatchers.IO) { NetInfo.json(app) }
+                    } else null
+                    discovery.networkChanged()
                     engine.networkChanged(info)
                 }
             }
@@ -195,13 +214,20 @@ class Nearclip private constructor(val app: Application) {
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_START -> { processVisible = true; updateRunning() }
-                    Lifecycle.Event.ON_STOP -> { processVisible = false; updateRunning() }
+                    Lifecycle.Event.ON_START -> setProcessVisible(true)
+                    Lifecycle.Event.ON_STOP -> setProcessVisible(false)
                     else -> Unit
                 }
             },
         )
     }
+
+    private data class DiscoveryState(
+        val advert: Discovery.Advert?,
+        val visible: Boolean,
+        val hasPeers: Boolean,
+        val missingPeer: Boolean,
+    )
 
     private fun advert(snap: EngineSnapshot): Discovery.Advert? =
         if (!snap.running || snap.paused || snap.port <= 0) null
@@ -209,9 +235,15 @@ class Nearclip private constructor(val app: Application) {
 
     // ---------------------------------------------------------------- lifecycle
 
+    private fun setProcessVisible(visible: Boolean) {
+        processVisible.value = visible
+        engine.setInteractive(visible)
+        updateRunning()
+    }
+
     private fun updateRunning() {
         updateCaptureWanted()
-        if (processVisible || serviceRunning) {
+        if (processVisible.value || serviceRunning) {
             stopJob?.cancel()
             stopJob = null
             scope.launch(Dispatchers.IO) { engine.start() }
@@ -269,7 +301,8 @@ class Nearclip private constructor(val app: Application) {
             }
             is EngineEvent.Paired -> {
                 Notifications.cancelPairPrompt(app)
-                _pairing.value = PairingUi.Success(e.peerName, e.peerPlatform)
+                pairAttempt = null
+                _pairing.value = PairingUi.Success(e.peerId, e.peerName, e.peerPlatform)
             }
             is EngineEvent.PairFailed -> {
                 val cur = pairing.value
@@ -278,7 +311,16 @@ class Nearclip private constructor(val app: Application) {
                         is PairingUi.Joining -> cur.peerName
                         is PairingUi.CodeConfirm -> cur.peerName
                     }
-                    _pairing.value = if (e.reason == "cancelled") PairingUi.Idle else PairingUi.Failed(e.reason, name)
+                    if (e.reason == "cancelled") {
+                        dismissPairing()
+                    } else {
+                        val scan = e.reason in setOf("no_ticket", "wrong_device", "self", "bad_uri")
+                        val retry = !scan && pairAttempt != null &&
+                            e.reason in setOf("busy", "timeout", "unreachable", "io")
+                        val address = e.reason in setOf("unreachable", "io") && pairAttempt !is PairAttempt.Address
+                        if (!retry) pairAttempt = null
+                        _pairing.value = PairingUi.Failed(e.reason, name, retry, scan, address)
+                    }
                 }
             }
             is EngineEvent.Left -> if (e.reason == "removed") _messages.tryEmit(UiMessage.Removed)
@@ -345,8 +387,8 @@ class Nearclip private constructor(val app: Application) {
             val snap = engine.state.value
             val clip = e.clip
             if (clip.src == snap.deviceId || clip.localOnly) return false
-            if (System.currentTimeMillis() - clip.ts > NEWEST_WINDOW_MS) return false
-            if (clip.ts <= maxOf(settings.lastAppliedTs, newestLocalTs(snap), openSentStamp)) return false
+            if (System.currentTimeMillis() - clip.orderingTs > NEWEST_WINDOW_MS) return false
+            if (clip.orderingTs <= maxOf(settings.lastAppliedTs, newestLocalTs(snap), openSentStamp)) return false
             return holds(clip) || applyToClipboard(clip, announce = true)
         }
         return false
@@ -409,7 +451,7 @@ class Nearclip private constructor(val app: Application) {
         engine.state.value.members.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() } ?: app.getString(R.string.unknown_device)
 
     private fun newestLocalTs(snap: EngineSnapshot): Long =
-        snap.history.firstOrNull { it.src == snap.deviceId }?.ts ?: 0L
+        snap.history.firstOrNull { it.src == snap.deviceId && !it.isCode }?.orderingTs ?: 0L
 
     // ---------------------------------------------------------------- clipboard
 
@@ -428,7 +470,12 @@ class Nearclip private constructor(val app: Application) {
             else -> false
         }
         if (!ok) return false
-        if (clip.ts > settings.lastAppliedTs) settings.lastAppliedTs = clip.ts
+        if (announce && !clip.isCode) {
+            settings.lastAppliedTs = maxOf(settings.lastAppliedTs, clip.orderingTs)
+        } else {
+            settings.lastAppliedTs = System.currentTimeMillis()
+            engine.noteClipboardWritten()
+        }
         val stamp = clipboard.stamp()
         stamp?.let { settings.lastClipboardStamp = it }
         remember(ContentKey.of(clip), stamp)
@@ -470,7 +517,7 @@ class Nearclip private constructor(val app: Application) {
         if (changed) settings.lastClipboardStamp = stamp
         val now = System.currentTimeMillis()
         val remote = snap.history.firstOrNull { it.groupId == snap.groupId && !it.localOnly && it.src != snap.deviceId }
-            ?.takeIf { now - it.receivedAt <= NEWEST_WINDOW_MS && it.ts > maxOf(settings.lastAppliedTs, newestLocalTs(snap)) }
+            ?.takeIf { now - it.orderingTs <= NEWEST_WINDOW_MS && it.orderingTs > maxOf(settings.lastAppliedTs, newestLocalTs(snap)) }
         if (local != null && !local.ours && !local.sensitive && (remote == null || stamp >= remote.receivedAt)) {
             openSentStamp = maxOf(stamp, now)
             scope.launch {
@@ -492,18 +539,18 @@ class Nearclip private constructor(val app: Application) {
         settings.lastClipboardStamp = content.stamp
         if (content.sensitive) return SendOutcome.Sensitive
         if (content.ours) return SendOutcome.AlreadySynced
-        return send(content)
+        return send(content, requestReceipt = true)
     }
 
     /** Sends what was read from the clipboard, unless it is what Nearclip knows the clipboard held already. */
-    suspend fun send(content: ClipboardBridge.Content): SendOutcome = when (content) {
+    suspend fun send(content: ClipboardBridge.Content, requestReceipt: Boolean = false): SendOutcome = when (content) {
         is ClipboardBridge.Text -> {
             val key = ContentKey.text(content.text)
             val again = key == clipKey
             remember(key, content.stamp)
-            if (again) SendOutcome.AlreadySynced else sendText(content.text)
+            if (again) SendOutcome.AlreadySynced else sendText(content.text, requestReceipt)
         }
-        is ClipboardBridge.Image -> sendImage(content.uri, clipboardStamp = content.stamp)
+        is ClipboardBridge.Image -> sendImage(content.uri, clipboardStamp = content.stamp, requestReceipt = requestReceipt)
     }
 
     // ---------------------------------------------------------------- instant capture
@@ -564,7 +611,7 @@ class Nearclip private constructor(val app: Application) {
         codes.onShizukuPermission(granted)
     }
 
-    suspend fun sendText(text: String): SendOutcome = withContext(Dispatchers.IO) {
+    suspend fun sendText(text: String, requestReceipt: Boolean = false): SendOutcome = withContext(Dispatchers.IO) {
         if (text.isBlank()) return@withContext SendOutcome.Empty
         if (settings.value.paused) return@withContext SendOutcome.Paused
         val snap = engine.state.value
@@ -577,7 +624,7 @@ class Nearclip private constructor(val app: Application) {
         }
         engine.start()
         awaitPeers()
-        outcome(engine.sendText(text))
+        outcome(engine.sendText(text, requestReceipt = requestReceipt))
     }
 
     /**
@@ -604,10 +651,15 @@ class Nearclip private constructor(val app: Application) {
     }
 
     /** [clipboardStamp]: the image was read from the clipboard (then the clipboard is known to hold it). */
-    suspend fun sendImage(uri: Uri, clipboardStamp: Long? = null): SendOutcome = withContext(Dispatchers.IO) {
+    suspend fun sendImage(uri: Uri, clipboardStamp: Long? = null, requestReceipt: Boolean = false): SendOutcome = withContext(Dispatchers.IO) {
         if (settings.value.paused) return@withContext SendOutcome.Paused
         if (!settings.value.syncImages) return@withContext SendOutcome.ImagesOff
         engine.start()
+        if (imageSize(uri) > NearclipEngine.AUTOMATIC_TRANSFER_LIMIT) {
+            val snap = engine.state.value
+            val peers = snap.otherMembers.filter { engine.policyFor(it.id).send && engine.policyFor(it.id).images }.map { it.id }
+            return@withContext queueOriginalImage(uri, peers)
+        }
         // The other devices show "Receiving…" while the image is read and encoded (PROTOCOL §6.6).
         val announced = if (engine.state.value.onlineCount > 0) engine.announceImage() else null
         val img = ImageTools.prepare(app, uri)
@@ -627,8 +679,63 @@ class Nearclip private constructor(val app: Application) {
             announced?.let { engine.cancelImage(it) }
             return@withContext SendOutcome.AlreadySynced
         }
+        if (img.bytes.size > NearclipEngine.AUTOMATIC_TRANSFER_LIMIT) {
+            announced?.let { engine.cancelImage(it) }
+            val recipients = snap.otherMembers.filter { engine.policyFor(it.id).send && engine.policyFor(it.id).images }
+            val name = if (img.mime == "image/jpeg") "Nearclip.jpg" else "Nearclip.png"
+            val queued = recipients.count { peer ->
+                runCatching { img.bytes.inputStream().use { engine.queueFile(it, name, peer.id) } }.isSuccess
+            }
+            return@withContext if (queued > 0) SendOutcome.FileQueued else SendOutcome.Failed
+        }
         awaitPeers()
-        outcome(engine.sendImage(img.bytes, img.mime, img.width, img.height, id = announced))
+        outcome(engine.sendImage(img.bytes, img.mime, img.width, img.height, id = announced, requestReceipt = requestReceipt))
+    }
+
+    suspend fun sendToDevice(clip: Clip?, peer: String): SendOutcome = withContext(Dispatchers.IO) {
+        if (settings.value.paused) return@withContext SendOutcome.Paused
+        engine.start()
+        val content = if (clip == null) clipboard.read() else null
+        if (content?.sensitive == true || clip?.isCode == true) return@withContext SendOutcome.Sensitive
+        val text = clip?.text ?: (content as? ClipboardBridge.Text)?.text
+        if (text != null) return@withContext outcome(engine.sendText(text, recipient = peer, requestReceipt = true))
+        if (clip?.isImage != true && content !is ClipboardBridge.Image) return@withContext SendOutcome.Empty
+        if (!settings.value.syncImages || !engine.policyFor(peer).images) return@withContext SendOutcome.ImagesOff
+        if (clip == null && content is ClipboardBridge.Image && imageSize(content.uri) > NearclipEngine.AUTOMATIC_TRANSFER_LIMIT) {
+            return@withContext queueOriginalImage(content.uri, listOf(peer))
+        }
+        runCatching {
+            val img = if (clip?.isImage == true) {
+                ImageTools.Prepared(engine.blobFile(clip).readBytes(), clip.mime ?: "image/png", clip.w ?: 0, clip.h ?: 0)
+            } else {
+                ImageTools.prepare(app, (content as ClipboardBridge.Image).uri) ?: return@withContext SendOutcome.Unreadable
+            }
+            if (img.bytes.size > NearclipEngine.AUTOMATIC_TRANSFER_LIMIT) {
+                val name = if (img.mime == "image/jpeg") "Nearclip.jpg" else "Nearclip.png"
+                img.bytes.inputStream().use { engine.queueFile(it, name, peer) }
+                SendOutcome.FileQueued
+            } else outcome(engine.sendImage(img.bytes, img.mime, img.width, img.height, recipient = peer, requestReceipt = true))
+        }.getOrDefault(SendOutcome.Failed)
+    }
+
+    private fun imageSize(uri: Uri): Long = runCatching {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else 0L
+        } ?: 0L
+    }.getOrDefault(0L)
+
+    private fun queueOriginalImage(uri: Uri, peers: List<String>): SendOutcome {
+        val name = runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull() ?: "Nearclip-image"
+        val count = peers.count { peer ->
+            runCatching {
+                checkNotNull(app.contentResolver.openInputStream(uri)).use { engine.queueFile(it, name, peer) }
+            }.isSuccess
+        }
+        return if (count > 0) SendOutcome.FileQueued else SendOutcome.Failed
     }
 
     private suspend fun awaitPeers() {
@@ -698,31 +805,64 @@ class Nearclip private constructor(val app: Application) {
         _pairing.value = PairingUi.ConfirmLink(uri)
     }
 
-    fun joinWithUri(uri: PairingUri) {
+    fun joinWithUri(uri: PairingUri, includeHistory: Boolean) {
+        val attempt = PairAttempt.Link(uri, includeHistory)
+        pairAttempt = attempt
         _pairing.value = PairingUi.Joining(uri.name, byCode = false)
-        scope.launch(Dispatchers.IO) {
-            engine.start()
-            engine.joinWithUri(uri)
+        pairStartJob = scope.launch {
+            withContext(Dispatchers.IO) { engine.start() }
+            if (pairAttempt == attempt) engine.joinWithUri(uri, includeHistory = includeHistory)
         }
     }
 
-    fun pairWithNearby(d: DiscoveredService) {
+    fun pairWithNearby(d: DiscoveredService, includeHistory: Boolean) {
+        pairAttempt = PairAttempt.Nearby(d, includeHistory)
         _pairing.value = PairingUi.Joining(d.name, byCode = true)
-        engine.pairWithCode(d.endpoints, d.name)
+        engine.pairWithCode(d.endpoints, d.name, includeHistory)
     }
 
-    fun pairWithAddress(endpoint: Endpoint) {
+    fun pairWithAddress(endpoint: Endpoint, includeHistory: Boolean) {
+        pairAttempt = PairAttempt.Address(endpoint, includeHistory)
         _pairing.value = PairingUi.Joining(endpoint.toString(), byCode = true)
-        engine.pairWithCode(listOf(endpoint), null)
+        engine.pairWithCode(listOf(endpoint), includeHistory = includeHistory)
     }
 
     fun cancelPairing() {
         engine.cancelJoin()
-        _pairing.value = PairingUi.Idle
+        dismissPairing()
     }
 
     fun dismissPairing() {
+        pairStartJob?.cancel()
+        pairStartJob = null
+        pairAttempt = null
         _pairing.value = PairingUi.Idle
+    }
+
+    fun retryPairing() {
+        if ((pairing.value as? PairingUi.Failed)?.canRetry != true) return
+        when (val attempt = pairAttempt) {
+            is PairAttempt.Link -> joinWithUri(attempt.uri, attempt.includeHistory)
+            is PairAttempt.Nearby -> pairWithNearby(
+                engine.state.value.nearby.firstOrNull { it.id == attempt.device.id } ?: attempt.device,
+                attempt.includeHistory,
+            )
+            is PairAttempt.Address -> pairWithAddress(attempt.endpoint, attempt.includeHistory)
+            null -> Unit
+        }
+    }
+
+    suspend fun sendPairingTest(peerId: String): Boolean {
+        if (settings.value.paused) return false
+        val ready = withTimeoutOrNull(4_000) {
+            engine.state.first { peerId in it.online || it.paused }
+        } ?: return false
+        if (ready.paused) return false
+        // The sample travels over the encrypted member session without reading the local clipboard.
+        return withContext(Dispatchers.IO) {
+            runCatching { engine.sendText(app.getString(R.string.pair_test_clip), recipient = peerId, requireOnline = true).peers > 0 }
+                .getOrDefault(false)
+        }
     }
 
     suspend fun createTicket(): TicketInfo = withContext(Dispatchers.IO) {

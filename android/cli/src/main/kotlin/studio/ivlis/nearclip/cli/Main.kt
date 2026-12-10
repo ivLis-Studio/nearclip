@@ -48,6 +48,7 @@ private fun log(s: String) = synchronized(err) { err.println(s) }
 private fun clipJson(c: Clip, live: Boolean?, ev: String?) = buildJsonObject {
     if (ev != null) put("ev", ev)
     put("id", c.id)
+    if (c.delivered) put("delivered", true)
     put("src", c.src)
     put("kind", c.kind)
     put("ts", c.ts)
@@ -179,7 +180,7 @@ fun main(args: Array<String>) {
                 "pair_qr" -> {
                     val uri = o.str("uri")?.let { PairingUri.parse(it) }
                     if (uri == null) emit(buildJsonObject { put("ev", "pair_failed"); put("reason", "bad_uri") })
-                    else engine.joinWithUri(uri)
+                    else engine.joinWithUri(uri, includeHistory = o.bool("includeHistory") ?: true)
                 }
                 "pair_code" -> {
                     val host = o.str("host")
@@ -187,7 +188,7 @@ fun main(args: Array<String>) {
                     if (host == null || p == null || p !in 1..65535) {
                         emit(buildJsonObject { put("ev", "error"); put("msg", "pair_code needs host and port") })
                     } else {
-                        engine.pairWithCode(listOf(Endpoint(host, p)))
+                        engine.pairWithCode(listOf(Endpoint(host, p)), includeHistory = o.bool("includeHistory") ?: true)
                     }
                 }
                 "accept" -> engine.answerPairPrompt(true)
@@ -203,12 +204,45 @@ fun main(args: Array<String>) {
                         o.bool("images") ?: true, o.bool("codes") ?: true))
                     emit(buildJsonObject { put("ev", "policy"); put("peer", id) })
                 }
-                "send_text" -> o.str("text")?.let { engine.sendText(it, otp = o.bool("otp") == true) }
+                "send_text" -> o.str("text")?.let { engine.sendText(it, otp = o.bool("otp") == true, recipient = o.str("peer"), requestReceipt = o.bool("receipt") == true) }
                 "send_image" -> {
                     val path = o.str("path")
                     val bytes = path?.let { runCatching { File(it).readBytes() }.getOrNull() }
                     if (bytes == null) emit(buildJsonObject { put("ev", "error"); put("msg", "cannot read image") })
-                    else engine.sendImage(bytes, o.str("mime") ?: "image/png", id = o.str("id"))
+                    else engine.sendImage(bytes, o.str("mime") ?: "image/png", id = o.str("id"), recipient = o.str("peer"), requestReceipt = o.bool("receipt") == true)
+                }
+                "retry_clip" -> {
+                    val ok = o.str("id")?.let(engine::retryClip) ?: false
+                    emit(buildJsonObject { put("ev", "clip_retried"); put("ok", ok) })
+                }
+                "send_file" -> {
+                    val path = File(requireNotNull(o.str("path")))
+                    val peer = requireNotNull(o.str("peer"))
+                    val id = path.inputStream().use { engine.queueFile(it, path.name, peer) }
+                    emit(buildJsonObject { put("ev", "file_queued"); put("id", id) })
+                }
+                "list_files" -> {
+                    val files = engine.snapshot().fileTransfers.map { file -> buildJsonObject {
+                        put("id", file.id); put("peer", file.peer); put("name", file.name)
+                        put("size", file.size); put("bytes", file.bytes); put("status", file.status)
+                        put("inLibrary", file.inLibrary); put("hidden", file.hidden); put("wait", file.waitReason ?: "")
+                    } }
+                    emit(buildJsonObject { put("ev", "files"); put("files", JsonArray(files)) })
+                }
+                "accept_file" -> o.str("id")?.let { id ->
+                    val accepted = engine.acceptFile(id)
+                    emit(buildJsonObject { put("ev", "file_answered"); put("id", id); put("accepted", accepted) })
+                }
+                "cancel_file" -> o.str("id")?.let(engine::cancelFile)
+                "hide_file" -> o.str("id")?.let(engine::dismissFile)
+                "delete_file" -> o.str("id")?.let(engine::deleteReceivedFile)
+                "received_file" -> o.str("id")?.let { id ->
+                    val path = if (engine.hasReceivedFile(id)) {
+                        val export = File.createTempFile("file-export-", ".bin", dir)
+                        runCatching { export.outputStream().use { engine.exportReceivedFile(id, it) }; export.absolutePath }
+                            .getOrElse { export.delete(); "" }
+                    } else ""
+                    emit(buildJsonObject { put("ev", "file_path"); put("id", id); put("path", path) })
                 }
                 "announce_image" -> {
                     val id = engine.announceImage()

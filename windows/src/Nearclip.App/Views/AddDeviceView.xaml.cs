@@ -140,7 +140,7 @@ public sealed partial class AddDeviceView : UserControl
             var pair = new Button { Content = Loc.S("Pair"), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(pair, Loc.S("Pair") + " " + name);
             var device = d;
-            pair.Click += (_, _) => Model.PairWith(device);
+            pair.Click += (_, _) => Model.PairWith(device, ImportHistory.IsChecked == true);
             Grid.SetColumn(pair, 2);
             row.Children.Add(pair);
             NearbyList.Children.Add(row);
@@ -176,6 +176,14 @@ public sealed partial class AddDeviceView : UserControl
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => HostBox.Focus(FocusState.Keyboard));
     }
 
+    public void PrefillPairingLink(string link)
+    {
+        ImportHistory.IsChecked = false;
+        LinkBox.Text = link;
+        AddressExpander.IsExpanded = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => JoinButton.Focus(FocusState.Keyboard));
+    }
+
     void Address_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
         if (e.Key != Windows.System.VirtualKey.Enter || !PairAddressButton.IsEnabled) return;
@@ -192,12 +200,12 @@ public sealed partial class AddDeviceView : UserControl
 
     void PairAddress_Click(object sender, RoutedEventArgs e)
     {
-        if (int.TryParse(PortBox.Text.Trim(), out var port)) Model.PairWithAddress(HostBox.Text.Trim(), port);
+        if (int.TryParse(PortBox.Text.Trim(), out var port)) Model.PairWithAddress(HostBox.Text.Trim(), port, ImportHistory.IsChecked == true);
     }
 
     void Join_Click(object sender, RoutedEventArgs e)
     {
-        if (!Model.JoinLink(LinkBox.Text.Trim())) Model.FailJoin("bad_uri");
+        if (!Model.JoinLink(LinkBox.Text.Trim(), ImportHistory.IsChecked == true)) Model.FailJoin("bad_uri");
         else LinkBox.Text = "";
     }
 }

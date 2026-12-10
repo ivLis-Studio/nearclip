@@ -4,6 +4,7 @@ import Network
 struct PendingBlob {
     var clip: Clip
     var live: Bool
+    var order: Int64
     var data: Data
     var next: UInt32
 }
@@ -26,7 +27,12 @@ final class PeerSession: Hashable {
     private(set) var phase: Phase
 
     var retired = false
+    var supportsFiles = false
+    var supportsFileWindow = false
+    var filePaceDeadline: DispatchTime?
     var supportsPolicies = false
+    var supportsFreshHistory = false
+    var supportsClipReceipts = false
     var supportsRekey = false
     var peerId: String?
     var peerName: String?
@@ -39,6 +45,7 @@ final class PeerSession: Hashable {
     var receivedWelcome = false
     var gotPeerHello = false
     var pairSecret: Data?
+    var historyToken: String?
     var sas: String?
     var onPairResult: ((Result<PairAcceptMsg, NearclipError>) -> Void)?
     var pendingBlobs: [String: PendingBlob] = [:]
@@ -247,7 +254,7 @@ final class PeerSession: Hashable {
             let th = NCCrypto.sha256(myHello + frame)
             installKeys(NCCrypto.hkdf(ikm: z, salt: secret, info: Data("nearclip-pair-qr".utf8) + th, count: 64))
             phase = .awaitPairResult
-            sendJSON(PairRequestMsg(device: node.ownRecord))
+            sendJSON(PairRequestMsg(device: node.joinerRecord(historyToken: historyToken)))
         case .pairCode:
             guard let cStr = obj["c"] as? String, let c = Base64URL.decode(cStr), c.count == 32 else {
                 throw NearclipError.protocolViolation("missing commitment")
@@ -271,7 +278,7 @@ final class PeerSession: Hashable {
         installKeys(NCCrypto.hkdf(ikm: z, salt: Data("nearclip-pair-code".utf8), info: th, count: 64))
         phase = .awaitPairResult
         node.joinerGotCode(self)
-        sendJSON(PairRequestMsg(device: node.ownRecord))
+        sendJSON(PairRequestMsg(device: node.joinerRecord(historyToken: historyToken)))
     }
 
     private func serverHello(_ obj: [String: Any], _ frame: Data) throws {

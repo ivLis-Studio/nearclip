@@ -78,6 +78,8 @@ import studio.ivlis.nearclip.ui.theme.Brand
 import studio.ivlis.nearclip.ui.theme.LocalReduceMotion
 import java.io.File
 
+data class ClipReceiptRow(val label: String, val retry: String?, val id: String, val delivered: Boolean)
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ClipRow(
@@ -93,6 +95,9 @@ fun ClipRow(
     onOpenLink: (String) -> Unit,
     onSaveImage: () -> Unit,
     modifier: Modifier = Modifier,
+    onSendToDevice: (() -> Unit)? = null,
+    receipts: List<ClipReceiptRow> = emptyList(),
+    onRetryClip: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val look = remember(clip.id, clip.text) { ClipLook.of(clip) }
@@ -106,7 +111,7 @@ fun ClipRow(
         }
     }
     val dismissState = rememberSwipeToDismissBoxState()
-    val relative = Format.relative(context, clip.ts, now)
+    val relative = Format.relative(context, clip.orderingTs, now)
     val copyLabel = stringResource(R.string.action_copy)
     val pinLabel = stringResource(if (clip.pinned) R.string.action_unpin else R.string.action_pin)
     val deleteLabel = stringResource(R.string.action_delete)
@@ -184,6 +189,11 @@ fun ClipRow(
                         Title(look, clip, imageFile)
                         Spacer(Modifier.height(4.dp))
                         Caption(clip, copied, sourceName, sourcePlatform, relative)
+                        for (receipt in receipts) {
+                            Text(receipt.label, style = MaterialTheme.typography.labelSmall,
+                                color = if (receipt.delivered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     if (clip.pinned) {
                         Spacer(Modifier.width(8.dp))
@@ -208,6 +218,15 @@ fun ClipRow(
                             onClick = { menuOpen = false; onOpenLink(look.url) },
                         )
                     }
+                    for (receipt in receipts) if (receipt.retry != null) DropdownMenuItem(
+                        text = { Text(receipt.retry) },
+                        onClick = { menuOpen = false; onRetryClip(receipt.id) },
+                    )
+                    if (onSendToDevice != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.transfer_send_to_device)) },
+                        leadingIcon = { Sym(R.drawable.ic_send, null) },
+                        onClick = { menuOpen = false; onSendToDevice() },
+                    )
                     DropdownMenuItem(
                         text = { Text(shareLabel) },
                         leadingIcon = { Sym(R.drawable.ic_share, null) },

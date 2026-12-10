@@ -1,6 +1,5 @@
 package studio.ivlis.nearclip.ui
 
-import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
@@ -48,15 +47,10 @@ object Actions {
         try { context.startActivity(intent) } catch (_: Exception) { openLink(context, url) }
     }
 
-    /**
-     * Shows the system "Let Nearclip always run in the background?" dialog. Only on the user's tap, and optional
-     * (onboarding, Settings › Battery optimization): the connectedDevice foreground service holds a persistent
-     * LAN connection to the user's own devices, which Doze would otherwise cut while the screen is off.
-     */
-    @SuppressLint("BatteryLife")
-    fun requestUnrestrictedBattery(context: Context) {
+    /** Lets the user review Android's current battery policy for Nearclip. */
+    fun openBatterySettings(context: Context) {
         runCatching {
-            context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${context.packageName}".toUri()))
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
         }
     }
 
@@ -82,7 +76,8 @@ object Actions {
         SendOutcome.Empty -> context.getString(R.string.clipboard_empty)
         SendOutcome.Sensitive -> context.getString(R.string.clipboard_sensitive)
         SendOutcome.AlreadySynced -> context.getString(R.string.clipboard_already_synced)
-        SendOutcome.TooLarge -> context.getString(R.string.too_large_to_sync)
+        SendOutcome.FileQueued -> context.getString(R.string.transfer_queued)
+    SendOutcome.TooLarge -> context.getString(R.string.too_large_to_sync)
         SendOutcome.Unreadable -> context.getString(R.string.image_unreadable)
         SendOutcome.ImagesOff -> context.getString(R.string.images_off)
         SendOutcome.Failed -> context.getString(R.string.send_failed)

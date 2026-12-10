@@ -15,6 +15,7 @@ struct RootView: View {
 
 struct HomeView: View {
     @Bindable var env: AppEnvironment
+    @State private var showTransfers = false
     @State private var query = ""
     @State private var filter: HistoryFilter = .all
 
@@ -60,7 +61,14 @@ struct HomeView: View {
                     .padding(.top, 180)
                 }
             }
+            .sheet(isPresented: $showTransfers) { FileTransferView(model: model) }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showTransfers = true } label: {
+                        Image(systemName: model.fileTransfers.contains { $0.status == .offered } ? "arrow.left.arrow.right.circle.fill" : "arrow.left.arrow.right.circle")
+                    }
+                    .accessibilityLabel(Text("Transfers"))
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         env.showAddDevice = true
@@ -112,7 +120,7 @@ struct HomeView: View {
         let pinned = items.filter(\.pinned)
         if !pinned.isEmpty { out.append(DaySection(title: String(localized: "Pinned"), items: pinned)) }
         for item in items where !item.pinned {
-            let t = Format.daySection(item.clip.clip.ts)
+            let t = Format.daySection(item.clip.orderingTs)
             if out.last?.title == t, out.last?.title != String(localized: "Pinned") || pinned.isEmpty {
                 out[out.count - 1].items.append(item)
             } else {
@@ -210,6 +218,7 @@ struct FilterChips: View {
 /// Bottom bar: send what's on the clipboard with the system Paste button (never triggers a permission prompt).
 struct SendBar: View {
     let env: AppEnvironment
+    @State private var recipient: String?
 
     var body: some View {
         let pending = env.pendingClipboard
@@ -233,8 +242,27 @@ struct SendBar: View {
                     .minimumScaleFactor(0.85)
             }
             Spacer(minLength: 4)
+            if env.model.otherMembers.count > 1 {
+                Menu {
+                    Button("All devices") { recipient = nil }
+                    ForEach(env.model.otherMembers) { member in
+                        Button {
+                            recipient = member.id
+                        } label: {
+                            if recipient == member.id { Label(member.name, systemImage: "checkmark") }
+                            else { Text(member.name) }
+                        }
+                    }
+                } label: {
+                    Image(systemName: recipient == nil ? "iphone.and.arrow.forward" : "paperplane.fill")
+                        .foregroundStyle(Brand.iris)
+                }
+                .accessibilityLabel(Text("Destination device"))
+                .accessibilityValue(recipient.map(env.model.deviceName) ?? String(localized: "All devices"))
+            }
             PasteButton(supportedContentTypes: [.image, .url, .plainText]) { providers in
-                Task { @MainActor in env.sendPasted(providers) }
+                let target = recipient
+                Task { @MainActor in env.sendPasted(providers, recipient: target) }
             }
             .buttonBorderShape(.capsule)
             .labelStyle(.titleAndIcon)
@@ -419,10 +447,11 @@ struct ClipRowView: View {
                         Image(systemName: model.sourceSymbol(sc)).font(.caption2)
                         Text(verbatim: model.sourceName(sc)).lineLimit(1)
                         Text(verbatim: "·")
-                        Text(verbatim: Format.relative(sc.clip.ts)).lineLimit(1).layoutPriority(1)
+                        Text(verbatim: Format.relative(sc.orderingTs)).lineLimit(1).layoutPriority(1)
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    ClipReceiptLabels(item: item, model: model)
                 }
                 Spacer(minLength: 0)
                 if item.pinned {
@@ -453,6 +482,8 @@ struct ClipRowView: View {
         }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { env.copy(item) }
+            SendClipMenu(model: model, item: item)
+            RetryClipMenu(item: item, model: model)
             share(content, sc)
             if case .link(let url) = content {
                 Link(destination: url) { Label("Open Link", systemImage: "safari") }

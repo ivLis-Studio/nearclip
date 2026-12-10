@@ -5,9 +5,10 @@ import SwiftUI
 
 enum JoinState: Equatable {
     case idle
+    case reviewLink(link: String, name: String)
     case connecting(String)
     case confirm(code: String, peer: String)
-    case success(String)
+    case success(name: String, peerID: String)
     case failed(String)
 
     var isBusy: Bool {
@@ -63,8 +64,10 @@ final class AppModel {
     private(set) var members: [MemberRecord] = []
     private(set) var online: Set<String> = []
     private(set) var lastSeen: [String: Int64] = [:]
+    @ObservationIgnored private var groupId = ""
     private(set) var history: [StoredClip] = [] { didSet { rebuildItems() } }
     private(set) var items: [ClipItem] = []
+    private(set) var fileTransfers: [FileTransfer] = []
     private(set) var nearby: [NearbyDevice] = []
     private(set) var port: UInt16 = 0
     private(set) var addresses: [String] = []
@@ -81,6 +84,12 @@ final class AppModel {
     private(set) var ticket: PairingTicket?
     var pairPrompt: PairPrompt?
     var joinState: JoinState = .idle
+    private enum PairAttempt {
+        case link(String, Bool)
+        case nearby(NearbyDevice, Bool)
+        case address(String, UInt16, Bool)
+    }
+    @ObservationIgnored private var pairAttempt: PairAttempt?
     var notice: Notice?
     /// A live image on its way from another device (PROTOCOL.md §6.6): the newest transfer still running 0.3 s after it
     /// started, so quick ones go straight to "Copied from …".
@@ -93,8 +102,8 @@ final class AppModel {
     @ObservationIgnored private var ticketDemand = 0
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     /// Newest clip time written to (or copied from) this device's clipboard.
-    @ObservationIgnored var lastAppliedTs: Int64 = Int64(UserDefaults.standard.double(forKey: "lastAppliedTs")) {
-        didSet { UserDefaults.standard.set(Double(lastAppliedTs), forKey: "lastAppliedTs") }
+    @ObservationIgnored var lastAppliedTs: Int64 = Int64(UserDefaults.standard.double(forKey: "clipboardOrderingTs")) {
+        didSet { UserDefaults.standard.set(Double(lastAppliedTs), forKey: "clipboardOrderingTs") }
     }
     @ObservationIgnored private var catchUpDeadline: Date?
     @ObservationIgnored private var catchUpCandidate: StoredClip?
@@ -108,26 +117,102 @@ final class AppModel {
         deviceName = snap.deviceName
         platform = snap.platform
         apply(snap)
+        fileTransfers = node.fileTransferList()
         node.eventQueue = .main
         node.onEvent = { [weak self] event in
             MainActor.assumeIsolated { self?.handle(event) }
         }
     }
 
-    func start() {
+    func start(pausedForBackground: Bool = false) {
         node.setRetention(days: settings.retentionDays)
-        node.setPaused(settings.paused)
+        node.setPaused(settings.paused || pausedForBackground)
         node.setRemoteEnabled(settings.remoteEnabled)
         node.start()
     }
 
-    func refresh() { apply(node.snapshot()) }
+    func refresh() {
+        apply(node.snapshot())
+        fileTransfers = node.fileTransferList()
+    }
+
+    func send(_ item: ClipItem, to peer: String) {
+        let clip = item.clip.clip
+        guard !clip.isCode else { return }
+        if let text = clip.text { _ = sendText(text, to: peer) }
+        else if let blob = node.blobData(for: clip.id) {
+            _ = sendImage(blob, mime: clip.mime ?? "image/png", width: clip.w, height: clip.h, to: peer)
+        }
+    }
+
+    @discardableResult
+    func sendText(_ text: String, to peer: String) -> Bool {
+        guard canTarget(peer), node.sendText(text, recipients: [peer], requestReceipt: true) != nil else { return false }
+        show(String(localized: "Queued for \(deviceName(peer))"), symbol: "paperplane")
+        return true
+    }
+
+    @discardableResult
+    func sendImage(_ data: Data, mime: String, width: Int?, height: Int?, to peer: String) -> Bool {
+        guard canTarget(peer), settings.syncImages, node.policy(for: peer).images else { return false }
+        if data.count > NearclipNode.automaticTransferLimit {
+            queueLargeImage(data, mime: mime, target: peer)
+        } else {
+            guard node.sendImage(data, mime: mime, width: width, height: height, recipients: [peer], requestReceipt: true) != nil else { return false }
+            show(String(localized: "Queued for \(deviceName(peer))"), symbol: "paperplane")
+        }
+        return true
+    }
+
+    func receiptStatus(_ sc: StoredClip, peer: String) -> String {
+        let name = deviceName(peer)
+        if sc.delivered == true { return String(localized: "Received by \(name)") }
+        if online.contains(peer), node.supportsClipReceipts(peer) == false {
+            return String(localized: "Delivery status unavailable for \(name)")
+        }
+        return String(localized: "Waiting for \(name)")
+    }
+
+    func canRetryClip(_ sc: StoredClip, peer: String) -> Bool {
+        sc.delivered != true && !settings.paused && online.contains(peer) && node.supportsClipReceipts(peer) == true
+    }
+
+    func retryClip(_ sc: StoredClip) {
+        if !node.retryClip(sc.id) {
+            show(String(localized: "Couldn’t retry the send."), symbol: "exclamationmark.circle", tone: .warning)
+        }
+    }
+
+    private func canTarget(_ peer: String) -> Bool {
+        guard !settings.paused, otherMembers.contains(where: { $0.id == peer }), node.policy(for: peer).send else { return false }
+        if online.contains(peer), !node.supportsTargeting(peer) {
+            show(String(localized: "Update Nearclip on the other device."), symbol: "exclamationmark.circle", tone: .warning)
+            return false
+        }
+        return true
+    }
+
+    private func queueLargeImage(_ image: Data, mime: String, target: String? = nil) {
+        let node = node
+        let peers = otherMembers.filter {
+            (target == nil || $0.id == target) && node.policy(for: $0.id).send && node.policy(for: $0.id).images
+        }.map(\.id)
+        let name = mime == "image/jpeg" ? "Nearclip.jpg" : "Nearclip.png"
+        Task {
+            let count = await Task.detached(priority: .utility) {
+                peers.filter { (try? node.queueFile(image, name: name, to: $0)) != nil }.count
+            }.value
+            if count == 0 { show(String(localized: "Couldn’t queue the image. Check Transfers and your devices."), symbol: "exclamationmark.circle", tone: .warning) }
+            else { show(String(localized: "Image queued. Accept it on the other device."), symbol: "arrow.left.arrow.right") }
+        }
+    }
 
     private func apply(_ snap: NodeSnapshot) {
         deviceName = snap.deviceName
         members = snap.members
         online = snap.online
         lastSeen = snap.lastSeen
+        groupId = snap.groupId
         history = snap.history
         nearby = snap.nearby
         port = snap.port
@@ -223,21 +308,24 @@ final class AppModel {
         var out: [ClipItem] = []
         out.reserveCapacity(history.count)
         for sc in history {
+            let receiptPeer = sc.groupId == groupId && sc.clip.receipt == true && sc.clip.src == deviceId
+                ? sc.clip.recipients?.first : nil
             let key = sc.clip.isImage ? "i:" + (sc.clip.sha ?? sc.id) : "t:" + (sc.clip.text ?? "")
             if let i = index[key] {
                 out[i].ids.append(sc.id)
+                if let receiptPeer, out[i].receipts[receiptPeer] == nil { out[i].receipts[receiptPeer] = sc }
                 if sc.pinned { out[i].pinned = true }
                 continue
             }
             index[key] = out.count
-            out.append(ClipItem(clip: sc, ids: [sc.id], pinned: sc.pinned))
+            out.append(ClipItem(clip: sc, ids: [sc.id], pinned: sc.pinned, receipts: receiptPeer.map { [$0: sc] } ?? [:]))
         }
         items = out
     }
 
     // MARK: - Clip actions
 
-    /// Copies an item from history: it becomes the clipboard here and the newest clip everywhere.
+    /// Writes a history item to this device’s clipboard.
     func copy(_ item: ClipItem) {
         let c = item.clip.clip
         guard !c.isExpired() else { return }
@@ -245,24 +333,18 @@ final class AppModel {
         let blob = c.isImage ? node.blobData(for: c.id) : nil
         if c.isImage && blob == nil { return }
         clipboard?.write(c, blob: blob)
-        lastAppliedTs = max(lastAppliedTs, c.ts)
-        guard !settings.paused else { return }
-        if c.isText, let t = c.text {
-            node.sendText(t)
-        } else if let blob, settings.syncImages {
-            node.sendImage(blob, mime: c.mime ?? "image/png", width: c.w, height: c.h)
-        }
-        onActivity?()
+        lastAppliedTs = nowMs()
+        node.noteClipboardWritten()
     }
 
     /// Something was copied on this device.
     /// Returns false when it was not sent because it is the newest clip already (see `isNewest`).
     @discardableResult
-    func localCopy(text: String) -> Bool {
+    func localCopy(text: String, requestReceipt: Bool = false) -> Bool {
         guard !settings.paused else { return true }
         guard !isNewest(ContentKey.text(text)) else { return false }
-        if let sc = node.sendText(text) {
-            lastAppliedTs = max(lastAppliedTs, sc.clip.ts)
+        if let sc = node.sendText(text, requestReceipt: requestReceipt) {
+            lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
             onActivity?()
         }
         return true
@@ -275,7 +357,7 @@ final class AppModel {
     /// `announced`: from `announceImage()`, called before the image was encoded.
     /// Returns false when it was not sent because it is the newest clip already (see `isNewest`).
     @discardableResult
-    func localCopy(image: Data, mime: String, width: Int?, height: Int?, announced: String?) -> Bool {
+    func localCopy(image: Data, mime: String, width: Int?, height: Int?, announced: String?, requestReceipt: Bool = false) -> Bool {
         guard !settings.paused, settings.syncImages else {
             if let announced { node.cancelImage(announced) }
             return true
@@ -284,8 +366,13 @@ final class AppModel {
             if let announced { node.cancelImage(announced) }
             return false
         }
-        if let sc = node.sendImage(image, mime: mime, width: width, height: height, id: announced) {
-            lastAppliedTs = max(lastAppliedTs, sc.clip.ts)
+        if image.count > NearclipNode.automaticTransferLimit {
+            cancelImage(announced)
+            queueLargeImage(image, mime: mime)
+            return true
+        }
+        if let sc = node.sendImage(image, mime: mime, width: width, height: height, id: announced, requestReceipt: requestReceipt) {
+            lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
             onActivity?()
         }
         return true
@@ -327,19 +414,19 @@ final class AppModel {
 
     private func considerCatchUp(_ sc: StoredClip) {
         guard let deadline = catchUpDeadline, Date() < deadline, settings.copyLatestOnOpen, !settings.paused, !sc.clip.isCode,
-              sc.clip.src != deviceId, sc.clip.ts > lastAppliedTs, nowMs() - sc.clip.ts < 600_000,
+              sc.clip.src != deviceId, sc.orderingTs > lastAppliedTs, nowMs() - sc.orderingTs < 600_000,
               !(sc.clip.isImage && !settings.syncImages) else { return }
-        if let c = catchUpCandidate, c.clip.ts >= sc.clip.ts { return }
+        if let c = catchUpCandidate, c.orderingTs >= sc.orderingTs { return }
         catchUpCandidate = sc
         catchUpTask?.cancel()
         catchUpTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled, let self, let c = self.catchUpCandidate, c.clip.ts > self.lastAppliedTs else { return }
+            guard !Task.isCancelled, let self, let c = self.catchUpCandidate, c.orderingTs > self.lastAppliedTs, !self.settings.paused else { return }
             let blob = c.clip.isImage ? self.node.blobData(for: c.id) : nil
             if c.clip.isImage && blob == nil { return }
             let written = self.clipboard?.write(c.clip, blob: blob) ?? true
-            self.lastAppliedTs = c.clip.ts
-            self.node.noteApplied(c.clip)
+            self.lastAppliedTs = c.orderingTs
+            self.node.noteClipboardWritten()
             if written { self.onReceive?(c) }
         }
     }
@@ -362,8 +449,8 @@ final class AppModel {
     func copyCode(_ sc: StoredClip) {
         guard !sc.clip.isExpired() else { return }
         clipboard?.write(sc.clip, blob: nil)
-        lastAppliedTs = max(lastAppliedTs, sc.clip.ts)
-        node.noteApplied(sc.clip)
+        lastAppliedTs = nowMs()
+        node.noteClipboardWritten()
     }
 
     func delete(_ item: ClipItem) { node.delete(ids: item.ids) }
@@ -464,29 +551,81 @@ final class AppModel {
         ticket = node.createTicket()
     }
 
+    func reviewPairingLink(_ link: String) {
+        guard !joinState.isBusy else { return }
+        guard let invite = PairingInvite(uri: link) else { joinState = .failed("bad_uri"); return }
+        joinState = .reviewLink(link: link, name: invite.name)
+    }
+
     @discardableResult
-    func join(link: String) -> Bool {
+    func join(link: String, includeHistory: Bool = false) -> Bool {
+        pairAttempt = nil
         guard let invite = PairingInvite(uri: link) else { return false }
+        pairAttempt = .link(link, includeHistory)
         joinState = .connecting(invite.name)
-        node.join(invite: invite)
+        node.join(invite: invite, includeHistory: includeHistory)
         return true
     }
 
-    func pair(with device: NearbyDevice) {
+    func pair(with device: NearbyDevice, includeHistory: Bool = false) {
+        pairAttempt = .nearby(device, includeHistory)
         joinState = .connecting(device.name)
-        node.pairWithCode(nearbyId: device.id)
+        node.pairWithCode(nearbyId: device.id, includeHistory: includeHistory)
     }
 
-    func pair(host: String, port: UInt16) {
+    func pair(host: String, port: UInt16, includeHistory: Bool = false) {
+        pairAttempt = .address(host, port, includeHistory)
         joinState = .connecting(host)
-        node.pairWithCode(host: host, port: port)
+        node.pairWithCode(host: host, port: port, includeHistory: includeHistory)
     }
 
     func connect(host: String, port: UInt16) { node.connect(host: host, port: port) }
 
     func cancelJoin() {
         node.cancelJoin()
+        dismissPairing()
+    }
+
+    func dismissPairing() {
+        pairAttempt = nil
         joinState = .idle
+    }
+
+    var canRetryPairing: Bool {
+        guard case .failed(let reason) = joinState, pairAttempt != nil else { return false }
+        return ["busy", "timeout", "unreachable", "io"].contains(reason)
+    }
+
+    var canPairByAddressAfterFailure: Bool {
+        guard case .failed(let reason) = joinState, ["unreachable", "io"].contains(reason) else { return false }
+        if case .address? = pairAttempt { return false }
+        return true
+    }
+
+    func retryPairing() {
+        guard canRetryPairing else { return }
+        switch pairAttempt {
+        case .link(let url, let includeHistory):
+            if !join(link: url, includeHistory: includeHistory) { joinState = .failed("bad_uri") }
+        case .nearby(let device, let includeHistory):
+            pair(with: nearby.first { $0.id == device.id } ?? device, includeHistory: includeHistory)
+        case .address(let host, let port, let includeHistory):
+            pair(host: host, port: port, includeHistory: includeHistory)
+        case nil: break
+        }
+    }
+
+    func sendPairingTest(to peerID: String) async -> Bool {
+        guard !settings.paused else { return false }
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !isOnline(peerID) && ContinuousClock.now < deadline && !settings.paused {
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return false }
+        }
+        guard !Task.isCancelled, !settings.paused,
+              let sent = node.sendPairingTest(String(localized: "Hello from Nearclip! This is a test clip."), to: peerID) else { return false }
+        lastAppliedTs = max(lastAppliedTs, sent.orderingTs)
+        onActivity?()
+        return true
     }
 
     func answerPrompt(_ accept: Bool) {
@@ -524,7 +663,7 @@ final class AppModel {
 
     private func insert(_ sc: StoredClip) {
         guard !history.contains(where: { $0.id == sc.id }) else { return }
-        let i = history.firstIndex { $0.clip.ts < sc.clip.ts } ?? history.count
+        let i = history.firstIndex { $0.orderingTs <= sc.orderingTs } ?? history.count
         history.insert(sc, at: i)
     }
 
@@ -550,14 +689,18 @@ final class AppModel {
             onPairPrompt?(p)
         case .pairPromptDismissed:
             pairPrompt = nil
-        case .paired(_, _, let name, let joined):
+        case .paired(_, let peerID, let name, let joined):
+            pairAttempt = nil
             if joined {
-                joinState = .success(name)
+                joinState = .success(name: name, peerID: peerID)
             } else {
                 pairPrompt = nil
                 justJoined = name
                 show(String(localized: "‘\(name)’ is now one of your devices."), symbol: "checkmark.circle.fill", tone: .success)
                 if ticketDemand > 0 { requestTicket() }
+                if platform == "ios" && ticketDemand > 0 {
+                    joinState = .success(name: name, peerID: peerID)
+                }
             }
             refresh()
         case .pairFailed(let reason):
@@ -587,15 +730,17 @@ final class AppModel {
                     // Already on the clipboard (copied here too, or brought by another sync app): not written again
                     // and no toast, unless its progress was showing.
                     let written = clipboard?.write(sc.clip, blob: blob) ?? true
-                    lastAppliedTs = max(lastAppliedTs, sc.clip.ts)
+                    lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
                     if written || wasShown { onReceive?(sc) }
                     copied = true
                 }
-            } else if !apply {
+            } else if !live {
                 considerCatchUp(sc)
             }
             if wasShown && !copied { onReceivedQuietly?(sc) }
             updateShownTransfer()
+        case .fileTransfersChanged:
+            fileTransfers = node.fileTransferList()
         case .transfer(let t):
             handleTransfer(t)
         case .clipsDeleted(let ids):

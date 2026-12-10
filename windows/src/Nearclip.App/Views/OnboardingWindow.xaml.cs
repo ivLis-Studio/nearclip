@@ -146,6 +146,8 @@ public sealed partial class OnboardingWindow : Window
         _firewallDetail.Text = Firewall.Describe(status);
     }
 
+    public void PrefillPairingLink(string link) => _add?.PrefillPairingLink(link);
+
     public void GoTo(int step) => Show(Math.Clamp(step, 0, 2), animate: true);
 
     void Show(int step, bool animate)

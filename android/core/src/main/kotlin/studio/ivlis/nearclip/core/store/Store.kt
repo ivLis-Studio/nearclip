@@ -39,6 +39,9 @@ interface Store {
 
     /** A fresh temporary file on the same volume as [file] (for atomic moves). */
     fun newTempFile(): File
+
+    fun transferDirectory(): File
+    fun transferKey(): javax.crypto.SecretKey
 }
 
 /** Plain-directory implementation: <root>/<name>.json, <root>/blobs/…, <root>/tmp/…. */
@@ -133,6 +136,14 @@ class FileStore(
     }
 
     override fun newTempFile(): File = File.createTempFile("rx-", ".part", tmp)
+
+    override fun transferDirectory(): File = File(root, "transfers")
+
+    override fun transferKey(): javax.crypto.SecretKey {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(localKey.encoded, "HmacSHA256"))
+        return javax.crypto.spec.SecretKeySpec(mac.doFinal("nearclip-transfer-v1".toByteArray(Charsets.UTF_8)), "AES")
+    }
 
     private fun restrict(f: File) {
         f.setReadable(false, false)

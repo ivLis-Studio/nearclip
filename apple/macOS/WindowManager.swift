@@ -49,6 +49,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
     let monitor: PasteboardMonitor
     var onShortcutChange: (() -> Void)?
     let nav = SettingsNavigation()
+    private var transfersWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var addWindow: NSWindow?
     private var onboardingWindow: NSWindow?
@@ -73,6 +74,16 @@ final class WindowManager: NSObject, NSWindowDelegate {
             settingsWindow = w
         }
         present(settingsWindow!)
+    }
+
+    func showTransfers() {
+        if transfersWindow == nil {
+            let view = FileTransferView(model: model, onClose: { [weak self] in self?.transfersWindow?.close() })
+            let window = makeWindow(view, title: String(localized: "Transfers"),
+                                    size: NSSize(width: 500, height: 580), resizable: true)
+            transfersWindow = window
+        }
+        present(transfersWindow!)
     }
 
     func showAddDevice() {

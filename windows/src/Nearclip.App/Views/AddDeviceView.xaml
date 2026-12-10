@@ -54,28 +54,32 @@
                 <TextBlock HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Text="{m:Str Key=Add_Looking}" />
                 <TextBlock MaxWidth="250" HorizontalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{m:Str Key=Add_LookingBody}" TextAlignment="Center" TextWrapping="WrapWholeWords" />
             </StackPanel>
-            <Expander x:Name="AddressExpander" Grid.Row="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="{m:Str Key=Add_ConnectByAddress}">
-                <StackPanel Spacing="10">
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="108" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="HostBox" KeyDown="Address_KeyDown" PlaceholderText="{m:Str Key=Add_IpAddress}" TextChanged="Address_TextChanged" />
-                        <TextBox x:Name="PortBox" Grid.Column="1" KeyDown="Address_KeyDown" PlaceholderText="{m:Str Key=Add_Port}" Text="45821" TextChanged="Address_TextChanged" />
-                        <Button x:Name="PairAddressButton" Grid.Column="2" Click="PairAddress_Click" Content="{m:Str Key=Pair}" IsEnabled="False" />
-                    </Grid>
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="LinkBox" KeyDown="Link_KeyDown" PlaceholderText="{m:Str Key=Add_PasteLink}" TextChanged="Link_TextChanged" />
-                        <Button x:Name="JoinButton" Grid.Column="1" Click="Join_Click" Content="{m:Str Key=Join}" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" />
-                    </Grid>
-                </StackPanel>
-            </Expander>
+            <StackPanel Grid.Row="2" Spacing="4">
+                <CheckBox x:Name="ImportHistory" Content="{m:Str Key=Pair_ImportHistory}" />
+                <TextBlock FontSize="12" Style="{StaticResource TextSecondary}" Text="{m:Str Key=Pair_ImportHistoryBody}" TextWrapping="WrapWholeWords" />
+                <Expander x:Name="AddressExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="{m:Str Key=Add_ConnectByAddress}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="108" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="HostBox" KeyDown="Address_KeyDown" PlaceholderText="{m:Str Key=Add_IpAddress}" TextChanged="Address_TextChanged" />
+                            <TextBox x:Name="PortBox" Grid.Column="1" KeyDown="Address_KeyDown" PlaceholderText="{m:Str Key=Add_Port}" Text="45821" TextChanged="Address_TextChanged" />
+                            <Button x:Name="PairAddressButton" Grid.Column="2" Click="PairAddress_Click" Content="{m:Str Key=Pair}" IsEnabled="False" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="LinkBox" KeyDown="Link_KeyDown" PlaceholderText="{m:Str Key=Add_PasteLink}" TextChanged="Link_TextChanged" />
+                            <Button x:Name="JoinButton" Grid.Column="1" Click="Join_Click" Content="{m:Str Key=Join}" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" />
+                        </Grid>
+                    </StackPanel>
+                </Expander>
+            </StackPanel>
         </Grid>
     </Grid>
 </UserControl>

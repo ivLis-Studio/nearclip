@@ -1,6 +1,476 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Couldn’t retry the send.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 보내지 못했어요."
+          }
+        }
+      }
+    },
+    "Retry to %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에 다시 보내기"
+          }
+        }
+      }
+    },
+    "Delivery status unavailable for %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 도착 확인을 지원하지 않음"
+          }
+        }
+      }
+    },
+    "Waiting for %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 수신 대기 중"
+          }
+        }
+      }
+    },
+    "Received by %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 받음"
+          }
+        }
+      }
+    },
+    "Pair with %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 기기와 연결"
+          }
+        }
+      }
+    },
+    "Off: only sync items copied after pairing.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "끄면 연결 이후에 복사한 항목만 동기화합니다."
+          }
+        }
+      }
+    },
+    "Import recent clipboard history": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 클립보드 기록 가져오기"
+          }
+        }
+      }
+    },
+    "Received files": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "받은 파일"
+          }
+        }
+      }
+    },
+    "Hide from transfers": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송 목록에서 숨기기"
+          }
+        }
+      }
+    },
+    "Delete file": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일 삭제"
+          }
+        }
+      }
+    },
+    "Delete this file?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 파일을 삭제할까요?"
+          }
+        }
+      }
+    },
+    "The copy stored in Nearclip will be deleted from this device.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기의 Nearclip에 저장된 파일이 삭제됩니다."
+          }
+        }
+      }
+    },
+    "Couldn’t delete the file.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일을 삭제하지 못했어요."
+          }
+        }
+      }
+    },
+    "Paused by this device’s sync settings": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기의 동기화 설정으로 일시정지됨"
+          }
+        }
+      }
+    },
+    "Paused on the other device": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "상대 기기에서 일시정지됨"
+          }
+        }
+      }
+    },
+    "Checking the connection…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결 확인 중…"
+          }
+        }
+      }
+    },
+    "Choose a device": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보낼 기기 선택"
+          }
+        }
+      }
+    },
+    "Transfers": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송"
+          }
+        }
+      }
+    },
+    "Send a file…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일 보내기…"
+          }
+        }
+      }
+    },
+    "Preparing file…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일 준비 중…"
+          }
+        }
+      }
+    },
+    "No transfers": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송 없음"
+          }
+        }
+      }
+    },
+    "Incoming requests and sent files appear here.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "받은 요청과 보낸 파일이 여기에 표시됩니다."
+          }
+        }
+      }
+    },
+    "Couldn’t open the file.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일을 열지 못했어요."
+          }
+        }
+      }
+    },
+    "Couldn’t accept the file. Check available storage and sync settings.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일을 받을 수 없어요. 저장 공간과 동기화 설정을 확인해주세요."
+          }
+        }
+      }
+    },
+    "Save as…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 이름으로 저장…"
+          }
+        }
+      }
+    },
+    "Couldn’t restart the transfer.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송을 다시 시작하지 못했어요."
+          }
+        }
+      }
+    },
+    "Waiting for the device": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기기 연결 대기 중"
+          }
+        }
+      }
+    },
+    "Update Nearclip on the other device": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "상대 기기의 Nearclip을 업데이트하세요"
+          }
+        }
+      }
+    },
+    "Waiting for acceptance": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "수락 대기 중"
+          }
+        }
+      }
+    },
+    "Waiting for your approval": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "받기 요청"
+          }
+        }
+      }
+    },
+    "Transferring…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송 중…"
+          }
+        }
+      }
+    },
+    "Will resume when connected": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결되면 이어서 전송"
+          }
+        }
+      }
+    },
+    "Received": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "수신 완료"
+          }
+        }
+      }
+    },
+    "Declined": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "거절됨"
+          }
+        }
+      }
+    },
+    "Cancelled": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "취소됨"
+          }
+        }
+      }
+    },
+    "Transfer failed": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전송 실패"
+          }
+        }
+      }
+    },
+    "Couldn’t send the file. Check storage and whether the other device supports file transfers.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일을 보낼 수 없어요. 저장 공간과 상대 기기의 앱 버전을 확인해주세요."
+          }
+        }
+      }
+    },
+    "Couldn’t save the file.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일을 저장하지 못했어요."
+          }
+        }
+      }
+    },
+    "Send to Device": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기기로 보내기"
+          }
+        }
+      }
+    },
+    "All devices": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 기기"
+          }
+        }
+      }
+    },
+    "Destination device": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보낼 기기"
+          }
+        }
+      }
+    },
+    "Queued for %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@로 전송 대기 중"
+          }
+        }
+      }
+    },
+    "Queued for 1 device": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기기 1대로 전송 대기 중"
+          }
+        }
+      }
+    },
+    "Queued for %lld devices": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기기 %lld대로 전송 대기 중"
+          }
+        }
+      }
+    },
+    "Couldn’t queue the image. Check Transfers and your devices.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이미지를 보낼 수 없어요. 전송 목록과 연결된 기기를 확인해주세요."
+          }
+        }
+      }
+    },
+    "Image queued. Accept it on the other device.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이미지 전송을 요청했어요. 받는 기기에서 수락하세요."
+          }
+        }
+      }
+    },
     "%lld characters": {
       "localizations": {
         "ko": {
@@ -741,6 +1211,16 @@
         }
       }
     },
+    "Couldn’t send the test clip. Check the connection and sync settings, then try again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "테스트 클립을 보내지 못했어요. 연결과 동기화 설정을 확인한 뒤 다시 시도하세요."
+          }
+        }
+      }
+    },
     "Decline": {
       "localizations": {
         "ko": {
@@ -927,6 +1407,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "허용…"
+          }
+        }
+      }
+    },
+    "Hello from Nearclip! This is a test clip.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip에서 보낸 테스트 클립입니다."
           }
         }
       }
@@ -2087,6 +2577,16 @@
         }
       }
     },
+    "Scan QR again": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR 다시 스캔"
+          }
+        }
+      }
+    },
     "Scan the code shown on your computer": {
       "localizations": {
         "ko": {
@@ -2153,6 +2653,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "복사한 내용 자동으로 보내기"
+          }
+        }
+      }
+    },
+    "Sending…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보내는 중…"
           }
         }
       }
@@ -2423,6 +2933,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "눌러서 기기 관리"
+          }
+        }
+      }
+    },
+    "Test clip sent. Check the history on the other device.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "테스트 클립을 보냈어요. 다른 기기의 기록에서 확인해 보세요."
           }
         }
       }
@@ -2963,6 +3483,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "…또는 nearclip:// 링크를 붙여넣으세요."
+          }
+        }
+      }
+    },
+    "Send test clip": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "테스트 클립 보내기"
           }
         }
       }

@@ -99,6 +99,7 @@ public sealed partial class NearclipNode : IDisposable
         Q.OnError = e => Emit(new NodeEvent.Log("engine error: " + e));
         _events.OnError = e => Console.Error.WriteLine("event handler error: " + e);
         _store = new NodeStore(options.StateDirectory, options.DeviceName, Q, options.SecretStore);
+        LoadTransfers();
         DeviceId = _store.State.DeviceId;
         DeviceName = _store.State.DeviceName;
         var key = options.SecretStore.Load("group-key-" + _store.State.GroupId);
@@ -113,7 +114,7 @@ public sealed partial class NearclipNode : IDisposable
             options.SecretStore.Save(key, "group-key-" + _store.State.GroupId);
         }
         SetGroupKey(key);
-        _newestLocalTs = _store.State.NewestLocalTs;
+        _newestLocalTs = _store.State.ClipboardOrder;
         EnsureOwnRecord();
         _store.SaveNow();
     }
@@ -169,7 +170,9 @@ public sealed partial class NearclipNode : IDisposable
     public byte[]? ReadBlob(string id) => _store.ReadBlob(Ids.Norm(id));
 
     /// <param name="otp">A verification code found in a message (PROTOCOL.md §6.7).</param>
-    public StoredClip? SendText(string text, bool otp = false) => Q.Invoke(() =>
+    public bool? SupportsTargeting(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer)?.SupportsPolicies);
+
+    public StoredClip? SendText(string text, bool otp = false, string? recipient = null, bool requestReceipt = false) => Q.Invoke(() =>
     {
         if (string.IsNullOrEmpty(text)) return null;
         if (System.Text.Encoding.UTF8.GetByteCount(text) > Wire.MaxText)
@@ -177,12 +180,12 @@ public sealed partial class NearclipNode : IDisposable
             Emit(new NodeEvent.TooLarge("text"));
             return null;
         }
-        var c = new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Otp: otp ? true : null);
+        var c = new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Otp: otp ? true : null, Recipients: recipient is null ? null : [recipient], Receipt: requestReceipt ? true : null);
         return Produce(c, null);
     });
 
     /// <param name="id">From <see cref="AnnounceImage"/> (PROTOCOL.md §6.6), or null.</param>
-    public StoredClip? SendImage(byte[] data, string mime, int? width = null, int? height = null, string? id = null) => Q.Invoke(() =>
+    public StoredClip? SendImage(byte[] data, string mime, int? width = null, int? height = null, string? id = null, string? recipient = null, bool requestReceipt = false) => Q.Invoke(() =>
     {
         var announcedId = id is null ? null : Ids.Norm(id);
         var wasAnnounced = announcedId is not null && _announced.Remove(announcedId);
@@ -200,7 +203,7 @@ public sealed partial class NearclipNode : IDisposable
         var cid = announcedId is not null && Guid.TryParseExact(announcedId, "D", out _) && !_store.Has(announcedId)
             && !_store.State.Tombstones.ContainsKey(announcedId) ? announcedId : Ids.New();
         var c = new Clip(cid, NextLocalTs(), DeviceId, "image", Mime: mime, Size: data.Length,
-            Sha: Hex.Encode(SHA256.HashData(data)), W: width, H: height);
+            Sha: Hex.Encode(SHA256.HashData(data)), W: width, H: height, Recipients: recipient is null ? null : [recipient], Receipt: requestReceipt ? true : null);
         return Produce(c, data);
     });
 
@@ -238,8 +241,8 @@ public sealed partial class NearclipNode : IDisposable
     {
         var c = new Clip(Ids.New(), NextLocalTs(), DeviceId, kind, Text: text, Mime: mime, Size: blob?.Length,
             Sha: blob is null ? null : Hex.Encode(SHA256.HashData(blob)), W: width, H: height);
-        _newestLocalTs = c.Ts;
-        _store.State.NewestLocalTs = c.Ts;
+        _newestLocalTs = Clock.NowMs();
+        _store.State.ClipboardOrder = _newestLocalTs;
         var sc = new StoredClip(c, GroupId, false, Clock.NowMs(), DeviceName, Platform, LocalOnly: true);
         _store.Add(sc, blob);
         Emit(new NodeEvent.ClipAdded(sc, true, false, true));
@@ -248,11 +251,10 @@ public sealed partial class NearclipNode : IDisposable
     });
 
     /// <summary>Tells the engine that the app wrote a clip to the system clipboard (keeps "newest" ordering right).</summary>
-    public void NoteApplied(Clip clip) => Q.Post(() =>
+    public void NoteClipboardWritten() => Q.Post(() =>
     {
-        if (clip.Ts <= _newestLocalTs) return;
-        _newestLocalTs = clip.Ts;
-        _store.State.NewestLocalTs = clip.Ts;
+        _newestLocalTs = Clock.NowMs();
+        _store.State.ClipboardOrder = _newestLocalTs;
         _store.SaveSoon();
     });
 
@@ -343,28 +345,28 @@ public sealed partial class NearclipNode : IDisposable
     public void CancelTicket() => Q.Post(() => _ticket = null);
 
     /// <summary>Joiner: QR / link pairing.</summary>
-    public void Join(PairingInvite invite) => Q.Post(() => JoinInternal(invite));
+    public void Join(PairingInvite invite, bool includeHistory = true) => Q.Post(() => JoinInternal(invite, includeHistory));
 
     /// <summary>Joiner: numeric-comparison pairing with a device found nearby.</summary>
-    public void PairWithCode(string nearbyId) => Q.Post(() =>
+    public void PairWithCode(string nearbyId, bool includeHistory = true) => Q.Post(() =>
     {
         if (!_discovered.TryGetValue(Ids.Norm(nearbyId), out var d))
         {
             Emit(new NodeEvent.PairFailed("unreachable", null));
             return;
         }
-        StartCodeJoin(d.Endpoints, d.Name);
+        StartCodeJoin(d.Endpoints, d.Name, includeHistory);
     });
 
     /// <summary>Joiner: numeric-comparison pairing with an explicit address.</summary>
-    public void PairWithCode(string host, int port) => Q.Post(() =>
+    public void PairWithCode(string host, int port, bool includeHistory = true) => Q.Post(() =>
     {
         if (port is < 1 or > 65535 || string.IsNullOrWhiteSpace(host))
         {
             Emit(new NodeEvent.PairFailed("unreachable", null));
             return;
         }
-        StartCodeJoin([new Endpoint(host.Trim(), port)], null);
+        StartCodeJoin([new Endpoint(host.Trim(), port)], null, includeHistory);
     });
 
     public void CancelJoin() => Q.Post(() =>
@@ -485,7 +487,7 @@ public sealed partial class NearclipNode : IDisposable
         _store.Members[DeviceId] = rec;
     }
 
-    long NextLocalTs() => Math.Max(Clock.NowMs(), _newestLocalTs + 1);
+    long NextLocalTs() => Clock.NowMs();
 
     List<MemberRecord> MemberList() =>
         _store.Members.Values.OrderBy(m => m.AddedAt).ThenBy(m => m.Id, StringComparer.Ordinal).ToList();
@@ -902,6 +904,7 @@ public sealed partial class NearclipNode : IDisposable
             Emit(new NodeEvent.TicketExpired());
         }
         ExpireTransfers(now);
+        RetryFilePulls(now);
         Prune();
         if (_tick++ % 5 != 0 || _paused) return;
         RedialDisconnected(now);
@@ -963,6 +966,7 @@ public sealed partial class NearclipNode : IDisposable
         if (!RegisterOnline(s)) return;
         _backoff.Remove(pid);
         SendInventory(s);
+        OfferFiles(s);
     }
 
     /// <summary>One session per peer (PROTOCOL.md §4.4): keep the one whose client has the smaller deviceId.</summary>
@@ -998,7 +1002,10 @@ public sealed partial class NearclipNode : IDisposable
                 ApplyRekey(o, s);
                 break;
             case "clip":
-                if (Prop(o, "clip") is { } ce && ReadClip(ce) is { } clip) HandleClip(clip, Bool(o, "live") ?? false, s);
+                if (Prop(o, "clip") is { } ce && ReadClip(ce) is { } clip) HandleClip(clip, Bool(o, "live") ?? false, Long(o, "ageMs"), s);
+                break;
+            case "clip_receipt":
+                HandleClipReceipt(o, s);
                 break;
             case "inv":
                 HandleInventory(o, s);
@@ -1011,6 +1018,12 @@ public sealed partial class NearclipNode : IDisposable
                 break;
             case "members":
                 MergeMembers(ReadMembers(o, "members"), s);
+                break;
+            case "file_offer":
+            case "file_pull":
+            case "file_status":
+            case "file_pause":
+                HandleFileMessage(s, type, o);
                 break;
             case "incoming":
                 HandleIncoming(o, s);
@@ -1029,6 +1042,7 @@ public sealed partial class NearclipNode : IDisposable
 
     internal void SessionClosed(PeerSession s)
     {
+        CloseFileSession(s);
         _sessions.Remove(s);
         foreach (var id in _transfers.Where(kv => kv.Value.Sessions.Contains(s)).Select(kv => kv.Key).ToList())
             DropTransfer(id, s, "disconnected");
@@ -1043,6 +1057,7 @@ public sealed partial class NearclipNode : IDisposable
             _store.State.LastSeen[pid] = Clock.NowMs();
             _store.SaveSoon();
             Emit(new NodeEvent.PeerDown(pid));
+            Emit(new NodeEvent.FileTransfersChanged());
         }
         if (_codeSession == s)
         {

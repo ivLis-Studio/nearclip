@@ -7,9 +7,11 @@ import studio.ivlis.nearclip.core.model.ContentKey
  * History as rows (DESIGN §4.4): the same content copied more than once shows once, as its newest copy, pinned when any
  * copy is; pinning or deleting the row covers every copy.
  */
-class ClipGroups private constructor(val clips: List<Clip>, private val ids: Map<String, Set<String>>) {
+class ClipGroups private constructor(val clips: List<Clip>, private val ids: Map<String, Set<String>>, private val receipts: Map<String, List<Clip>>) {
     /** Every clip id behind a row. */
     fun idsOf(clip: Clip): Set<String> = ids[clip.id] ?: setOf(clip.id)
+
+    fun receiptsOf(clip: Clip): List<Clip> = receipts[clip.id].orEmpty()
 
     companion object {
         /** Content keys by clip id (composition runs on the main thread only). */
@@ -20,12 +22,17 @@ class ClipGroups private constructor(val clips: List<Clip>, private val ids: Map
         private fun keyOf(c: Clip): String = keys.getOrPut(c.id) { ContentKey.of(c) ?: ("id:" + c.id) }
 
         /** [history] is newest first. */
-        fun of(history: List<Clip>): ClipGroups {
+        fun of(history: List<Clip>, groupId: String? = null, deviceId: String? = null): ClipGroups {
             val index = HashMap<String, Int>()
             val clips = ArrayList<Clip>(history.size)
             val ids = ArrayList<LinkedHashSet<String>>(history.size)
+            val receipts = HashMap<String, MutableMap<String, Clip>>()
             for (c in history) {
                 val key = keyOf(c)
+                if (c.receipt && c.src == deviceId && c.groupId == groupId) {
+                    val peer = c.recipients?.singleOrNull()
+                    if (peer != null) receipts.getOrPut(key) { linkedMapOf() }.putIfAbsent(peer, c)
+                }
                 val i = index[key]
                 if (i == null) {
                     index[key] = clips.size
@@ -36,7 +43,10 @@ class ClipGroups private constructor(val clips: List<Clip>, private val ids: Map
                 ids[i].add(c.id)
                 if (c.pinned && !clips[i].pinned) clips[i] = clips[i].copy(pinned = true)
             }
-            return ClipGroups(clips, clips.indices.associate { clips[it].id to ids[it] })
+            return ClipGroups(
+                clips, clips.indices.associate { clips[it].id to ids[it] },
+                clips.associate { it.id to receipts[keyOf(it)]?.values?.toList().orEmpty() },
+            )
         }
     }
 }

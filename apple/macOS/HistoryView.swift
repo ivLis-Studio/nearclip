@@ -63,6 +63,12 @@ struct HistoryView: View {
             DeviceStack(model: model)
                 .onTapGesture { actions.settings(.devices) }
                 .help(Text(model.statusLine))
+            Button(action: actions.transfers) {
+                Image(systemName: model.fileTransfers.contains { $0.status == .offered } ? "arrow.left.arrow.right.circle.fill" : "arrow.left.arrow.right.circle")
+                    .foregroundStyle(Brand.iris)
+            }
+            .buttonStyle(.plain)
+            .help("Transfers")
             Menu {
                 Button("Add Device…", systemImage: "plus") { actions.addDevice() }
                 Button(model.settings.paused ? "Resume Syncing" : "Pause Syncing",
@@ -289,7 +295,7 @@ struct ClipRow: View {
                     Text(verbatim: model.sourceName(sc))
                         .lineLimit(1)
                     Text(verbatim: "·")
-                    Text(verbatim: Format.relative(sc.clip.ts))
+                    Text(verbatim: Format.relative(sc.orderingTs))
                         .lineLimit(1)
                         .layoutPriority(1)
                     if item.pinned {
@@ -300,6 +306,7 @@ struct ClipRow: View {
                 }
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+                ClipReceiptLabels(item: item, model: model)
             }
             Spacer(minLength: 4)
             trailing
@@ -315,6 +322,8 @@ struct ClipRow: View {
         .onTapGesture(perform: onCopy)
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc", action: onCopy)
+            SendClipMenu(model: model, item: item)
+            RetryClipMenu(item: item, model: model)
             if case .link(let url) = content {
                 Button("Open Link", systemImage: "safari") { NSWorkspace.shared.open(url) }
             }
@@ -436,7 +445,7 @@ struct ClipPreviewOverlay: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: model.sourceSymbol(sc)).font(.system(size: 11))
-                Text(verbatim: model.sourceName(sc) + " · " + Format.relative(sc.clip.ts))
+                Text(verbatim: model.sourceName(sc) + " · " + Format.relative(sc.orderingTs))
                     .font(.system(size: 11.5))
                     .lineLimit(1)
                 Spacer()

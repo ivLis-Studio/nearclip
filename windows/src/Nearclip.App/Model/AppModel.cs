@@ -20,7 +20,7 @@ internal sealed record Notice(string Text, NoticeTone Tone);
 internal enum ModelChange
 {
     None = 0, History = 1, Members = 2, Online = 4, Nearby = 8, Ticket = 16, Join = 32, Prompt = 64, Notice = 128,
-    Settings = 256, Network = 512, Identity = 1024, Remote = 2048, All = 0x7FFF,
+    Settings = 256, Network = 512, Identity = 1024, Remote = 2048, Transfers = 4096, All = 0x7FFF,
 }
 
 /// <summary>The UI-facing state of the engine (port of apple/Shared/AppModel.swift). UI thread only.</summary>
@@ -57,11 +57,13 @@ internal sealed class AppModel
 
     public string DeviceId { get; }
     public string DeviceName { get; private set; } = "";
+    string _groupId = "";
     public string Platform { get; }
     public List<MemberRecord> Members { get; private set; } = [];
     public HashSet<string> Online { get; private set; } = [];
     public Dictionary<string, long> LastSeen { get; private set; } = [];
     public List<StoredClip> History { get; private set; } = [];
+    public IReadOnlyList<FileTransfer> FileTransfers { get; private set; } = [];
     public List<ClipItem> Items { get; private set; } = [];
     /// <summary><see cref="ContentKey.Of"/> per clip id, so history rows of the same content group cheaply.</summary>
     readonly Dictionary<string, string?> _keys = new();
@@ -119,7 +121,9 @@ internal sealed class AppModel
 
     void Apply(NodeSnapshot snap)
     {
+        FileTransfers = _node.FileTransfers();
         DeviceName = snap.DeviceName;
+        _groupId = snap.GroupId;
         Members = snap.Members.ToList();
         Online = snap.Online.ToHashSet();
         LastSeen = snap.LastSeen.ToDictionary();
@@ -271,14 +275,18 @@ internal sealed class AppModel
         foreach (var sc in History)
         {
             var key = KeyOf(sc) ?? sc.Id;
+            var recipient = sc.GroupId == _groupId && sc.Clip.Src == DeviceId && sc.Clip.Receipt == true &&
+                sc.Clip.Recipients is [var target] ? target : null;
             if (index.TryGetValue(key, out var existing))
             {
                 existing.Ids.Add(sc.Id);
+                if (recipient is not null) existing.Receipts.TryAdd(recipient, sc);
                 if (sc.Pinned) existing.Pinned = true;
                 continue;
             }
             var item = new ClipItem { Clip = sc, Pinned = sc.Pinned };
             item.Ids.Add(sc.Id);
+            if (recipient is not null) item.Receipts[recipient] = sc;
             index[key] = item;
             output.Add(item);
         }
@@ -299,9 +307,43 @@ internal sealed class AppModel
         return newest is not null && Clock.NowMs() - newest.ReceivedAt < 10 * 60_000 && KeyOf(newest) == key;
     }
 
+    public bool SendTo(ClipItem item, string peer)
+    {
+        var clip = item.Clip.Clip;
+        var policy = _node.PolicyFor(peer);
+        if (Settings.Paused || item.Clip.LocalOnly || clip.IsCode || !policy.Permits(clip, true) ||
+            _node.SupportsTargeting(peer) == false)
+        {
+            Show(Loc.S("Files_Error"), NoticeTone.Warning);
+            return false;
+        }
+        var sent = clip.Text is { } text ? _node.SendText(text, recipient: peer, requestReceipt: true) :
+            Settings.SyncImages && _node.ReadBlob(clip.Id) is { } data
+                ? _node.SendImage(data, clip.Mime ?? "image/png", clip.W, clip.H, recipient: peer, requestReceipt: true)
+                : null;
+        Show(Loc.S(sent is null ? "Files_Error" : "Files_Queued"), sent is null ? NoticeTone.Warning : NoticeTone.Info);
+        return sent is not null;
+    }
+
     // ------------------------------------------------------------------ clip actions
 
-    /// <summary>Copies an item from history: it becomes the clipboard here and the newest clip everywhere.</summary>
+    public string ReceiptStatus(StoredClip sc, string peer)
+    {
+        var name = DeviceNameOf(peer);
+        if (sc.Delivered == true) return Loc.F("Clip_ReceivedBy", name);
+        if (IsOnline(peer) && _node.SupportsClipReceipts(peer) == false) return Loc.F("Clip_ReceiptUnavailable", name);
+        return Loc.F("Clip_WaitingFor", name);
+    }
+
+    public bool CanRetryClip(StoredClip sc, string peer) =>
+        sc.Delivered != true && !Settings.Paused && IsOnline(peer) && _node.SupportsClipReceipts(peer) == true;
+
+    public void RetryClip(StoredClip sc)
+    {
+        if (!_node.RetryClip(sc.Id)) Show(Loc.S("Clip_RetryFailed"), NoticeTone.Warning);
+    }
+
+    /// <summary>Writes a history item to this PC's clipboard.</summary>
     public async Task CopyAsync(ClipItem item)
     {
         var c = item.Clip.Clip;
@@ -310,10 +352,7 @@ internal sealed class AppModel
         var blob = c.IsImage ? _node.ReadBlob(c.Id) : null;
         if (c.IsImage && blob is null) return;
         if (WriteClipboard is { } write) await write(c, blob);
-        if (Settings.Paused || item.Clip.LocalOnly) return;
-        if (c.IsText && c.Text is { } t) _node.SendText(t);
-        else if (blob is not null && Settings.SyncImages) _node.SendImage(blob, c.Mime ?? "image/png", c.W, c.H);
-        OnActivity?.Invoke();
+        _node.NoteClipboardWritten();
     }
 
     /// <summary>Offers a code from another device: when it arrives, or later (catch-up) while it can still be used.</summary>
@@ -330,7 +369,7 @@ internal sealed class AppModel
     {
         if (sc.Clip.IsExpired(Clock.NowMs())) return;
         if (WriteClipboard is { } write) await write(sc.Clip, null);
-        _node.NoteApplied(sc.Clip);
+        _node.NoteClipboardWritten();
     }
 
     /// <summary>Something was copied on this PC.</summary>
@@ -363,17 +402,16 @@ internal sealed class AppModel
                     CancelImage(img.Announced);
                     return;
                 }
-                if (img.TooLarge)
-                {
-                    CancelImage(img.Announced);
-                    _node.AddLocalOnly("image", null, img.Data, img.Mime, img.Width, img.Height);
-                    Show(Loc.S("TooLarge"), NoticeTone.Warning);
-                    return;
-                }
                 if (IsNewest("f:" + Hex.Encode(System.Security.Cryptography.SHA256.HashData(img.Data))))
                 {
                     CancelImage(img.Announced);
                     Log.Write("clipboard: already the newest clip, not sent again");
+                    return;
+                }
+                if (img.Data.Length > NearclipNode.AutomaticTransferLimit)
+                {
+                    CancelImage(img.Announced);
+                    QueueLargeImage(img);
                     return;
                 }
                 if (_node.SendImage(img.Data, img.Mime, img.Width, img.Height, img.Announced) is not null) OnActivity?.Invoke();
@@ -473,24 +511,24 @@ internal sealed class AppModel
         Raise(ModelChange.Ticket);
     }
 
-    public bool JoinLink(string link)
+    public bool JoinLink(string link, bool includeHistory)
     {
         if (PairingInvite.TryParse(link) is not { } invite) return false;
         SetJoin(new JoinState(JoinPhase.Connecting, invite.Name.Length > 0 ? invite.Name : Loc.S("AnotherDevice")));
-        _node.Join(invite);
+        _node.Join(invite, includeHistory);
         return true;
     }
 
-    public void PairWith(NearbyDevice device)
+    public void PairWith(NearbyDevice device, bool includeHistory)
     {
         SetJoin(new JoinState(JoinPhase.Connecting, device.Name));
-        _node.PairWithCode(device.Id);
+        _node.PairWithCode(device.Id, includeHistory);
     }
 
-    public void PairWithAddress(string host, int port)
+    public void PairWithAddress(string host, int port, bool includeHistory)
     {
         SetJoin(new JoinState(JoinPhase.Connecting, host));
-        _node.PairWithCode(host, port);
+        _node.PairWithCode(host, port, includeHistory);
     }
 
     public void CancelJoin()
@@ -544,9 +582,29 @@ internal sealed class AppModel
     void Insert(StoredClip sc)
     {
         if (History.Any(c => c.Id == sc.Id)) return;
-        var i = History.FindIndex(c => c.Clip.Ts < sc.Clip.Ts);
+        var i = History.FindIndex(c => c.OrderingTs <= sc.OrderingTs);
         History.Insert(i < 0 ? History.Count : i, sc);
         RebuildItems();
+    }
+
+    async void QueueLargeImage(CopiedContent.Image image)
+    {
+        var targets = OtherMembers.Where(m => _node.PolicyFor(m.Id) is { Send: true, Images: true }).Select(m => m.Id).ToArray();
+        var name = image.Mime == "image/jpeg" ? "Nearclip.jpg" : "Nearclip.png";
+        var count = await Task.Run(() =>
+        {
+            return targets.Count(peer =>
+            {
+                try
+                {
+                    using var input = new MemoryStream(image.Data, writable: false);
+                    _node.QueueFile(input, name, peer);
+                    return true;
+                }
+                catch (Exception e) { Log.Write("Image request: " + e.Message); return false; }
+            });
+        });
+        Show(Loc.S(count == 0 ? "Files_Error" : "Files_Queued"), count == 0 ? NoticeTone.Warning : NoticeTone.Info);
     }
 
     async void Handle(NodeEvent e)
@@ -559,6 +617,10 @@ internal sealed class AppModel
     {
         switch (e)
         {
+            case NodeEvent.FileTransfersChanged:
+                FileTransfers = _node.FileTransfers();
+                Raise(ModelChange.Transfers);
+                break;
             case NodeEvent.Ready r:
                 Port = r.Port;
                 Addresses = _node.Snapshot().Addresses.ToList();

@@ -83,7 +83,11 @@ internal class MemberSession(
     // Engine-thread state.
     @Volatile var retired = false
     var welcomed = false
+    var supportsFiles = false
+    var supportsFileWindow = false
     var supportsPolicies = false
+    var supportsFreshHistory = false
+    var supportsClipReceipts = false
     var supportsRekey = false
     var registered = false
     val requested = HashSet<String>()
@@ -111,6 +115,8 @@ internal class MemberSession(
     }
 
     fun sendJson(obj: JsonObject) = enqueue(Out(Plain.json(obj), final = false))
+
+    fun sendFileChunk(id: String, index: Int, data: ByteArray) = enqueue(Out(Plain.chunk(id, index, data), final = false))
 
     fun sendBlob(clipId: String, file: File, size: Long) {
         lock.withLock {
@@ -266,8 +272,8 @@ internal class MemberSession(
     private fun onChunk(p: ByteArray) {
         if (p.size <= Plain.CHUNK_HEADER) return
         val clipId = String(p, 1, 36, Charsets.US_ASCII).lowercase()
-        val asm = assemblies[clipId] ?: return
         val index = readU32(p, 37)
+        val asm = assemblies[clipId] ?: run { engine.onFileChunk(this, clipId, index, p); return }
         val length = p.size - Plain.CHUNK_HEADER
         if (index != asm.next || asm.received + length > asm.size || length > Plain.CHUNK_SIZE) {
             assemblies.remove(clipId)

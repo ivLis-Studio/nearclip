@@ -97,6 +97,6 @@ class SettingsStore(context: Context) {
         const val CODES_HIDDEN = "codesHidden"
         const val CODES_HIDDEN_NOTIFIED = "codesHiddenNotified"
         const val CLIPBOARD_STAMP = "clipboardStamp"
-        const val APPLIED_TS = "appliedTs"
+        const val APPLIED_TS = "clipboardOrderingTs"
     }
 }

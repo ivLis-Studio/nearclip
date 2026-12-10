@@ -17,6 +17,9 @@ final class LocalVault {
             key = SymmetricKey(data: bytes)
         }
     }
+    func transferKey() -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: key, info: Data("nearclip-transfer-v1".utf8), outputByteCount: 32)
+    }
     func read(_ url: URL) throws -> Data {
         lock.lock(); defer { lock.unlock() }
         let data = try Data(contentsOf: url)

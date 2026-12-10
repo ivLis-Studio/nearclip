@@ -64,6 +64,7 @@
                           Glyph="&#xE840;"
                           Visibility="Collapsed" />
             </Grid>
+            <StackPanel x:Name="ReceiptLabels" />
         </StackPanel>
         <Grid Grid.Column="2" VerticalAlignment="Center">
             <TextBlock x:Name="Shortcut"

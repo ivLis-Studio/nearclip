@@ -71,6 +71,8 @@ final class AppEnvironment {
     @ObservationIgnored private var lastForwarded: (code: String, at: Date)?
     @ObservationIgnored private var pauseTask: Task<Void, Never>?
     @ObservationIgnored private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var clipboardLoads = 0
+    @ObservationIgnored private var activeCodeSends = 0
     @ObservationIgnored private let prompts = PromptPresenter()
 
     init() {
@@ -129,10 +131,13 @@ final class AppEnvironment {
     func startEngine() {
         guard !started else { return }
         started = true
-        model.start()
+        let exports = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-export", isDirectory: true)
+        try? FileManager.default.removeItem(at: exports)
+        let inBackground = UIApplication.shared.applicationState == .background
+        model.start(pausedForBackground: inBackground)
         exportShareContext()
         // Launched in the background for a Shortcuts automation: the clipboard is left alone until Nearclip is opened.
-        guard UIApplication.shared.applicationState != .background else { return }
+        guard !inBackground else { return }
         model.armCopyNewest()
         checkClipboard()
     }
@@ -151,18 +156,41 @@ final class AppEnvironment {
         case .background:
             guard started else { return }
             exportShareContext()
-            // Finish in-flight transfers, then go quiet until the app is opened again.
-            bgTask = UIApplication.shared.beginBackgroundTask(withName: "nearclip-finish") { [weak self] in
-                MainActor.assumeIsolated { self?.endBackgroundTask() }
-            }
-            pauseTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(8))
-                guard !Task.isCancelled, let self else { return }
-                self.model.node.setPaused(true)
-                self.endBackgroundTask()
-            }
+            // The share extension can borrow the remote route. Keep it briefly when leaving the UI.
+            let needsRemoteGrace = settings.remoteEnabled && (model.tailnet.isRunning || model.tailnetSigningIn)
+            scheduleBackgroundPause(keepRemoteRoute: needsRemoteGrace)
         default:
             break
+        }
+    }
+
+    private func scheduleBackgroundPause(keepRemoteRoute: Bool = false) {
+        pauseTask?.cancel()
+        if bgTask == .invalid {
+            bgTask = UIApplication.shared.beginBackgroundTask(withName: "nearclip-finish") { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pauseTask?.cancel()
+                    self.model.node.setPaused(true)
+                    self.endBackgroundTask()
+                }
+            }
+        }
+        // An App Intent manages its own short connection window and schedules teardown when it finishes.
+        guard activeCodeSends == 0 else { return }
+        pauseTask = Task { [weak self] in
+            guard let self else { return }
+            let deadline = ContinuousClock.now + .seconds(8)
+            while ContinuousClock.now < deadline &&
+                (keepRemoteRoute || self.clipboardLoads > 0 || self.model.node.hasPendingTransferWork) {
+                do {
+                    if keepRemoteRoute { try await Task.sleep(until: deadline, clock: .continuous) }
+                    else { try await Task.sleep(for: .milliseconds(250)) }
+                } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            await self.model.node.pauseForBackground()
+            if !Task.isCancelled { self.endBackgroundTask() }
         }
     }
 
@@ -191,7 +219,7 @@ final class AppEnvironment {
             startEngine()
         }
         showAddDevice = true
-        if !model.join(link: url.absoluteString) { model.joinState = .failed("bad_uri") }
+        model.reviewPairingLink(url.absoluteString)
     }
 
     // MARK: Clipboard
@@ -217,7 +245,11 @@ final class AppEnvironment {
             // The picture Nearclip put there itself, brought back by Universal Clipboard, is not a new copy; it is not
             // even announced. A new one is: the other devices show "Receiving…" while it is encoded (PROTOCOL.md §6.6).
             let cg = img.cgImage
+            let png = pb.data(forPasteboardType: UTType.png.identifier)
+            let jpeg = png == nil ? pb.data(forPasteboardType: UTType.jpeg.identifier) : nil
+            clipboardLoads += 1
             Task.detached(priority: .userInitiated) {
+                defer { Task { @MainActor in self.clipboardLoads -= 1 } }
                 let key = cg.flatMap { ContentKey.pixels(of: $0) }
                 let start: (go: Bool, announced: String?) = await MainActor.run {
                     if let key, key == self.clipboard.lastKey { return (false, nil) }
@@ -225,10 +257,11 @@ final class AppEnvironment {
                     return (true, self.model.announceImage())
                 }
                 guard start.go else { return }
-                let png = img.pngData()
+                let bytes = png ?? jpeg ?? img.pngData()
                 await MainActor.run {
-                    if let png {
-                        self.sendImage(png, size: img.size, announced: start.announced, explicit: false)
+                    if let bytes {
+                        self.sendImage(bytes, size: img.size, announced: start.announced, explicit: false,
+                                       mime: jpeg == nil ? "image/png" : "image/jpeg")
                     } else {
                         self.model.cancelImage(start.announced)
                     }
@@ -242,38 +275,59 @@ final class AppEnvironment {
     }
 
     /// Handles content from the system Paste button.
-    func sendPasted(_ providers: [NSItemProvider]) {
+    func sendPasted(_ providers: [NSItemProvider], recipient: String? = nil) {
         clipboard.markSeen()
         pendingClipboard = nil
         guard let p = providers.first else { return }
+        clipboardLoads += 1
         if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-            let announced = model.announceImage()
-            p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+            let announced = recipient == nil ? model.announceImage() : nil
+            let preferred = [UTType.png, .jpeg].first { p.registeredTypeIdentifiers.contains($0.identifier) }
+            p.loadDataRepresentation(forTypeIdentifier: preferred?.identifier ?? UTType.image.identifier) { data, _ in
                 guard let data, let img = UIImage(data: data) else {
-                    Task { @MainActor in self.model.cancelImage(announced) }
+                    Task { @MainActor in
+                        self.clipboardLoads -= 1
+                        self.model.cancelImage(announced)
+                    }
                     return
                 }
                 let key = img.cgImage.flatMap { ContentKey.pixels(of: $0) }
-                let png = img.pngData() ?? data
+                let bytes = preferred != nil ? data : (img.pngData() ?? data)
+                let mime = preferred == .jpeg ? "image/jpeg" : "image/png"
                 Task { @MainActor in
+                    defer { self.clipboardLoads -= 1 }
+                    if let recipient {
+                        self.model.sendImage(bytes, mime: mime, width: Int(img.size.width), height: Int(img.size.height), to: recipient)
+                        return
+                    }
                     if let key, key == self.clipboard.lastKey {
                         self.model.cancelImage(announced)
                         self.showAlreadySynced()
                         return
                     }
                     self.clipboard.remember(key)
-                    self.sendImage(png, size: img.size, announced: announced, explicit: true)
+                    self.sendImage(bytes, size: img.size, announced: announced, explicit: true, mime: mime)
                 }
             }
         } else if p.canLoadObject(ofClass: URL.self) && !p.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
             _ = p.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
-                Task { @MainActor in self.sendText(url.absoluteString, explicit: true) }
+                Task { @MainActor in
+                    defer { self.clipboardLoads -= 1 }
+                    if let url {
+                        if let recipient { self.model.sendText(url.absoluteString, to: recipient) }
+                        else { self.sendText(url.absoluteString, explicit: true) }
+                    }
+                }
             }
         } else {
             _ = p.loadObject(ofClass: String.self) { s, _ in
-                guard let s, !s.isEmpty else { return }
-                Task { @MainActor in self.sendText(s, explicit: true) }
+                Task { @MainActor in
+                    defer { self.clipboardLoads -= 1 }
+                    if let s, !s.isEmpty {
+                        if let recipient { self.model.sendText(s, to: recipient) }
+                        else { self.sendText(s, explicit: true) }
+                    }
+                }
             }
         }
     }
@@ -289,14 +343,14 @@ final class AppEnvironment {
         let key = ContentKey.text(text)
         let again = key == clipboard.lastKey
         clipboard.remember(key)
-        guard !again, model.localCopy(text: text) else {
+        guard !again, model.localCopy(text: text, requestReceipt: explicit) else {
             if explicit { showAlreadySynced() }
             return
         }
         confirmSent()
     }
 
-    private func sendImage(_ data: Data, size: CGSize, announced: String?, explicit: Bool) {
+    private func sendImage(_ data: Data, size: CGSize, announced: String?, explicit: Bool, mime: String) {
         guard !settings.paused else {
             model.cancelImage(announced)
             return
@@ -306,11 +360,11 @@ final class AppEnvironment {
             show(Toast(text: String(localized: "Image syncing is off"), symbol: "photo", tint: Brand.warning))
             return
         }
-        guard model.localCopy(image: data, mime: "image/png", width: Int(size.width), height: Int(size.height), announced: announced) else {
+        guard model.localCopy(image: data, mime: mime, width: Int(size.width), height: Int(size.height), announced: announced, requestReceipt: explicit) else {
             if explicit { showAlreadySynced() }
             return
         }
-        confirmSent()
+        if data.count <= NearclipNode.automaticTransferLimit { confirmSent() }
     }
 
     private func showAlreadySynced() {
@@ -322,7 +376,7 @@ final class AppEnvironment {
         if n == 0 {
             show(Toast(text: String(localized: "Saved — it syncs when your devices are nearby"), symbol: "clock.arrow.circlepath", tint: .secondary))
         } else {
-            show(Toast(text: n == 1 ? String(localized: "Sent to 1 device") : String(localized: "Sent to \(n) devices"), symbol: "paperplane.fill"))
+            show(Toast(text: n == 1 ? String(localized: "Queued for 1 device") : String(localized: "Queued for \(n) devices"), symbol: "paperplane.fill"))
         }
     }
 
@@ -367,6 +421,13 @@ final class AppEnvironment {
         guard settings.onboardingDone, !settings.paused, !model.otherMembers.isEmpty else { return }
         if let last = lastForwarded, last.code == code, Date().timeIntervalSince(last.at) < 300 { return }
         lastForwarded = (code, Date())
+        activeCodeSends += 1
+        defer {
+            activeCodeSends -= 1
+            if activeCodeSends == 0 && UIApplication.shared.applicationState == .background {
+                scheduleBackgroundPause()
+            }
+        }
         startEngine()
         pauseTask?.cancel()
         model.node.setPaused(false)
@@ -377,7 +438,6 @@ final class AppEnvironment {
         let sent = model.node.sendText(code, otp: true) != nil
         // A moment for the connections to deliver it before iOS suspends Nearclip again.
         if sent, model.connectedCount > 0 { try? await Task.sleep(for: .seconds(1.5)) }
-        if UIApplication.shared.applicationState == .background { model.node.setPaused(true) }
     }
 
     func show(_ t: Toast) {

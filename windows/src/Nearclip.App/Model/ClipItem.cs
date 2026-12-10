@@ -11,6 +11,7 @@ public sealed class ClipItem
 {
     public StoredClip Clip { get; init; } = null!;
     public List<string> Ids { get; } = [];
+    public Dictionary<string, StoredClip> Receipts { get; } = [];
     public bool Pinned { get; set; }
     /// <summary>Position in the visible list (0-based) for the Ctrl+1…9 hints; -1 when not shown.</summary>
     public int Index { get; set; } = -1;

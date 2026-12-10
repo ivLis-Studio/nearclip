@@ -29,6 +29,25 @@ final class NearclipFlowTests: XCTestCase {
         if e.waitForExistence(timeout: timeout) { e.tap() }
     }
 
+    private func openPairingLink(_ link: String, includeHistory: Bool = false) {
+        app.open(URL(string: link)!)
+        let systemAlert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if systemAlert.waitForExistence(timeout: 2) {
+            for label in ["Open", "열기"] where systemAlert.buttons[label].exists {
+                systemAlert.buttons[label].tap()
+                break
+            }
+        }
+        let history = app.switches["pair.importHistory"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10))
+        XCTAssertEqual(history.value as? String, "0")
+        if includeHistory {
+            history.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            XCTAssertEqual(history.value as? String, "1")
+        }
+        app.buttons["pair.confirmLink"].tap()
+    }
+
     func testOnboardingPairSyncAndSend() throws {
         let link = try XCTUnwrap(ProcessInfo.processInfo.environment["NC_PAIR_LINK"], "set TEST_RUNNER_NC_PAIR_LINK")
         let text = ProcessInfo.processInfo.environment["NC_SEND_TEXT"] ?? "Hello from the iPhone simulator"
@@ -62,15 +81,26 @@ final class NearclipFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["home.addDevice"].waitForExistence(timeout: 5))
         shot("05-home-empty")
 
-        app.open(URL(string: link)!)
+        openPairingLink(link, includeHistory: true)
         let connected = app.staticTexts["join.success"]
         XCTAssertTrue(connected.waitForExistence(timeout: 30))
         shot("05-joined")
+        let sample = app.buttons["join.test.send"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 5))
+        sample.tap()
+        let sent = app.staticTexts["join.test.status"]
+        XCTAssertTrue(sent.waitForExistence(timeout: 8))
+        XCTAssertTrue(sent.label.contains("Test clip sent") || sent.label.contains("테스트 클립을 보냈어요"))
         app.buttons["join.done"].tap()
         tapIfExists(app.buttons["sheet.done"])
         // Catch-up brings the history of the other devices.
         XCTAssertTrue(app.buttons.matching(identifier: "clip.row").firstMatch.waitForExistence(timeout: 20))
-        sleep(2)
+        let historyRow = app.buttons.matching(identifier: "clip.row")
+            .matching(NSPredicate(format: "label CONTAINS %@", "History from the paired computer")).firstMatch
+        if ProcessInfo.processInfo.environment["NC_CI"] == "1" {
+            XCTAssertTrue(historyRow.waitForExistence(timeout: 10))
+            historyRow.tap()
+        }
         shot("06-home-history")
 
         UIPasteboard.general.string = text
@@ -198,7 +228,7 @@ final class NearclipFlowTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
         if let link = ProcessInfo.processInfo.environment["NC_PAIR_LINK"] {
-            app.open(URL(string: link)!)
+            openPairingLink(link, includeHistory: true)
             XCTAssertTrue(app.staticTexts["join.success"].waitForExistence(timeout: 30))
             app.buttons["join.done"].tap()
             tapIfExists(app.buttons["sheet.done"])
@@ -233,7 +263,7 @@ final class NearclipFlowTests: XCTestCase {
             if app.buttons["onboarding.later"].waitForExistence(timeout: 5) { app.buttons["onboarding.later"].tap() }
         }
         XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
-        app.open(URL(string: link)!)
+        openPairingLink(link)
         XCTAssertTrue(app.staticTexts["join.success"].waitForExistence(timeout: 30))
         app.buttons["join.done"].tap()
         tapIfExists(app.buttons["sheet.done"])
@@ -269,7 +299,7 @@ final class NearclipFlowTests: XCTestCase {
             if app.buttons["onboarding.later"].waitForExistence(timeout: 5) { app.buttons["onboarding.later"].tap() }
         }
         XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
-        app.open(URL(string: link)!)
+        openPairingLink(link)
         XCTAssertTrue(app.staticTexts["join.success"].waitForExistence(timeout: 30))
         app.buttons["join.done"].tap()
         tapIfExists(app.buttons["sheet.done"])
@@ -315,7 +345,7 @@ final class NearclipFlowTests: XCTestCase {
             if app.buttons["onboarding.later"].waitForExistence(timeout: 5) { app.buttons["onboarding.later"].tap() }
         }
         XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
-        app.open(URL(string: link)!)
+        openPairingLink(link)
         XCTAssertTrue(app.staticTexts["join.success"].waitForExistence(timeout: 30))
         app.buttons["join.done"].tap()
         tapIfExists(app.buttons["sheet.done"])
@@ -394,7 +424,7 @@ final class NearclipFlowTests: XCTestCase {
             tapIfExists(app.buttons["onboarding.later"], timeout: 5)
         }
         XCTAssertTrue(app.buttons["home.settings"].waitForExistence(timeout: 10))
-        app.open(URL(string: link)!)
+        openPairingLink(link)
         XCTAssertTrue(app.staticTexts["join.success"].waitForExistence(timeout: 30))
         app.buttons["join.done"].tap()
         tapIfExists(app.buttons["sheet.done"])
@@ -428,7 +458,7 @@ final class NearclipFlowTests: XCTestCase {
         sleep(1)
         shot("42-home-remote-clip")
 
-        // iOS: networking pauses 8 s after Nearclip goes to the background, which stops the embedded node; a fresh one
+        // iOS: the short share-extension grace period ends and the embedded node stops; a fresh one
         // starts when the app is active again (tailscale/tailscale#20060). The remote session must come back.
         XCUIDevice.shared.press(.home)
         sleep(14)

@@ -3,7 +3,6 @@ package studio.ivlis.nearclip.ui.onboarding
 import android.Manifest
 import android.content.Intent
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -65,7 +64,6 @@ import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.DiscoveredService
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.runtime.CodeForwarding
-import studio.ivlis.nearclip.ui.Actions
 import studio.ivlis.nearclip.ui.components.LogoTile
 import studio.ivlis.nearclip.ui.components.Sym
 import studio.ivlis.nearclip.ui.pairing.AddDeviceContent
@@ -209,12 +207,10 @@ private fun Pills() {
 private fun PermissionsStep(onNext: () -> Unit) {
     val context = LocalContext.current
     var notifications by rememberSaveable { mutableStateOf(false) }
-    var battery by rememberSaveable { mutableStateOf(false) }
     var codes by rememberSaveable { mutableStateOf(false) }
     var codesAsked by rememberSaveable { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         notifications = NotificationManagerCompat.from(context).areNotificationsEnabled()
-        battery = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
         codes = CodeForwarding.hasAccess(context)
         onPauseOrDispose {}
     }
@@ -269,14 +265,6 @@ private fun PermissionsStep(onNext: () -> Unit) {
                 TextButton(onClick = { CodeForwarding.openAppInfo(context) }) { Text(stringResource(R.string.codes_open_app_info)) }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        PermissionCard(
-            icon = R.drawable.ic_battery_charging_full,
-            title = stringResource(R.string.perm_battery),
-            reason = stringResource(R.string.perm_battery_reason),
-            granted = battery,
-            onAllow = { Actions.requestUnrestrictedBattery(context) },
-        )
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.height(24.dp))
         Button(

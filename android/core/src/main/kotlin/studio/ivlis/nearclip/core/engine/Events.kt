@@ -99,6 +99,8 @@ data class EngineSnapshot(
     val routes: Map<String, PeerRoute> = emptyMap(),
     val remoteEnabled: Boolean = false,
     val tailnet: TailnetStatus = TailnetStatus.OFF,
+    val fileTransfers: List<FileTransfer> = emptyList(),
+    val clipReceiptPeers: Set<String> = emptySet(),
 ) {
     val me: MemberRecord? get() = members.firstOrNull { it.id == deviceId }
     val otherMembers: List<MemberRecord> get() = members.filter { it.id != deviceId && !it.removed }

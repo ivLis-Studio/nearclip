@@ -36,6 +36,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -54,6 +56,8 @@ import studio.ivlis.nearclip.ui.pairing.ConnectByAddressDialog
 import studio.ivlis.nearclip.ui.pairing.InviterPromptDialog
 import studio.ivlis.nearclip.ui.pairing.MyQrScreen
 import studio.ivlis.nearclip.ui.pairing.PairingFlowDialogs
+import studio.ivlis.nearclip.ui.pairing.PairHistoryDialog
+import studio.ivlis.nearclip.core.engine.DiscoveredService
 import studio.ivlis.nearclip.ui.pairing.ScanScreen
 import studio.ivlis.nearclip.ui.settings.LicensesScreen
 import studio.ivlis.nearclip.ui.settings.SettingsActions
@@ -62,6 +66,7 @@ import studio.ivlis.nearclip.ui.settings.SettingsScreen
 object Routes {
     const val ONBOARDING = "onboarding"
     const val HOME = "home"
+    const val TRANSFERS = "transfers"
     const val DEVICES = "devices"
     const val SETTINGS = "settings"
     const val LICENSES = "licenses"
@@ -86,6 +91,9 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     val scope = rememberCoroutineScope()
     var addDeviceOpen by rememberSaveable { mutableStateOf(false) }
     var addressOpen by rememberSaveable { mutableStateOf(false) }
+    var sendingToDevice by remember { mutableStateOf(false) }
+    var nearbyToPair by remember { mutableStateOf<DiscoveredService?>(null) }
+    var sendItem by remember { mutableStateOf<Clip?>(null) }
     var pendingSave by remember { mutableStateOf<Clip?>(null) }
     /** A verification code from another device, offered over any screen (PROTOCOL §6.7). */
     var codeOffer by remember { mutableStateOf<UiMessage.CodeArrived?>(null) }
@@ -158,6 +166,19 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
         if (pairing is PairingUi.Success && (route == Routes.MY_QR || route == Routes.SCAN)) nav.popBackStack()
     }
 
+    if (sendingToDevice) SendDeviceDialog(
+        snapshot.otherMembers,
+        onDismiss = { sendingToDevice = false },
+        onDevice = { device ->
+            val clip = sendItem
+            sendingToDevice = false
+            scope.launch { show(Actions.sendMessage(context, runtime.sendToDevice(clip, device.id))) }
+        },
+        onAll = if (sendItem == null) {
+            { sendingToDevice = false; scope.launch { show(Actions.sendMessage(context, runtime.sendFromClipboard())) } }
+        } else null,
+    )
+
     Box(Modifier.fillMaxSize()) {
     NavHost(
         navController = nav,
@@ -172,7 +193,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 snapshot = snapshot,
                 onScan = { nav.navigate(Routes.SCAN) },
                 onShowQr = { nav.navigate(Routes.MY_QR) },
-                onPairNearby = { runtime.pairWithNearby(it) },
+                onPairNearby = { nearbyToPair = it },
                 onConnectByAddress = { addressOpen = true },
                 onPairingMode = { runtime.engine.setPairingMode(it) },
                 onRename = { runtime.engine.rename(it) },
@@ -198,8 +219,20 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 onOpenSettings = { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } },
                 onAddDevice = { addDeviceOpen = true },
                 onSendClipboard = {
-                    scope.launch { show(Actions.sendMessage(context, runtime.sendFromClipboard())) }
+                    if (snapshot.otherMembers.size > 1) {
+                        sendItem = null
+                        sendingToDevice = true
+                    } else scope.launch { show(Actions.sendMessage(context, runtime.sendFromClipboard())) }
                 },
+                onOpenTransfers = { nav.navigate(Routes.TRANSFERS) { launchSingleTop = true } },
+                onRetryClip = { id ->
+                    scope.launch {
+                        if (!withContext(Dispatchers.IO) { runtime.engine.retryClip(id) }) {
+                            show(resources.getString(R.string.clip_retry_failed))
+                        }
+                    }
+                },
+                onSendToDevice = { clip -> sendItem = clip; sendingToDevice = true },
                 onResume = { runtime.setPaused(false) },
                 onCopy = { runtime.applyToClipboard(it, announce = false) },
                 onSetPinned = { ids, pinned -> runtime.setPinned(ids, pinned) },
@@ -213,6 +246,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 } ?: resources.getString(R.string.unknown_device),
             )
         }
+        composable(Routes.TRANSFERS) { FileTransferScreen(snapshot, runtime.engine) { nav.popBackStack() } }
         composable(Routes.DEVICES) {
             DevicesScreen(
                 snapshot = snapshot,
@@ -275,7 +309,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 onBack = { nav.popBackStack() },
                 onScanned = { uri ->
                     nav.popBackStack()
-                    runtime.joinWithUri(uri)
+                    runtime.openPairingLink(uri)
                 },
             )
         }
@@ -309,7 +343,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             onPairingMode = { runtime.engine.setPairingMode(it) },
             onScan = { addDeviceOpen = false; nav.navigate(Routes.SCAN) },
             onShowQr = { addDeviceOpen = false; nav.navigate(Routes.MY_QR) },
-            onPairNearby = { addDeviceOpen = false; runtime.pairWithNearby(it) },
+            onPairNearby = { addDeviceOpen = false; nearbyToPair = it },
             onConnectByAddress = { addressOpen = true },
             onRename = { runtime.engine.rename(it) },
         )
@@ -317,12 +351,18 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     if (addressOpen) {
         ConnectByAddressDialog(
             onDismiss = { addressOpen = false },
-            onConnect = {
+            onConnect = { endpoint, includeHistory ->
                 addressOpen = false
                 addDeviceOpen = false
-                runtime.pairWithAddress(it)
+                runtime.pairWithAddress(endpoint, includeHistory)
             },
         )
+    }
+    nearbyToPair?.let { device ->
+        PairHistoryDialog(device.name, onDismiss = { nearbyToPair = null }) { includeHistory ->
+            nearbyToPair = null
+            runtime.pairWithNearby(device, includeHistory)
+        }
     }
     snapshot.prompt?.let { prompt ->
         InviterPromptDialog(
@@ -333,8 +373,16 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     }
     PairingFlowDialogs(
         state = pairing,
-        onJoinLink = { (pairing as? PairingUi.ConfirmLink)?.let { runtime.joinWithUri(it.uri) } },
+        onJoinLink = { includeHistory -> (pairing as? PairingUi.ConfirmLink)?.let { runtime.joinWithUri(it.uri, includeHistory) } },
         onCancel = { runtime.cancelPairing() },
         onDismiss = { runtime.dismissPairing() },
+        onSendTest = runtime::sendPairingTest,
+        onRetry = runtime::retryPairing,
+        onRescan = {
+            runtime.dismissPairing()
+            addDeviceOpen = false
+            nav.navigate(Routes.SCAN) { launchSingleTop = true }
+        },
+        onConnectByAddress = { runtime.dismissPairing(); addressOpen = true },
     )
 }

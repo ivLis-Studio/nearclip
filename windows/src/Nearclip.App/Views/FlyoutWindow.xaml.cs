@@ -66,9 +66,15 @@ public sealed partial class FlyoutWindow : Window
 
     public bool IsOpen => AppWindow.IsVisible;
 
+    void Files_Click(object sender, RoutedEventArgs e)
+    {
+        Hide();
+        Host.ShowTransfers();
+    }
+
     void OnModelChanged(ModelChange change)
     {
-        if (change.HasFlag(ModelChange.History) || change.HasFlag(ModelChange.Members) || change == ModelChange.All) Refresh();
+        if (change.HasFlag(ModelChange.History) || change.HasFlag(ModelChange.Members) || change.HasFlag(ModelChange.Online) || change == ModelChange.All) Refresh();
         else UpdateChrome();
     }
 
@@ -179,7 +185,7 @@ public sealed partial class FlyoutWindow : Window
         {
             var pinned = items.Where(i => i.Pinned).ToList();
             if (pinned.Count > 0) groups.Add(new ClipGroup(Loc.S("Section_Pinned"), pinned));
-            foreach (var day in items.Where(i => !i.Pinned).GroupBy(i => Format.DaySection(i.Clip.Clip.Ts)))
+            foreach (var day in items.Where(i => !i.Pinned).GroupBy(i => Format.DaySection(i.Clip.OrderingTs)))
                 groups.Add(new ClipGroup(day.Key, day));
         }
         else if (items.Count > 0)
@@ -205,6 +211,8 @@ public sealed partial class FlyoutWindow : Window
 
     void UpdateChrome()
     {
+        var offers = Model.FileTransfers.Count(t => t.Status == "offered");
+        FilesMenu.Text = offers == 0 ? Loc.S("Files_Title") : Loc.F("Files_TitleCount", offers);
         var paused = Model.Settings.Paused;
         StatusText.Text = Model.StatusLine;
         StatusDot.Style = Controls.Themed.Style(paused ? "DotWarning" : Model.ConnectedCount > 0 ? "DotOnline" : "DotOffline");

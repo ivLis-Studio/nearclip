@@ -8,10 +8,11 @@ using static Nearclip.Core.WireJson;
 
 namespace Nearclip.Core;
 
-internal sealed class PendingBlob(Clip clip, bool live)
+internal sealed class PendingBlob(Clip clip, bool live, long order)
 {
     public Clip Clip { get; } = clip;
     public bool Live { get; } = live;
+    public long Order { get; } = order;
     public MemoryStream Data { get; } = new((int)Math.Min(clip.Size ?? 0, Wire.MaxImage));
     public uint Next { get; set; }
 }
@@ -55,6 +56,10 @@ internal sealed class PeerSession
     public DateTime Created { get; } = DateTime.UtcNow;
     public bool Retired { get; set; }
     public bool SupportsPolicies { get; set; }
+    public bool SupportsFreshHistory { get; private set; }
+    public bool SupportsClipReceipts { get; private set; }
+    public bool SupportsFiles { get; set; }
+    public bool SupportsFileWindow { get; set; }
     public bool SupportsRekey { get; set; }
     public string? PeerId { get; private set; }
     public string? PeerName { get; private set; }
@@ -69,6 +74,7 @@ internal sealed class PeerSession
     public bool ReceivedWelcome { get; private set; }
     public bool GotPeerHello { get; private set; }
     public byte[]? PairSecret { get; set; }
+    public string? HistoryToken { get; init; }
     public string? Sas { get; private set; }
     public string? RemoteHost { get; private set; }
     public Action<PairOutcome>? OnPairResult { get; set; }
@@ -410,7 +416,7 @@ internal sealed class PeerSession
                 var z = _eph.SharedSecret(h.E);
                 InstallKeys(NcCrypto.Hkdf(z, secret, Cat(Utf8.Bytes("nearclip-pair-qr"), th), 64));
                 Phase = SessionPhase.AwaitPairResult;
-                SendJson(PairRequest(_node.OwnRecord));
+                SendJson(PairRequest(_node.OwnRecord with { HistoryToken = HistoryToken, Removed = false }));
                 break;
             }
             default:
@@ -440,7 +446,7 @@ internal sealed class PeerSession
         InstallKeys(NcCrypto.Hkdf(z, Utf8.Bytes("nearclip-pair-code"), th, 64));
         Phase = SessionPhase.AwaitPairResult;
         _node.JoinerGotCode(this);
-        SendJson(PairRequest(_node.OwnRecord));
+        SendJson(PairRequest(_node.OwnRecord with { HistoryToken = HistoryToken, Removed = false }));
     }
 
     void ServerHello(JsonElement o, byte[] frame)
@@ -625,6 +631,10 @@ internal sealed class PeerSession
                     ReceivedWelcome = true;
                     PeerRecord = dev with { Id = PeerId ?? dev.Id };
                     SupportsPolicies = Arr(o, "features").Any(x => x.GetString() == "policy1");
+                    SupportsFreshHistory = Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "freshhistory1");
+                    SupportsClipReceipts = Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "clipreceipt1");
+                    SupportsFileWindow = Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "filewindow1");
+                    SupportsFiles = Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "file1");
                     SupportsRekey = Arr(o, "features").Any(x => x.GetString() == "rekey1");
                     _node.SessionWelcome(this, PeerRecord, ReadMembers(o, "members"), ReadEndpoints(o, "addrs"));
                     return;

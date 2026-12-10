@@ -25,6 +25,7 @@ import studio.ivlis.nearclip.core.model.ClipKind
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.MemberRecord
+import studio.ivlis.nearclip.core.model.SyncPolicy
 import studio.ivlis.nearclip.core.model.Tombstone
 import studio.ivlis.nearclip.core.model.newId
 import studio.ivlis.nearclip.core.pairing.PairingUri
@@ -37,7 +38,9 @@ import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
 import studio.ivlis.nearclip.core.proto.bool
 import studio.ivlis.nearclip.core.proto.normalizeId
+import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.obj
+import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.Store
@@ -47,6 +50,8 @@ import studio.ivlis.nearclip.core.tailnet.TailnetBridge
 import studio.ivlis.nearclip.core.tailnet.TailnetStatus
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -85,7 +90,7 @@ class NearclipEngine(
         val decision = CompletableFuture<Boolean>()
     }
 
-    private class JoinOp(val kind: String, var peerName: String?) {
+    private class JoinOp(val kind: String, var peerName: String?, val historyToken: String?) {
         @Volatile var cancelled = false
         @Volatile var conn: Conn? = null
         @Volatile var reachedInviter = false
@@ -105,6 +110,7 @@ class NearclipEngine(
     private val saver: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "nearclip-save").apply { isDaemon = true } }
 
     // ---- persistent state (engine thread only) ----
+    private val fileTransfers = FileTransfers(store, clock, { task -> io.execute(task) }, ::post)
     private val st: PersistedState
     private var group: Group
     private val history = ArrayList<Clip>()
@@ -142,6 +148,7 @@ class NearclipEngine(
     private var maxItems = config.maxItems
     private var syncImages = config.syncImages
     private var lastPrune = 0L
+    private var localAddresses = config.localAddresses()
 
     // Remote connection (embedded Tailscale node, PROTOCOL §10).
     private var remoteEnabled = false
@@ -150,6 +157,7 @@ class NearclipEngine(
     private var tailnetGeneration = 0
     private var tailnetReach = ""
     private var tailnetPoll: ScheduledFuture<*>? = null
+    private var interactive = true
     private val tailnetExec: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "nearclip-tailnet").apply { isDaemon = true } }
 
     // ---- outputs ----
@@ -200,6 +208,7 @@ class NearclipEngine(
     fun start() = call {
         if (running) return@call
         running = true
+        localAddresses = config.localAddresses()
         prune()
         if (!paused) startNetworking()
         tickTask = exec.scheduleWithFixedDelay({ runTask { tick() } }, config.tickMs, config.tickMs, TimeUnit.MILLISECONDS)
@@ -240,25 +249,81 @@ class NearclipEngine(
 
     fun snapshot(): EngineSnapshot = call { buildSnapshot() }
 
+    /** Run on an I/O dispatcher. Only the journal and protocol messages use the engine thread. */
+    fun queueFile(input: InputStream, name: String, peer: String): String {
+        val original = call {
+            requireFileDestination(peer)
+            group.id
+        }
+        val (id, size, sha) = fileTransfers.stage(input)
+        return try {
+            call {
+                check(group.id == original) { "the paired group changed" }
+                requireFileDestination(peer)
+                fileTransfers.enqueue(id, size, sha, name, peer, group.id, online[peer])
+            }
+        } catch (e: Exception) {
+            fileTransfers.discardStage(id)
+            throw e
+        }
+    }
+
+    private fun requireFileDestination(peer: String) {
+        check(!paused && peer != deviceId && st.members[peer]?.removed == false &&
+            filePolicy(peer).send && online[peer]?.supportsFiles != false) { "file transfers are unavailable for this device" }
+    }
+
+    private fun filePolicy(peer: String) = st.policies[peer] ?: SyncPolicy()
+
+    fun acceptFile(id: String): Boolean = call {
+        fileTransfers.accept(id, group.id, online::get) { st.members[it]?.removed == false && filePolicy(it).receive }
+    }
+
+    fun cancelFile(id: String) = call { fileTransfers.cancel(id, group.id, online::get) }
+    fun dismissFile(id: String) = call { fileTransfers.dismiss(id, group.id) }
+    fun supportsFiles(peer: String): Boolean? = call { online[peer]?.supportsFiles }
+    fun retryFile(id: String): Boolean = call {
+        val peer = fileTransfers.list(group.id).firstOrNull { it.id == id }?.peer ?: return@call false
+        runCatching { requireFileDestination(peer); fileTransfers.retry(id, group.id, online[peer]) }.getOrDefault(false)
+    }
+    fun hasReceivedFile(id: String): Boolean = call { fileTransfers.received(id) != null }
+    fun deleteReceivedFile(id: String): Boolean = call { fileTransfers.deleteReceived(id) }
+    fun exportReceivedFile(id: String, out: OutputStream) {
+        val item = call { fileTransfers.received(id) } ?: throw IOException("file is unavailable")
+        fileTransfers.export(item, out)
+    }
+
+    private fun filePeer(s: MemberSession): Boolean =
+        !paused && s.supportsFiles && online[s.peerId] === s && st.members[s.peerId]?.removed == false
+
+    internal fun onFileChunk(s: MemberSession, id: String, index: Long, data: ByteArray) = call {
+        if (filePeer(s)) fileTransfers.chunk(s, group.id, id, index, data, filePolicy(s.peerId).receive)
+    }
+
     fun blobFile(clip: Clip): File = store.file(Persistence.blobFileName(clip))
 
     /** [otp]: a verification code found in a message (PROTOCOL §6.7). */
-    fun sendText(text: String, otp: Boolean = false): SendResult = call {
+    fun sendText(text: String, otp: Boolean = false, recipient: String? = null, requireOnline: Boolean = false, requestReceipt: Boolean = false): SendResult = call {
         if (text.isEmpty()) return@call SendResult(null, 0)
         if (paused) return@call SendResult(null, 0, paused = true)
         val tooLarge = text.toByteArray(Charsets.UTF_8).size > Clip.MAX_TEXT_BYTES
         val now = clock()
         val c = Clip(
-            id = newId(), ts = max(now, st.newestLocalTs + 1), src = deviceId, kind = ClipKind.TEXT, text = text,
+            id = newId(), ts = now, src = deviceId, kind = ClipKind.TEXT, text = text,
             groupId = group.id, receivedAt = now, sourceName = st.deviceName, sourcePlatform = config.platform,
-            localOnly = tooLarge, otp = otp && !tooLarge,
+            localOnly = tooLarge, otp = otp && !tooLarge, recipients = recipient?.let { listOf(it) }, receipt = requestReceipt,
         )
+        if (recipient != null && (st.members[recipient]?.removed != false || !filePolicy(recipient).permits(c, true) ||
+                online[recipient]?.supportsPolicies == false ||
+                requireOnline && online[recipient]?.let { !it.closed && canSend(c, it) } != true)) {
+            return@call SendResult(null, 0)
+        }
         if (tooLarge) emit(EngineEvent.TooLarge(ClipKind.TEXT))
         produce(c)
     }
 
     /** Adds an image clip from encoded PNG/JPEG bytes. Heavy work (hashing, writing the blob) runs on the caller's thread. */
-    fun sendImage(bytes: ByteArray, mime: String, width: Int? = null, height: Int? = null, id: String? = null): SendResult {
+    fun sendImage(bytes: ByteArray, mime: String, width: Int? = null, height: Int? = null, id: String? = null, recipient: String? = null, requestReceipt: Boolean = false): SendResult {
         // [id]: from announceImage (PROTOCOL §6.6). Never reuse an id that already names a blob here.
         val announcedId = normalizeId(id)
         if (bytes.isEmpty() || paused) {
@@ -293,8 +358,9 @@ class NearclipEngine(
             }
             produce(
                 c.copy(
-                    ts = max(now, st.newestLocalTs + 1), groupId = group.id, receivedAt = now,
+                    ts = now, groupId = group.id, receivedAt = now,
                     sourceName = st.deviceName, sourcePlatform = config.platform, localOnly = tooLarge,
+                    recipients = recipient?.let { listOf(it) }, receipt = requestReceipt,
                 ),
             )
         }
@@ -415,7 +481,7 @@ class NearclipEngine(
     fun cancelTicket() = post { ticket = null }
 
     /** Joiner: QR code / nearclip:// link. */
-    fun joinWithUri(uri: PairingUri, extraEndpoints: List<Endpoint> = emptyList()) = post {
+    fun joinWithUri(uri: PairingUri, extraEndpoints: List<Endpoint> = emptyList(), includeHistory: Boolean = true) = post {
         if (join != null) { emit(EngineEvent.PairFailed("busy", uri.name)); return@post }
         if (uri.inviterId == deviceId) { emit(EngineEvent.PairFailed("self", uri.name)); return@post }
         val targets = LinkedHashSet<Endpoint>()
@@ -430,20 +496,20 @@ class NearclipEngine(
         }
         val candidates = candidatesFor(targets.toList())
         if (candidates.isEmpty()) { emit(EngineEvent.PairFailed("unreachable", uri.name)); return@post }
-        val op = JoinOp("qr", uri.name)
+        val op = JoinOp("qr", uri.name, if (includeHistory) null else newId())
         join = op
-        val me = joinerRecord()
+        val me = ownRecord.copy(removed = false, historyToken = op.historyToken)
         io.execute { runJoin(op, candidates) { conn -> qrHandshake(op, conn, uri, me) } }
     }
 
     /** Joiner: numeric-comparison pairing with a nearby device or an explicit address. */
-    fun pairWithCode(targets: List<Endpoint>, peerName: String? = null) = post {
+    fun pairWithCode(targets: List<Endpoint>, peerName: String? = null, includeHistory: Boolean = true) = post {
         if (join != null) { emit(EngineEvent.PairFailed("busy", peerName)); return@post }
         val candidates = candidatesFor(targets, fallback = true)
         if (candidates.isEmpty()) { emit(EngineEvent.PairFailed("unreachable", peerName)); return@post }
-        val op = JoinOp("code", peerName)
+        val op = JoinOp("code", peerName, if (includeHistory) null else newId())
         join = op
-        val me = joinerRecord()
+        val me = ownRecord.copy(removed = false, historyToken = op.historyToken)
         io.execute { runJoin(op, candidates) { conn -> codeHandshake(op, conn, me) } }
     }
 
@@ -477,6 +543,13 @@ class NearclipEngine(
         if (on) startTailnetIfNeeded() else stopTailnet()
     }
 
+    /** Phones can check Tailscale's status less often when no screen needs live updates. */
+    fun setInteractive(value: Boolean) = post {
+        if (interactive == value) return@post
+        interactive = value
+        if (tailnetPoll?.cancel(false) == true) scheduleTailnetPoll(tailnetGeneration)
+    }
+
     /** Makes sure a Tailscale sign-in URL exists; completes with the fresh status. */
     fun tailnetLogin(): CompletableFuture<TailnetStatus> {
         val f = CompletableFuture<TailnetStatus>()
@@ -508,6 +581,7 @@ class NearclipEngine(
      * for the embedded node (tailnet/README.md).
      */
     fun networkChanged(netInfo: String? = null) = post {
+        localAddresses = config.localAddresses()
         if (tailnetServer != null) {
             tailnetExec.execute { if (netInfo != null) TailnetBridge.setNetwork(netInfo) else TailnetBridge.networkChanged() }
         }
@@ -610,9 +684,6 @@ class NearclipEngine(
         st.members[deviceId] = rec
     }
 
-    /** Own record as sent in pair_request. */
-    private fun joinerRecord(): MemberRecord = ownRecord.copy(removed = false)
-
     private fun memberList(): List<MemberRecord> = st.members.values.sortedWith(compareBy({ it.addedAt }, { it.id }))
 
     private fun buildSnapshot(): EngineSnapshot = EngineSnapshot(
@@ -623,6 +694,7 @@ class NearclipEngine(
         groupTag = group.tag,
         members = memberList(),
         online = online.keys.toSet(),
+        clipReceiptPeers = online.values.filter { it.supportsClipReceipts }.map { it.peerId }.toSet(),
         lastSeen = HashMap(st.lastSeen),
         history = ArrayList(history),
         nearby = discovered.values.filter { it.groupTag != group.tag }
@@ -634,10 +706,13 @@ class NearclipEngine(
         ticket = ticket?.info,
         prompt = codeInvite?.prompt,
         joining = join != null,
-        addresses = config.localAddresses(),
+        addresses = localAddresses,
         routes = online.mapValues { if (it.value.remote) PeerRoute.REMOTE else PeerRoute.LAN },
         remoteEnabled = remoteEnabled,
         tailnet = tailnetStatus,
+        fileTransfers = fileTransfers.list(group.id) { item ->
+            filePolicy(item.peer).let { if (item.outgoing) it.send else it.receive }
+        },
     )
 
     // ---- persistence ----
@@ -689,7 +764,7 @@ class NearclipEngine(
     private fun addToHistory(c: Clip) {
         if (index.containsKey(c.id)) return
         var i = 0
-        while (i < history.size && history[i].ts >= c.ts) i++
+        while (i < history.size && history[i].orderingTs > c.orderingTs) i++
         history.add(i, c)
         index[c.id] = c
         markHistory()
@@ -712,7 +787,7 @@ class NearclipEngine(
         val drop = LinkedHashSet<String>()
         if (retentionDays > 0) {
             val cutoff = now - retentionDays * DAY
-            for (c in history) if (!c.pinned && c.ts < cutoff) drop.add(c.id)
+            for (c in history) if (!c.pinned && c.orderingTs < cutoff) drop.add(c.id)
         }
         val unpinned = history.filter { !it.pinned && it.id !in drop }
         if (unpinned.size > maxItems) for (c in unpinned.drop(maxItems)) drop.add(c.id)
@@ -850,11 +925,17 @@ class NearclipEngine(
     }
 
     private fun scheduleTailnetPoll(gen: Int) {
-        val delay = if (tailnetStatus.isRunning) 5_000L else 1_500L
+        val delay = when {
+            interactive && tailnetStatus.isRunning -> 5_000L
+            interactive -> 1_500L
+            tailnetStatus.state == "starting" -> 5_000L
+            else -> 20_000L
+        }
         tailnetPoll = try {
             exec.schedule({
                 runTask {
                     if (gen != tailnetGeneration || tailnetServer == null) return@runTask
+                    tailnetPoll = null
                     tailnetExec.execute {
                         val status = TailnetBridge.status()
                         post {
@@ -939,6 +1020,7 @@ class NearclipEngine(
             }
         }
         expireTransfers(now)
+        fileTransfers.tick(group.id) { session, peer -> filePeer(session) && filePolicy(peer).receive }
         for (s in sessions.toList()) {
             if (s.closed) continue
             if (now - s.lastSent >= config.keepAliveMs) s.sendJson(Msg.PING)
@@ -947,7 +1029,7 @@ class NearclipEngine(
                 s.close()
             }
         }
-        prune()
+        if (now - lastPrune >= 60_000 || now < lastPrune || history.any { it.isExpired(now) }) prune()
         if (!running || paused) return
         for (m in st.members.values.toList()) {
             if (m.id == deviceId || m.removed || busy(m.id)) continue
@@ -1149,10 +1231,18 @@ class NearclipEngine(
                 when (t) {
                     "rekey" -> { applyRekey(obj, s); null }
                     "clip" -> handleClip(s, obj)
+                    "clip_receipt" -> { handleClipReceipt(s, obj); null }
                     "inv" -> { handleInventory(s, obj); null }
                     "want" -> { handleWant(s, obj); null }
                     "del" -> { applyDeletes(parseIdTs(obj, "items"), s); null }
                     "members" -> { mergeMembers(parseMembers(obj), s); null }
+                    "file_offer", "file_pull", "file_status", "file_pause" -> {
+                        if (filePeer(s)) {
+                            val policy = filePolicy(s.peerId)
+                            fileTransfers.message(obj, s, group.id, policy.send, policy.receive)
+                        }
+                        null
+                    }
                     "incoming" -> { handleIncoming(s, obj); null }
                     "error" -> { log("peer ${s.shortPeer} error: ${obj.str("code")} ${obj.str("msg") ?: ""}"); null }
                     else -> null
@@ -1170,7 +1260,7 @@ class NearclipEngine(
                     dropTransfer(id, s, "cancelled")
                     return@call
                 }
-                if (!canReceive(asm.clip)) { asm.file.delete(); dropTransfer(id, s, "cancelled"); return@call }
+                if (!canReceive(asm.clip) || !inHistoryScope(asm.clip, s, asm.live)) { asm.file.delete(); dropTransfer(id, s, "cancelled"); return@call }
                 store.writeFile(Persistence.blobFileName(asm.clip), asm.file.readBytes())
                 asm.file.delete()
                 acceptClip(asm.clip, asm.live, s)
@@ -1187,6 +1277,7 @@ class NearclipEngine(
     internal fun onBlobDropped(s: MemberSession, clipId: String, reason: String) = post { dropTransfer(clipId, s, reason) }
 
     internal fun onSessionClosed(s: MemberSession) = post {
+        fileTransfers.disconnected(s)
         sessions.remove(s)
         for (id in transfers.filterValues { s.sid in it.sessions }.keys.toList()) dropTransfer(id, s, "disconnected")
         if (online[s.peerId] === s) {
@@ -1216,7 +1307,12 @@ class NearclipEngine(
             s.close()
             return
         }
+        s.supportsFiles = obj.arr("features")?.any { (it as? JsonPrimitive)?.content == "file1" } == true
+        s.supportsFileWindow = obj.arr("features")?.any { (it as? JsonPrimitive)?.content == "filewindow1" } == true
         s.supportsPolicies = obj.arr("features")?.any { (it as? JsonPrimitive)?.content == "policy1" } == true
+        val features = obj.arr("features")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        s.supportsFreshHistory = "freshhistory1" in features
+        s.supportsClipReceipts = "clipreceipt1" in features
         s.supportsRekey = obj.arr("features")?.any { (it as? JsonPrimitive)?.content == "rekey1" } == true
         s.welcomed = true
         val addrs = obj.arr("addrs")?.objects()?.mapNotNull { Endpoint.fromJson(it) }.orEmpty()
@@ -1242,6 +1338,7 @@ class NearclipEngine(
         backoff.remove(s.peerId)
         flushPendingLive(s)
         sendInventory(s)
+        fileTransfers.connected(s, group.id, filePolicy(s.peerId).send)
     }
 
     private fun flushPendingLive(s: MemberSession) {
@@ -1306,53 +1403,75 @@ class NearclipEngine(
     // ---- clips ----
 
     fun policyFor(id: String): studio.ivlis.nearclip.core.model.SyncPolicy = call { st.policies[id] ?: studio.ivlis.nearclip.core.model.SyncPolicy() }
-    fun setPolicy(id: String, policy: studio.ivlis.nearclip.core.model.SyncPolicy) = call { st.policies[id] = policy; markPersist(); writeNow() }
+    fun setPolicy(id: String, policy: SyncPolicy) = call {
+        val old = filePolicy(id)
+        st.policies[id] = policy
+        markPersist()
+        writeNow()
+        online[id]?.takeIf(::filePeer)?.let { fileTransfers.policyChanged(it, group.id, old, policy) }
+    }
     private fun canSend(c: Clip, s: MemberSession) = !c.isExpired(clock()) &&
         (c.recipients == null || (s.supportsPolicies && c.isAddressedTo(s.peerId))) &&
+        (st.members[s.peerId]?.historyToken?.let { c.historyFor?.contains(it) == true } ?: true) &&
         (st.policies[s.peerId] ?: studio.ivlis.nearclip.core.model.SyncPolicy()).permits(c, true)
     private fun canReceive(c: Clip) = !c.isExpired(clock()) && c.isAddressedTo(deviceId) &&
         (st.policies[c.src] ?: studio.ivlis.nearclip.core.model.SyncPolicy()).permits(c, false)
 
+    private fun inHistoryScope(c: Clip, s: MemberSession, live: Boolean): Boolean {
+        val token = ownRecord.historyToken ?: return true
+        return c.historyFor?.contains(token) ?: (!s.supportsFreshHistory && live && c.src == s.peerId && c.ts in st.joinedAt..(clock() + 60_000))
+    }
+
     private fun produce(original: Clip): SendResult {
         val peers = st.members.values.filter { !it.removed && it.id != deviceId }
         val allowed = peers.filter { (st.policies[it.id] ?: studio.ivlis.nearclip.core.model.SyncPolicy()).permits(original, true) }.map { it.id }
-        val c = when {
-            original.recipients != null -> original.copy(recipients = original.recipients.filter { it in allowed })
-            allowed.size != peers.size -> original.copy(recipients = allowed)
-            else -> original
+        val scoped = original.copy(historyFor = peers.mapNotNull { it.historyToken } + listOfNotNull(ownRecord.historyToken))
+        val addressed = when {
+            original.recipients != null -> scoped.copy(recipients = original.recipients.filter { it in allowed })
+            (original.receipt && allowed.size == 1) || allowed.size != peers.size -> scoped.copy(recipients = allowed)
+            else -> scoped
         }
-        st.newestLocalTs = c.ts
+        val c = addressed.copy(receipt = addressed.receipt && !addressed.localOnly && addressed.recipients?.size == 1)
+        if (!c.isCode) st.newestLocalTs = clock()
         markPersist()
         addToHistory(c)
         var sent = 0
         if (!c.localOnly) {
             for (s in online.values) {
-                sendClip(s, c, live = true)
-                sent++
+                if (sendClip(s, c, live = true)) sent++
             }
         }
         emit(EngineEvent.ClipAdded(c, live = true, apply = false, local = true, sentTo = sent))
-        if (sent == 0 && !c.localOnly && config.liveRetryMs > 0) pendingLive[c.id] = clock() + config.liveRetryMs
+        if (sent == 0 && !c.localOnly && !c.receipt && config.liveRetryMs > 0) pendingLive[c.id] = clock() + config.liveRetryMs
         prune()
         return SendResult(index[c.id] ?: c, sent, tooLarge = c.localOnly)
     }
 
-    private fun sendClip(s: MemberSession, c: Clip, live: Boolean) {
-        if (c.localOnly || !canSend(c, s)) return
+    private fun sendClip(s: MemberSession, c: Clip, live: Boolean): Boolean {
+        if (s.closed || c.localOnly || !canSend(c, s)) return false
+        val age = clock().let { now -> now - c.orderingTs.coerceIn(now - 30 * DAY, now) }
         if (c.isImage) {
             val f = blobFile(c)
-            if (!f.isFile) return
-            s.sendJson(Msg.clip(c, live))
+            if (!f.isFile) return false
+            s.sendJson(Msg.clip(c, live, age))
             s.sendBlob(c.id, f, c.size ?: f.length())
         } else {
-            s.sendJson(Msg.clip(c, live))
+            s.sendJson(Msg.clip(c, live, age))
         }
+        return true
     }
 
     private fun handleClip(s: MemberSession, obj: JsonObject): BlobAssembly? {
         val live = obj.bool("live") ?: false
-        val c = Clip.fromWire(obj.obj("clip"), group.id, clock()) ?: return null
-        if (!canReceive(c) || index.containsKey(c.id) || st.tombstones.containsKey(c.id)) return null
+        val now = clock()
+        val parsed = Clip.fromWire(obj.obj("clip"), group.id, now) ?: return null
+        val order = obj.long("ageMs")?.let { now - it.coerceIn(0L, 30 * DAY) } ?: minOf(parsed.ts, now)
+        val c = parsed.copy(localOrder = order)
+        if (!canReceive(c) || !inHistoryScope(c, s, live) || st.tombstones.containsKey(c.id)) return null
+        index[c.id]?.let {
+            sendClipReceipt(s, it)
+            return null
+        }
         if (c.isText) {
             acceptClip(c, live, s)
             return null
@@ -1369,7 +1488,7 @@ class NearclipEngine(
         }
     }
 
-    private fun acceptClip(c: Clip, live: Boolean, from: MemberSession?) {
+    private fun acceptClip(c: Clip, live: Boolean, from: MemberSession) {
         if (!canReceive(c)) return
         transfers.remove(c.id)
         val src = st.members[c.src]
@@ -1378,15 +1497,51 @@ class NearclipEngine(
             sourceName = src?.name ?: c.sourceName, sourcePlatform = src?.platform ?: c.sourcePlatform, localOnly = false,
         )
         addToHistory(stored)
+        if (stored.receipt && stored.src == from.peerId && from.supportsClipReceipts) {
+            writeNow()
+            sendClipReceipt(from, stored)
+        }
         for (o in online.values) if (o !== from) sendClip(o, stored, live)
         // A verification code is offered by the app, not written to the clipboard on its own (PROTOCOL §6.7).
-        val apply = live && c.src != deviceId && c.ts > st.newestLocalTs && !c.isCode
+        val apply = live && c.src != deviceId && c.orderingTs >= minOf(st.newestLocalTs, clock()) && !c.isCode
         if (apply) {
-            st.newestLocalTs = c.ts
+            st.newestLocalTs = c.orderingTs
             markPersist()
         }
         emit(EngineEvent.ClipAdded(stored, live, apply, local = false, sentTo = 0))
         prune()
+    }
+
+    fun noteClipboardWritten() = post {
+        st.newestLocalTs = clock()
+        markPersist()
+    }
+
+    fun retryClip(id: String): Boolean = call {
+        val c = index[id] ?: return@call false
+        val peer = c.recipients?.singleOrNull() ?: return@call false
+        val session = online[peer] ?: return@call false
+        !paused && c.groupId == group.id && c.src == deviceId && c.receipt && !c.delivered &&
+            session.supportsClipReceipts && sendClip(session, c, live = true)
+    }
+
+    private fun sendClipReceipt(s: MemberSession, c: Clip) {
+        if (s.supportsClipReceipts && c.groupId == group.id && c.receipt && c.src == s.peerId && c.recipients?.singleOrNull() == deviceId) {
+            s.sendJson(Msg.clipReceipt(c.id))
+        }
+    }
+
+    private fun handleClipReceipt(s: MemberSession, obj: JsonObject) {
+        if (!s.supportsClipReceipts || online[s.peerId] !== s) return
+        val id = normalizeId(obj.str("id")) ?: return
+        val sent = index[id] ?: return
+        if (!sent.receipt || sent.delivered || sent.groupId != group.id || sent.src != deviceId ||
+            sent.recipients?.singleOrNull() != s.peerId) return
+        val updated = sent.copy(delivered = true)
+        history[history.indexOf(sent)] = updated
+        index[id] = updated
+        markHistory()
+        publish()
     }
 
     // ---- transfers in progress (PROTOCOL §6.6) ----
@@ -1451,9 +1606,9 @@ class NearclipEngine(
     private fun sendInventory(s: MemberSession) {
         val now = clock()
         val clips = history.asSequence()
-            .filter { it.groupId == group.id && !it.localOnly && it.ts >= now - 7 * DAY && canSend(it, s) }
+            .filter { it.groupId == group.id && !it.localOnly && it.orderingTs >= now - 7 * DAY && canSend(it, s) }
             .take(200)
-            .map { Tombstone(it.id, it.ts) }
+            .map { Tombstone(it.id, it.orderingTs) }
             .toList()
         val dels = st.tombstones.filter { it.value >= now - 30 * DAY }.map { Tombstone(it.key, it.value) }
         s.sendJson(Msg.inv(clips, dels))
@@ -1461,8 +1616,11 @@ class NearclipEngine(
 
     private fun handleInventory(s: MemberSession, obj: JsonObject) {
         applyDeletes(parseIdTs(obj, "dels"), s)
+        if (ownRecord.historyToken != null && !s.supportsFreshHistory) return
         val cutoff = if (retentionDays > 0) clock() - retentionDays * DAY else 0L
-        val want = parseIdTs(obj, "clips")
+        val advertised = parseIdTs(obj, "clips")
+        if (s.supportsClipReceipts) advertised.forEach { entry -> index[entry.id]?.let { sendClipReceipt(s, it) } }
+        val want = advertised
             .filter { !index.containsKey(it.id) && !st.tombstones.containsKey(it.id) && it.ts >= cutoff && it.id !in s.requested }
             .map { it.id }
             .distinct()
@@ -1476,7 +1634,7 @@ class NearclipEngine(
         for (id in ids.take(500)) {
             val c = index[id] ?: continue
             if (c.groupId != group.id || c.localOnly) continue
-            if (c.isImage && (c.size ?: 0) > Clip.MAX_CATCHUP_IMAGE_BYTES) continue
+            if (c.isImage && (c.size ?: 0) > if (s.supportsFiles) FileTransfers.AUTO_LIMIT.toLong() else Clip.MAX_CATCHUP_IMAGE_BYTES) continue
             sendClip(s, c, live = false)
         }
     }
@@ -1530,6 +1688,7 @@ class NearclipEngine(
 
     private fun switchGroup(g: Group) {
         group = g
+        fileTransfers.discardInactive(g.id)
         st.groupId = g.id
         st.groupKey = g.key
         st.joinedAt = g.createdAt
@@ -1844,7 +2003,7 @@ class NearclipEngine(
         val mine = st.members[deviceId]
         st.members[deviceId] = (mine ?: freshOwnRecord(now)).copy(
             name = st.deviceName, platform = config.platform, model = config.model, app = config.appVersion,
-            removed = false, updatedAt = max(now, (mine?.updatedAt ?: 0) + 1),
+            removed = false, updatedAt = max(now, (mine?.updatedAt ?: 0) + 1), historyToken = op.historyToken,
         )
         st.endpoints.clear()
         st.lastSeen.clear()
@@ -1858,6 +2017,7 @@ class NearclipEngine(
     }
 
     companion object {
+        const val AUTOMATIC_TRANSFER_LIMIT = FileTransfers.AUTO_LIMIT
         const val DAY = 86_400_000L
         const val HOUR = 3_600_000L
         const val SESSION_READ_TIMEOUT_MS = 60_000

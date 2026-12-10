@@ -31,10 +31,11 @@ enum Wire {
 struct IdTs: Codable, Hashable { var id: String; var ts: Int64 }
 struct GroupWire: Codable { var id: String; var key: String }
 
-struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1"] }
+struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1"] }
 struct ByeMsg: Codable { var t = "bye"; var reason: String? }
 struct ErrorMsg: Codable { var t = "error"; var code: String?; var msg: String? }
-struct ClipMsg: Codable { var t = "clip"; var live: Bool?; var clip: Clip }
+struct ClipMsg: Codable { var t = "clip"; var live: Bool?; var clip: Clip; var ageMs: Int64? }
+struct ClipReceiptMsg: Codable { var t = "clip_receipt"; var id: String }
 struct InvMsg: Codable { var t = "inv"; var clips: [IdTs]?; var dels: [IdTs]? }
 struct WantMsg: Codable { var t = "want"; var ids: [String]? }
 struct DelMsg: Codable { var t = "del"; var items: [IdTs]? }

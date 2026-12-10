@@ -163,13 +163,13 @@ func handle(_ cmd: String, _ o: [String: Any]) {
             out.async { emit(["ev": "pair_failed", "reason": "bad_uri"]) }
             return
         }
-        node.join(invite: invite)
+        node.join(invite: invite, includeHistory: o["includeHistory"] as? Bool ?? true)
     case "pair_code":
         guard let host = o["host"] as? String, let p = o["port"] as? Int, let p16 = UInt16(exactly: p) else {
             out.async { emit(["ev": "error", "msg": "pair_code needs host and port"]) }
             return
         }
-        node.pairWithCode(host: host, port: p16)
+        node.pairWithCode(host: host, port: p16, includeHistory: o["includeHistory"] as? Bool ?? true)
     case "accept":
         node.answerPairPrompt(accept: true)
     case "decline":
@@ -185,13 +185,47 @@ func handle(_ cmd: String, _ o: [String: Any]) {
         }
     case "send_text":
         guard let t = o["text"] as? String else { return }
-        node.sendText(t, otp: (o["otp"] as? Bool) ?? false)
+        node.sendText(t, otp: (o["otp"] as? Bool) ?? false, recipients: (o["peer"] as? String).map { [$0] }, requestReceipt: o["receipt"] as? Bool ?? false)
     case "send_image":
         guard let path = o["path"] as? String, let data = FileManager.default.contents(atPath: path) else {
             out.async { emit(["ev": "error", "msg": "cannot read image"]) }
             return
         }
-        node.sendImage(data, mime: (o["mime"] as? String) ?? "image/png", id: o["id"] as? String)
+        node.sendImage(data, mime: (o["mime"] as? String) ?? "image/png", id: o["id"] as? String, recipients: (o["peer"] as? String).map { [$0] }, requestReceipt: o["receipt"] as? Bool ?? false)
+    case "retry_clip":
+        let ok = (o["id"] as? String).map(node.retryClip) ?? false
+        out.async { emit(["ev": "clip_retried", "ok": ok]) }
+    case "send_file":
+        guard let path = o["path"] as? String, let peer = o["peer"] as? String else { return }
+        do {
+            let id = try node.queueFile(URL(fileURLWithPath: path), to: peer)
+            out.async { emit(["ev": "file_queued", "id": id]) }
+        } catch {
+            let msg = error.localizedDescription
+            out.async { emit(["ev": "error", "msg": msg]) }
+        }
+    case "list_files":
+        let files = node.fileTransferList().map { ["id": $0.id, "peer": $0.peer, "size": $0.size, "bytes": $0.bytes,
+                                                   "status": $0.status.rawValue, "name": $0.name, "inLibrary": $0.inLibrary,
+                                                   "hidden": $0.hidden ?? false, "wait": $0.waitReason ?? ""] as [String: Any] }
+        out.async { emit(["ev": "files", "files": files]) }
+    case "accept_file":
+        if let id = o["id"] as? String {
+            let accepted = node.acceptFile(id)
+            out.async { emit(["ev": "file_answered", "id": id, "accepted": accepted]) }
+        }
+    case "cancel_file":
+        if let id = o["id"] as? String { node.declineOrCancelFile(id) }
+    case "hide_file":
+        if let id = o["id"] as? String { node.removeFinishedFile(id) }
+    case "delete_file":
+        if let id = o["id"] as? String { _ = node.deleteReceivedFile(id) }
+    case "received_file":
+        if let id = o["id"] as? String {
+            let url = stateURL.appendingPathComponent("nearclip-test-export-" + UUID().uuidString)
+            let path = (try? node.exportReceivedFile(id, to: url)) != nil ? url.path : ""
+            out.async { emit(["ev": "file_path", "id": id, "path": path]) }
+        }
     case "announce_image":
         let id = node.announceImage()
         out.async { emit(["ev": "announced", "id": id]) }
@@ -205,7 +239,11 @@ func handle(_ cmd: String, _ o: [String: Any]) {
         if let n = o["name"] as? String { node.rename(n) }
     case "list":
         let snap = node.snapshot()
-        let clips = snap.history.filter { $0.groupId == snap.groupId }.map { clipJSON($0.clip, live: nil) }
+        let clips = snap.history.filter { $0.groupId == snap.groupId }.map { sc in
+            var entry = clipJSON(sc.clip, live: nil)
+            if sc.delivered == true { entry["delivered"] = true }
+            return entry
+        }
         out.async { emit(["ev": "history", "clips": clips]) }
     case "members":
         let snap = node.snapshot()

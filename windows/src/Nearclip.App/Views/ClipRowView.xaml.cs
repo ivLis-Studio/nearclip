@@ -101,7 +101,7 @@ public sealed partial class ClipRowView : UserControl
         if (item.Kind != ClipKind.Link && item.Kind != ClipKind.Text) Title.MaxLines = 1;
         SourceGlyph.Glyph = Model.SourceGlyph(sc);
         var source = Model.SourceName(sc);
-        var when = Format.Relative(c.Ts);
+        var when = Format.Relative(sc.OrderingTs);
         Caption.Text = sc.LocalOnly ? source + " · " + Loc.S("TooLarge") : source + " · " + when;
         Caption.Style = Controls.Themed.Style(sc.LocalOnly ? "TextWarning" : "TextSecondary");
         PinGlyph.Visibility = item.Pinned ? Visibility.Visible : Visibility.Collapsed;
@@ -111,6 +111,19 @@ public sealed partial class ClipRowView : UserControl
         ToolTipService.SetToolTip(PinButton, pinLabel);
         AutomationProperties.SetName(PinButton, pinLabel);
         AutomationProperties.SetName(this, Loc.F("Row_Accessible", accessible, source, when));
+        ReceiptLabels.Children.Clear();
+        var statuses = new List<string>();
+        foreach (var (peer, sent) in item.Receipts)
+        {
+            var status = Model.ReceiptStatus(sent, peer);
+            statuses.Add(status);
+            ReceiptLabels.Children.Add(new TextBlock
+            {
+                Text = status, FontSize = 11.5, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis,
+                Style = Controls.Themed.Style("TextSecondary"),
+            });
+        }
+        if (statuses.Count > 0) AutomationProperties.SetName(this, AutomationProperties.GetName(this) + " · " + string.Join(" · ", statuses));
         ContextFlyout = BuildMenu(item);
     }
 
@@ -139,6 +152,24 @@ public sealed partial class ClipRowView : UserControl
         var copy = new MenuFlyoutItem { Text = Loc.S("Copy"), Icon = new FontIcon { Glyph = "\uE8C8" } };
         copy.Click += (_, _) => AppHost.Current.Flyout?.CopyItem(item);
         menu.Items.Add(copy);
+        if (!item.Clip.Clip.IsCode && !item.Clip.LocalOnly && !Model.Settings.Paused && Model.OtherMembers.Any())
+        {
+            var send = new MenuFlyoutSubItem { Text = Loc.S("Files_SendToDevice"), Icon = new FontIcon { Glyph = "\uE724" } };
+            foreach (var peer in Model.OtherMembers)
+            {
+                var target = new MenuFlyoutItem { Text = peer.Name };
+                target.Click += (_, _) => Model.SendTo(item, peer.Id);
+                send.Items.Add(target);
+            }
+            menu.Items.Add(send);
+        }
+        foreach (var (peer, sent) in item.Receipts)
+        {
+            if (!Model.CanRetryClip(sent, peer)) continue;
+            var retry = new MenuFlyoutItem { Text = Loc.F("Clip_RetryTo", Model.DeviceNameOf(peer)) };
+            retry.Click += (_, _) => Model.RetryClip(sent);
+            menu.Items.Add(retry);
+        }
         if (item.Link is { } link)
         {
             var open = new MenuFlyoutItem { Text = Loc.S("OpenLink"), Icon = new FontIcon { Glyph = "\uE8A7" } };

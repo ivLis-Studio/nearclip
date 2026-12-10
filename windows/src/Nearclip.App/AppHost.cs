@@ -21,6 +21,7 @@ internal sealed class AppHost
     readonly HotKeyService _hotkey;
     ToastWindow? _toast;
     SettingsWindow? _settingsWindow;
+    FileTransfersWindow? _fileTransfers;
     AddDeviceWindow? _addDevice;
     OnboardingWindow? _onboarding;
     PairPromptWindow? _promptWindow;
@@ -183,7 +184,8 @@ internal sealed class AppHost
             if (a.StartsWith("nearclip:", StringComparison.OrdinalIgnoreCase))
             {
                 ShowAddDevice();
-                if (!Model.JoinLink(a)) Model.FailJoin("bad_uri");
+                if (_onboarding is not null) _onboarding.PrefillPairingLink(a);
+                else _addDevice?.AddView.PrefillPairingLink(a);
                 continue;
             }
             switch (a)
@@ -235,7 +237,7 @@ internal sealed class AppHost
 
     public void ApplyTheme()
     {
-        foreach (var w in new Window?[] { Flyout, _toast, _settingsWindow, _addDevice, _onboarding, _promptWindow })
+        foreach (var w in new Window?[] { Flyout, _toast, _fileTransfers, _settingsWindow, _addDevice, _onboarding, _promptWindow })
             if (w is not null) WindowHelper.ApplyTheme(w, Theme);
     }
 
@@ -249,6 +251,17 @@ internal sealed class AppHost
         }
         _settingsWindow.Navigate(page);
         WindowHelper.BringToFront(_settingsWindow);
+    }
+
+    public void ShowTransfers()
+    {
+        if (_fileTransfers is null)
+        {
+            _fileTransfers = new FileTransfersWindow(Model);
+            _fileTransfers.Closed += (_, _) => _fileTransfers = null;
+            WindowHelper.ApplyTheme(_fileTransfers, Theme);
+        }
+        WindowHelper.BringToFront(_fileTransfers);
     }
 
     public void ShowAddDevice()
@@ -330,6 +343,7 @@ internal sealed class AppHost
             (2, Loc.Raw("AddDevice_Ellipsis"), true, false),
             (3, Loc.Raw("PauseSyncing"), true, paused),
             (0, null, true, false),
+            (6, Loc.Raw("Files_Title"), true, false),
             (4, Loc.Raw("Settings_Ellipsis"), true, false),
             (5, Loc.Raw("Quit"), true, false),
         ]);
@@ -340,6 +354,7 @@ internal sealed class AppHost
             case 3: Model.SetPaused(!paused); break;
             case 4: ShowSettings("general"); break;
             case 5: Quit(); break;
+            case 6: ShowTransfers(); break;
         }
     }
 

@@ -195,11 +195,11 @@ void Handle(string cmd, JsonElement o)
             node.CreateTicket();
             break;
         case "pair_qr":
-            if (PairingInvite.TryParse(WireJson.Str(o, "uri")) is { } invite) node.Join(invite);
+            if (PairingInvite.TryParse(WireJson.Str(o, "uri")) is { } invite) node.Join(invite, WireJson.Bool(o, "includeHistory") ?? true);
             else Emit(w => { w.WriteString("ev", "pair_failed"); w.WriteString("reason", "bad_uri"); });
             break;
         case "pair_code":
-            if (WireJson.Str(o, "host") is { } host && WireJson.Long(o, "port") is { } pc) node.PairWithCode(host, (int)pc);
+            if (WireJson.Str(o, "host") is { } host && WireJson.Long(o, "port") is { } pc) node.PairWithCode(host, (int)pc, WireJson.Bool(o, "includeHistory") ?? true);
             else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "pair_code needs host and port"); });
             break;
         case "accept":
@@ -220,7 +220,7 @@ void Handle(string cmd, JsonElement o)
             }
             break;
         case "send_text":
-            if (WireJson.Str(o, "text") is { } text) node.SendText(text, WireJson.Bool(o, "otp") == true);
+            if (WireJson.Str(o, "text") is { } text) node.SendText(text, WireJson.Bool(o, "otp") == true, WireJson.Str(o, "peer"), WireJson.Bool(o, "receipt") == true);
             break;
         case "send_image":
         {
@@ -228,9 +228,72 @@ void Handle(string cmd, JsonElement o)
             byte[]? data = null;
             try { if (path is not null) data = File.ReadAllBytes(path); } catch (Exception) { }
             if (data is null) { Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "cannot read image"); }); break; }
-            node.SendImage(data, WireJson.Str(o, "mime") ?? "image/png", id: WireJson.Str(o, "id"));
+            node.SendImage(data, WireJson.Str(o, "mime") ?? "image/png", id: WireJson.Str(o, "id"), recipient: WireJson.Str(o, "peer"), requestReceipt: WireJson.Bool(o, "receipt") == true);
             break;
         }
+        case "retry_clip":
+            var retried = WireJson.Str(o, "id") is { } retryId && node.RetryClip(retryId);
+            Emit(w => { w.WriteString("ev", "clip_retried"); w.WriteBoolean("ok", retried); });
+            break;
+        case "send_file":
+            if (WireJson.Str(o, "path") is { } source && WireJson.Str(o, "peer") is { } to)
+            {
+                try
+                {
+                    var id = node.QueueFile(source, to);
+                    Emit(w => { w.WriteString("ev", "file_queued"); w.WriteString("id", id); });
+                }
+                catch (Exception e)
+                {
+                    Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", e.Message); });
+                }
+            }
+            break;
+        case "list_files":
+            Emit(w =>
+            {
+                w.WriteString("ev", "files");
+                w.WriteStartArray("files");
+                foreach (var file in node.FileTransfers())
+                {
+                    w.WriteStartObject();
+                    w.WriteString("id", file.Id); w.WriteString("peer", file.Peer); w.WriteString("name", file.Name);
+                    w.WriteNumber("size", file.Size); w.WriteNumber("bytes", file.Bytes); w.WriteString("status", file.Status);
+                    w.WriteBoolean("inLibrary", file.InLibrary); w.WriteBoolean("hidden", file.Hidden); w.WriteString("wait", file.WaitReason ?? "");
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            });
+            break;
+        case "accept_file":
+            if (WireJson.Str(o, "id") is { } offered)
+            {
+                var accepted = node.AcceptFile(offered);
+                Emit(w => { w.WriteString("ev", "file_answered"); w.WriteString("id", offered); w.WriteBoolean("accepted", accepted); });
+            }
+            break;
+        case "cancel_file":
+            if (WireJson.Str(o, "id") is { } pending) node.CancelFile(pending);
+            break;
+        case "hide_file":
+            if (WireJson.Str(o, "id") is { } toHide) node.DismissFile(toHide);
+            break;
+        case "delete_file":
+            if (WireJson.Str(o, "id") is { } toDelete) node.DeleteReceivedFile(toDelete);
+            break;
+        case "received_file":
+            if (WireJson.Str(o, "id") is { } received)
+            {
+                var file = Path.Combine(stateDir!, "file-export-" + Guid.NewGuid().ToString("D") + ".bin");
+                try
+                {
+                    using var output = File.Create(file);
+                    node.ExportReceivedFile(received, output);
+                }
+                catch (Exception) { File.Delete(file); file = ""; }
+                Emit(w => { w.WriteString("ev", "file_path"); w.WriteString("id", received); w.WriteString("path", file); });
+            }
+            break;
         case "announce_image":
         {
             var id = node.AnnounceImage();
@@ -257,7 +320,13 @@ void Handle(string cmd, JsonElement o)
             {
                 w.WriteString("ev", "history");
                 w.WriteStartArray("clips");
-                foreach (var c in clips) { w.WriteStartObject(); WriteClip(w, c.Clip, null); w.WriteEndObject(); }
+                foreach (var c in clips)
+                {
+                    w.WriteStartObject();
+                    WriteClip(w, c.Clip, null);
+                    if (c.Delivered == true) w.WriteBoolean("delivered", true);
+                    w.WriteEndObject();
+                }
                 w.WriteEndArray();
             });
             break;

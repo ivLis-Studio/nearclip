@@ -111,6 +111,15 @@ final class LoopbackTests: XCTestCase {
         // Bravo learns about Charlie through member gossip.
         b.wait("members include charlie") { if case .membersChanged(let l) = $0, l.contains(where: { $0.id == c.node.deviceId }) { return true } else { return nil } }
 
+        let sample = try XCTUnwrap(a.node.sendPairingTest("Pairing test sample", to: b.node.deviceId))
+        b.wait("live pairing test") { if case .clipAdded(let sc, true, _, false) = $0, sc.id == sample.id { return true } else { return nil } }
+        let barrier = try XCTUnwrap(a.node.sendText("After the pairing test"))
+        c.wait("later broadcast") { if case .clipAdded(let sc, true, _, false) = $0, sc.id == barrier.id { return true } else { return nil } }
+        XCTAssertFalse(c.node.snapshot().history.contains { $0.id == sample.id })
+        a.node.setPolicy(SyncPolicy(send: false), for: b.node.deviceId)
+        XCTAssertNil(a.node.sendPairingTest("Blocked sample", to: b.node.deviceId))
+        a.node.setPolicy(SyncPolicy(), for: b.node.deviceId)
+
         // Deletion propagates everywhere.
         a.node.delete(ids: [hello.id])
         b.wait("deleted on bravo") { if case .clipsDeleted(let ids) = $0, ids.contains(hello.id) { return true } else { return nil } }

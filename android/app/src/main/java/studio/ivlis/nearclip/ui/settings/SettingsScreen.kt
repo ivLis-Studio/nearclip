@@ -183,13 +183,7 @@ fun SettingsScreen(
                         title = stringResource(R.string.battery_title),
                         summary = stringResource(if (batteryOk) R.string.battery_unrestricted else R.string.battery_optimized),
                         icon = R.drawable.ic_battery_charging_full,
-                        onClick = {
-                            if (!batteryOk) {
-                                Actions.requestUnrestrictedBattery(context)
-                            } else {
-                                runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-                            }
-                        },
+                        onClick = { Actions.openBatterySettings(context) },
                     )
                     SettingsRow(
                         title = stringResource(R.string.notifications_title),

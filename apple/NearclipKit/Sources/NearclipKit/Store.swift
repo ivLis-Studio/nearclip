@@ -90,7 +90,7 @@ struct PersistedState: Codable {
     var endpoints: [String: [Endpoint]]
     var lastSeen: [String: Int64]
     var tombstones: [String: Int64]
-    var newestLocalTs: Int64?
+    var clipboardOrder: Int64?
     var policies: [String: SyncPolicy]?
 }
 
@@ -148,7 +148,7 @@ final class NodeStore {
                 }
                 loaded.append(c)
             }
-            history = loaded.sorted { $0.clip.ts > $1.clip.ts }
+            history = loaded.sorted { $0.orderingTs > $1.orderingTs }
             ids = Set(history.map(\.id))
         }
     }
@@ -170,13 +170,25 @@ final class NodeStore {
     func has(_ id: String) -> Bool { ids.contains(id) }
     func clip(_ id: String) -> StoredClip? { history.first { $0.id == id } }
 
-    func add(_ clip: StoredClip, blob: Data?) {
-        guard !ids.contains(clip.id) else { return }
-        if let blob { try? vault.write(blob, to: blobURL(clip.id)) }
-        let idx = history.firstIndex { $0.clip.ts < clip.clip.ts } ?? history.count
+    @discardableResult
+    func add(_ clip: StoredClip, blob: Data?) -> Bool {
+        guard !ids.contains(clip.id) else { return false }
+        if let blob {
+            do { try vault.write(blob, to: blobURL(clip.id)) }
+            catch { return false }
+        }
+        let idx = history.firstIndex { $0.orderingTs <= clip.orderingTs } ?? history.count
         history.insert(clip, at: idx)
         ids.insert(clip.id)
         saveSoon()
+        return true
+    }
+
+    func markDelivered(_ id: String) -> StoredClip? {
+        guard let i = history.firstIndex(where: { $0.id == id }), history[i].delivered != true else { return nil }
+        history[i].delivered = true
+        saveSoon()
+        return history[i]
     }
 
     @discardableResult
@@ -205,7 +217,7 @@ final class NodeStore {
         var drop = Set<String>()
         if retentionDays > 0 {
             let cutoff = now - Int64(retentionDays) * 86_400_000
-            for c in history where !c.pinned && c.clip.ts < cutoff { drop.insert(c.id) }
+            for c in history where !c.pinned && c.orderingTs < cutoff { drop.insert(c.id) }
         }
         let unpinned = history.filter { !$0.pinned && !drop.contains($0.id) }
         if unpinned.count > maxItems { for c in unpinned.suffix(unpinned.count - maxItems) { drop.insert(c.id) } }

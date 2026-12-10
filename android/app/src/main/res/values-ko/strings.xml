@@ -162,6 +162,13 @@
     <string name="pair_joiner_body">‘%s’에 같은 연결 코드가 표시되는지 확인한 뒤, 그 기기에서 ‘추가’를 선택하세요.</string>
     <string name="pair_success_title">연결됨</string>
     <string name="pair_success">‘%s’ 기기가 내 기기에 추가되었습니다.</string>
+    <string name="pair_test_send">테스트 클립 보내기</string>
+    <string name="pair_test_sending">보내는 중…</string>
+    <string name="pair_test_clip">Nearclip에서 보낸 테스트 클립입니다.</string>
+    <string name="pair_test_sent">테스트 클립을 보냈어요. 다른 기기의 기록에서 확인해 보세요.</string>
+    <string name="pair_test_failed">테스트 클립을 보내지 못했어요. 연결과 동기화 설정을 확인한 뒤 다시 시도하세요.</string>
+    <string name="pair_retry">다시 시도</string>
+    <string name="pair_rescan">QR 다시 스캔</string>
     <string name="pair_failed_title">연결하지 못했습니다</string>
     <string name="pair_error_no_ticket">코드가 만료되었습니다. ‘%s’에서 새 코드를 표시하세요.</string>
     <string name="pair_error_declined">‘%s’에서 거절했습니다.</string>
@@ -219,7 +226,7 @@
     <string name="copy_newest_on_open_summary">다른 기기에서 10분 안에 받은 클립이 있을 때</string>
     <string name="section_background">백그라운드</string>
     <string name="stay_connected">백그라운드에서 연결 유지</string>
-    <string name="stay_connected_summary">상시 알림이 표시됩니다.</string>
+    <string name="stay_connected_summary">앱을 닫아도 클립을 받습니다. 끄면 배터리를 절약하고 앱을 열 때 동기화합니다.</string>
     <string name="battery_title">배터리 최적화</string>
     <string name="battery_unrestricted">최적화 안 함 — 화면이 꺼져도 연결을 유지합니다.</string>
     <string name="battery_optimized">최적화됨 — Android가 연결을 일시중지할 수 있습니다.</string>
@@ -322,8 +329,6 @@
     <string name="permissions_body">몇 가지 허용이 필요합니다.</string>
     <string name="perm_notifications">알림</string>
     <string name="perm_notifications_reason">백그라운드 연결 상태와 연결 요청을 표시합니다.</string>
-    <string name="perm_battery">배터리 최적화 안 함</string>
-    <string name="perm_battery_reason">선택 사항. 화면이 꺼져 있어도 연결을 유지합니다.</string>
     <string name="add_devices_title">기기 추가하기</string>
     <string name="add_devices_body">다른 기기에서 Nearclip을 연 다음 QR 코드를 스캔하거나 주변 기기에서 선택하세요.</string>
     <plurals name="connected_to_devices">
@@ -333,7 +338,7 @@
         <item quantity="other">%d대 연결됨</item>
     </plurals>
     <plurals name="sent_to_devices">
-        <item quantity="other">기기 %d대로 보냄</item>
+        <item quantity="other">기기 %d대로 전송 대기 중</item>
     </plurals>
     <plurals name="deleted_clips">
         <item quantity="other">클립 %d개 삭제됨</item>
@@ -357,4 +362,46 @@
     <string name="update_failed">확인하지 못했습니다. 눌러서 다시 시도해주세요.</string>
     <string name="update_check_detail">GitHub에서 새 버전을 확인합니다.</string>
     <string name="store_updates">업데이트는 스토어에서 관리합니다.</string>
+    <string name="file_transfers">전송</string>
+    <string name="transfer_send_file">파일 보내기…</string>
+    <string name="transfer_choose_device">어느 기기로 보낼까요?</string>
+    <string name="transfer_all_devices">모든 기기</string>
+    <string name="transfer_send_to_device">기기로 보내기</string>
+    <string name="transfer_back">뒤로</string>
+    <string name="transfer_empty">받은 요청과 보낸 파일이 여기에 표시됩니다.</string>
+    <string name="transfer_queued">이미지 전송을 요청했어요. 받는 기기에서 수락하세요.</string>
+    <string name="transfer_queue_failed">파일을 보낼 수 없어요. 저장 공간과 상대 기기를 확인해주세요.</string>
+    <string name="transfer_accept_failed">남은 저장 공간과 동기화 설정을 확인해주세요.</string>
+    <string name="transfer_file_saved">파일을 저장했어요</string>
+    <string name="transfer_save_failed">파일을 저장하지 못했어요</string>
+    <string name="transfer_update">상대 기기의 Nearclip을 업데이트하세요</string>
+    <string name="transfer_waiting_acceptance">수락 대기 중</string>
+    <string name="transfer_waiting_device">기기 연결 대기 중</string>
+    <string name="transfer_incoming">받기 요청</string>
+    <string name="transfer_active">전송 중…</string>
+    <string name="transfer_resume">연결되면 이어서 전송</string>
+    <string name="transfer_received">수신 완료</string>
+    <string name="transfer_declined">거절됨</string>
+    <string name="transfer_cancelled">취소됨</string>
+    <string name="transfer_error">전송 실패</string>
+    <string name="transfer_accept">받기</string>
+    <string name="transfer_decline">거절</string>
+    <string name="transfer_retry">다시 시도</string>
+    <string name="transfer_save">다른 이름으로 저장…</string>
+    <string name="transfer_library">받은 파일</string>
+    <string name="transfer_hide">전송 목록에서 숨기기</string>
+    <string name="transfer_delete_file">파일 삭제</string>
+    <string name="transfer_delete_title">이 파일을 삭제할까요?</string>
+    <string name="transfer_delete_body">이 기기의 Nearclip에 저장된 파일이 삭제됩니다.</string>
+    <string name="transfer_delete_failed">파일을 삭제하지 못했어요.</string>
+    <string name="transfer_policy_paused">이 기기의 동기화 설정으로 일시정지됨</string>
+    <string name="transfer_peer_paused">상대 기기에서 일시정지됨</string>
+    <string name="transfer_checking">연결 확인 중…</string>
+    <string name="pair_import_history">최근 클립보드 기록 가져오기</string>
+    <string name="pair_import_history_body">끄면 연결 이후에 복사한 항목만 동기화합니다.</string>
+    <string name="clip_received_by">%1$s에서 받음</string>
+    <string name="clip_waiting_for">%1$s 수신 대기 중</string>
+    <string name="clip_receipt_unavailable">%1$s에서 도착 확인을 지원하지 않음</string>
+    <string name="clip_retry_to">%1$s에 다시 보내기</string>
+    <string name="clip_retry_failed">다시 보내지 못했어요.</string>
 </resources>

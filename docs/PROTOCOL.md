@@ -257,7 +257,7 @@ All are JSON messages (type byte `0x01`); `t` is the message type.
 ### 6.1 Clips
 
 ```json
-{"t":"clip","live":true,"clip":{"id":"<uuid>","ts":1792800000000,"src":"<origin id>","kind":"text","text":"hello"}}
+{"t":"clip","live":true,"ageMs":0,"clip":{"id":"<uuid>","ts":1792800000000,"src":"<origin id>","kind":"text","text":"hello"}}
 ```
 
 | Field | Kind | Meaning |
@@ -272,6 +272,8 @@ All are JSON messages (type byte `0x01`); `t` is the message type.
 | `size` | image | blob length in bytes, 1 … 33 554 432 (32 MiB) |
 | `sha` | image | `hex(SHA-256(blob))` |
 | `w`, `h` | image | pixel size (optional) |
+| `historyFor` | all | tokens for members that requested sync only from pairing and were known when the clip was created (optional on older clips) |
+| `receipt` | all | `true` requests delivery confirmation for a manually selected recipient (optional) |
 
 For `image` the `clip` message is followed (possibly interleaved with other messages) by
 `ceil(size / 1 MiB)` chunk frames with indexes `0 … n-1` in order. The receiver assembles them, checks
@@ -284,11 +286,17 @@ is discarded.
 1. Store it in history (associated with the current group).
 2. Forward it to every *other* open member session with the same `live` value — this makes partially
    connected meshes converge.
-3. If it is `live`, newer (`ts`) than the newest clip this device produced or applied, and auto-apply
-   is enabled, write it to the system clipboard (platform rules: DESIGN.md). Catch-up clips are never
-   auto-applied, except by the mobile "copy latest on open" behaviour (DESIGN.md).
+3. If it is `live` and at least as recent as the last clipboard action on this device, apply it according to
+   the platform’s auto-apply setting (DESIGN.md). Mobile clients may apply recent catch-up clips when
+   their “copy latest on open” setting is enabled.
 
-Known or tombstoned ids are ignored and not forwarded.
+Senders include an optional outer `ageMs` measured from their local copy or normalized receive time.
+The receiver subtracts the clamped age (0–30 days) from its local time at receipt. A relay preserves
+this age and adds the time the clip spent on the relay. This timestamp orders clipboard activity and
+history locally. The origin’s `ts` is preserved for compatibility and verification-code expiry. When an
+older sender omits `ageMs`, use the lesser of its `ts` and local receive time.
+
+Known or tombstoned ids do not trigger another clip application or forward. A stored clip may be acknowledged again.
 
 ### 6.2 Inventory and catch-up
 
@@ -301,7 +309,22 @@ Right after the `welcome` exchange each side sends
 with its newest ≤ 200 clips of the current group that are ≤ 7 days old and its tombstones ≤ 30 days
 old. The receiver applies `dels` (6.3) and requests the clips it neither has nor has tombstoned with
 `{"t":"want","ids":["…"]}`, which is answered with `clip` messages (`live: false`). Images larger
-than 16 MiB are skipped during catch-up (the requester MUST NOT re-request them in the same session).
+than 16 MiB are skipped during catch-up for older peers. If the requesting peer advertised `file1`, the
+catch-up limit is 30,000,000 bytes. A requester MUST NOT re-request an image in the same session.
+
+With `freshhistory1`, the joiner may include a new UUID as its `device.historyToken` in `pair_request`.
+It preserves that token for the membership lifetime and advertises it again in each member
+`welcome`. The native apps use this mode by default. Selecting “Import recent clipboard history”
+omits the token. A new copy records the tokens for known active members in `historyFor` at creation.
+Senders only offer or forward matching clips to a member with a token, and that member checks the
+token before accepting content. This also covers offline catch-up after pairing. With an older
+peer, a protected joiner accepts only direct live clips within the pairing time window.
+
+When both peers advertise `clipreceipt1`, the named recipient responds with
+`{"t":"clip_receipt","id":"<uuid>"}` after storing a manual clip with `receipt: true`. For images, this
+follows complete receipt and checksum verification. The origin accepts the receipt only on the
+addressed member’s current session and persists it on the corresponding history item. A retry
+uses the original clip id. An existing clip can be acknowledged during inventory catch-up.
 
 ### 6.3 Deletion
 
@@ -367,7 +390,7 @@ A phone that finds a verification code in a new text message (Android: also Kaka
 other devices, so that it can be pasted on the computer where it is asked for:
 
 ```json
-{"t":"clip","live":true,"clip":{"id":"<uuid>","ts":1792800000000,"src":"<phone id>","kind":"text","text":"482915","otp":true}}
+{"t":"clip","live":true,"ageMs":0,"clip":{"id":"<uuid>","ts":1792800000000,"src":"<phone id>","kind":"text","text":"482915","otp":true}}
 ```
 
 * A code clip is an ordinary text clip (6.1) with `otp: true`: it is stored, forwarded with the flag, deleted and
@@ -392,13 +415,59 @@ through notification access; Android 15+ hides codes from listeners it does not 
 RECEIVE_SENSITIVE_NOTIFICATIONS allow`). iOS lets no app read other apps' notifications: a Shortcuts automation on
 Message runs the app's "Send Verification Code" action with the message text (text messages only).
 
+### 6.8 File transfers
+
+Peers advertise `file1` in `welcome.features`. A transfer belongs to one pair of devices in the current group.
+Every message goes over their registered member session, using the same encryption over LAN and Tailscale.
+Peers only send offers and file data to the selected recipient. File transfers are not included in history
+inventory and are never forwarded by other group members.
+
+```json
+{"t":"file_offer","id":"<uuid>","name":"Archive.zip","size":45000000,"sha":"<lowercase hex SHA-256>"}
+{"t":"file_pull","id":"<uuid>","index":0}
+{"t":"file_status","id":"<uuid>","status":"completed"}
+```
+
+1. The sender stages the file and persists its manifest before sending the offer. It repeats the offer on
+   reconnect while the transfer is pending. The receiver stores the offer without binary data.
+2. The receiver checks storage and device policy before accepting. It can automatically accept files of at
+   most 30,000,000 bytes. A larger file stays pending until the user accepts it from the transfer list.
+3. The receiver requests a chunk beginning at `index`. When both peers advertise `filewindow1`, it may
+   request up to four consecutive chunks with `"count":4`. The sender replies in order with a chunk frame
+   (section 3) for each requested index that exists. With a legacy peer, omit `count` and request one chunk.
+   Chunks are 1 MiB except for the last one. No payload is sent before the receiver requests it. The receiver
+   persists the contiguous prefix. After a reconnect it requests the next whole chunk from that prefix.
+   An empty file needs no chunks.
+4. After receiving exactly the advertised size and checking SHA-256, the receiver persists completion and
+   replies with `completed`. Only this reply means the receiver stored the file. The receiver repeats its
+   receipt if it gets another offer with the same ID, size and checksum.
+5. Other terminal replies are `declined` (receiver declined), `cancelled` (either peer cancelled) and
+   `failed` (storage or verification failed). A cancelled transfer is not resumed. A failed sender can
+   create a fresh offer with a new ID. Unfinished bytes are never exposed as a received file.
+
+A `filewindow1` peer may send `{"t":"file_pause","id":"<uuid>"}` when its send or receive policy
+turns off for an active transfer. The sending peer reoffers when its send policy turns back on. The
+receiving peer resumes pulls when its receive policy turns back on. If a requested window makes no
+progress, receivers can request it again with backoff. Ignore duplicates before the current prefix.
+
+The sender's staged original and the receiver's partial or verified file are encrypted locally in
+authenticated records with a device-local key. A file can be exported after verification. Received files
+remain available in the local library after a group change. Hiding a transfer row leaves the file in the
+library. Deleting a library file removes the local copy and keeps an acknowledgment long enough to avoid
+receiving it again after reconnect.
+
+Apps display a per-device request, resume and completion state. Large clipboard images are staged as files so
+they can be saved at full quality. Smaller clipboard images follow section 6.1. File size is a 64-bit byte
+count bounded by the chunk index space and available storage. No Nearclip server stores the payload.
+
 ## 7. Limits
 
 | Limit | Value |
 |---|---|
 | Text clip | 4 MiB UTF-8 (larger copies are not synced; the UI says so) |
 | Image clip | 32 MiB; send PNG, or JPEG (quality 0.9) when the PNG exceeds the limit |
-| Catch-up images | ≤ 16 MiB each |
+| Catch-up images | ≤ 30,000,000 bytes for peers advertising `file1`, otherwise ≤ 16 MiB |
+| Automatic file reception | ≤ 30,000,000 bytes. Larger files require approval. |
 | Inventory | newest 200 clips ≤ 7 days old |
 | Tombstones | kept 30 days |
 | Local history | default 1 000 unpinned clips / 30 days (user setting) |
@@ -446,19 +515,21 @@ object per line on **stdin** (commands). stderr is free-form logging.
 | `announced` | `id` — answer to `announce_image` |
 | `deleted` | `id` |
 | `members` | `members` (the full current list) |
-| `history` | `clips`: `[{id,ts,src,kind,text?,sha?,size?}]`, newest first |
+| `history` | `clips`: `[{id,ts,src,kind,text?,sha?,size?,delivered?}]`, newest first |
+| `clip_retried` | `ok` — result of `retry_clip` |
 | `left` | `reason` (this device left its group, e.g. `removed`) |
 | `error` | `msg` |
 
 | Command | Fields | Effect |
 |---|---|---|
 | `ticket` | | create a QR ticket, emit `ticket` |
-| `pair_qr` | `uri` | join via a QR URI (dial `h` / `p`) |
-| `pair_code` | `host`, `port` | join via code pairing: emit `pair_sas`, then `paired` or `pair_failed` |
+| `pair_qr` | `uri`, optional `includeHistory` (default `true`) | join via a QR URI (dial `h` / `p`) |
+| `pair_code` | `host`, `port`, optional `includeHistory` (default `true`) | join via code pairing: emit `pair_sas`, then `paired` or `pair_failed` |
 | `accept` / `decline` | `peer` | answer a `pair_prompt` |
 | `connect` | `host`, `port` | dial a member session |
-| `send_text` | `text` (+ `otp`: `true` for a verification code, 6.7) | new live text clip from this device |
-| `send_image` | `path`, `mime` (+ `id` from `announce_image`) | new live image clip (the file bytes are the blob) |
+| `send_text` | `text`, optional `peer`, `receipt`, and `otp` (6.7) | new live text clip from this device |
+| `send_image` | `path`, `mime`, optional `peer`, `receipt`, and `id` from `announce_image` | new live image clip (the file bytes are the blob) |
+| `retry_clip` | `id` | retry an unconfirmed manual clip for the same recipient |
 | `announce_image` | | announce a live image (6.6), emit `announced` |
 | `cancel_image` | `id` | cancel an announcement |
 | `delete` | `id` | delete a clip everywhere |

@@ -38,6 +38,7 @@
                             <MenuFlyoutItem.Icon><FontIcon x:Name="MenuPauseGlyph" Glyph="&#xE769;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Name="FilesMenu" Click="Files_Click" Text="{m:Str Key=Files_Title}" />
                         <MenuFlyoutItem Click="Settings_Click" Text="{m:Str Key=Settings_Ellipsis}">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>

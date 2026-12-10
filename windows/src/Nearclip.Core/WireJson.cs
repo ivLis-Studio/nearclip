@@ -70,7 +70,7 @@ public static class WireJson
     public static byte[] Welcome(MemberRecord device, IEnumerable<MemberRecord> members, IEnumerable<Endpoint> addrs, bool extended = false) => Object(w =>
     {
         w.WriteString("t", "welcome");
-        if (extended) { w.WriteStartArray("features"); w.WriteStringValue("policy1"); w.WriteStringValue("rekey1"); w.WriteEndArray(); }
+        if (extended) { w.WriteStartArray("features"); w.WriteStringValue("policy1"); w.WriteStringValue("rekey1"); w.WriteStringValue("file1"); w.WriteStringValue("filewindow1"); w.WriteStringValue("freshhistory1"); w.WriteStringValue("clipreceipt1"); w.WriteEndArray(); }
         w.WritePropertyName("device"); WriteMember(w, device);
         w.WritePropertyName("members"); WriteMembers(w, members);
         w.WriteStartArray("addrs");
@@ -93,10 +93,11 @@ public static class WireJson
         w.WriteEndArray();
     });
 
-    public static byte[] ClipMessage(Clip c, bool live) => Object(w =>
+    public static byte[] ClipMessage(Clip c, bool live, long ageMs) => Object(w =>
     {
         w.WriteString("t", "clip");
         w.WriteBoolean("live", live);
+        w.WriteNumber("ageMs", ageMs);
         w.WritePropertyName("clip"); WriteClip(w, c);
     });
 
@@ -153,8 +154,15 @@ public static class WireJson
         w.WriteNumber("addedAt", m.AddedAt);
         w.WriteNumber("updatedAt", m.UpdatedAt);
         w.WriteBoolean("removed", m.Removed);
+        if (m.HistoryToken is not null) w.WriteString("historyToken", m.HistoryToken);
         w.WriteEndObject();
     }
+
+    public static byte[] ClipReceipt(string id) => Object(w =>
+    {
+        w.WriteString("t", "clip_receipt");
+        w.WriteString("id", id);
+    });
 
     public static void WriteMembers(Utf8JsonWriter w, IEnumerable<MemberRecord> members)
     {
@@ -177,6 +185,13 @@ public static class WireJson
         if (c.W is { } width) w.WriteNumber("w", width);
         if (c.H is { } height) w.WriteNumber("h", height);
         if (c.IsCode) w.WriteBoolean("otp", true);
+        if (c.Receipt == true) w.WriteBoolean("receipt", true);
+        if (c.HistoryFor is { } historyFor)
+        {
+            w.WriteStartArray("historyFor");
+            foreach (var token in historyFor) w.WriteStringValue(token);
+            w.WriteEndArray();
+        }
         if (c.Recipients is { } to) { w.WriteStartArray("recipients"); foreach (var id in to) w.WriteStringValue(id); w.WriteEndArray(); }
         w.WriteEndObject();
     }
@@ -219,8 +234,10 @@ public static class WireJson
         var id = Ids.Norm(Str(e, "id"));
         if (id.Length == 0) return null;
         return new MemberRecord(id, Str(e, "name") ?? "", Str(e, "platform") ?? "", Str(e, "model"), Str(e, "app"),
-            Long(e, "addedAt") ?? 0, Long(e, "updatedAt") ?? 0, Bool(e, "removed") ?? false);
+            Long(e, "addedAt") ?? 0, Long(e, "updatedAt") ?? 0, Bool(e, "removed") ?? false, ReadHistoryToken(Str(e, "historyToken")));
     }
+
+    static string? ReadHistoryToken(string? value) => Guid.TryParseExact(value, "D", out var token) ? token.ToString("D") : null;
 
     public static List<MemberRecord> ReadMembers(JsonElement o, string key) =>
         Arr(o, key).Select(ReadMember).Where(m => m is not null).Select(m => m!).ToList();
@@ -245,7 +262,10 @@ public static class WireJson
         return new Clip(id, Long(e, "ts") ?? 0, Ids.Norm(Str(e, "src")), kind, Str(e, "text"), Str(e, "mime"), Long(e, "size"),
             Str(e, "sha")?.ToLowerInvariant(), (int?)Long(e, "w"), (int?)Long(e, "h"),
             kind == "text" && Bool(e, "otp") == true ? true : null,
-            recipients);
+            recipients,
+            Prop(e, "historyFor") is null ? null : Arr(e, "historyFor").Where(x => x.ValueKind == JsonValueKind.String)
+                .Select(x => ReadHistoryToken(x.GetString())).OfType<string>().ToArray(),
+            Bool(e, "receipt"));
     }
 
     public static List<IdTs> ReadIdTs(JsonElement o, string key) =>

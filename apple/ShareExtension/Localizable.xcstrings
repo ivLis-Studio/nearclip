@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "For images over 30 MB, save the original and send it from Transfers in Nearclip.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30MB를 넘는 이미지는 원본을 저장한 뒤 Nearclip 앱의 전송 화면에서 보내세요."
+          }
+        }
+      }
+    },
     "Connecting…": {
       "localizations": {
         "ko": {

@@ -16,6 +16,7 @@ struct AddDeviceWindowContent: View {
 struct AddDevicePane: View {
     let model: AppModel
     var compact = false
+    @State private var includeHistory = false
     @State private var showAddress = false
     @State private var host = ""
     @State private var port = "45821"
@@ -95,6 +96,7 @@ struct AddDevicePane: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            PairHistoryToggle(includeHistory: $includeHistory)
             if model.nearby.isEmpty {
                 VStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -111,7 +113,7 @@ struct AddDevicePane: View {
                 ScrollView {
                     VStack(spacing: 6) {
                         ForEach(model.nearby) { d in
-                            NearbyRow(device: d) { model.pair(with: d) }
+                            NearbyRow(device: d) { model.pair(with: d, includeHistory: includeHistory) }
                         }
                     }
                 }
@@ -126,7 +128,7 @@ struct AddDevicePane: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
                         Button("Pair") {
-                            if let p = UInt16(port), !host.isEmpty { model.pair(host: host.trimmingCharacters(in: .whitespaces), port: p) }
+                            if let p = UInt16(port), !host.isEmpty { model.pair(host: host.trimmingCharacters(in: .whitespaces), port: p, includeHistory: includeHistory) }
                         }
                         .disabled(host.isEmpty || UInt16(port) == nil)
                     }
@@ -134,7 +136,7 @@ struct AddDevicePane: View {
                         TextField("Or paste a nearclip:// link", text: $link)
                             .textFieldStyle(.roundedBorder)
                         Button("Join") {
-                            if !model.join(link: link) { model.joinState = .failed("bad_uri") }
+                            if !model.join(link: link, includeHistory: includeHistory) { model.joinState = .failed("bad_uri") }
                         }
                         .disabled(link.isEmpty)
                     }
@@ -201,6 +203,9 @@ struct JoinProgressView: View {
             switch model.joinState {
             case .idle:
                 EmptyView()
+            case .reviewLink(let link, let name):
+                PairLinkOptions(model: model, link: link, name: name)
+                    .id(link)
             case .connecting(let name):
                 ProgressView().controlSize(.large).padding(.bottom, 4)
                 Text("Connecting to ‘\(name)’…").font(.headline)
@@ -220,7 +225,7 @@ struct JoinProgressView: View {
                 }
                 Button("Cancel") { model.cancelJoin() }
                     .keyboardShortcut(.cancelAction)
-            case .success(let name):
+            case .success(let name, _):
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 52))
                     .foregroundStyle(Brand.online)

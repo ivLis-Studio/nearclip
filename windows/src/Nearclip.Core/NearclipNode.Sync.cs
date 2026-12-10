@@ -9,21 +9,37 @@ public sealed partial class NearclipNode
     // ================================================================ clips (PROTOCOL.md §6.1)
 
     public SyncPolicy PolicyFor(string id) => Q.Invoke(() => _store.State.Policies.GetValueOrDefault(id) ?? new SyncPolicy());
-    public void SetPolicy(string id, SyncPolicy policy) => Q.Invoke(() => { _store.State.Policies[id] = policy; _store.SaveNow(); });
+    public void SetPolicy(string id, SyncPolicy policy) => Q.Invoke(() =>
+    {
+        var old = FilePolicy(id);
+        _store.State.Policies[id] = policy;
+        _store.SaveNow();
+        FilePolicyChanged(id, old, policy);
+    });
     bool CanSend(Clip c, PeerSession s) => s.PeerId is { } id && !c.IsExpired(Clock.NowMs()) &&
         (c.Recipients is null || (s.SupportsPolicies && c.IsAddressedTo(id))) &&
+        (_store.Members.GetValueOrDefault(id)?.HistoryToken is not { } token || c.HistoryFor?.Contains(token) == true) &&
         (_store.State.Policies.GetValueOrDefault(id) ?? new SyncPolicy()).Permits(c, true);
     bool CanReceive(Clip c) => !c.IsExpired(Clock.NowMs()) && c.IsAddressedTo(DeviceId) &&
         (_store.State.Policies.GetValueOrDefault(c.Src) ?? new SyncPolicy()).Permits(c, false);
+
+    bool InHistoryScope(Clip c, PeerSession s, bool live) =>
+        OwnRecord.HistoryToken is not { } token || (c.HistoryFor?.Contains(token) ??
+            (!s.SupportsFreshHistory && live && c.Src == s.PeerId && c.Ts >= _store.State.JoinedAt && c.Ts <= Clock.NowMs() + 60_000));
 
     StoredClip Produce(Clip c, byte[]? blob)
     {
         var peers = _store.Members.Values.Where(m => !m.Removed && m.Id != DeviceId).ToArray();
         var allowed = peers.Where(m => (_store.State.Policies.GetValueOrDefault(m.Id) ?? new SyncPolicy()).Permits(c, true)).Select(m => m.Id).ToArray();
+        c = c with { HistoryFor = _store.Members.Values.Where(m => !m.Removed).Select(m => m.HistoryToken).OfType<string>().ToArray() };
         if (c.Recipients is { } requested) c = c with { Recipients = requested.Where(allowed.Contains).ToArray() };
-        else if (allowed.Length != peers.Length) c = c with { Recipients = allowed };
-        _newestLocalTs = c.Ts;
-        _store.State.NewestLocalTs = c.Ts;
+        else if ((c.Receipt == true && allowed.Length == 1) || allowed.Length != peers.Length) c = c with { Recipients = allowed };
+        if (c.Recipients?.Length != 1) c = c with { Receipt = null };
+        if (!c.IsCode)
+        {
+            _newestLocalTs = Clock.NowMs();
+            _store.State.ClipboardOrder = _newestLocalTs;
+        }
         var sc = new StoredClip(c, GroupId, false, Clock.NowMs(), DeviceName, Platform);
         _store.Add(sc, blob);
         var sent = 0;
@@ -43,32 +59,43 @@ public sealed partial class NearclipNode
     void SendClip(Clip c, byte[]? blob, bool live, PeerSession s)
     {
         if (!s.IsMember || !CanSend(c, s)) return;
+        var now = Clock.NowMs();
+        var order = _store.Get(c.Id)?.OrderingTs ?? Math.Min(c.Ts, now);
+        var age = now - Math.Clamp(order, now - 30 * Wire.DayMs, now);
         if (c.IsImage)
         {
             if (blob is null) return;
-            s.SendJson(ClipMessage(c, live));
+            s.SendJson(ClipMessage(c, live, age));
             uint index = 0;
             for (var offset = 0; offset < blob.Length; offset += Wire.ChunkSize, index++)
                 s.SendChunk(c.Id, index, blob.AsSpan(offset, Math.Min(Wire.ChunkSize, blob.Length - offset)));
         }
         else
         {
-            s.SendJson(ClipMessage(c, live));
+            s.SendJson(ClipMessage(c, live, age));
         }
     }
 
-    void HandleClip(Clip c, bool live, PeerSession s)
+    void HandleClip(Clip c, bool live, long? ageMs, PeerSession s)
     {
         if (!c.IsText && !c.IsImage) return;
-        if (!CanReceive(c) || _store.Has(c.Id) || _store.State.Tombstones.ContainsKey(c.Id))
+        if (!CanReceive(c) || !InHistoryScope(c, s, live) || _store.State.Tombstones.ContainsKey(c.Id))
         {
             if (c.IsImage) s.SkipBlobs.Add(c.Id);
             return;
         }
+        if (_store.Get(c.Id) is { } existing)
+        {
+            SendClipReceipt(existing, s);
+            if (c.IsImage) s.SkipBlobs.Add(c.Id);
+            return;
+        }
+        var now = Clock.NowMs();
+        var order = ageMs is { } age ? now - Math.Clamp(age, 0, 30 * Wire.DayMs) : Math.Min(c.Ts, now);
         if (c.IsText)
         {
             if (c.Text is not { } t || System.Text.Encoding.UTF8.GetByteCount(t) > Wire.MaxText) return;
-            AcceptClip(c, null, live, s);
+            AcceptClip(c, null, order, live, s);
             return;
         }
         if (c.Size is not { } size || size <= 0 || size > Wire.MaxImage || c.Sha is not { Length: 64 } || !_syncImages)
@@ -79,13 +106,14 @@ public sealed partial class NearclipNode
             return;
         }
         if (s.PendingBlobs.ContainsKey(c.Id)) return;
-        s.PendingBlobs[c.Id] = new PendingBlob(c, live);
+        s.SkipBlobs.Remove(c.Id);
+        s.PendingBlobs[c.Id] = new PendingBlob(c, live, order);
         if (live) StartTransfer(c, size, s);
     }
 
     internal void SessionChunk(PeerSession s, string clipId, uint index, ReadOnlyMemory<byte> data)
     {
-        if (s.Retired || s.SkipBlobs.Contains(clipId) || !s.PendingBlobs.TryGetValue(clipId, out var p)) return;
+        if (s.Retired || HandleFileChunk(s, clipId, index, data) || s.SkipBlobs.Contains(clipId) || !s.PendingBlobs.TryGetValue(clipId, out var p)) return;
         var size = p.Clip.Size ?? 0;
         if (index != p.Next || data.Length == 0 || data.Length > Wire.ChunkSize || p.Data.Length + data.Length > size)
         {
@@ -114,28 +142,65 @@ public sealed partial class NearclipNode
             DropTransfer(clipId, s, "cancelled");
             return;
         }
-        AcceptClip(p.Clip, blob, p.Live, s);
+        AcceptClip(p.Clip, blob, p.Order, p.Live, s);
     }
 
-    void AcceptClip(Clip c, byte[]? blob, bool live, PeerSession? from)
+    void AcceptClip(Clip c, byte[]? blob, long order, bool live, PeerSession from)
     {
-        if (!CanReceive(c)) { if (from is not null) DropTransfer(c.Id, from, "cancelled"); return; }
+        if (!CanReceive(c) || !InHistoryScope(c, from, live)) { DropTransfer(c.Id, from, "cancelled"); return; }
         _transfers.Remove(c.Id);
         _store.Members.TryGetValue(c.Src, out var src);
-        var sc = new StoredClip(c, GroupId, false, Clock.NowMs(), src?.Name, src?.Platform);
+        var sc = new StoredClip(c, GroupId, false, Clock.NowMs(), src?.Name, src?.Platform, LocalOrder: order);
         _store.Add(sc, blob);
+        if (c.Receipt == true && c.Src == from.PeerId && from.SupportsClipReceipts)
+        {
+            _store.SaveNow();
+            SendClipReceipt(sc, from);
+        }
         // Forward to every other open member session so partially connected meshes converge.
         foreach (var other in _online.Values.ToList())
             if (other != from) SendClip(c, blob, live, other);
         // A verification code is offered by the app, not written to the clipboard on its own (§6.7).
-        var apply = live && c.Src != DeviceId && c.Ts > _newestLocalTs && !c.IsCode;
+        var apply = live && c.Src != DeviceId && order >= Math.Min(_newestLocalTs, Clock.NowMs()) && !c.IsCode;
         if (apply)
         {
-            _newestLocalTs = c.Ts;
-            _store.State.NewestLocalTs = c.Ts;
+            _newestLocalTs = order;
+            _store.State.ClipboardOrder = order;
+            _store.SaveSoon();
         }
         Emit(new NodeEvent.ClipAdded(sc, live, apply, false));
         Prune();
+    }
+
+    public bool? SupportsClipReceipts(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer)?.SupportsClipReceipts);
+
+    public bool RetryClip(string id) => Q.Invoke(() =>
+    {
+        if (_paused || _store.Get(id) is not { } sc || sc.GroupId != GroupId || sc.Clip.Src != DeviceId ||
+            sc.Clip.Receipt != true || sc.Delivered == true || sc.Clip.Recipients is not [var peer] ||
+            _online.GetValueOrDefault(peer) is not { SupportsClipReceipts: true, IsMember: true } s || !CanSend(sc.Clip, s))
+            return false;
+        var blob = sc.Clip.IsImage ? _store.ReadBlob(id) : null;
+        if (sc.Clip.IsImage && blob is null) return false;
+        SendClip(sc.Clip, blob, true, s);
+        return true;
+    });
+
+    void SendClipReceipt(StoredClip sc, PeerSession s)
+    {
+        if (s.SupportsClipReceipts && sc.GroupId == GroupId && sc.Clip.Receipt == true && sc.Clip.Src == s.PeerId &&
+            sc.Clip.Recipients is [var peer] && peer == DeviceId)
+            s.SendJson(ClipReceipt(sc.Id));
+    }
+
+    void HandleClipReceipt(JsonElement o, PeerSession s)
+    {
+        if (!s.SupportsClipReceipts || s.PeerId is not { } peer || _online.GetValueOrDefault(peer) != s ||
+            _store.Get(Ids.Norm(Str(o, "id"))) is not { } sc || sc.GroupId != GroupId ||
+            sc.Clip.Src != DeviceId || sc.Clip.Receipt != true || sc.Delivered == true ||
+            sc.Clip.Recipients is not [var recipient] || peer != recipient) return;
+        if (_store.Replace(sc with { Delivered = true }) is { } updated)
+            Emit(new NodeEvent.ClipUpdated(updated));
     }
 
     // ================================================================ transfers in progress (§6.6)
@@ -230,9 +295,9 @@ public sealed partial class NearclipNode
         var now = Clock.NowMs();
         var gid = GroupId;
         var clips = _store.History
-            .Where(c => c.GroupId == gid && !c.LocalOnly && c.Clip.Ts >= now - 7 * Wire.DayMs && CanSend(c.Clip, s))
+            .Where(c => c.GroupId == gid && !c.LocalOnly && c.OrderingTs >= now - 7 * Wire.DayMs && CanSend(c.Clip, s))
             .Take(200)
-            .Select(c => new IdTs(c.Id, c.Clip.Ts))
+            .Select(c => new IdTs(c.Id, c.OrderingTs))
             .ToList();
         var dels = _store.State.Tombstones.Where(t => t.Value >= now - 30 * Wire.DayMs).Select(t => new IdTs(t.Key, t.Value)).ToList();
         s.SendJson(Inventory(clips, dels));
@@ -241,8 +306,13 @@ public sealed partial class NearclipNode
     void HandleInventory(JsonElement o, PeerSession s)
     {
         ApplyDeletes(ReadIdTs(o, "dels"), s);
+        if (OwnRecord.HistoryToken is not null && !s.SupportsFreshHistory) return;
+        var advertised = ReadIdTs(o, "clips");
+        if (s.SupportsClipReceipts)
+            foreach (var entry in advertised)
+                if (_store.Get(entry.Id) is { } sc) SendClipReceipt(sc, s);
         var cutoff = _store.RetentionDays > 0 ? Clock.NowMs() - _store.RetentionDays * Wire.DayMs : 0;
-        var want = ReadIdTs(o, "clips")
+        var want = advertised
             .Where(x => !_store.Has(x.Id) && !_store.State.Tombstones.ContainsKey(x.Id) && x.Ts >= cutoff && !_declinedImages.Contains(x.Id))
             .Select(x => x.Id)
             .Distinct()
@@ -259,7 +329,7 @@ public sealed partial class NearclipNode
             if (sc.Clip.IsImage)
             {
                 // Images larger than 16 MiB are skipped during catch-up.
-                if ((sc.Clip.Size ?? 0) > Wire.MaxCatchUpImage || _store.ReadBlob(sc.Id) is not { } blob) continue;
+                if ((sc.Clip.Size ?? 0) > (s.SupportsFiles ? AutomaticTransferLimit : Wire.MaxCatchUpImage) || _store.ReadBlob(sc.Id) is not { } blob) continue;
                 SendClip(sc.Clip, blob, false, s);
             }
             else
@@ -366,6 +436,7 @@ public sealed partial class NearclipNode
         _o.SecretStore.Save(key, "group-key-" + id);
         if (old != id) _o.SecretStore.Delete("group-key-" + old);
         _store.State.GroupId = id;
+        DiscardInactiveTransfers();
         _store.State.JoinedAt = Clock.NowMs();
         SetGroupKey(key);
         _ticket = null;
@@ -484,7 +555,7 @@ public sealed partial class NearclipNode
     internal void JoinerGotCode(PeerSession s) =>
         Emit(new NodeEvent.PairCode(s.Sas ?? "", s.PeerName ?? "", s.PeerPlatform ?? ""));
 
-    void JoinInternal(PairingInvite invite)
+    void JoinInternal(PairingInvite invite, bool includeHistory)
     {
         if (_joining)
         {
@@ -511,10 +582,10 @@ public sealed partial class NearclipNode
             Emit(new NodeEvent.PairFailed("unreachable", invite.Name));
             return;
         }
-        StartJoin(PeerSession.SessionMode.PairQr, invite.Secret, candidates, invite.Name);
+        StartJoin(PeerSession.SessionMode.PairQr, invite.Secret, candidates, invite.Name, includeHistory);
     }
 
-    void StartCodeJoin(IReadOnlyList<Endpoint> targets, string? peerName)
+    void StartCodeJoin(IReadOnlyList<Endpoint> targets, string? peerName, bool includeHistory)
     {
         if (_joining)
         {
@@ -527,13 +598,13 @@ public sealed partial class NearclipNode
             Emit(new NodeEvent.PairFailed("unreachable", peerName));
             return;
         }
-        StartJoin(PeerSession.SessionMode.PairCode, null, candidates, peerName);
+        StartJoin(PeerSession.SessionMode.PairCode, null, candidates, peerName, includeHistory);
     }
 
-    void StartJoin(PeerSession.SessionMode mode, byte[]? secret, IReadOnlyList<DialCandidate> targets, string? peerName)
+    void StartJoin(PeerSession.SessionMode mode, byte[]? secret, IReadOnlyList<DialCandidate> targets, string? peerName, bool includeHistory)
     {
         _joining = true;
-        var s = new PeerSession(this, mode, targets) { PairSecret = secret };
+        var s = new PeerSession(this, mode, targets) { PairSecret = secret, HistoryToken = includeHistory ? null : Ids.New() };
         s.OnPairResult = outcome =>
         {
             if (outcome.Accept is { } accept)
@@ -582,7 +653,7 @@ public sealed partial class NearclipNode
         var me = members.TryGetValue(DeviceId, out var m0) ? m0 : OwnRecord;
         me = me with
         {
-            Name = DeviceName, Platform = Platform, Model = _o.Model, App = _o.AppVersion, Removed = false,
+            Name = DeviceName, Platform = Platform, Model = _o.Model, App = _o.AppVersion, Removed = false, HistoryToken = s.HistoryToken,
             UpdatedAt = Math.Max(Clock.NowMs(), me.UpdatedAt + 1),
         };
         members[DeviceId] = me;

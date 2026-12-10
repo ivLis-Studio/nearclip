@@ -19,14 +19,15 @@ public struct MemberRecord: Codable, Hashable, Identifiable, Sendable {
     public var addedAt: Int64
     public var updatedAt: Int64
     public var removed: Bool
+    public var historyToken: String?
 
     public init(id: String, name: String, platform: String, model: String? = nil, app: String? = nil,
-                addedAt: Int64, updatedAt: Int64, removed: Bool = false) {
+                addedAt: Int64, updatedAt: Int64, removed: Bool = false, historyToken: String? = nil) {
         self.id = id; self.name = name; self.platform = platform; self.model = model; self.app = app
-        self.addedAt = addedAt; self.updatedAt = updatedAt; self.removed = removed
+        self.addedAt = addedAt; self.updatedAt = updatedAt; self.removed = removed; self.historyToken = historyToken
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, platform, model, app, addedAt, updatedAt, removed }
+    enum CodingKeys: String, CodingKey { case id, name, platform, model, app, addedAt, updatedAt, removed, historyToken }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -38,6 +39,8 @@ public struct MemberRecord: Codable, Hashable, Identifiable, Sendable {
         addedAt = try c.decodeIfPresent(Int64.self, forKey: .addedAt) ?? 0
         updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
         removed = try c.decodeIfPresent(Bool.self, forKey: .removed) ?? false
+        historyToken = try c.decodeIfPresent(String.self, forKey: .historyToken)
+            .flatMap { UUID(uuidString: $0)?.uuidString.lowercased() }
     }
 }
 
@@ -56,11 +59,13 @@ public struct Clip: Codable, Hashable, Identifiable, Sendable {
     public var h: Int?
     public var otp: Bool?
     public var recipients: [String]?
+    var historyFor: [String]?
+    public var receipt: Bool?
 
     public init(id: String, ts: Int64, src: String, kind: String, text: String? = nil, mime: String? = nil,
-                size: Int? = nil, sha: String? = nil, w: Int? = nil, h: Int? = nil, otp: Bool? = nil, recipients: [String]? = nil) {
+                size: Int? = nil, sha: String? = nil, w: Int? = nil, h: Int? = nil, otp: Bool? = nil, recipients: [String]? = nil, receipt: Bool? = nil) {
         self.id = id; self.ts = ts; self.src = src; self.kind = kind; self.text = text; self.mime = mime
-        self.size = size; self.sha = sha; self.w = w; self.h = h; self.otp = otp; self.recipients = recipients
+        self.size = size; self.sha = sha; self.w = w; self.h = h; self.otp = otp; self.recipients = recipients; self.receipt = receipt
     }
 
     public var isImage: Bool { kind == "image" }
@@ -80,6 +85,10 @@ public struct StoredClip: Codable, Hashable, Identifiable, Sendable {
     /// Large texts are kept in a side file on disk (in memory the text is always present).
     var textFile: Bool?
 
+    var localOrder: Int64?
+    public var delivered: Bool?
+
+    public var orderingTs: Int64 { localOrder ?? min(clip.ts, receivedAt > 0 ? receivedAt : clip.ts) }
     public var id: String { clip.id }
 }
 
@@ -180,6 +189,7 @@ public struct IncomingTransfer: Hashable, Sendable {
 }
 
 public enum NodeEvent: Sendable {
+    case fileTransfersChanged
     case ready(port: UInt16, groupId: String, groupTag: String)
     case ticket(PairingTicket)
     case ticketExpired

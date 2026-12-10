@@ -1,0 +1,427 @@
+import Foundation
+
+struct FilePullWindow {
+    let session: PeerSession
+    var received: Int64
+    let end: Int64
+    var updated: Date
+    var retry: Int = 0
+    var waiting = false
+}
+
+extension NearclipNode {
+    public static var automaticTransferLimit: Int { FileTransfers.automaticLimit }
+
+    public func fileTransferList() -> [FileTransfer] {
+        queue.sync {
+            fileTransfers.items.values.filter {
+                $0.inLibrary || ($0.group == store.state.groupId && $0.bytes >= 0 && $0.hidden != true)
+            }.map { item in
+                var result = item
+                if item.group != store.state.groupId { result.hidden = true }
+                if item.status == .active || (item.outgoing && item.status == .waiting) {
+                    let policy = store.state.policies?[item.peer] ?? SyncPolicy()
+                    if item.outgoing ? !policy.send : !policy.receive { result.waitReason = "policy" }
+                    else if remotePausedFiles[item.id] != nil { result.waitReason = "peer_policy" }
+                    else if let pull = filePulls[item.id], pull.waiting || pull.retry > 0 {
+                        result.waitReason = "stalled"
+                    }
+                }
+                return result
+            }.sorted { $0.created > $1.created }
+        }
+    }
+
+    public func supportsFiles(_ peer: String) -> Bool? {
+        queue.sync { online[peer]?.supportsFiles }
+    }
+
+    /// Copies and hashes the source on the caller's I/O thread. Only journal and session work
+    /// run on the node queue. The source may be closed or removed once this method returns.
+    @discardableResult
+    public func queueFile(_ source: URL, name: String? = nil, to peer: String) throws -> String {
+        try stageFile(name: name ?? source.lastPathComponent, to: peer) { id in
+            try fileTransfers.payloads.stage(source: source, id: id)
+        }
+    }
+
+    @discardableResult
+    public func queueFile(_ image: Data, name: String, to peer: String) throws -> String {
+        try stageFile(name: name, to: peer) { id in
+            try fileTransfers.payloads.stage(data: image, id: id)
+        }
+    }
+
+    private func stageFile(name: String, to peer: String, stage: (String) throws -> (Int64, String)) throws -> String {
+        let group = try queue.sync {
+            try validateFileDestination(peer)
+            return store.state.groupId
+        }
+        let id = newNearclipId()
+        let (size, sha) = try stage(id)
+        do {
+            return try queue.sync {
+                guard store.state.groupId == group else { throw CocoaError(.userCancelled) }
+                try validateFileDestination(peer)
+                return try queueStagedFile(id: id, name: name, size: size, sha: sha, to: peer)
+            }
+        } catch {
+            fileTransfers.payloads.delete(id)
+            throw error
+        }
+    }
+
+    private func validateFileDestination(_ peer: String) throws {
+        guard !paused, peer != deviceId, store.members[peer]?.removed == false,
+              (store.state.policies?[peer] ?? SyncPolicy()).send, online[peer]?.supportsFiles != false else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        guard fileTransfers.hasCapacity(group: store.state.groupId) else { throw CocoaError(.fileWriteOutOfSpace) }
+    }
+
+    private func queueStagedFile(id: String, name: String, size: Int64, sha: String, to peer: String, payloadID: String? = nil) throws -> String {
+        let item = FileTransfer(id: id, peer: peer, group: store.state.groupId, name: FileTransfers.name(name),
+                                size: size, sha: sha, outgoing: true, created: Date(), status: .waiting, bytes: 0, payloadID: payloadID)
+        try fileTransfers.save(item)
+        emit(.fileTransfersChanged)
+        if let session = online[peer], session.supportsFiles { offerFile(item, to: session) }
+        return id
+    }
+
+    @discardableResult
+    public func acceptFile(_ id: String) -> Bool {
+        queue.sync {
+            guard var item = fileTransfers.items[id], fileIsInGroup(item), !item.outgoing, item.status == .offered,
+                  (store.state.policies?[item.peer] ?? SyncPolicy()).receive,
+                  fileTransfers.canStore(item.size) else { return false }
+            item.status = .active
+            guard saveFile(item) else { return false }
+            if let s = online[item.peer], s.supportsFiles { pullFile(item, at: 0, from: s) }
+            return true
+        }
+    }
+
+    public func declineOrCancelFile(_ id: String) {
+        queue.sync {
+            guard var item = fileTransfers.items[id], fileIsInGroup(item), !item.terminal else { return }
+            item.status = item.status == .offered ? .declined : .cancelled
+            guard saveFile(item) else { return }
+            filePulls[id] = nil
+            remotePausedFiles[id] = nil
+            fileTransfers.deletePayload(item)
+            if let s = online[item.peer], s.supportsFiles { reportFile(item, to: s) }
+        }
+    }
+
+    public func retryFile(_ id: String) -> Bool {
+        queue.sync {
+            guard let old = fileTransfers.items[id], old.outgoing, old.status == .failed, fileIsInGroup(old) else { return false }
+            let newID = newNearclipId()
+            do {
+                try validateFileDestination(old.peer)
+                guard fileTransfers.payloads.exists(old.storageID) else { return false }
+                _ = try queueStagedFile(id: newID, name: old.name, size: old.size, sha: old.sha, to: old.peer, payloadID: old.storageID)
+                fileTransfers.remove(old)
+                emit(.fileTransfersChanged)
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
+    public func removeFinishedFile(_ id: String) {
+        queue.sync {
+            guard var item = fileTransfers.items[id], item.terminal,
+                  item.inLibrary || item.group == store.state.groupId else { return }
+            if item.outgoing { fileTransfers.remove(item); emit(.fileTransfersChanged) }
+            else {
+                item.hidden = true
+                saveFile(item)
+            }
+        }
+    }
+
+    @discardableResult
+    public func deleteReceivedFile(_ id: String) -> Bool {
+        queue.sync {
+            guard var item = fileTransfers.items[id], item.inLibrary else { return false }
+            item.savedLocally = false
+            item.hidden = true
+            guard saveFile(item) else { return false }
+            fileTransfers.deletePayload(item)
+            return true
+        }
+    }
+
+    /// Exports only verified files. The caller chooses how the destination is presented or saved.
+    public func exportReceivedFile(_ id: String, to destination: URL) throws {
+        let item = try queue.sync {
+            guard let item = fileTransfers.items[id], item.inLibrary else { throw CocoaError(.fileNoSuchFile) }
+            return item
+        }
+        let manager = FileManager.default
+        let existed = manager.fileExists(atPath: destination.path)
+        if !existed && !manager.createFile(atPath: destination.path, contents: nil, attributes: [.posixPermissions: 0o600]) {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do {
+            let output = try FileHandle(forWritingTo: destination)
+            defer { try? output.close() }
+            try output.truncate(atOffset: 0)
+            try fileTransfers.payloads.stream(item) { try output.write(contentsOf: $0) }
+        } catch {
+            if !existed { try? manager.removeItem(at: destination) }
+            throw error
+        }
+    }
+
+    func filePolicyChanged(peer: String, old: SyncPolicy, new: SyncPolicy) {
+        if let session = online[peer], filePeer(session) == peer {
+            for item in fileTransfers.items.values where item.peer == peer && fileIsInGroup(item) && item.status == .active {
+                let enabled = item.outgoing ? new.send : new.receive
+                let previously = item.outgoing ? old.send : old.receive
+                guard enabled != previously else { continue }
+                if !enabled {
+                    filePulls[item.id] = nil
+                    if session.supportsFileWindow { session.sendJSON(FileMessage(t: "file_pause", id: item.id)) }
+                } else if !item.outgoing && remotePausedFiles[item.id] == nil {
+                    restartFilePull(item, from: session)
+                }
+            }
+            if new.send && !old.send { offerFiles(to: session) }
+        }
+        emit(.fileTransfersChanged)
+    }
+
+    func discardInactiveTransfers() {
+        for var item in Array(fileTransfers.items.values) where item.group != store.state.groupId &&
+            (!item.terminal || (item.outgoing && item.status == .failed)) {
+            item.status = .cancelled
+            item.hidden = true
+            guard saveFile(item) else { continue }
+            filePulls[item.id] = nil
+            remotePausedFiles[item.id] = nil
+            fileTransfers.deletePayload(item)
+        }
+        emit(.fileTransfersChanged)
+    }
+
+    func retryWaitingFiles(now: Date) {
+        for (id, var pull) in filePulls {
+            let elapsed = now.timeIntervalSince(pull.updated)
+            guard elapsed >= 8 else { continue }
+            guard let item = fileTransfers.items[id], !item.terminal, filePeer(pull.session) == item.peer,
+                  (store.state.policies?[item.peer] ?? SyncPolicy()).receive,
+                  remotePausedFiles[id] == nil else { filePulls[id] = nil; continue }
+            if !pull.waiting {
+                pull.waiting = true
+                filePulls[id] = pull
+                emit(.fileTransfersChanged)
+            }
+            if elapsed >= Double(15 << min(2, pull.retry)) {
+                restartFilePull(item, from: pull.session, retry: min(2, pull.retry + 1))
+            }
+        }
+    }
+
+    func offerFiles(to s: PeerSession) {
+        guard let peer = filePeer(s) else { return }
+        for item in fileTransfers.items.values where item.peer == peer && fileIsInGroup(item) {
+            if item.outgoing && !item.terminal { offerFile(item, to: s) }
+            else if item.terminal && item.status != .completed { reportFile(item, to: s) }
+        }
+        emit(.fileTransfersChanged)
+    }
+
+    private func fileIsInGroup(_ item: FileTransfer) -> Bool {
+        item.group == store.state.groupId && store.members[item.peer]?.removed == false
+    }
+
+    private func filePeer(_ s: PeerSession) -> String? {
+        guard !paused, s.supportsFiles, let peer = s.peerId, online[peer] === s,
+              store.members[peer]?.removed == false else { return nil }
+        return peer
+    }
+
+    @discardableResult
+    private func saveFile(_ item: FileTransfer) -> Bool {
+        do {
+            try fileTransfers.save(item)
+            emit(.fileTransfersChanged)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func offerFile(_ item: FileTransfer, to s: PeerSession) {
+        guard filePeer(s) == item.peer, (store.state.policies?[item.peer] ?? SyncPolicy()).send else { return }
+        s.sendJSON(FileMessage(t: "file_offer", id: item.id, name: item.name, size: item.size, sha: item.sha))
+    }
+
+    private func reportFile(_ item: FileTransfer, to s: PeerSession) {
+        s.sendJSON(FileMessage(t: "file_status", id: item.id, status: item.status))
+    }
+
+    func receiveFileMessage(_ message: FileMessage, from s: PeerSession) {
+        guard let peer = filePeer(s), FileTransfers.validID(message.id) else { return }
+        let id = message.id.lowercased()
+        let existing = fileTransfers.items[id]
+        guard existing == nil || (existing?.peer == peer && existing?.group == store.state.groupId) else { return }
+        let policy = store.state.policies?[peer] ?? SyncPolicy()
+        switch message.t {
+        case "file_offer":
+            if let existing {
+                guard !existing.outgoing, existing.size == message.size, existing.sha == message.sha else { return }
+                if existing.terminal { reportFile(existing, to: s) }
+                else if existing.status == .active {
+                    remotePausedFiles[id] = nil
+                    if policy.receive && filePulls[id]?.session !== s { restartFilePull(existing, from: s) }
+                    emit(.fileTransfersChanged)
+                }
+                return
+            }
+            guard let size = message.size, (0...FileTransfers.maximumSize).contains(size),
+                  let sha = message.sha, sha.utf8.count == 64, Hex.decode(sha)?.count == 32,
+                  let name = message.name, name.utf8.count <= 640 else { return }
+            guard policy.receive, fileTransfers.hasCapacity(group: store.state.groupId) else {
+                s.sendJSON(FileMessage(t: "file_status", id: id, status: .declined))
+                return
+            }
+            let status: FileTransfer.Status = size <= Int64(Self.automaticTransferLimit) && fileTransfers.canStore(size) ? .active : .offered
+            let item = FileTransfer(id: id, peer: peer, group: store.state.groupId, name: FileTransfers.name(name),
+                                    size: size, sha: sha, outgoing: false, created: Date(), status: status, bytes: 0)
+            if saveFile(item), status == .active { pullFile(item, at: 0, from: s) }
+        case "file_pause":
+            guard let existing, !existing.terminal, s.supportsFileWindow else { return }
+            remotePausedFiles[id] = s
+            filePulls[id] = nil
+            emit(.fileTransfersChanged)
+        case "file_pull":
+            guard var existing, existing.outgoing, !existing.terminal, policy.send, let index = message.index,
+                  Int64(index) * Int64(Wire.chunkSize) < existing.size else { return }
+            remotePausedFiles[id] = nil
+            let firstChunk = existing.status != .active
+            existing.status = .active
+            existing.bytes = max(existing.bytes, Int64(index) * Int64(Wire.chunkSize))
+            if firstChunk { guard saveFile(existing) else { return } }
+            else { fileTransfers.updateProgress(existing); emit(.fileTransfersChanged) }
+            let count = s.supportsFileWindow ? min(4, max(1, message.count ?? 1)) : 1
+            do {
+                for offset in 0..<count {
+                    let next = Int64(index) + Int64(offset)
+                    guard next * Int64(Wire.chunkSize) < existing.size, let i = UInt32(exactly: next) else { break }
+                    let data = try fileTransfers.payloads.read(existing, index: i)
+                    if config.blobPace > 0 {
+                        let interval = Double(data.count) / Double(config.blobPace)
+                        let now = DispatchTime.now()
+                        let start = max(now, s.filePaceDeadline ?? now)
+                        let deadline = start + interval
+                        s.filePaceDeadline = deadline
+                        queue.asyncAfter(deadline: deadline) { [weak self, weak s] in
+                            guard let self, let s, self.filePeer(s) == s.peerId,
+                                  self.fileTransfers.items[id]?.status == .active,
+                                  (self.store.state.policies?[peer] ?? SyncPolicy()).send else { return }
+                            s.sendChunk(clipId: id, index: i, data: data)
+                        }
+                    } else { s.sendChunk(clipId: id, index: i, data: data) }
+                }
+            } catch { failFile(existing, session: s) }
+        case "file_status":
+            guard var existing, !existing.terminal, let status = message.status else { return }
+            if existing.outgoing {
+                guard [.completed, .declined, .failed, .cancelled].contains(status) else { return }
+            } else {
+                guard [.failed, .cancelled].contains(status) else { return }
+            }
+            existing.status = status
+            if status == .completed { existing.bytes = existing.size }
+            if saveFile(existing), !existing.outgoing || status != .failed {
+                fileTransfers.deletePayload(existing)
+            }
+            if existing.terminal { filePulls[id] = nil; remotePausedFiles[id] = nil }
+        default: break
+        }
+    }
+
+    private func restartFilePull(_ item: FileTransfer, from s: PeerSession, retry: Int = 0) {
+        do { pullFile(item, at: try fileTransfers.payloads.length(item, recover: true), from: s, retry: retry) }
+        catch { failFile(item, session: s) }
+    }
+
+    private func pullFile(_ item: FileTransfer, at received: Int64, from s: PeerSession, retry: Int = 0) {
+        if received == item.size {
+            filePulls[item.id] = nil
+            finishFile(item, session: s)
+            return
+        }
+        let size = Int64(Wire.chunkSize)
+        guard received < item.size, let index = UInt32(exactly: received / size) else {
+            failFile(item, session: s)
+            return
+        }
+        let count = Int(min((item.size - received + size - 1) / size, s.supportsFileWindow ? 4 : 1))
+        filePulls[item.id] = FilePullWindow(session: s, received: received, end: min(item.size, received + Int64(count) * size), updated: Date(), retry: retry)
+        s.sendJSON(FileMessage(t: "file_pull", id: item.id, index: index, count: s.supportsFileWindow ? count : nil))
+    }
+
+    func receiveFileChunk(_ id: String, index: UInt32, data: Data, from s: PeerSession) -> Bool {
+        guard var item = fileTransfers.items[id], !item.outgoing else { return false }
+        guard filePeer(s) == item.peer, item.group == store.state.groupId, item.status == .active,
+              (store.state.policies?[item.peer] ?? SyncPolicy()).receive,
+              var pull = filePulls[id], pull.session === s else { return true }
+        let chunkSize = Int64(Wire.chunkSize)
+        let offset = Int64(index) * chunkSize
+        guard offset == pull.received, offset < pull.end,
+              Int64(data.count) == min(chunkSize, item.size - offset) else { return true }
+        do {
+            try fileTransfers.payloads.append(item, bytes: data, index: index)
+            pull.received += Int64(data.count)
+            pull.updated = Date()
+            pull.waiting = false
+            pull.retry = 0
+            filePulls[id] = pull
+            item.bytes = pull.received
+            fileTransfers.updateProgress(item)
+            emit(.fileTransfersChanged)
+            if pull.received == pull.end { pullFile(item, at: pull.received, from: s) }
+        } catch { failFile(item, session: s) }
+        return true
+    }
+
+    private func finishFile(_ item: FileTransfer, session: PeerSession) {
+        guard verifyingFiles.updateValue(session, forKey: item.id) == nil else { return }
+        fileVerifier.async { [weak self] in
+            guard let self else { return }
+            let valid: Bool
+            do {
+                valid = try fileTransfers.payloads.hash(item) == item.sha
+            } catch {
+                valid = false
+            }
+            queue.async { [weak self] in
+                guard let self, let session = verifyingFiles.removeValue(forKey: item.id) else { return }
+                guard fileTransfers.items[item.id]?.status == .active, fileIsInGroup(item) else {
+                    return
+                }
+                guard valid else { failFile(item, session: session); return }
+                var completed = item
+                completed.status = .completed
+                completed.bytes = item.size
+                if saveFile(completed) { reportFile(completed, to: session) }
+            }
+        }
+    }
+
+    private func failFile(_ item: FileTransfer, session: PeerSession) {
+        var failed = item
+        failed.status = .failed
+        if saveFile(failed) {
+            filePulls[item.id] = nil
+            remotePausedFiles[item.id] = nil
+            if !item.outgoing { fileTransfers.deletePayload(item) }
+            reportFile(failed, to: session)
+        }
+    }
+}

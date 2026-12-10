@@ -63,9 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Large images: the other devices show "Receiving…" while this Mac is still encoding (PROTOCOL.md §6.6).
         monitor.onImageStart = { [weak self] in self?.model.announceImage() }
         monitor.onImageCancel = { [weak self] id in self?.model.cancelImage(id) }
-        monitor.onTooLarge = { [weak self] in
-            self?.model.show(String(localized: "Too large to sync"), symbol: "exclamationmark.triangle.fill", tone: .warning)
-        }
+
         windows = WindowManager(model: model, monitor: monitor)
         toast = ToastController(model: model)
         panel = HistoryPanelController(model: model, windows: windows, monitor: monitor)
@@ -143,9 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme?.lowercased() == "nearclip" {
             windows.showAddDevice()
-            if !model.join(link: url.absoluteString) {
-                model.joinState = .failed("bad_uri")
-            }
+            model.reviewPairingLink(url.absoluteString)
         }
     }
 

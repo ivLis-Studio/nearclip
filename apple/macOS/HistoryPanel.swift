@@ -36,7 +36,7 @@ final class PanelState {
         if !pinned.isEmpty { out.append(Section(id: "pinned", title: String(localized: "Pinned"), items: pinned)) }
         var current: Section?
         for item in items where !item.pinned {
-            let title = Format.daySection(item.clip.clip.ts)
+            let title = Format.daySection(item.clip.orderingTs)
             if current?.title != title {
                 if let c = current { out.append(c) }
                 current = Section(id: "day-\(title)", title: title, items: [])
@@ -53,6 +53,7 @@ final class PanelState {
 struct PanelActions {
     var copy: (ClipItem) -> Void
     var addDevice: () -> Void
+    var transfers: () -> Void
     var settings: (SettingsPage) -> Void
     var close: () -> Void
 }
@@ -88,6 +89,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         let actions = PanelActions(
             copy: { [weak self] item in self?.copy(item) },
             addDevice: { [weak self] in self?.hide(); self?.windows.showAddDevice() },
+            transfers: { [weak self] in self?.hide(); self?.windows.showTransfers() },
             settings: { [weak self] page in self?.hide(); self?.windows.showSettings(page) },
             close: { [weak self] in self?.hide() })
         let host = NSHostingView(rootView: HistoryView(model: model, state: state, actions: actions))

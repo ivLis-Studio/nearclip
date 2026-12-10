@@ -258,4 +258,50 @@ Paste there.</value></data>
   <data name="SyncPolicy_Images" xml:space="preserve"><value>Include images</value></data>
   <data name="SyncPolicy_Codes" xml:space="preserve"><value>Include verification codes</value></data>
   <data name="Save" xml:space="preserve"><value>Save</value></data>
+  <data name="Files_Title" xml:space="preserve"><value>Transfers</value></data>
+  <data name="Files_TitleCount" xml:space="preserve"><value>Transfers ({0})</value></data>
+  <data name="Files_Send" xml:space="preserve"><value>Send a file…</value></data>
+  <data name="Files_SendLatest" xml:space="preserve"><value>Send latest clip</value></data>
+  <data name="Files_SendToDevice" xml:space="preserve"><value>Send to device</value></data>
+  <data name="Files_Device" xml:space="preserve"><value>Destination device</value></data>
+  <data name="Files_Empty" xml:space="preserve"><value>Incoming requests and sent files appear here.</value></data>
+  <data name="Files_Queued" xml:space="preserve"><value>Added to the transfer queue</value></data>
+  <data name="Files_Error" xml:space="preserve"><value>Couldn’t queue the item. Check storage and the other device.</value></data>
+  <data name="Files_AcceptError" xml:space="preserve"><value>Check available storage and sync settings.</value></data>
+  <data name="Files_WaitDevice" xml:space="preserve"><value>Waiting for the device</value></data>
+  <data name="Files_WaitApproval" xml:space="preserve"><value>Waiting for acceptance</value></data>
+  <data name="Files_Offer" xml:space="preserve"><value>Waiting for your approval</value></data>
+  <data name="Files_Active" xml:space="preserve"><value>Transferring…</value></data>
+  <data name="Files_Resume" xml:space="preserve"><value>Will resume when connected</value></data>
+  <data name="Files_Received" xml:space="preserve"><value>Received</value></data>
+  <data name="Files_Update" xml:space="preserve"><value>Update Nearclip on the other device</value></data>
+  <data name="Files_Declined" xml:space="preserve"><value>Declined</value></data>
+  <data name="Files_Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="Files_Failed" xml:space="preserve"><value>Transfer failed</value></data>
+  <data name="Files_Accept" xml:space="preserve"><value>Accept</value></data>
+  <data name="Files_Decline" xml:space="preserve"><value>Decline</value></data>
+  <data name="Files_Retry" xml:space="preserve"><value>Try again</value></data>
+  <data name="Files_Remove" xml:space="preserve"><value>Remove</value></data>
+  <data name="Files_Save" xml:space="preserve"><value>Save as…</value></data>
+  <data name="Files_FileType" xml:space="preserve"><value>File</value></data>
+  <data name="Files_Preparing" xml:space="preserve"><value>Preparing file…</value></data>
+  <data name="Files_Saved" xml:space="preserve"><value>File saved</value></data>
+  <data name="Files_SaveError" xml:space="preserve"><value>Couldn’t save the file</value></data>
+  <data name="Files_Unknown" xml:space="preserve"><value>Unknown device</value></data>
+  <data name="Files_Library" xml:space="preserve"><value>Received files</value></data>
+  <data name="Files_Hide" xml:space="preserve"><value>Hide from transfers</value></data>
+  <data name="Files_Delete" xml:space="preserve"><value>Delete file</value></data>
+  <data name="Files_DeleteTitle" xml:space="preserve"><value>Delete this file?</value></data>
+  <data name="Files_DeleteBody" xml:space="preserve"><value>The copy stored in Nearclip will be deleted from this device.</value></data>
+  <data name="Files_DeleteError" xml:space="preserve"><value>Couldn’t delete the file.</value></data>
+  <data name="Files_PolicyPause" xml:space="preserve"><value>Paused by this device’s sync settings</value></data>
+  <data name="Files_PeerPause" xml:space="preserve"><value>Paused on the other device</value></data>
+  <data name="Files_Checking" xml:space="preserve"><value>Checking the connection…</value></data>
+  <data name="Pair_ImportHistory" xml:space="preserve"><value>Import recent clipboard history</value></data>
+  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>Off: only sync items copied after pairing.</value></data>
+  <data name="Clip_ReceivedBy" xml:space="preserve"><value>Received by {0}</value></data>
+  <data name="Clip_WaitingFor" xml:space="preserve"><value>Waiting for {0}</value></data>
+  <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>Delivery status unavailable for {0}</value></data>
+  <data name="Clip_RetryTo" xml:space="preserve"><value>Retry to {0}</value></data>
+  <data name="Clip_RetryFailed" xml:space="preserve"><value>Couldn’t retry the send.</value></data>
 </root>

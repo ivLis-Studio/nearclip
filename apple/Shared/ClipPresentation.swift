@@ -62,7 +62,72 @@ struct ClipItem: Identifiable, Hashable {
     /// Every history entry with the same content (newest first); deleting the item deletes them all.
     var ids: [String]
     var pinned: Bool
+    var receipts: [String: StoredClip] = [:]
     var id: String { clip.id }
+}
+
+struct ClipReceiptLabels: View {
+    let item: ClipItem
+    let model: AppModel
+
+    var body: some View {
+        ForEach(item.receipts.keys.sorted(), id: \.self) { peer in
+            if let sc = item.receipts[peer] {
+                Text(verbatim: model.receiptStatus(sc, peer: peer))
+                    .font(.caption)
+                    .foregroundStyle(sc.delivered == true ? Brand.online : .secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+struct RetryClipMenu: View {
+    let item: ClipItem
+    let model: AppModel
+
+    var body: some View {
+        ForEach(item.receipts.keys.sorted(), id: \.self) { peer in
+            if let sc = item.receipts[peer], model.canRetryClip(sc, peer: peer) {
+                Button("Retry to \(model.deviceName(peer))", systemImage: "arrow.clockwise") { model.retryClip(sc) }
+            }
+        }
+    }
+}
+
+struct PairHistoryToggle: View {
+    @Binding var includeHistory: Bool
+
+    var body: some View {
+        Toggle(isOn: $includeHistory) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Import recent clipboard history")
+                Text("Off: only sync items copied after pairing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier("pair.importHistory")
+    }
+}
+
+struct PairLinkOptions: View {
+    let model: AppModel
+    let link: String
+    let name: String
+    @State private var includeHistory = false
+
+    var body: some View {
+        Text("Pair with \(name.isEmpty ? String(localized: "Another device") : name)")
+            .font(.headline)
+        PairHistoryToggle(includeHistory: $includeHistory)
+        Button("Pair") {
+            if !model.join(link: link, includeHistory: includeHistory) { model.joinState = .failed("bad_uri") }
+        }
+        .buttonStyle(.borderedProminent)
+        .accessibilityIdentifier("pair.confirmLink")
+        Button("Cancel") { model.dismissPairing() }
+    }
 }
 
 enum Brand {

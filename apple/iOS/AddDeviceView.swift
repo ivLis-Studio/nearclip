@@ -18,145 +18,187 @@ struct AddDeviceView: View {
 }
 
 struct AddDevicePage: View {
+    private enum Recovery { case scan, address }
     let env: AppEnvironment
     @State private var scanning = false
+    @State private var scannedLink: String?
+    @State private var includeHistory = false
     @State private var showAddress = false
+    @State private var addressRequest = 0
+    @State private var recovery: Recovery?
     @State private var host = ""
     @State private var port = "45821"
 
     var body: some View {
         let model = env.model
-        List {
-            Section {
-                Button {
-                    scanning = true
-                } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "qrcode.viewfinder")
-                            .font(.system(size: 24, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 50, height: 50)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Brand.iris))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Scan QR Code").font(.headline).foregroundStyle(.primary)
-                            Text("Point the camera at the code on your computer.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+        ScrollViewReader { list in
+            List {
+                Section {
+                    PairHistoryToggle(includeHistory: $includeHistory)
+                    Button {
+                        scanning = true
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "qrcode.viewfinder")
+                                .font(.system(size: 24, weight: .medium))
+                                .foregroundStyle(.white)
+                                .frame(width: 50, height: 50)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Brand.iris))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Scan QR Code").font(.headline).foregroundStyle(.primary)
+                                Text("Point the camera at the code on your computer.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pair.scan")
+                    PasteButton(payloadType: String.self) { strings in
+                        guard let link = strings.first else { return }
+                        Task { @MainActor in
+                            if !model.join(link: link, includeHistory: includeHistory) { model.joinState = .failed("bad_uri") }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .labelStyle(.titleAndIcon)
+                    .buttonBorderShape(.capsule)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } footer: {
+                    Text("Copied a nearclip:// link instead? Paste it to connect.")
                 }
-                .buttonStyle(.plain)
-                PasteButton(payloadType: String.self) { strings in
-                    guard let link = strings.first else { return }
-                    Task { @MainActor in
-                        if !model.join(link: link) { model.joinState = .failed("bad_uri") }
-                    }
-                }
-                .labelStyle(.titleAndIcon)
-                .buttonBorderShape(.capsule)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } footer: {
-                Text("Copied a nearclip:// link instead? Paste it to connect.")
-            }
 
-            Section {
-                VStack(spacing: 12) {
-                    if let t = model.ticket {
-                        QRCodeView(text: t.uri, size: 220)
-                            .id(t.uri)
-                            .transition(.opacity)
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                            let left = max(0, Int(t.expiresAt.timeIntervalSince(ctx.date)))
-                            Text("New code in \(String(format: "%d:%02d", left / 60, left % 60))")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                Section {
+                    VStack(spacing: 12) {
+                        if let t = model.ticket {
+                            QRCodeView(text: t.uri, size: 220)
+                                .id(t.uri)
+                                .transition(.opacity)
+                            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                                let left = max(0, Int(t.expiresAt.timeIntervalSince(ctx.date)))
+                                Text("New code in \(String(format: "%d:%02d", left / 60, left % 60))")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            ProgressView().frame(height: 220)
                         }
-                    } else {
-                        ProgressView().frame(height: 220)
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .animation(.easeOut, value: model.ticket?.uri)
+                } header: {
+                    Text("Show my code")
+                } footer: {
+                    Text("Another phone or a computer with a camera can scan this code.")
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .animation(.easeOut, value: model.ticket?.uri)
-            } header: {
-                Text("Show my code")
-            } footer: {
-                Text("Another phone or a computer with a camera can scan this code.")
-            }
 
-            Section {
-                if model.nearby.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Looking for devices on this Wi-Fi…").foregroundStyle(.secondary)
-                    }
-                }
-                ForEach(model.nearby) { d in
-                    HStack(spacing: 12) {
-                        Image(systemName: DeviceStyle.symbol(platform: d.platform, model: nil))
-                            .font(.system(size: 17))
-                            .foregroundStyle(Brand.iris)
-                            .frame(width: 38, height: 38)
-                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Brand.iris.opacity(0.12)))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: d.name).font(.body.weight(.medium)).lineLimit(1)
-                            Text(verbatim: d.pairingMode ? String(localized: "Ready to pair") : DeviceStyle.platformName(d.platform, model: nil))
-                                .font(.caption)
-                                .foregroundStyle(d.pairingMode ? Brand.online : .secondary)
+                Section {
+                    if model.nearby.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Looking for devices on this Wi-Fi…").foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        Button("Pair") { model.pair(with: d) }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
                     }
-                }
-                DisclosureGroup("Connect by address", isExpanded: $showAddress) {
-                    TextField("IP address", text: $host)
-                        .keyboardType(.numbersAndPunctuation)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Port", text: $port)
-                        .keyboardType(.numberPad)
-                    Button("Pair") {
-                        if let p = UInt16(port), !host.isEmpty { model.pair(host: host.trimmingCharacters(in: .whitespaces), port: p) }
+                    ForEach(model.nearby) { d in
+                        HStack(spacing: 12) {
+                            Image(systemName: DeviceStyle.symbol(platform: d.platform, model: nil))
+                                .font(.system(size: 17))
+                                .foregroundStyle(Brand.iris)
+                                .frame(width: 38, height: 38)
+                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Brand.iris.opacity(0.12)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: d.name).font(.body.weight(.medium)).lineLimit(1)
+                                Text(verbatim: d.pairingMode ? String(localized: "Ready to pair") : DeviceStyle.platformName(d.platform, model: nil))
+                                    .font(.caption)
+                                    .foregroundStyle(d.pairingMode ? Brand.online : .secondary)
+                            }
+                            Spacer()
+                            Button("Pair") { model.pair(with: d, includeHistory: includeHistory) }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                        }
                     }
-                    .disabled(host.isEmpty || UInt16(port) == nil)
+                    DisclosureGroup("Connect by address", isExpanded: $showAddress) {
+                        TextField("IP address", text: $host)
+                            .keyboardType(.numbersAndPunctuation)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Port", text: $port)
+                            .keyboardType(.numberPad)
+                        Button("Pair") {
+                            if let p = UInt16(port), !host.isEmpty { model.pair(host: host.trimmingCharacters(in: .whitespaces), port: p, includeHistory: includeHistory) }
+                        }
+                        .disabled(host.isEmpty || UInt16(port) == nil)
+                    }
+                    .id("pair.address")
+                } header: {
+                    Text("Nearby")
+                } footer: {
+                    Text("Pairing with a nearby device shows the same code on both screens.")
                 }
-            } header: {
-                Text("Nearby")
-            } footer: {
-                Text("Pairing with a nearby device shows the same code on both screens.")
+            }
+            .onChange(of: addressRequest) { _, _ in
+                withAnimation { list.scrollTo("pair.address", anchor: .center) }
             }
         }
         .navigationTitle("Add Device")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { model.beginAddDevice() }
         .onDisappear { model.endAddDevice() }
-        .fullScreenCover(isPresented: $scanning) {
+        .fullScreenCover(isPresented: $scanning, onDismiss: {
+            guard let link = scannedLink else { return }
+            scannedLink = nil
+            if !model.join(link: link, includeHistory: includeHistory) { model.joinState = .failed("bad_uri") }
+        }) {
             QRScannerScreen { link in
+                scannedLink = link
                 scanning = false
-                if !model.join(link: link) { model.joinState = .failed("bad_uri") }
             } onClose: {
                 scanning = false
             }
         }
-        .sheet(isPresented: Binding(get: { model.joinState != .idle }, set: { if !$0 { model.joinState = .idle } })) {
-            JoinProgressSheet(model: model)
-                .presentationDetents([.medium])
+        .sheet(isPresented: Binding(get: { model.joinState != .idle }, set: { if !$0 { model.dismissPairing() } }), onDismiss: recover) {
+            JoinProgressSheet(
+                model: model,
+                onRescan: { recoverAfterDismiss(.scan) },
+                onConnectByAddress: { recoverAfterDismiss(.address) }
+            )
+                .presentationDetents([.medium, .large])
                 .interactiveDismissDisabled(model.joinState.isBusy)
         }
+    }
+
+    private func recoverAfterDismiss(_ action: Recovery) {
+        recovery = action
+        env.model.dismissPairing()
+    }
+
+    private func recover() {
+        switch recovery {
+        case .scan: scanning = true
+        case .address:
+            showAddress = true
+            addressRequest += 1
+        case nil: break
+        }
+        recovery = nil
     }
 }
 
 struct JoinProgressSheet: View {
     let model: AppModel
+    let onRescan: () -> Void
+    let onConnectByAddress: () -> Void
 
     var body: some View {
         VStack(spacing: 16) {
             switch model.joinState {
             case .idle:
                 EmptyView()
+            case .reviewLink(let link, let name):
+                PairLinkOptions(model: model, link: link, name: name)
+                    .id(link)
             case .connecting(let name):
                 ProgressView().controlSize(.large)
                 Text("Connecting to ‘\(name)’…").font(.headline)
@@ -173,7 +215,7 @@ struct JoinProgressSheet: View {
                     Text("Waiting for confirmation…").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Button("Cancel") { model.cancelJoin() }
-            case .success(let name):
+            case .success(let name, let peerID):
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 56))
                     .foregroundStyle(Brand.online)
@@ -184,15 +226,7 @@ struct JoinProgressSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Button {
-                    model.joinState = .idle
-                } label: {
-                    Text("Done").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .padding(.top, 6)
-                .accessibilityIdentifier("join.done")
+                PairingTestActions(model: model, peerID: peerID).id(peerID)
             case .failed(let reason):
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 44))
@@ -202,8 +236,19 @@ struct JoinProgressSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Button("OK") { model.joinState = .idle }
-                    .buttonStyle(.bordered)
+                if ["no_ticket", "wrong_device", "self", "bad_uri"].contains(reason) {
+                    Button("Scan QR again", action: onRescan)
+                        .buttonStyle(.borderedProminent)
+                } else if model.canRetryPairing {
+                    Button("Try again") { model.retryPairing() }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("join.retry")
+                }
+                if model.canPairByAddressAfterFailure {
+                    Button("Connect by address", action: onConnectByAddress)
+                        .buttonStyle(.bordered)
+                }
+                Button("OK") { model.dismissPairing() }
             }
         }
         .padding(28)
@@ -211,6 +256,44 @@ struct JoinProgressSheet: View {
         .sensoryFeedback(.success, trigger: model.joinState) { _, new in
             if case .success = new { return true } else { return false }
         }
+    }
+}
+
+private struct PairingTestActions: View {
+    let model: AppModel
+    let peerID: String
+    @State private var sending = false
+    @State private var sent: Bool?
+
+    var body: some View {
+        if let sent {
+            let message: LocalizedStringKey = sent ? "Test clip sent. Check the history on the other device." :
+                "Couldn’t send the test clip. Check the connection and sync settings, then try again."
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(sent ? Color.secondary : Color.red)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("join.test.status")
+        }
+        if sent != true {
+            Button {
+                sending = true
+                Task {
+                    sent = await model.sendPairingTest(to: peerID)
+                    sending = false
+                }
+            } label: {
+                let label: LocalizedStringKey = sending ? "Sending…" : "Send test clip"
+                Text(label).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(sending)
+            .accessibilityIdentifier("join.test.send")
+        }
+        Button("Done") { model.dismissPairing() }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("join.done")
     }
 }
 
