@@ -33,6 +33,22 @@
           }
         }
       }
+    },
+    "NSFaceIDUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip uses Face ID to unlock your history when App lock is on."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앱 잠금이 켜져 있으면 Face ID로 기록의 잠금을 해제합니다."
+          }
+        }
+      }
     }
   }
 }

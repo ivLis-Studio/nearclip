@@ -1,0 +1,9 @@
+• Pins and saved snippets now sync to every device, and formatting such as bold text and links comes along.
+• Card numbers, API keys and private keys you copy are hidden and deleted from every device after 10 minutes.
+• App lock with Face ID, Touch ID or your passcode.
+• Copy the text in an image, recognized on your device.
+• Drag and drop in your history.
+• iPhone and iPad: a Recent widget, a Control Center control and Shortcuts actions.
+• Mac: files you copy in Finder reach your other Macs ready to paste.
+• Clearing history also removes items this device never received, and keeps pinned items.
+• Now in Japanese, Chinese, Spanish and German.

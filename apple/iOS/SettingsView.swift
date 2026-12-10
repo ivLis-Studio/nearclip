@@ -48,7 +48,12 @@ struct SettingsView: View {
                     Text("When Nearclip opens")
                 } footer: {
                     if settings.sendOnOpen {
-                        Text("In Settings › Nearclip › Paste from Other Apps, choose Allow — otherwise iOS asks every time.")
+                        // iOS 18 moved the settings of installed apps under Settings › Apps.
+                        if #available(iOS 18, *) {
+                            Text("In Settings › Apps › Nearclip › Paste from Other Apps, choose Allow — otherwise iOS asks every time.")
+                        } else {
+                            Text("In Settings › Nearclip › Paste from Other Apps, choose Allow — otherwise iOS asks every time.")
+                        }
                     }
                 }
                 Section {

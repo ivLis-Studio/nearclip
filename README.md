@@ -37,9 +37,13 @@ https://github.com/user-attachments/assets/d8bc854c-e50d-4059-b01a-d28369d9fb0b
 
 <p align="center"><sub>39 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
-## New in 1.2
+## New in 1.4
 
-Send from the iPhone and iPad system share sheet, choose what each device can send and receive, and keep verification codes for only three minutes. Local history is encrypted, removing a device rotates the group's encryption key, and Mac/Android settings can check for updates quietly. See the [1.2 release notes](docs/releases/1.2.0.md) and [behavior and validation](docs/validation/2026-10-28.md) for upgrade instructions and platform limits.
+Files you copy in Finder or File Explorer paste on your other computer, formatting comes along, and pins and saved
+snippets follow you to every device. Card numbers, API keys and private keys are hidden and deleted everywhere after
+10 minutes, App lock guards your history, and Copy text reads the words in any image on the device itself. Drag and
+drop works in every history, iPhone gets a widget, a Control Center control and Shortcuts actions, Android a home-screen
+widget, and the apps speak Japanese, Chinese, Spanish and German too. See the [1.4 release notes](docs/releases/1.4.0.md).
 
 ## Copy on one. Paste on any other.
 
@@ -84,10 +88,16 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 ## Features
 
 - **Real-time sync** of text (up to 4 MB), links, colors and images (up to 32 MB, PNG or JPEG).
+- **Copied files, ready to paste.** Copy files or a folder in Finder or File Explorer and paste them on your other
+  computer (up to 200 MB at a time; more than 30 MB waits for a click on the receiving side). Phones can receive them too.
+- **Formatting comes along.** Bold text, links and tables travel as HTML and RTF next to the plain text.
 - **Big images show up right away.** The copying device announces an image before it encodes it, so the others show
   *Receiving an image from iPhone…* with the size and a progress bar at once — in the toast on computers, as a card in
   the phone apps, as a quiet banner on Android in the background — and the same place turns into *Copied from iPhone*.
-- **One shared history** on every device: search, filters (Text · Links · Images · Pinned), pin, delete everywhere.
+- **One shared history** on every device: search, filters (Text · Links · Images · Pinned), drag and drop, delete
+  everywhere. **Pins and snippets** sync too: pin a clip or save a snippet once and it is on every device.
+- **Copy text** from any image, recognized on the device (Vision on Apple devices, Windows.Media.Ocr on Windows,
+  Tesseract on Android). Nothing is uploaded.
 - **Verification codes, where you type them.** When a text message (on Android, KakaoTalk too) brings a 4–8 digit code,
   the phone sends just the code to your other devices, which ask *“A verification code arrived from iPhone. Copy it?”*
   — nothing to tap on the phone, nothing pasted on its own. Android reads its messaging notifications (on by default;
@@ -105,8 +115,13 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 - **Private by design.** Items that password managers mark private are never synced (macOS
   `org.nspasteboard.ConcealedType`, Windows `ExcludeClipboardContentFromMonitorProcessing`, Android
   `EXTRA_IS_SENSITIVE`), computers can ignore apps, and every device can pause.
-- **Feels at home.** Liquid Glass on macOS 26, Mica on Windows 11, Material You on Android; light and dark; English and
-  Korean; keyboard-first desktop panels.
+- **Sensitive info, handled.** Card numbers, API keys, private keys and Korean registration numbers you copy are masked
+  in history and deleted from every device after 10 minutes. **App lock** asks for Touch ID, Face ID, Windows Hello or
+  the phone's screen lock before showing history.
+- **Quick access.** iPhone: a Recent widget, a Control Center control and Shortcuts actions; Android: a home-screen
+  widget and the Quick Settings tile.
+- **Feels at home.** Liquid Glass on macOS 26, Mica on Windows 11, Material You on Android; light and dark; English,
+  Korean, Japanese, Chinese (Simplified and Traditional), Spanish and German; keyboard-first desktop panels.
 
 ## Install
 

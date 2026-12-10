@@ -4256,6 +4256,16 @@
           }
         }
       }
+    },
+    "In Settings › Apps › Nearclip › Paste from Other Apps, choose Allow — otherwise iOS asks every time.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정 › 앱 › Nearclip › 다른 앱에서 붙여넣기에서 ‘허용’을 선택하세요. 그렇지 않으면 iOS가 매번 묻습니다."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
