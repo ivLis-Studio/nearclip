@@ -6,6 +6,8 @@ plugins {
 android {
     namespace = "studio.ivlis.nearclip"
     compileSdk = 36
+    // Strips the native libraries for the APKs and extracts their symbol tables for the bundle (see release below).
+    ndkVersion = "30.0.14904198"
 
     defaultConfig {
         applicationId = "studio.ivlis.nearclip"
@@ -27,6 +29,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // The embedded Tailscale library keeps its ELF symbol table (tailnet/build.sh android); the bundle carries
+            // it as native debug symbols so Google Play can symbolicate native crashes.
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
         }
     }
 
