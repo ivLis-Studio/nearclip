@@ -337,6 +337,23 @@ internal class FileTransfers(
         }
     }
 
+    /** The member's copied batches other than [batch] that wait for the user as a whole (PROTOCOL §12.7). */
+    private fun waitingBatches(peer: String, group: String, batch: String): Collection<List<FileTransfer>> =
+        items.values.filter { !it.outgoing && it.peer == peer && it.group == group && it.batch != null && it.batch != batch }
+            .groupBy { it.batch }.values
+            .filter { files -> files.any { it.status == "offered" } && files.all { it.status == "offered" || it.terminal } }
+
+    private fun newerBatchWaits(info: BatchInfo, peer: String, group: String): Boolean =
+        waitingBatches(peer, group, info.batch).any { files -> files.maxOf { it.copiedAt } > info.copiedAt }
+
+    /** Declines the member's older waiting batches; the sender hears it and closes them too. */
+    private fun replaceWaitingBatches(info: BatchInfo, peer: String, group: String, session: MemberSession) {
+        for (files in waitingBatches(peer, group, info.batch)) {
+            if (files.maxOf { it.copiedAt } > info.copiedAt) continue
+            files.filter { it.status == "offered" }.forEach { cancel(it.id, group) { session } }
+        }
+    }
+
     private fun checkBatch(item: FileTransfer) {
         val batch = item.batch ?: return
         val files = items.values.filter { !it.outgoing && it.batch == batch && it.peer == item.peer && it.group == item.group && it.status == "completed" }
@@ -360,16 +377,23 @@ internal class FileTransfers(
                         remotePaused.remove(id)
                         if (receive && pulls[id]?.session !== session) restartPull(existing, session)
                     }
-                } else if (!receive || !hasCapacity(group)) {
+                } else if (!receive) {
                     status(session, id, "declined")
                 } else {
                     val info = if (session.supportsFileClip) batchInfo(obj.obj("clip"), size) else null
-                    val state = when {
+                    var state = when {
                         info != null -> batchStatus(info, session.peerId, group, size)
                         size <= AUTO_LIMIT && canStore(size) -> "active"
                         else -> "offered"
                     }
-                    if (state == "declined") {
+                    // Only the newest copy waiting for the user matters (§12.7): it replaces the member's older waiting copies,
+                    // and a copy older than one already waiting is declined. This comes before the capacity check, so a
+                    // journal that copies nobody opened filled up frees itself.
+                    if (info != null && state == "offered") {
+                        if (newerBatchWaits(info, session.peerId, group)) state = "declined"
+                        else replaceWaitingBatches(info, session.peerId, group, session)
+                    }
+                    if (state == "declined" || !hasCapacity(group)) {
                         status(session, id, "declined")
                         return
                     }

@@ -440,18 +440,22 @@ private fun lockAfterLabel(minutes: Int): Int = when (minutes) {
     else -> R.string.lock_after_5
 }
 
-/** "App lock" and, when it is on, "Lock after". Without biometrics or a screen lock the switch is off and says so. */
+/**
+ * "App lock" and, when it is on, "Lock after". Without biometrics or a screen lock it can't be turned on and says so,
+ * but a lock that was left on (the screen lock was removed later) can still be turned off.
+ */
 @Composable
 private fun AppLockRows(settings: AppSettings, available: Boolean, onSwitch: (Boolean) -> Unit, onLockAfter: () -> Unit) {
     val title = stringResource(R.string.app_lock)
     val on = settings.appLock && available
+    val switchable = available || settings.appLock
     SettingsRow(
         title = title,
         summary = stringResource(if (available) R.string.app_lock_summary else R.string.app_lock_unavailable),
         icon = R.drawable.ic_lock,
-        onClick = if (available) ({ onSwitch(!settings.appLock) }) else null,
+        onClick = if (switchable) ({ onSwitch(!settings.appLock) }) else null,
         role = Role.Switch,
-        trailing = { Switch(checked = on, onCheckedChange = null, enabled = available, modifier = Modifier.semantics { contentDescription = title }) },
+        trailing = { Switch(checked = settings.appLock, onCheckedChange = null, enabled = switchable, modifier = Modifier.semantics { contentDescription = title }) },
     )
     if (on) {
         SettingsRow(

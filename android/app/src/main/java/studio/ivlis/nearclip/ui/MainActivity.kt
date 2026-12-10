@@ -58,7 +58,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onStop() {
-        runtime.setUiVisible(false)
+        runtime.setUiVisible(false, isChangingConfigurations)
         super.onStop()
     }
 

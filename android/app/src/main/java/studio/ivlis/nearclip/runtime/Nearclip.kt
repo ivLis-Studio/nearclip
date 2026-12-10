@@ -250,7 +250,6 @@ class Nearclip private constructor(val app: Application) {
     // ---------------------------------------------------------------- lifecycle
 
     private fun setProcessVisible(visible: Boolean) {
-        if (visible) lock.onForeground() else lock.onBackground()
         processVisible.value = visible
         engine.setInteractive(visible)
         updateRunning()
@@ -293,8 +292,13 @@ class Nearclip private constructor(val app: Application) {
         }
     }
 
-    fun setUiVisible(visible: Boolean) {
+    fun setUiVisible(visible: Boolean, changingConfigurations: Boolean = false) {
+        val wasVisible = uiVisible
         visibleActivities = (visibleActivities + if (visible) 1 else -1).coerceAtLeast(0)
+        // App lock counts the time history was out of sight: the share sheet, the tile and "Send clipboard" open their
+        // own screen and must not restart it, and a rotation is not leaving (DESIGN §7.3).
+        if (uiVisible && !wasVisible) lock.onForeground()
+        else if (!uiVisible && wasVisible && !changingConfigurations) lock.onBackground()
         updateCaptureWanted()
         if (visible) Notifications.cancelPairPrompt(app) else if (!uiVisible) flushDeletes()
         // The card in the app and the notification outside it show the same transfer.

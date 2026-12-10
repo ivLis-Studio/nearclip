@@ -395,6 +395,29 @@ class HistoryFeaturesTest {
         assertFalse(FileTransfers.takesBatch(automatic = true, total = 1, fits = false))
     }
 
+    /** PROTOCOL §12.7: on a device that asks first, only the newest waiting copy stays, and the older one closes on both ends. */
+    @Test
+    fun newerWaitingCopyReplacesOlder() {
+        val a = Node("Copies Mac")
+        val b = Node("Copies Phone")
+        pairQr(a, b)
+        b.engine.setReceiveCopiedFiles(false)
+        val dir = Files.createTempDirectory("nearclip-copies-").toFile().also { temps.add(it) }
+        val one = File(dir, "One.txt").apply { writeText("one") }
+        val two = File(dir, "Two.txt").apply { writeText("two") }
+        val first = a.engine.offerCopiedFiles(listOf(one, two))
+        b.until("first copy waits") { b.engine.snapshot().fileTransfers.count { it.batch == first.batch && it.status == "offered" } == 2 }
+        val second = a.engine.offerCopiedFiles(listOf(File(dir, "Three.txt").apply { writeText("three") }))
+        b.until("second copy waits") { b.engine.snapshot().fileTransfers.any { it.batch == second.batch && it.status == "offered" } }
+        b.until("first copy replaced") { b.engine.snapshot().fileTransfers.filter { it.batch == first.batch }.all { it.status == "declined" } }
+        a.until("sender closed the first copy") {
+            a.engine.snapshot().fileTransfers.filter { it.batch == first.batch }.let { l -> l.size == 2 && l.all { it.status == "declined" } }
+        }
+        assertTrue(a.engine.snapshot().fileTransfers.filter { it.batch == second.batch }.none { it.terminal })
+        assertEquals(listOf(true), b.engine.acceptBatch(second.batch).map { it.second })
+        b.await<EngineEvent.FileBatchReceived>("newest copy", 30_000) { it is EngineEvent.FileBatchReceived && it.batch == second.batch }
+    }
+
     /** PROTOCOL §6.8: names travel and are stored in NFC; macOS hands out decomposed Korean names. */
     @Test
     fun fileNamesTravelInNfc() {

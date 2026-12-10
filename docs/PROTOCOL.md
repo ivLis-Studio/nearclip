@@ -792,6 +792,10 @@ with `ageMs` measured from the copy each time the offer is (re)sent.
   files of a batch automatically when the receive policy allows it, its "Receive copied files automatically" setting is on
   (default on for computers, off for phones and tablets), `total` ≤ 30,000,000 bytes and the storage check passes.
   Otherwise the files wait for the user, who accepts or declines the batch as a whole.
+* Only the newest waiting batch of a member matters. When a batch from a member starts waiting, the receiver SHOULD
+  decline that member's older batches whose files all still wait, and SHOULD decline a new batch that is older
+  (`copiedAt`) than one already waiting. Declining tells the sender, which closes those files too, so copies nobody
+  opens fill neither journal (a phone that asks first would otherwise refuse every file once its journal is full).
 * When every file of a batch is complete, the receiver reports the batch with `apply = true` if `copiedAt` is at least
   as recent as its last clipboard action (6.1) and syncing is on. Computers then export the files to an app-owned temporary
   folder and write them to the clipboard as files (marked as Nearclip's own write, so they are not sent back); that counts

@@ -181,4 +181,14 @@ welcome + member LWW merge before deciding on bye removed.
 - Size (release APK, compressed): Tesseract libs 3.17 MB arm64-v8a, 2.88 MB armeabi-v7a, 3.40 MB x86_64; tessdata
   3.09 MB; dex +0.25 MB. Copy text writes 5.8 MB of models to app storage on first use.
 
+## 1.4.1 (2026-12-11)
+
+- Android 1.4.1, versionCode 9. A copied batch that waits on the phone declines the same member's older waiting
+  batches (PROTOCOL §12.7); before, every Finder or Explorer copy stayed "offered" and after 200 files every offer,
+  copied or sent, was declined, while the sender's journal filled up too.
+- App lock: the timer follows MainActivity (the share sheet, tile and Send screens no longer restart it, a rotation
+  is not leaving), and a lock left on after the screen lock was removed can be switched off.
+- Verified: :core:test including newerWaitingCopyReplacesOlder; R8 release signed with the upload key launched,
+  rotated and resumed on AVD nearclip_pixel_api36 without a crash.
+
 
