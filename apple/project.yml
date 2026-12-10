@@ -122,6 +122,8 @@ targets:
     dependencies:
       - target: NearclipShare
         embed: true
+      - target: NearclipWidgets
+        embed: true
       - package: NearclipKit
         product: NearclipKit
     info:
@@ -158,6 +160,56 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: iOS/Nearclip.entitlements
+  # The "Recent" widget and the "Send clipboard" control (DESIGN.md §7.4). It shares the App Group with the app and
+  # the share extension, and builds the quick-access files it needs from iOS/QuickAccess.
+  NearclipWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+        excludes:
+          - "Tests/**"
+      - path: iOS/QuickAccess/WidgetFeed.swift
+      - path: iOS/QuickAccess/QuickLinks.swift
+      - path: iOS/QuickAccess/QuickRequests.swift
+      - path: iOS/QuickAccess/SendClipboardIntent.swift
+      - path: iOS/QuickAccess/QuickAccess.xcstrings
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.ivlis.nearclip.widgets
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Widgets/NearclipWidgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Nearclip
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  # Widget feed, quick links and requests, plus renders of the widget (NC_WIDGET_RENDERS=<folder>).
+  NearclipQuickAccessTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Widgets/Tests
+      - path: Widgets/RecentWidget.swift
+      - path: Widgets/RecentWidgetViews.swift
+      - path: Widgets/Localizable.xcstrings
+      - path: Widgets/Assets.xcassets
+      - path: iOS/QuickAccess/WidgetFeed.swift
+      - path: iOS/QuickAccess/QuickLinks.swift
+      - path: iOS/QuickAccess/QuickRequests.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.ivlis.nearclip.quickaccess-tests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
   NearclipShareHarness:
     type: application
     platform: iOS
@@ -212,4 +264,15 @@ schemes:
       config: Debug
       targets:
         - NearclipiOSUITests
+  NearclipWidgets:
+    build:
+      targets:
+        NearclipWidgets: all
+        NearclipQuickAccessTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - NearclipQuickAccessTests
 
