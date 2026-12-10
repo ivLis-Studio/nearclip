@@ -544,14 +544,20 @@ final class AppModel {
     /// Whether this device can ask for biometrics or its passcode/password.
     var lockAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
 
-    /// "Touch ID or your password" (Mac), "Face ID or your passcode" / "Touch ID or your passcode" (iPhone, iPad).
-    var lockMethod: String {
+    /// The App lock setting's explanation, written out per method so every language can use its own grammar.
+    func lockExplanation(available: Bool) -> String {
         #if os(macOS)
-        return String(localized: "Touch ID or your password")
+        return available ? String(localized: "Ask for Touch ID or your password before showing history.")
+            : String(localized: "Set up Touch ID or a password first.")
         #else
         let context = LAContext()
         _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        return context.biometryType == .touchID ? String(localized: "Touch ID or your passcode") : String(localized: "Face ID or your passcode")
+        if context.biometryType == .touchID {
+            return available ? String(localized: "Ask for Touch ID or your passcode before showing history.")
+                : String(localized: "Set up Touch ID or a passcode first.")
+        }
+        return available ? String(localized: "Ask for Face ID or your passcode before showing history.")
+            : String(localized: "Set up Face ID or a passcode first.")
         #endif
     }
 

@@ -3717,16 +3717,6 @@
         }
       }
     },
-    "Ask for %@ before showing history.": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "기록을 보기 전에 %@(으)로 확인해요."
-          }
-        }
-      }
-    },
     "Card number •••• %@": {
       "localizations": {
         "ko": {
@@ -3873,16 +3863,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "편집"
-          }
-        }
-      }
-    },
-    "Face ID or your passcode": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Face ID 또는 암호"
           }
         }
       }
@@ -4147,16 +4127,6 @@
         }
       }
     },
-    "Set up %@ first.": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "먼저 %@을(를) 설정하세요."
-          }
-        }
-      }
-    },
     "Show": {
       "localizations": {
         "ko": {
@@ -4187,26 +4157,6 @@
         }
       }
     },
-    "Touch ID or your passcode": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Touch ID 또는 암호"
-          }
-        }
-      }
-    },
-    "Touch ID or your password": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Touch ID 또는 암호"
-          }
-        }
-      }
-    },
     "Unlock": {
       "localizations": {
         "ko": {
@@ -4233,6 +4183,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "다른 기기의 Nearclip을 업데이트하세요."
+          }
+        }
+      }
+    },
+    "Ask for Touch ID or your password before showing history.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기록을 보기 전에 Touch ID 또는 암호로 확인해요."
+          }
+        }
+      }
+    },
+    "Ask for Touch ID or your passcode before showing history.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기록을 보기 전에 Touch ID 또는 암호로 확인해요."
+          }
+        }
+      }
+    },
+    "Ask for Face ID or your passcode before showing history.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기록을 보기 전에 Face ID 또는 암호로 확인해요."
+          }
+        }
+      }
+    },
+    "Set up Touch ID or a password first.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 Touch ID나 암호를 설정하세요."
+          }
+        }
+      }
+    },
+    "Set up Touch ID or a passcode first.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 Touch ID나 암호를 설정하세요."
+          }
+        }
+      }
+    },
+    "Set up Face ID or a passcode first.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 Face ID나 암호를 설정하세요."
           }
         }
       }

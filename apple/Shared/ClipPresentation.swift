@@ -413,10 +413,9 @@ struct AppLockSettings: View {
 
     var body: some View {
         let available = model.lockAvailable
-        let method = model.lockMethod
         Toggle(isOn: Binding(get: { model.settings.appLock && available }, set: { model.setAppLock($0) })) {
             Text("App lock")
-            Text(available ? String(localized: "Ask for \(method) before showing history.") : String(localized: "Set up \(method) first."))
+            Text(model.lockExplanation(available: available))
         }
         .disabled(!available)
         .accessibilityIdentifier("settings.appLock")

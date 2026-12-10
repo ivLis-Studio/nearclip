@@ -350,14 +350,19 @@ same keys. `{device}` is a device name, `{n}` a count, `{size}` a formatted size
 * "Detect sensitive info" · "민감 정보 감지" (default on): "Card numbers, API keys and private keys you copy are hidden in
   history and deleted from every device after 10 minutes." · "복사한 카드 번호, API 키, 개인 키를 기록에서 가리고 10분 뒤 모든
   기기에서 지워요."
-* "App lock" · "앱 잠금" (default off): "Ask for {method} before showing history." · "기록을 보기 전에 {method}(으)로 확인해요."
-  with {method} = "Touch ID or your password" · "Touch ID 또는 암호" (Mac), "Face ID or your passcode" · "Face ID 또는
-  암호" (iPhone, iPad; Touch ID on devices with it), "Windows Hello" (Windows), "your fingerprint, face or screen lock" ·
-  "지문, 얼굴 또는 화면 잠금" (Android). "Lock after" · "자동 잠금": "Immediately" · "바로", "1 minute" · "1분 후", "5 minutes" ·
+* "App lock" · "앱 잠금" (default off), explained with one full sentence per platform (no "(으)로"-style templates):
+  Mac "Ask for Touch ID or your password before showing history." · "기록을 보기 전에 Touch ID 또는 암호로 확인해요.";
+  iPhone and iPad "Ask for Face ID or your passcode before showing history." · "기록을 보기 전에 Face ID 또는 암호로
+  확인해요." (Touch ID on devices with it); Windows "Ask for Windows Hello before showing history." · "기록을 보기 전에
+  Windows Hello로 확인해요."; Android "Ask for your fingerprint, face or screen lock before showing history." · "기록을
+  보기 전에 지문, 얼굴 또는 화면 잠금으로 확인해요." "Lock after" · "자동 잠금": "Immediately" · "바로", "1 minute" · "1분 후", "5 minutes" ·
   "5분 후" (default), "15 minutes" · "15분 후", "1 hour" · "1시간 후" of the app being in the background or its window
   closed. Locked surfaces show the app icon, "Nearclip is locked" · "Nearclip이 잠겨 있어요" and "Unlock" · "잠금 해제".
   While locked, toasts and notifications hide clip contents ("New item from {device}" · "{device}에서 새 항목"). Without
-  biometrics or a passcode set up, the switch is disabled with "Set up {method} first." · "먼저 {method}을(를) 설정하세요."
+  biometrics or a passcode set up, the switch is disabled with "Set up Face ID or a passcode first." · "먼저 Face ID나
+  암호를 설정하세요." (Mac "Set up Touch ID or a password first." · "먼저 Touch ID나 암호를 설정하세요.", Windows "Set up
+  Windows Hello first." · "먼저 Windows Hello를 설정하세요.", Android "Set up a fingerprint, face or screen lock first." ·
+  "먼저 지문, 얼굴 또는 화면 잠금을 설정하세요.").
 * Computers: "Send copied files" · "복사한 파일 보내기" (default on): "Files you copy in Finder go to your other computers,
   up to 200 MB at a time. They ask before taking more than 30 MB." · "Finder에서 복사한 파일을 다른 컴퓨터로 보내요. 한 번에
   200MB까지 보내고, 30MB가 넘으면 받는 쪽에서 확인해요." (Windows: "File Explorer" · "파일 탐색기").
