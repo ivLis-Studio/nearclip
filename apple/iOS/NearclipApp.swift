@@ -74,6 +74,9 @@ final class AppEnvironment {
     @ObservationIgnored private var clipboardLoads = 0
     @ObservationIgnored private var activeCodeSends = 0
     @ObservationIgnored private let prompts = PromptPresenter()
+    /// Whether the app counts as shown for App lock (DESIGN.md §7.3).
+    @ObservationIgnored private var lockVisible = false
+    @ObservationIgnored private let lockCover = LockCover()
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -119,6 +122,11 @@ final class AppEnvironment {
         }
         model.onCode = { [weak self] sc in self?.offerCode(sc) }
         model.onPolicyChanged = { [weak self] in self?.exportShareContext() }
+        observeLock()
+        // Widget feed and "send the clipboard" requests (DESIGN.md §7.4). The widget never shows codes, sensitive or
+        // expired clips, and shows nothing while App lock is on.
+        QuickAccessApp.start(self, locked: { [settings] in settings.appLock },
+                             hide: { $0.clip.isSensitive || $0.isExpired(at: nowMs()) })
         if settings.onboardingDone { startEngine() }
     }
 
@@ -145,6 +153,7 @@ final class AppEnvironment {
     func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .active:
+            setLockVisible(true)
             pauseTask?.cancel()
             endBackgroundTask()
             guard started else { return }
@@ -154,6 +163,7 @@ final class AppEnvironment {
             model.armCopyNewest()
             checkClipboard()
         case .background:
+            setLockVisible(false)
             guard started else { return }
             exportShareContext()
             // The share extension can borrow the remote route. Keep it briefly when leaving the UI.
@@ -161,6 +171,26 @@ final class AppEnvironment {
             scheduleBackgroundPause(keepRemoteRoute: needsRemoteGrace)
         default:
             break
+        }
+    }
+
+    /// App lock covers the app; "Lock after" counts from the moment it went to the background.
+    func setLockVisible(_ visible: Bool) {
+        guard visible != lockVisible else { return }
+        lockVisible = visible
+        if visible { model.noteShown() } else { model.noteHidden() }
+        lockCover.update(model)
+    }
+
+    private func observeLock() {
+        withObservationTracking {
+            _ = model.locked
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.lockCover.update(self.model)
+                self.observeLock()
+            }
         }
     }
 
@@ -213,6 +243,10 @@ final class AppEnvironment {
             return
         }
         #endif
+        if let link = QuickLinks.parse(url) {
+            handleQuickLink(link)
+            return
+        }
         if !started {
             settings.onboardingDone = true
             showOnboarding = false
@@ -268,7 +302,9 @@ final class AppEnvironment {
                 }
             }
         } else if let s = pb.string, !s.isEmpty {
-            sendText(s, explicit: false)
+            // The formats it was copied with travel along (PROTOCOL.md §12.5).
+            let html = pb.data(forPasteboardType: UTType.html.identifier).flatMap { String(data: $0, encoding: .utf8) }
+            sendText(s, html: html, rtf: pb.data(forPasteboardType: UTType.rtf.identifier), explicit: false)
         }
         clipboard.markSeen()
         pendingClipboard = nil
@@ -320,20 +356,34 @@ final class AppEnvironment {
                 }
             }
         } else {
+            // Read once more for its formats after the text (the provider stays with this paste only).
+            nonisolated(unsafe) let provider = p
             _ = p.loadObject(ofClass: String.self) { s, _ in
                 Task { @MainActor in
                     defer { self.clipboardLoads -= 1 }
-                    if let s, !s.isEmpty {
-                        if let recipient { self.model.sendText(s, to: recipient) }
-                        else { self.sendText(s, explicit: true) }
-                    }
+                    guard let s, !s.isEmpty else { return }
+                    if let recipient { self.model.sendText(s, to: recipient); return }
+                    let (html, rtf) = await Self.formats(provider)
+                    self.sendText(s, html: html, rtf: rtf, explicit: true)
                 }
             }
         }
     }
 
+    /// HTML and RTF the pasted text came with, when the system offers them.
+    private static func formats(_ p: NSItemProvider) async -> (String?, Data?) {
+        func load(_ type: UTType) async -> Data? {
+            guard p.hasItemConformingToTypeIdentifier(type.identifier) else { return nil }
+            return await withCheckedContinuation { c in
+                _ = p.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in c.resume(returning: data) }
+            }
+        }
+        let html = await load(.html).flatMap { String(data: $0, encoding: .utf8) }
+        return (html, await load(.rtf))
+    }
+
     /// `explicit`: the user pressed Paste, so a clip that is already everywhere says so; sending on open stays quiet.
-    private func sendText(_ text: String, explicit: Bool) {
+    private func sendText(_ text: String, html: String? = nil, rtf: Data? = nil, explicit: Bool) {
         guard !settings.paused else {
             show(Toast(text: String(localized: "Syncing paused"), symbol: "pause.circle.fill", tint: Brand.warning))
             return
@@ -343,7 +393,7 @@ final class AppEnvironment {
         let key = ContentKey.text(text)
         let again = key == clipboard.lastKey
         clipboard.remember(key)
-        guard !again, model.localCopy(text: text, requestReceipt: explicit) else {
+        guard !again, model.localCopy(text: text, html: html, rtf: rtf, requestReceipt: explicit) else {
             if explicit { showAlreadySynced() }
             return
         }
@@ -421,6 +471,16 @@ final class AppEnvironment {
         guard settings.onboardingDone, !settings.paused, !model.otherMembers.isEmpty else { return }
         if let last = lastForwarded, last.code == code, Date().timeIntervalSince(last.at) < 300 { return }
         lastForwarded = (code, Date())
+        await forward { self.model.node.sendText(code, otp: true) != nil }
+    }
+
+    /// "Send Text to My Devices" (DESIGN.md §7.4): the text goes out as a new copy from this device, the same way.
+    func forwardText(_ text: String) async {
+        guard settings.onboardingDone, !settings.paused, !model.otherMembers.isEmpty else { return }
+        await forward { self.model.localCopy(text: text) }
+    }
+
+    private func forward(_ send: () -> Bool) async {
         activeCodeSends += 1
         defer {
             activeCodeSends -= 1
@@ -435,7 +495,7 @@ final class AppEnvironment {
         for _ in 0..<30 where model.connectedCount == 0 {
             try? await Task.sleep(for: .milliseconds(200))
         }
-        let sent = model.node.sendText(code, otp: true) != nil
+        let sent = send()
         // A moment for the connections to deliver it before iOS suspends Nearclip again.
         if sent, model.connectedCount > 0 { try? await Task.sleep(for: .seconds(1.5)) }
     }
@@ -497,6 +557,12 @@ final class IOSClipboard: ClipboardWriter {
             if clip.isCode {
                 UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [
                     .expirationDate: Date(timeIntervalSince1970: Double(clip.ts + Clip.codeLifetime) / 1000), .localOnly: true])
+            } else if clip.html != nil || clip.rtf != nil {
+                // The plain text with every format it came with (PROTOCOL.md §12.5).
+                var item: [String: Any] = [UTType.utf8PlainText.identifier: text]
+                if let html = clip.html { item[UTType.html.identifier] = Data(html.utf8) }
+                if let rtf = clip.rtfData { item[UTType.rtf.identifier] = rtf }
+                UIPasteboard.general.setItems([item])
             } else { UIPasteboard.general.string = text }
             remember(key)
         } else {
@@ -540,9 +606,38 @@ final class PromptPresenter {
     static func topViewController() -> UIViewController? {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
             ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        var top = scene?.keyWindow?.rootViewController
+        // The app's own window, under the App lock cover: a pairing request waits until the app is unlocked.
+        var top = (scene?.windows.first { $0.windowLevel == .normal && !$0.isHidden } ?? scene?.keyWindow)?.rootViewController
         while let next = top?.presentedViewController { top = next }
         return top
+    }
+}
+
+/// App lock covers every screen, sheets included, from a window of its own (DESIGN.md §7.3).
+@MainActor
+final class LockCover {
+    private var window: UIWindow?
+
+    func update(_ model: AppModel) {
+        if model.locked { show(model) } else { hide() }
+    }
+
+    private func show(_ model: AppModel) {
+        guard window == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let host = UIHostingController(rootView: LockedView(model: model).tint(Brand.iris))
+        host.view.backgroundColor = .systemBackground
+        let w = UIWindow(windowScene: scene)
+        w.rootViewController = host
+        w.windowLevel = .alert + 1
+        w.makeKeyAndVisible()
+        window = w
+    }
+
+    private func hide() {
+        guard let w = window else { return }
+        w.isHidden = true
+        window = nil
+        w.windowScene?.windows.first { $0 !== w && !$0.isHidden }?.makeKey()
     }
 }
 

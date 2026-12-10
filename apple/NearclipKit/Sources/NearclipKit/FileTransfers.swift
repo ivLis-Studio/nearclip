@@ -21,8 +21,22 @@ public struct FileTransfer: Codable, Identifiable, Sendable {
     var payloadID: String? = nil
     var storageID: String { payloadID ?? id }
     public var waitReason: String? = nil
+    /// Files copied together on a computer (PROTOCOL.md §12.7): batch id, number of files and their total size.
+    public var batch: String? = nil
+    public var batchCount: Int? = nil
+    public var batchTotal: Int64? = nil
+    /// When the batch was copied, in this device's clock.
+    public var copiedAt: Int64? = nil
     public var inLibrary: Bool { !outgoing && status == .completed && savedLocally != false && bytes >= 0 }
     public var terminal: Bool { [.completed, .declined, .cancelled, .failed].contains(status) }
+}
+
+/// `file_offer.clip`: the offer is part of a copied batch (§12.7).
+struct FileClipInfo: Codable {
+    var batch: String
+    var count: Int
+    var total: Int64
+    var ageMs: Int64?
 }
 
 struct FileMessage: Codable {
@@ -34,6 +48,7 @@ struct FileMessage: Codable {
     var index: UInt32? = nil
     var status: FileTransfer.Status? = nil
     var count: Int? = nil
+    var clip: FileClipInfo? = nil
 }
 
 /// The node queue owns the journal. The filesystem holds the verified prefix, so a reconnect
@@ -73,7 +88,8 @@ final class FileTransfers {
 
     static func name(_ value: String) -> String {
         let base = value.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last ?? "File"
-        let safe = String(base.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+        // Composed (NFC): macOS file URLs carry decomposed names, which other systems show as loose jamo.
+        let safe = String(String(base).precomposedStringWithCanonicalMapping.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return safe.isEmpty || safe == "." || safe == ".." ? "File" : String(safe.unicodeScalars.prefix(160))
     }
@@ -98,9 +114,15 @@ final class FileTransfers {
     }
 
     func deletePayload(_ item: FileTransfer) {
-        if !items.values.contains(where: { $0.id != item.id && $0.storageID == item.storageID }) {
+        // A copied batch shares one staged file between its recipients (§12.7).
+        if !items.values.contains(where: { $0.id != item.id && $0.storageID == item.storageID && Self.needsPayload($0) }) {
             payloads.delete(item.storageID)
         }
+    }
+
+    /// A pending or retryable send, or a received file, still reads its payload.
+    static func needsPayload(_ t: FileTransfer) -> Bool {
+        t.outgoing ? (!t.terminal || t.status == .failed) : (t.inLibrary || !t.terminal)
     }
 
     func canStore(_ size: Int64) -> Bool {

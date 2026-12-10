@@ -19,6 +19,13 @@ final class PanelState {
     var previewId: String?
     /// Bumped whenever the panel opens so permission banners re-check the system state.
     var openToken = 0
+    /// "New snippet" or Edit, shown over the list (DESIGN.md §7.1).
+    var snippetEditor: SnippetEditing?
+
+    enum SnippetEditing: Equatable {
+        case new
+        case edit(ClipItem)
+    }
 
     struct Section: Identifiable {
         var id: String
@@ -66,6 +73,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
     let state = PanelState()
     private var panel: HistoryPanel!
     private var keyMonitor: Any?
+    private var dropWait: Timer?
     static let size = NSSize(width: 380, height: 540)
 
     init(model: AppModel, windows: WindowManager, monitor: PasteboardMonitor) {
@@ -95,6 +103,13 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         let host = NSHostingView(rootView: HistoryView(model: model, state: state, actions: actions))
         p.contentView = Self.surface(for: host, cornerRadius: 18)
         panel = p
+        // The App lock prompt takes the focus; the panel gets it back when the prompt is gone.
+        observeChanges { [weak self] in
+            guard let self else { return }
+            let prompting = self.model.unlocking
+            _ = self.model.locked
+            if !prompting && self.panel.isVisible && !self.panel.isKeyWindow { self.panel.makeKey() }
+        }
     }
 
     /// Liquid Glass on macOS 26+, vibrancy before that.
@@ -131,23 +146,47 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
     }
 
     func show(anchor: NSView?) {
+        let wasVisible = panel.isVisible
         state.query = ""
         state.previewId = nil
+        state.snippetEditor = nil
         state.openToken += 1
         state.selection = state.flat(model).first?.id
         position(anchor)
+        if !wasVisible { model.noteShown() }
         panel.makeKeyAndOrderFront(nil)
         state.focusToken += 1
         installKeyMonitor()
     }
 
     func hide() {
+        dropWait?.invalidate()
+        dropWait = nil
         guard panel.isVisible else { return }
         panel.orderOut(nil)
+        state.snippetEditor = nil
+        model.noteHidden()
         removeKeyMonitor()
     }
 
-    func windowDidResignKey(_ notification: Notification) { hide() }
+    func windowDidResignKey(_ notification: Notification) {
+        // The Touch ID or password prompt of App lock takes the focus for a moment.
+        guard !model.unlocking else { return }
+        // A drag may be starting in another app: stay until the button is up, so it can be dropped here (DESIGN.md §7.1).
+        if NSEvent.pressedMouseButtons & 1 != 0 {
+            dropWait?.invalidate()
+            dropWait = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                    timer.invalidate()
+                    self.dropWait = nil
+                    if !self.panel.isKeyWindow { self.hide() }
+                }
+            }
+            return
+        }
+        hide()
+    }
 
     private func position(_ anchor: NSView?) {
         let size = Self.size
@@ -191,6 +230,12 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
             FileHandle.standardError.write(Data("key \(e.keyCode) flags \(flags.rawValue) query '\(state.query)'\n".utf8))
         }
         #endif
+        // While locked only Escape works; the snippet editor keeps its own keys.
+        if model.locked || state.snippetEditor != nil {
+            guard Int(e.keyCode) == kVK_Escape else { return false }
+            if state.snippetEditor != nil { state.snippetEditor = nil } else { hide() }
+            return true
+        }
         switch Int(e.keyCode) {
         case kVK_DownArrow: move(1); return true
         case kVK_UpArrow: move(-1); return true

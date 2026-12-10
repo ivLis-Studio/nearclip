@@ -37,7 +37,12 @@ struct FileTransferView: View {
                     ContentUnavailableView("No transfers", systemImage: "arrow.left.arrow.right",
                                            description: Text("Incoming requests and sent files appear here."))
                 }
-                let transfers = model.fileTransfers.filter { $0.hidden != true }
+                // A batch of copied files waiting for the user is answered as a whole (PROTOCOL.md §12.7).
+                let batches = Self.offeredBatches(model.fileTransfers)
+                if !batches.isEmpty {
+                    Section { ForEach(batches) { batchRow($0) } }
+                }
+                let transfers = model.fileTransfers.filter { $0.hidden != true && !($0.batch != nil && !$0.outgoing && $0.status == .offered) }
                 let library = model.fileTransfers.filter(\.inLibrary)
                 if !transfers.isEmpty {
                     Section("Transfers") { ForEach(transfers) { transferRow($0, library: false) } }
@@ -126,6 +131,72 @@ struct FileTransferView: View {
             .controlSize(.small)
         }
         .padding(.vertical, 4)
+        .modifier(FileDrag(provider: library ? { dragProvider(item) } : nil))
+    }
+
+    struct OfferedBatch: Identifiable {
+        let id: String
+        let peer: String
+        let count: Int
+        let total: Int64
+    }
+
+    static func offeredBatches(_ items: [FileTransfer]) -> [OfferedBatch] {
+        let offered = items.filter { !$0.outgoing && $0.status == .offered && $0.batch != nil }
+        return Dictionary(grouping: offered, by: { $0.batch! }).compactMap { batch, files in
+            guard let first = files.first else { return nil }
+            return OfferedBatch(id: batch, peer: first.peer, count: first.batchCount ?? files.count,
+                                total: first.batchTotal ?? files.reduce(0) { $0 + $1.size })
+        }.sorted { $0.id < $1.id }
+    }
+
+    /// "3 files copied on MacBook Pro · 45 MB" with Receive and Decline.
+    private func batchRow(_ batch: OfferedBatch) -> some View {
+        let name = model.deviceName(batch.peer)
+        let size = ByteCountFormatter.string(fromByteCount: batch.total, countStyle: .file)
+        return VStack(alignment: .leading, spacing: 7) {
+            Label {
+                Text(verbatim: batch.count == 1 ? String(localized: "1 file copied on \(name) · \(size)")
+                                                : String(localized: "\(batch.count) files copied on \(name) · \(size)"))
+            } icon: {
+                Image(systemName: "doc.on.doc")
+            }
+            .font(.body.weight(.medium))
+            HStack {
+                Button("Receive") {
+                    if !model.acceptBatch(batch.id) {
+                        message = String(localized: "Couldn’t accept the file. Check available storage and sync settings.")
+                    }
+                }
+                .accessibilityIdentifier("batch.receive")
+                Button("Decline") { model.declineBatch(batch.id) }
+                    .accessibilityIdentifier("batch.decline")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// A received file dragged into another app: exported when it is dropped (DESIGN.md §7.1).
+    private func dragProvider(_ item: FileTransfer) -> NSItemProvider {
+        let node = model.node
+        let provider = NSItemProvider()
+        provider.suggestedName = item.name
+        let type = UTType(filenameExtension: (item.name as NSString).pathExtension) ?? .data
+        provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all) { done in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-drag/" + UUID().uuidString, isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let url = folder.appendingPathComponent(item.name)
+                try node.exportReceivedFile(item.id, to: url)
+                done(url, false, nil)
+            } catch {
+                done(nil, false, error)
+            }
+            return nil
+        }
+        return provider
     }
 
     private func status(_ item: FileTransfer) -> LocalizedStringKey {
@@ -233,6 +304,15 @@ private struct FileExportPicker: UIViewControllerRepresentable {
 private struct ExportedFile: Identifiable {
     let url: URL
     var id: URL { url }
+}
+
+/// Received files can be dragged into other apps.
+private struct FileDrag: ViewModifier {
+    let provider: (() -> NSItemProvider)?
+
+    func body(content: Content) -> some View {
+        if let provider { content.onDrag(provider) } else { content }
+    }
 }
 
 struct SendClipMenu: View {

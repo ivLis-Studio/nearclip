@@ -55,9 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.onCopy = { [weak self] content in
             guard let self else { return }
             switch content {
-            case .text(let t): self.model.localCopy(text: t)
+            case .text(let t, let html, let rtf): self.model.localCopy(text: t, html: html, rtf: rtf)
             case .image(let data, let mime, let w, let h, let announced):
                 self.model.localCopy(image: data, mime: mime, width: w, height: h, announced: announced)
+            case .files(let urls): self.model.sendCopiedFiles(urls)
             }
         }
         // Large images: the other devices show "Receiving…" while this Mac is still encoding (PROTOCOL.md §6.6).
@@ -74,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onReceivedQuietly = { [weak self] sc in self?.toast.received(sc) }
         model.onTransferFailed = { [weak self] t in self?.toast.failed(t) }
         model.onCode = { [weak self] sc in self?.toast.code(sc) }
+        model.onFileBatch = { [weak self] batch in self?.pasteFiles(batch) }
         toast.onClick = { [weak self] in self?.panel.show(anchor: self?.status.anchorView) }
         model.onActivity = { [weak self] in self?.status.pulse() }
         model.onPairPrompt = { [weak self] prompt in self?.windows.showPairPrompt(prompt) }
@@ -98,6 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windows.showOnboarding()
         }
         #if DEBUG
+        // NC_SNAPSHOT=<file.png> (with NC_SHOW): the app draws its largest window itself, no screen recording needed.
+        if let file = env["NC_SNAPSHOT"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Self.snapshot(to: file) }
+        }
         // NC_DEBUG_PAIR_NEARBY=<name substring>: start code pairing with the first matching nearby device.
         // NC_DEBUG_AUTO_ACCEPT_AFTER=<seconds>: accept incoming code-pairing prompts after a delay.
         if let target = env["NC_DEBUG_PAIR_NEARBY"] {
@@ -116,6 +122,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
     }
+
+    #if DEBUG
+    private static func snapshot(to file: String) {
+        let shown = NSApp.windows.filter { $0.isVisible && $0.frame.width > 200 && $0.frame.height > 200 }
+        guard let window = shown.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
+              let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+    }
+    #endif
 
     private func debugShow(_ what: String) {
         switch what {
@@ -136,6 +152,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func registerHotKey() {
         _ = hotKey.register(keyCode: settings.hotKeyCode, modifiers: settings.hotKeyModifiers)
+    }
+
+    /// Files copied on another computer arrive ready to paste: exported to a folder of the app's own and put on the
+    /// clipboard as files (PROTOCOL.md §12.7). Only the newest batch is kept there.
+    private func pasteFiles(_ batch: FileBatch) {
+        let node = model.node
+        Task {
+            let urls: [URL] = await Task.detached(priority: .userInitiated) {
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent("Nearclip Copied Files", isDirectory: true)
+                try? FileManager.default.removeItem(at: root)
+                let folder = root.appendingPathComponent(batch.id, isDirectory: true)
+                guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return [] }
+                var out: [URL] = []
+                for file in batch.files {
+                    let name = file.name as NSString
+                    var url = folder.appendingPathComponent(file.name)
+                    var n = 2
+                    while FileManager.default.fileExists(atPath: url.path) {
+                        let base = name.deletingPathExtension + " \(n)"
+                        url = folder.appendingPathComponent(name.pathExtension.isEmpty ? base : base + "." + name.pathExtension)
+                        n += 1
+                    }
+                    guard (try? node.exportReceivedFile(file.id, to: url)) != nil else { return [] }
+                    out.append(url)
+                }
+                return out
+            }.value
+            guard !urls.isEmpty, monitor.writeFiles(urls) else { return }
+            toast.files(batch)
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

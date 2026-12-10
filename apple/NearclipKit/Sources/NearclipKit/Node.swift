@@ -21,6 +21,10 @@ public final class NearclipNode: @unchecked Sendable {
         /// Tests and demos: send image chunks at about this many bytes per second, like a slow network, so the
         /// receiving side's progress can be seen (PROTOCOL.md §6.6). 0: as fast as the connection takes them.
         public var blobPace = 0
+        /// Unix time in ms. Tests pass a fake clock; history ordering, expiry and markers read it.
+        public var clock: @Sendable () -> Int64 = { nowMs() }
+        /// A member that missed a key rotation is reported as needing pairing again after this long (PROTOCOL.md §12.8).
+        public var repairGrace: Int64 = 30_000
 
         public init(stateDirectory: URL, deviceName: String, platform: String, model: String? = nil,
                     appVersion: String? = nil, port: UInt16 = 45821, bonjour: Bool = true, secretStore: SecretStore,
@@ -81,7 +85,12 @@ public final class NearclipNode: @unchecked Sendable {
     var paused = false
     private var running = false
     private var timer: DispatchSourceTimer?
-    private var newestLocalTs: Int64 = 0
+    var newestLocalTs: Int64 = 0
+    /// "Sync images": off refuses incoming images (PROTOCOL.md §12.3).
+    var syncImages = true
+    /// "Receive copied files automatically" (§12.7).
+    var autoReceiveCopiedFiles = true
+    private var lastRepair: [String: String] = [:]
 
     /// A live image arriving from another device (PROTOCOL.md §6.6). The same clip can come through several
     /// sessions (forwarding); the transfer ends when one of them delivers it or all of them are gone.
@@ -129,7 +138,7 @@ public final class NearclipNode: @unchecked Sendable {
             // First launch (or the key is gone): start a fresh solo group.
             key = NCCrypto.random(32)
             store.state.groupId = newNearclipId()
-            store.state.joinedAt = nowMs()
+            store.state.joinedAt = config.clock()
             store.members = [:]
             store.state.endpoints = [:]
             try config.secretStore.save(key, account: "group-key-" + store.state.groupId)
@@ -193,29 +202,41 @@ public final class NearclipNode: @unchecked Sendable {
             filePolicyChanged(peer: id, old: old, new: policy)
         }
     }
-    private func canSend(_ c: Clip, to s: PeerSession) -> Bool {
-        guard let id = s.peerId, !c.isExpired() else { return false }
+    func canSend(_ c: Clip, to s: PeerSession) -> Bool {
+        guard let id = s.peerId, !c.isExpired(at: currentMs()) else { return false }
         if c.recipients != nil, !c.isAddressed(to: id) || !s.supportsPolicies { return false }
         if let token = store.members[id]?.historyToken, c.historyFor?.contains(token) != true { return false }
         return (store.state.policies?[id] ?? SyncPolicy()).permits(c, sending: true)
     }
-    private func canReceive(_ c: Clip) -> Bool {
-        c.hasValidIdentity && !c.isExpired() && c.isAddressed(to: deviceId) &&
-        (store.state.policies?[c.src] ?? SyncPolicy()).permits(c, sending: false)
+    /// Why this device does not store a clip because of its own settings (PROTOCOL.md §12.3); nil when it does.
+    private func refusal(_ c: Clip) -> String? {
+        if c.isImage && !syncImages { return "images" }
+        return (store.state.policies?[c.src] ?? SyncPolicy()).permits(c, sending: false) ? nil : "policy"
     }
+    private func canReceive(_ c: Clip) -> Bool {
+        c.hasValidIdentity && !c.isExpired(at: currentMs()) && c.isAddressed(to: deviceId) && refusal(c) == nil
+    }
+
+    /// The node's clock (Unix ms); a fake one in tests.
+    func currentMs() -> Int64 { config.clock() }
 
     private func inHistoryScope(_ c: Clip, from s: PeerSession, live: Bool) -> Bool {
         guard let token = ownRecord.historyToken else { return true }
-        return c.historyFor?.contains(token) ?? (!s.supportsFreshHistory && live && c.src == s.peerId && c.ts >= store.state.joinedAt && c.ts <= nowMs() + 60_000)
+        return c.historyFor?.contains(token) ?? (!s.supportsFreshHistory && live && c.src == s.peerId && c.ts >= store.state.joinedAt && c.ts <= currentMs() + 60_000)
     }
 
     public func blobData(for id: String) -> Data? { store.blobData(id) }
     public func blobURL(for id: String) -> URL { store.previewURL(id) }
 
-    /// `otp`: a verification code found in a message (PROTOCOL.md §6.7).
+    /// `otp`: a verification code found in a message (PROTOCOL.md §6.7). `html`/`rtf`: the same text in the formats the
+    /// copied item offered (§12.5). `detectSensitive`: the user's "Detect sensitive info" setting (§12.6).
     @discardableResult
-    public func sendText(_ text: String, otp: Bool = false, recipients: [String]? = nil, requestReceipt: Bool = false) -> StoredClip? {
-        queue.sync { sendTextInternal(text, otp: otp, recipients: recipients, requestReceipt: requestReceipt) }
+    public func sendText(_ text: String, otp: Bool = false, recipients: [String]? = nil, requestReceipt: Bool = false,
+                         html: String? = nil, rtf: Data? = nil, detectSensitive: Bool = false) -> StoredClip? {
+        queue.sync {
+            sendTextInternal(text, otp: otp, recipients: recipients, requestReceipt: requestReceipt, html: html, rtf: rtf,
+                             detectSensitive: detectSensitive)
+        }
     }
 
     /// Send a sample only when the selected device can receive it over its live session.
@@ -223,15 +244,45 @@ public final class NearclipNode: @unchecked Sendable {
         queue.sync { sendTextInternal(text, otp: false, recipients: [peerID], requiredPeer: peerID) }
     }
 
-    private func sendTextInternal(_ text: String, otp: Bool, recipients: [String]?, requiredPeer: String? = nil, requestReceipt: Bool = false) -> StoredClip? {
+    private func sendTextInternal(_ text: String, otp: Bool, recipients: [String]?, requiredPeer: String? = nil, requestReceipt: Bool = false,
+                                  html: String? = nil, rtf: Data? = nil, detectSensitive: Bool = false) -> StoredClip? {
         guard !text.isEmpty else { return nil }
         guard text.utf8.count <= Wire.maxText else { emit(.tooLarge(kind: "text")); return nil }
-        var c = Clip(id: newNearclipId(), ts: nowMs(), src: deviceId, kind: "text", text: text,
+        var c = Clip(id: newNearclipId(), ts: currentMs(), src: deviceId, kind: "text", text: text,
                      otp: otp ? true : nil, recipients: recipients, receipt: requestReceipt ? true : nil)
+        if !otp {
+            // A format over its limit is dropped; the plain text still syncs (§12.5).
+            if let html, !html.isEmpty, html.utf8.count <= Wire.maxFormat { c.html = html }
+            if let rtf, !rtf.isEmpty, rtf.count <= Wire.maxFormat { c.rtf = Base64URL.encode(rtf) }
+            if detectSensitive { c.sensitive = SensitiveText.detect(text) }
+        }
         if let requiredPeer {
             c.historyFor = store.members[requiredPeer]?.historyToken.map { [$0] }
             guard !paused, let session = online[requiredPeer], !session.conn.isClosed, canSend(c, to: session) else { return nil }
         }
+        return produce(c, blob: nil)
+    }
+
+    /// Saves text the user wrote in the app as a snippet (PROTOCOL.md §12.4): pinned on every device, never written to
+    /// another device's clipboard, never treated as sensitive.
+    @discardableResult
+    public func saveSnippet(_ text: String) -> StoredClip? { queue.sync { saveSnippetInternal(text) } }
+
+    /// Editing a snippet saves the new text and deletes the old snippet everywhere.
+    @discardableResult
+    public func replaceSnippet(_ id: String, with text: String) -> StoredClip? {
+        queue.sync {
+            guard let old = store.clip(id.lowercased()), old.clip.isSnippet, let new = saveSnippetInternal(text) else { return nil }
+            applyDeletes([IdTs(id: old.id, ts: currentMs())], from: nil)
+            return new
+        }
+    }
+
+    private func saveSnippetInternal(_ text: String) -> StoredClip? {
+        guard !text.isEmpty else { return nil }
+        guard text.utf8.count <= Wire.maxText else { emit(.tooLarge(kind: "text")); return nil }
+        var c = Clip(id: newNearclipId(), ts: currentMs(), src: deviceId, kind: "text", text: text)
+        c.snippet = true
         return produce(c, blob: nil)
     }
 
@@ -248,7 +299,7 @@ public final class NearclipNode: @unchecked Sendable {
             }
             var cid = newNearclipId()
             if let a = announcedId, UUID(uuidString: a) != nil, !store.has(a), store.state.tombstones[a] == nil { cid = a }
-            let c = Clip(id: cid, ts: nowMs(), src: deviceId, kind: "image",
+            let c = Clip(id: cid, ts: currentMs(), src: deviceId, kind: "image",
                          mime: mime, size: data.count, sha: Hex.encode(NCCrypto.sha256(data)), w: width, h: height, recipients: recipients, receipt: requestReceipt ? true : nil)
             return produce(c, blob: data)
         }
@@ -286,23 +337,29 @@ public final class NearclipNode: @unchecked Sendable {
     /// Tells the engine that a clip was written to the system clipboard by the app (keeps "newest" ordering right).
     public func noteClipboardWritten() {
         queue.async {
-            self.newestLocalTs = nowMs()
+            self.newestLocalTs = self.currentMs()
             self.store.state.clipboardOrder = self.newestLocalTs
             self.store.saveSoon()
         }
     }
 
     public func delete(ids: [String]) {
-        queue.async { self.applyDeletes(ids.map { IdTs(id: $0.lowercased(), ts: nowMs()) }, from: nil) }
+        queue.async { self.applyDeletes(ids.map { IdTs(id: $0.lowercased(), ts: self.currentMs()) }, from: nil) }
     }
 
-    public func clearHistory() {
-        queue.async { self.applyDeletes(self.store.history.map { IdTs(id: $0.id, ts: nowMs()) }, from: nil) }
-    }
+    /// Clears history on every device; pinned clips stay (PROTOCOL.md §12.2).
+    public func clearHistory() { queue.async { self.clearHistoryInternal() } }
 
+    /// Pins sync to every device (PROTOCOL.md §12.4). Verification codes and sensitive text cannot be pinned.
     public func setPinned(_ pinned: Bool, id: String) {
-        queue.async { if let sc = self.store.setPinned(id.lowercased(), pinned) { self.emit(.clipUpdated(sc)) } }
+        queue.async { self.pinLocally(id.lowercased(), pinned) }
     }
+
+    /// "Sync images": when off, incoming images are not stored, and a manual one is refused (PROTOCOL.md §12.3).
+    public func setSyncImages(_ on: Bool) { queue.async { self.syncImages = on } }
+
+    /// "Receive copied files automatically" (PROTOCOL.md §12.7): computers default on, phones and tablets off.
+    public func setAutoReceiveCopiedFiles(_ on: Bool) { queue.async { self.autoReceiveCopiedFiles = on } }
 
     public func setRetention(days: Int, maxItems: Int = 1000) {
         queue.async {
@@ -320,7 +377,7 @@ public final class NearclipNode: @unchecked Sendable {
             self.store.state.deviceName = trimmed
             var me = self.ownRecord
             me.name = trimmed
-            me.updatedAt = max(nowMs(), me.updatedAt + 1)
+            me.updatedAt = max(self.currentMs(), me.updatedAt + 1)
             self.store.members[self.deviceId] = me
             self.store.saveSoon()
             for s in self.online.values { s.sendJSON(MembersMsg(members: [me])) }
@@ -334,7 +391,7 @@ public final class NearclipNode: @unchecked Sendable {
             let id = id.lowercased()
             guard id != self.deviceId, var r = self.store.members[id] else { return }
             r.removed = true
-            r.updatedAt = max(nowMs(), r.updatedAt + 1)
+            r.updatedAt = max(self.currentMs(), r.updatedAt + 1)
             self.store.members[id] = r
             if let s = self.online[id] { s.bye("removed") }
             for (pid, s) in self.online where pid != id && !s.supportsRekey { s.sendJSON(MembersMsg(members: [r])) }
@@ -496,7 +553,7 @@ public final class NearclipNode: @unchecked Sendable {
 
     var ownRecord: MemberRecord {
         store.members[deviceId] ?? MemberRecord(id: deviceId, name: deviceName, platform: platform, model: config.model,
-                                                app: config.appVersion, addedAt: nowMs(), updatedAt: nowMs())
+                                                app: config.appVersion, addedAt: currentMs(), updatedAt: currentMs())
     }
 
     func joinerRecord(historyToken: String?) -> MemberRecord {
@@ -507,7 +564,7 @@ public final class NearclipNode: @unchecked Sendable {
     }
 
     private func ensureOwnRecord() {
-        let now = nowMs()
+        let now = currentMs()
         var rec = store.members[deviceId] ?? MemberRecord(id: deviceId, name: deviceName, platform: platform, model: config.model,
                                                           app: config.appVersion, addedAt: now, updatedAt: now)
         if rec.name != deviceName || rec.platform != platform || rec.app != config.appVersion || rec.model != config.model || rec.removed {
@@ -528,7 +585,7 @@ public final class NearclipNode: @unchecked Sendable {
                      members: memberList(), online: Set(online.keys), lastSeen: store.state.lastSeen,
                      history: store.history, nearby: nearbyList(), port: port, paused: paused,
                      addresses: LocalAddresses.ipv4(), routes: online.mapValues { $0.route },
-                     remoteEnabled: remoteEnabled, tailnet: tailnetStatus)
+                     remoteEnabled: remoteEnabled, tailnet: tailnetStatus, repair: repairStates())
     }
 
     func emit(_ e: NodeEvent) {
@@ -673,6 +730,7 @@ public final class NearclipNode: @unchecked Sendable {
             considerDial(d)
         }
         emit(.nearbyChanged(nearbyList()))
+        updateRepair()
     }
 
     private func nearbyList() -> [NearbyDevice] {
@@ -680,6 +738,34 @@ public final class NearclipNode: @unchecked Sendable {
             .map { NearbyDevice(id: $0.id, name: $0.name, platform: $0.platform, pairingMode: $0.pm) }
             .sorted { ($0.pairingMode ? 0 : 1, $0.name) < ($1.pairingMode ? 0 : 1, $1.name) }
     }
+
+    // MARK: - Devices that need pairing again (PROTOCOL.md §12.8)
+
+    /// Members that are not connected and either missed a key rotation (`rekey`, after the grace period) or are
+    /// advertised on the network with another group tag (`mismatch`).
+    func repairStates() -> [String: String] {
+        let now = currentMs()
+        var out: [String: String] = [:]
+        for (id, rec) in store.members where id != deviceId && !rec.removed && online[id] == nil {
+            if let d = discovered[id], !d.gt.isEmpty, d.gt != groupTag {
+                out[id] = "mismatch"
+            } else if let rekeyed = store.state.rekeyedAt, now - rekeyed >= config.repairGrace, rec.addedAt < rekeyed,
+                      (store.state.sessionAt?[id] ?? 0) < rekeyed {
+                out[id] = "rekey"
+            }
+        }
+        return out
+    }
+
+    func updateRepair() {
+        let states = repairStates()
+        guard states != lastRepair else { return }
+        lastRepair = states
+        emit(.repairChanged(states))
+    }
+
+    /// Members that need pairing again: id → `rekey` or `mismatch`.
+    public func repairStatus() -> [String: String] { queue.sync { repairStates() } }
 
     private func considerDial(_ d: Discovered) {
         guard running, !paused, online[d.id] == nil, dialing[d.id] == nil, store.members[d.id]?.removed != true else { return }
@@ -781,6 +867,7 @@ public final class NearclipNode: @unchecked Sendable {
         expireTransfers(now: now)
         retryWaitingFiles(now: now)
         prune()
+        updateRepair()
         guard !paused else { return }
         for (id, rec) in store.members where id != deviceId && !rec.removed && online[id] == nil && dialing[id] == nil {
             let b = backoff[id] ?? (next: .distantPast, delay: 10)
@@ -964,6 +1051,10 @@ public final class NearclipNode: @unchecked Sendable {
         s.supportsFreshHistory = msg.features?.contains("freshhistory1") == true
         s.supportsClipReceipts = msg.features?.contains("clipreceipt1") == true
         s.supportsRekey = msg.features?.contains("rekey1") == true
+        s.supportsClear = msg.features?.contains("clear1") == true
+        s.supportsReceipt2 = msg.features?.contains("receipt2") == true
+        s.supportsPins = msg.features?.contains("pin1") == true
+        s.supportsFileClips = msg.features?.contains("fileclip1") == true
         var device = msg.device
         device.id = pid
         mergeMembers((msg.members ?? []) + [device], from: s)
@@ -989,9 +1080,13 @@ public final class NearclipNode: @unchecked Sendable {
             return false
         }
         online[pid] = s
-        store.state.lastSeen[pid] = nowMs()
+        let now = currentMs()
+        store.state.lastSeen[pid] = now
+        if store.state.sessionAt == nil { store.state.sessionAt = [:] }
+        store.state.sessionAt?[pid] = now
         store.saveSoon()
         if let rec = store.members[pid] { emit(.peerUp(rec, s.route)) }
+        updateRepair()
         return true
     }
 
@@ -1007,6 +1102,10 @@ public final class NearclipNode: @unchecked Sendable {
             if let m = try? dec.decode(ClipReceiptMsg.self, from: json) { handleClipReceipt(m, from: s) }
         case "clip":
             if let m = try? dec.decode(ClipMsg.self, from: json) { handleClip(m, from: s) }
+        case "clear":
+            if let m = try? dec.decode(ClearMsg.self, from: json) { receiveClear(id: m.id, ageMs: m.ageMs, from: s) }
+        case "pin":
+            if let m = try? dec.decode(PinMsg.self, from: json) { for item in (m.items ?? []).prefix(1000) { applyPin(item, from: s) } }
         case "inv":
             if let m = try? dec.decode(InvMsg.self, from: json) { handleInventory(m, from: s) }
         case "want":
@@ -1041,10 +1140,11 @@ public final class NearclipNode: @unchecked Sendable {
         }
         if let pid = s.peerId, online[pid] === s {
             online[pid] = nil
-            store.state.lastSeen[pid] = nowMs()
+            store.state.lastSeen[pid] = currentMs()
             store.saveSoon()
             emit(.peerDown(pid))
             emit(.fileTransfersChanged)
+            updateRepair()
         }
         if codeSession === s {
             codeSession = nil
@@ -1069,6 +1169,8 @@ public final class NearclipNode: @unchecked Sendable {
         for (id, s) in online where !removed.contains(id) && s !== source && s.supportsRekey { s.sendJSON(m) }
         // Existing session traffic has independent ephemeral keys. Flush its handover before closing.
         groupKey = key; groupTag = NCCrypto.groupTag(key); authKey = NCCrypto.authKey(key)
+        // Members that were away now need pairing again; the ones that reconnect clear it (§12.8).
+        store.state.rekeyedAt = currentMs()
         mergeMembers(m.members, from: source)
         store.saveNow()
         for s in sessions { s.retired = true; s.bye("rekey") }
@@ -1087,27 +1189,37 @@ public final class NearclipNode: @unchecked Sendable {
             c.recipients = requested.map { $0.lowercased() }.filter { allowed.contains($0) }
         } else if (c.receipt == true && allowed.count == 1) || allowed.count != peers.count { c.recipients = allowed }
         if c.recipients?.count != 1 { c.receipt = nil }
-        if !c.isCode {
-            newestLocalTs = nowMs()
+        let now = currentMs()
+        // A snippet is saved in the app, not copied: no clipboard action, sent as history (PROTOCOL.md §12.4).
+        let snippet = c.isSnippet
+        if !c.isCode && !snippet {
+            newestLocalTs = now
             store.state.clipboardOrder = newestLocalTs
         }
-        let sc = StoredClip(clip: c, groupId: store.state.groupId, pinned: false, receivedAt: nowMs(),
+        var sc = StoredClip(clip: c, groupId: store.state.groupId, pinned: snippet, receivedAt: now,
                             srcName: deviceName, srcPlatform: platform, textFile: nil)
+        if snippet { sc.pinTs = now }
         store.add(sc, blob: blob)
-        for s in online.values { sendClip(c, blob: blob, live: true, to: s) }
-        emit(.clipAdded(sc, live: true, apply: false, local: true))
+        for s in online.values { sendClip(c, blob: blob, live: !snippet, to: s) }
+        emit(.clipAdded(sc, live: !snippet, apply: false, local: true))
         prune()
         return sc
     }
 
-    private func sendClip(_ c: Clip, blob: Data?, live: Bool, to s: PeerSession) {
+    func sendClip(_ c: Clip, blob: Data?, live: Bool, to s: PeerSession) {
         guard s.isMember, canSend(c, to: s) else { return }
-        let now = nowMs()
-        let order = store.clip(c.id)?.orderingTs ?? min(c.ts, now)
-        let age = now - max(now - 30 * 86_400_000, min(order, now))
+        let now = currentMs()
+        let stored = store.clip(c.id)
+        let order = stored?.orderingTs ?? min(c.ts, now)
+        // Sensitive text is not passed on after its 10 minutes (§12.6).
+        if c.isSensitive && order + SensitiveText.lifetime <= now { return }
+        let age = now - max(now - Wire.maxAge, min(order, now))
+        // The stored pin state travels with the clip to `pin1` peers (§12.4).
+        var pin: PinState?
+        if s.supportsPins, let stored, c.isPinnable, let ts = stored.pinTs, ts > 0 { pin = PinState(pinned: stored.pinned, ts: ts) }
         if c.isImage {
             guard let blob else { return }
-            s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age))
+            s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age, pin: pin))
             if config.blobPace > 0 {
                 sendChunksPaced(clipId: c.id, blob: blob, offset: 0, index: 0, to: s)
                 return
@@ -1121,7 +1233,7 @@ public final class NearclipNode: @unchecked Sendable {
                 index += 1
             }
         } else {
-            s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age))
+            s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age, pin: pin))
         }
     }
 
@@ -1140,23 +1252,33 @@ public final class NearclipNode: @unchecked Sendable {
         var c = m.clip
         c.id = c.id.lowercased()
         c.src = c.src.lowercased()
-        if !c.isText { c.otp = nil }
+        c.normalizeExtensions()
         let live = m.live ?? false
         guard c.kind == "text" || c.kind == "image" else { return }
+        let now = currentMs()
         if !canReceive(c) || !inHistoryScope(c, from: s, live: live) || store.state.tombstones[c.id] != nil {
+            // The named recipient of a manual clip says why it did not take it; it stores nothing (§12.3).
+            if let reason = refusal(c), c.hasValidIdentity, !c.isExpired(at: now), c.receipt == true, c.recipients == [deviceId],
+               c.src == s.peerId, s.supportsClipReceipts, s.supportsReceipt2, !store.has(c.id), store.state.tombstones[c.id] == nil {
+                s.sendJSON(ClipReceiptMsg(id: c.id, refused: reason))
+            }
             if c.isImage { s.skipBlobs.insert(c.id) }
             return
         }
         if let existing = store.clip(c.id) {
             sendClipReceipt(existing, to: s)
+            if let pin = m.pin { applyPin(PinItem(id: c.id, pinned: pin.pinned, ts: pin.ts), from: s) }
             if c.isImage { s.skipBlobs.insert(c.id) }
             return
         }
-        let now = nowMs()
-        let order = m.ageMs.map { now - max(0, min($0, 30 * 86_400_000)) } ?? min(c.ts, now)
+        let order = m.ageMs.map { now - max(0, min($0, Wire.maxAge)) } ?? min(c.ts, now)
+        guard admits(c, order: order, pinned: m.pin?.pinned == true, now: now) else {
+            if c.isImage { s.skipBlobs.insert(c.id) }
+            return
+        }
         if c.isText {
             guard let t = c.text, t.utf8.count <= Wire.maxText else { return }
-            acceptClip(c, blob: nil, order: order, live: live, from: s)
+            acceptClip(c, blob: nil, order: order, live: live, pin: m.pin, from: s)
         } else {
             guard let size = c.size, size > 0, size <= Wire.maxImage, let sha = c.sha, sha.count == 64 else {
                 s.skipBlobs.insert(c.id)
@@ -1167,7 +1289,7 @@ public final class NearclipNode: @unchecked Sendable {
             s.skipBlobs.remove(c.id)
             var data = Data()
             data.reserveCapacity(size)
-            s.pendingBlobs[c.id] = PendingBlob(clip: c, live: live, order: order, data: data, next: 0)
+            s.pendingBlobs[c.id] = PendingBlob(clip: c, live: live, order: order, data: data, next: 0, pin: m.pin)
             if live { startTransfer(c, size: size, session: s) }
         }
     }
@@ -1200,17 +1322,24 @@ public final class NearclipNode: @unchecked Sendable {
             dropTransfer(clipId, session: s, reason: "cancelled")
             return
         }
-        acceptClip(p.clip, blob: p.data, order: p.order, live: p.live, from: s)
+        acceptClip(p.clip, blob: p.data, order: p.order, live: p.live, pin: p.pin, from: s)
     }
 
-    private func acceptClip(_ c: Clip, blob: Data?, order: Int64, live: Bool, from s: PeerSession) {
-        guard canReceive(c), inHistoryScope(c, from: s, live: live) else {
+    private func acceptClip(_ c: Clip, blob: Data?, order: Int64, live: Bool, pin: PinState?, from s: PeerSession) {
+        let now = currentMs()
+        guard canReceive(c), inHistoryScope(c, from: s, live: live), admits(c, order: order, pinned: pin?.pinned == true, now: now) else {
             dropTransfer(c.id, session: s, reason: "cancelled")
             return
         }
         let src = store.members[c.src]
-        let sc = StoredClip(clip: c, groupId: store.state.groupId, pinned: false, receivedAt: nowMs(),
+        var sc = StoredClip(clip: c, groupId: store.state.groupId, pinned: false, receivedAt: now,
                             srcName: src?.name, srcPlatform: src?.platform, textFile: nil, localOrder: order)
+        // The pin state that came with the clip, then a pin change that arrived before the clip (§12.4).
+        if c.isPinnable {
+            if let pin, pin.ts > 0 { sc.pinned = pin.pinned; sc.pinTs = pin.ts }
+            if let p = store.state.pendingPins?[c.id], pinWins(ts: p.ts, pinned: p.pinned, over: sc) { sc.pinned = p.pinned; sc.pinTs = p.ts }
+        }
+        store.state.pendingPins?[c.id] = nil
         guard store.add(sc, blob: blob) else {
             dropTransfer(c.id, session: s, reason: "storage")
             return
@@ -1221,8 +1350,9 @@ public final class NearclipNode: @unchecked Sendable {
             sendClipReceipt(sc, to: s)
         }
         for other in online.values where other !== s { sendClip(c, blob: blob, live: live, to: other) }
-        // A verification code is offered by the app, not written to the clipboard on its own (§6.7).
-        let apply = live && c.src != deviceId && order >= min(newestLocalTs, nowMs()) && !c.isCode
+        // A verification code is offered by the app, not written to the clipboard on its own (§6.7); a snippet is
+        // never written to another device's clipboard (§12.4).
+        let apply = live && c.src != deviceId && order >= min(newestLocalTs, now) && !c.isCode && !c.isSnippet
         if apply {
             newestLocalTs = order
             store.state.clipboardOrder = order
@@ -1243,6 +1373,8 @@ public final class NearclipNode: @unchecked Sendable {
             let blob = sc.clip.isImage ? store.blobData(id) : nil
             guard !sc.clip.isImage || blob != nil else { return false }
             sendClip(sc.clip, blob: blob, live: true, to: session)
+            // Retrying clears an earlier refusal (§12.3).
+            if sc.refused != nil, let updated = store.update(sc.id, { $0.refused = nil }) { emit(.clipUpdated(updated)) }
             return true
         }
     }
@@ -1256,7 +1388,17 @@ public final class NearclipNode: @unchecked Sendable {
     private func handleClipReceipt(_ m: ClipReceiptMsg, from s: PeerSession) {
         guard s.supportsClipReceipts, let peer = s.peerId, online[peer] === s,
               let sc = store.clip(m.id.lowercased()), sc.groupId == store.state.groupId, sc.clip.src == deviceId,
-              sc.clip.receipt == true, sc.clip.recipients == [peer], let updated = store.markDelivered(sc.id) else { return }
+              sc.clip.receipt == true, sc.clip.recipients == [peer] else { return }
+        if let reason = m.refused {
+            // Accepted like a receipt, for this device's own unconfirmed manual clip; shown until a retry or a
+            // positive receipt (§12.3).
+            guard s.supportsReceipt2, sc.delivered != true, !reason.isEmpty else { return }
+            let r = String(reason.prefix(64))
+            guard sc.refused != r, let updated = store.update(sc.id, { $0.refused = r }) else { return }
+            emit(.clipUpdated(updated))
+            return
+        }
+        guard let updated = store.markDelivered(sc.id) else { return }
         emit(.clipUpdated(updated))
     }
 
@@ -1271,7 +1413,7 @@ public final class NearclipNode: @unchecked Sendable {
             return
         }
         let policy = store.state.policies?[pid] ?? SyncPolicy()
-        guard policy.receive, policy.images, m.kind == "image", transfers[id] == nil, !store.has(id), store.state.tombstones[id] == nil else { return }
+        guard syncImages, policy.receive, policy.images, m.kind == "image", transfers[id] == nil, !store.has(id), store.state.tombstones[id] == nil else { return }
         transfers[id] = Transfer(from: pid, total: 0, received: 0, sessions: [ObjectIdentifier(s)], updated: Date())
         emitTransfer(id, .preparing)
     }
@@ -1319,38 +1461,73 @@ public final class NearclipNode: @unchecked Sendable {
         announced = announced.filter { now.timeIntervalSince($0.value) < 300 }
     }
 
-    private func prune() {
-        let expired = store.history.filter { $0.clip.isExpired() }.map { IdTs(id: $0.id, ts: nowMs()) }
+    func prune() {
+        let now = currentMs()
+        // Codes after 3 minutes and sensitive text after 10, everywhere, with ordinary tombstones (§11, §12.6).
+        let expired = store.history.filter { $0.isExpired(at: now) }.map { IdTs(id: $0.id, ts: now) }
         if !expired.isEmpty { applyDeletes(expired, from: nil) }
-        let removed = store.prune()
+        let removed = store.prune(now: now)
         if !removed.isEmpty { emit(.clipsDeleted(removed)) }
+        pruneHistoryState(now: now)
     }
 
     private func sendInventory(_ s: PeerSession) {
-        let now = nowMs()
+        let now = currentMs()
         let gid = store.state.groupId
-        let clips = store.history.lazy
-            .filter { $0.groupId == gid && $0.orderingTs >= now - 7 * 86_400_000 && self.canSend($0.clip, to: s) }
-            .prefix(200)
-            .map { IdTs(id: $0.id, ts: $0.orderingTs) }
+        func offered(_ sc: StoredClip) -> Bool { sc.groupId == gid && !sc.isExpired(at: now) && canSend(sc.clip, to: s) }
+        func entry(_ sc: StoredClip) -> InvEntry {
+            var e = InvEntry(id: sc.id, ts: sc.orderingTs)
+            // Elapsed time for `clear1` peers (§12.2), pin state for `pin1` peers (§12.4).
+            if s.supportsClear { e.ageMs = max(0, now - sc.orderingTs) }
+            if s.supportsPins, let ts = sc.pinTs, ts > 0 { e.pinned = sc.pinned; e.pinTs = ts }
+            return e
+        }
+        var clips = Array(store.history.lazy.filter { $0.orderingTs >= now - 7 * 86_400_000 && offered($0) }.prefix(200).map(entry))
+        if s.supportsPins {
+            // Beyond the regular entries: every pinned clip and every pin change of the last 30 days.
+            let listed = Set(clips.map(\.id))
+            let pins = store.history.filter { sc in
+                let ts = sc.pinTs ?? 0
+                return !listed.contains(sc.id) && (sc.pinned || (ts > 0 && ts >= now - 30 * 86_400_000)) && offered(sc)
+            }
+            clips += pins.sorted { ($0.pinTs ?? 0) > ($1.pinTs ?? 0) }.prefix(500).map(entry)
+        }
         let dels = store.state.tombstones.filter { $0.value >= now - 30 * 86_400_000 }.map { IdTs(id: $0.key, ts: $0.value) }
-        s.sendJSON(InvMsg(clips: Array(clips), dels: dels))
+        var msg = InvMsg(clips: clips, dels: dels)
+        if s.supportsClear, let m = clearMarker { msg.clear = ClearRef(id: m.id, ageMs: max(0, now - m.at)) }
+        s.sendJSON(msg)
     }
 
     private func handleInventory(_ m: InvMsg, from s: PeerSession) {
+        // The clear marker first, then deletions, then clips (§12.2).
+        if let clear = m.clear { receiveClear(id: clear.id, ageMs: clear.ageMs, from: s) }
         applyDeletes(m.dels ?? [], from: s)
         if ownRecord.historyToken != nil && !s.supportsFreshHistory { return }
-        if s.supportsClipReceipts {
-            for entry in m.clips ?? [] {
-                if let sc = store.clip(entry.id.lowercased()) { sendClipReceipt(sc, to: s) }
+        let now = currentMs()
+        var want: [String] = []
+        for entry in m.clips ?? [] {
+            let id = entry.id.lowercased()
+            if let sc = store.clip(id) {
+                if s.supportsClipReceipts { sendClipReceipt(sc, to: s) }
+                if s.supportsPins, let pinned = entry.pinned, let ts = entry.pinTs, ts > 0 { applyPin(PinItem(id: id, pinned: pinned, ts: ts), from: s) }
+            } else if wants(entry, now: now) {
+                want.append(id)
             }
         }
-        let cutoff: Int64 = store.retentionDays > 0 ? nowMs() - Int64(store.retentionDays) * 86_400_000 : 0
-        let want = (m.clips ?? [])
-            .map { IdTs(id: $0.id.lowercased(), ts: $0.ts) }
-            .filter { !store.has($0.id) && store.state.tombstones[$0.id] == nil && $0.ts >= cutoff }
-            .map(\.id)
         if !want.isEmpty { s.sendJSON(WantMsg(ids: want)) }
+    }
+
+    /// Whether to request an inventory entry this device lacks: not deleted here, within retention and newer than the
+    /// clear marker (§12.2) — or pinned, which is requested beyond both (§12.4).
+    func wants(_ entry: InvEntry, now: Int64) -> Bool {
+        let id = entry.id.lowercased()
+        guard !store.has(id), store.state.tombstones[id] == nil else { return false }
+        if entry.pinned == true && (entry.pinTs ?? 0) > 0 { return true }
+        let cutoff: Int64 = store.retentionDays > 0 ? now - Int64(store.retentionDays) * 86_400_000 : 0
+        guard entry.ts >= cutoff else { return false }
+        let order = entry.ageMs.map { now - max(0, min($0, Wire.maxAge)) } ?? min(entry.ts, now)
+        if let marker = clearMarker, order <= marker.at { return false }
+        return true
     }
 
     private func handleWant(_ m: WantMsg, from s: PeerSession) {
@@ -1372,6 +1549,7 @@ public final class NearclipNode: @unchecked Sendable {
             let id = it.id.lowercased()
             guard store.state.tombstones[id] == nil else { continue }
             store.state.tombstones[id] = it.ts
+            store.state.pendingPins?[id] = nil
             store.remove(id)
             fresh.append(IdTs(id: id, ts: it.ts))
         }
@@ -1411,6 +1589,7 @@ public final class NearclipNode: @unchecked Sendable {
                 s.sendJSON(MembersMsg(members: changed))
             }
             emit(.membersChanged(memberList()))
+            updateRepair()
         }
         if mustLeave { leave(reason: "removed", announce: false) }
     }
@@ -1421,7 +1600,12 @@ public final class NearclipNode: @unchecked Sendable {
         if old != id { config.secretStore.delete("group-key-" + old) }
         store.state.groupId = id
         discardInactiveTransfers()
-        store.state.joinedAt = nowMs()
+        store.state.joinedAt = currentMs()
+        // History markers, pin changes and repair state belong to the group (PROTOCOL.md §12.2, §12.4, §12.8).
+        store.state.clear = nil
+        store.state.pendingPins = nil
+        store.state.rekeyedAt = nil
+        store.state.sessionAt = nil
         groupKey = key
         groupTag = NCCrypto.groupTag(key)
         authKey = NCCrypto.authKey(key)
@@ -1432,7 +1616,7 @@ public final class NearclipNode: @unchecked Sendable {
         if announce {
             var me = ownRecord
             me.removed = true
-            me.updatedAt = max(nowMs(), me.updatedAt + 1)
+            me.updatedAt = max(currentMs(), me.updatedAt + 1)
             for s in online.values { s.sendJSON(MembersMsg(members: [me])) }
         }
         for s in sessions where s.isMember { s.bye(reason == "removed" ? "shutdown" : "leaving") }
@@ -1440,7 +1624,7 @@ public final class NearclipNode: @unchecked Sendable {
         dialing = [:]
         backoff = [:]
         switchGroup(id: newNearclipId(), key: NCCrypto.random(32))
-        let now = nowMs()
+        let now = currentMs()
         store.members = [deviceId: MemberRecord(id: deviceId, name: deviceName, platform: platform, model: config.model,
                                                 app: config.appVersion, addedAt: now, updatedAt: now)]
         store.state.endpoints = [:]
@@ -1499,7 +1683,7 @@ public final class NearclipNode: @unchecked Sendable {
 
     func inviterAccept(_ s: PeerSession) {
         guard let pid = s.peerId, var rec = s.peerRecord else { s.close(); return }
-        let now = nowMs()
+        let now = currentMs()
         rec.id = pid
         rec.addedAt = now
         rec.updatedAt = max(now, (store.members[pid]?.updatedAt ?? 0) + 1)
@@ -1604,7 +1788,7 @@ public final class NearclipNode: @unchecked Sendable {
         me.app = config.appVersion
         me.removed = false
         me.historyToken = s?.historyToken
-        me.updatedAt = max(nowMs(), me.updatedAt + 1)
+        me.updatedAt = max(currentMs(), me.updatedAt + 1)
         members[deviceId] = me
         store.members = members
         store.state.endpoints = [:]

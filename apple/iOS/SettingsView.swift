@@ -15,11 +15,16 @@ struct SettingsView: View {
                 Section {
                     Toggle("Pause syncing", isOn: Binding(get: { settings.paused }, set: { model.setPaused($0) }))
                     Toggle("Copy incoming clips automatically", isOn: $settings.autoApply)
-                    Toggle("Sync images", isOn: $settings.syncImages)
+                    Toggle("Sync images", isOn: Binding(get: { settings.syncImages }, set: { model.setSyncImages($0) }))
+                    CopiedFilesToggles(model: model)
                 } header: {
                     Text("Sync")
                 } footer: {
                     Text("iPhone and iPad sync while Nearclip is open. Open the app to catch up.")
+                }
+                Section {
+                    SensitiveToggle(model: model)
+                    AppLockSettings(model: model)
                 }
                 if model.remoteAvailable { RemoteSection(model: model) }
                 CodeSection()
@@ -58,8 +63,9 @@ struct SettingsView: View {
                 } header: {
                     Text("History")
                 } footer: {
-                    Text("Clearing deletes every clip on all of your devices.")
+                    Text("Clearing deletes unpinned clips on all of your devices.")
                 }
+                StorageSection(model: model)
                 Section {
                     LabeledContent("Version", value: IOSSystem.appVersion)
                     Label("Direct device-to-device", systemImage: "arrow.left.arrow.right")
@@ -78,9 +84,9 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("sheet.done") }
             }
             .confirmationDialog(Text("Clear history on all devices?"), isPresented: $confirmClear, titleVisibility: .visible) {
-                Button("Clear History", role: .destructive) { model.clearHistory() }
+                Button("Clear", role: .destructive) { model.clearHistory() }
             } message: {
-                Text("This can't be undone.")
+                Text("Pinned items stay.")
             }
             .sheet(isPresented: Binding(get: { model.tailnetLoginURL != nil }, set: { if !$0 { model.tailnetLoginURL = nil } })) {
                 if let url = model.tailnetLoginURL { SafariView(url: url).ignoresSafeArea() }

@@ -257,7 +257,14 @@ extension NearclipNode {
 
     private func offerFile(_ item: FileTransfer, to s: PeerSession) {
         guard filePeer(s) == item.peer, (store.state.policies?[item.peer] ?? SyncPolicy()).send else { return }
-        s.sendJSON(FileMessage(t: "file_offer", id: item.id, name: item.name, size: item.size, sha: item.sha))
+        var offer = FileMessage(t: "file_offer", id: item.id, name: item.name, size: item.size, sha: item.sha)
+        // Part of a copied batch, with the time since the copy each time it is offered (PROTOCOL.md §12.7).
+        if s.supportsFileClips, let batch = item.batch {
+            let now = currentMs()
+            offer.clip = FileClipInfo(batch: batch, count: item.batchCount ?? 1, total: item.batchTotal ?? item.size,
+                                      ageMs: max(0, now - (item.copiedAt ?? now)))
+        }
+        s.sendJSON(offer)
     }
 
     private func reportFile(_ item: FileTransfer, to s: PeerSession) {
@@ -289,10 +296,24 @@ extension NearclipNode {
                 s.sendJSON(FileMessage(t: "file_status", id: id, status: .declined))
                 return
             }
-            let status: FileTransfer.Status = size <= Int64(Self.automaticTransferLimit) && fileTransfers.canStore(size) ? .active : .offered
-            let item = FileTransfer(id: id, peer: peer, group: store.state.groupId, name: FileTransfers.name(name),
-                                    size: size, sha: sha, outgoing: false, created: Date(), status: status, bytes: 0)
-            if saveFile(item), status == .active { pullFile(item, at: 0, from: s) }
+            var item = FileTransfer(id: id, peer: peer, group: store.state.groupId, name: FileTransfers.name(name),
+                                    size: size, sha: sha, outgoing: false, created: Date(), status: .offered, bytes: 0)
+            if let info = message.clip, s.supportsFileClips, FileTransfers.validID(info.batch),
+               (1...Self.copiedBatchMaxFiles).contains(info.count), (0...Self.copiedBatchMaxBytes).contains(info.total), size <= info.total {
+                item.batch = info.batch.lowercased()
+                item.batchCount = info.count
+                item.batchTotal = info.total
+                item.copiedAt = currentMs() - max(0, min(info.ageMs ?? 0, Wire.maxAge))
+                item.status = batchStatus(item)
+                if item.status == .declined {
+                    item.hidden = true
+                    if saveFile(item) { reportFile(item, to: s) }
+                    return
+                }
+            } else {
+                item.status = size <= Int64(Self.automaticTransferLimit) && fileTransfers.canStore(size) ? .active : .offered
+            }
+            if saveFile(item), item.status == .active { pullFile(item, at: 0, from: s) }
         case "file_pause":
             guard let existing, !existing.terminal, s.supportsFileWindow else { return }
             remotePausedFiles[id] = s
@@ -409,7 +430,10 @@ extension NearclipNode {
                 var completed = item
                 completed.status = .completed
                 completed.bytes = item.size
-                if saveFile(completed) { reportFile(completed, to: session) }
+                if saveFile(completed) {
+                    reportFile(completed, to: session)
+                    reportBatchIfComplete(completed)
+                }
             }
         }
     }
@@ -423,5 +447,129 @@ extension NearclipNode {
             if !item.outgoing { fileTransfers.deletePayload(item) }
             reportFile(failed, to: session)
         }
+    }
+
+    // MARK: - Copied files (PROTOCOL.md §12.7)
+
+    public static let copiedBatchMaxFiles = 20
+    public static let copiedBatchMaxBytes: Int64 = 200_000_000
+
+    /// Offers files copied on this device as one batch to every connected member that takes copied files and passes
+    /// the send policy. The app zips folders first. Throws when the copy has more than 20 files or 200,000,000 bytes.
+    /// Copies and hashes on the caller's thread; returns the batch id and the ids of its transfers.
+    @discardableResult
+    public func offerCopiedFiles(_ sources: [URL]) throws -> (batch: String, ids: [String]) {
+        guard (1...Self.copiedBatchMaxFiles).contains(sources.count) else { throw CocoaError(.fileReadTooLarge) }
+        var total: Int64 = 0
+        for url in sources {
+            let values = try url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true, let size = values.fileSize else { throw CocoaError(.fileReadUnsupportedScheme) }
+            total += Int64(size)
+        }
+        guard total <= Self.copiedBatchMaxBytes else { throw CocoaError(.fileReadTooLarge) }
+        let batch = newNearclipId()
+        let (copiedAt, peers, group) = queue.sync { () -> (Int64, [String], String) in
+            // Copying files is a clipboard action here, like copying a text.
+            let now = currentMs()
+            newestLocalTs = now
+            store.state.clipboardOrder = now
+            store.saveSoon()
+            let peers = online.values.compactMap { s -> String? in
+                guard let peer = filePeer(s), s.supportsFileClips, (store.state.policies?[peer] ?? SyncPolicy()).send else { return nil }
+                return peer
+            }
+            return (now, peers.sorted(), store.state.groupId)
+        }
+        guard !peers.isEmpty else { return (batch, []) }
+        // Every file is staged once and shared by its transfers to all recipients.
+        var staged: [(payload: String, name: String, size: Int64, sha: String)] = []
+        do {
+            for url in sources {
+                let payload = newNearclipId()
+                let (size, sha) = try fileTransfers.payloads.stage(source: url, id: payload)
+                staged.append((payload, url.lastPathComponent, size, sha))
+            }
+            guard staged.reduce(0, { $0 + $1.size }) <= Self.copiedBatchMaxBytes else { throw CocoaError(.fileReadTooLarge) }
+        } catch {
+            for f in staged { fileTransfers.payloads.delete(f.payload) }
+            throw error
+        }
+        let ids: [String] = queue.sync {
+            var ids: [String] = []
+            let batchTotal = staged.reduce(0) { $0 + $1.size }
+            if store.state.groupId == group {
+                for peer in peers where !paused && store.members[peer]?.removed == false && fileTransfers.hasCapacity(group: group) {
+                    for f in staged {
+                        var item = FileTransfer(id: newNearclipId(), peer: peer, group: group, name: FileTransfers.name(f.name),
+                                                size: f.size, sha: f.sha, outgoing: true, created: Date(), status: .waiting, bytes: 0,
+                                                payloadID: f.payload)
+                        item.batch = batch
+                        item.batchCount = staged.count
+                        item.batchTotal = batchTotal
+                        item.copiedAt = copiedAt
+                        guard (try? fileTransfers.save(item)) != nil else { continue }
+                        ids.append(item.id)
+                        if let s = online[peer], s.supportsFiles { offerFile(item, to: s) }
+                    }
+                }
+            }
+            for f in staged where !fileTransfers.items.values.contains(where: { $0.storageID == f.payload }) {
+                fileTransfers.payloads.delete(f.payload)
+            }
+            emit(.fileTransfersChanged)
+            return ids
+        }
+        return (batch, ids)
+    }
+
+    /// Accepts every offered file of a copied batch; files of the batch that are offered later follow (§12.7).
+    @discardableResult
+    public func acceptBatch(_ batch: String) -> [(id: String, accepted: Bool)] {
+        let ids = queue.sync { batchItems(batch).filter { $0.status == .offered }.map(\.id) }
+        return ids.map { ($0, acceptFile($0)) }
+    }
+
+    /// Declines every offered file of a copied batch; files of the batch that are offered later follow.
+    public func declineBatch(_ batch: String) {
+        let ids = queue.sync { batchItems(batch).filter { $0.status == .offered }.map(\.id) }
+        for id in ids { declineOrCancelFile(id) }
+    }
+
+    private func batchItems(_ batch: String) -> [FileTransfer] {
+        let b = batch.lowercased()
+        return fileTransfers.items.values.filter { !$0.outgoing && $0.batch == b && fileIsInGroup($0) }.sorted { $0.created < $1.created }
+    }
+
+    /// The user answers a batch as a whole; a small one comes in by itself when "Receive copied files automatically"
+    /// is on.
+    private func batchStatus(_ item: FileTransfer) -> FileTransfer.Status {
+        let siblings = fileTransfers.items.values.filter { !$0.outgoing && $0.peer == item.peer && $0.batch == item.batch && $0.id != item.id }
+        if siblings.contains(where: { $0.status == .declined }) { return .declined }
+        if siblings.contains(where: { $0.status == .active || $0.status == .completed }) {
+            return fileTransfers.canStore(item.size) ? .active : .offered
+        }
+        if autoReceiveCopiedFiles, let total = item.batchTotal, total <= Int64(Self.automaticTransferLimit), fileTransfers.canStore(total) {
+            return .active
+        }
+        return .offered
+    }
+
+    /// Every file of the batch is in: `apply` when it was copied at least as recently as this device's last clipboard
+    /// action and syncing is on. Putting it on the clipboard counts as a clipboard action.
+    private func reportBatchIfComplete(_ item: FileTransfer) {
+        guard let batch = item.batch, let count = item.batchCount else { return }
+        let files = fileTransfers.items.values
+            .filter { !$0.outgoing && $0.peer == item.peer && $0.batch == batch && $0.status == .completed }
+            .sorted { $0.created < $1.created }
+        guard files.count >= count else { return }
+        let now = currentMs()
+        let copiedAt = item.copiedAt ?? now
+        let apply = !paused && copiedAt >= min(newestLocalTs, now)
+        if apply {
+            newestLocalTs = copiedAt
+            store.state.clipboardOrder = copiedAt
+            store.saveSoon()
+        }
+        emit(.fileBatch(FileBatch(id: batch, from: item.peer, apply: apply, copiedAt: copiedAt, files: files)))
     }
 }

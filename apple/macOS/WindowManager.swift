@@ -54,6 +54,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
     private var addWindow: NSWindow?
     private var onboardingWindow: NSWindow?
     private var promptPanel: NSPanel?
+    /// Settings and Transfers windows on screen: App lock counts them like the panel (DESIGN.md §7.3).
+    private var lockedWindows = Set<ObjectIdentifier>()
 
     init(model: AppModel, monitor: PasteboardMonitor) {
         self.model = model
@@ -68,7 +70,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
     func showSettings(_ page: SettingsPage = .general) {
         nav.page = page
         if settingsWindow == nil {
-            let view = SettingsView(model: model, nav: nav, windows: self)
+            let view = LockGate(model: model) { SettingsView(model: model, nav: nav, windows: self) }
+                .frame(minWidth: 700, minHeight: 480)
             let w = makeWindow(view, title: String(localized: "Nearclip Settings"), size: NSSize(width: 760, height: 540), resizable: true)
             w.setFrameAutosaveName("NearclipSettings")
             settingsWindow = w
@@ -78,7 +81,10 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     func showTransfers() {
         if transfersWindow == nil {
-            let view = FileTransferView(model: model, onClose: { [weak self] in self?.transfersWindow?.close() })
+            let view = LockGate(model: model) {
+                FileTransferView(model: model, onClose: { [weak self] in self?.transfersWindow?.close() })
+            }
+            .frame(minWidth: 360, minHeight: 420)
             let window = makeWindow(view, title: String(localized: "Transfers"),
                                     size: NSSize(width: 500, height: 580), resizable: true)
             transfersWindow = window
@@ -88,7 +94,9 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     func showAddDevice() {
         if addWindow == nil {
-            let view = AddDeviceWindowContent(model: model)
+            // Adding a device shares the history with it: App lock covers this window too.
+            let view = LockGate(model: model) { AddDeviceWindowContent(model: model) }
+                .frame(minWidth: 680, minHeight: 470)
             addWindow = makeWindow(view, title: String(localized: "Add Device"), size: NSSize(width: 680, height: 470), resizable: false)
         }
         present(addWindow!)
@@ -111,7 +119,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     func showPairPrompt(_ prompt: PairPrompt) {
         promptPanel?.orderOut(nil)
-        let host = NSHostingController(rootView: PairPromptView(model: model, prompt: prompt))
+        let host = NSHostingController(rootView: LockGate(model: model) { PairPromptView(model: model, prompt: prompt) }
+            .frame(minWidth: 320, minHeight: 200))
         let p = NSPanel(contentViewController: host)
         p.styleMask = [.titled, .fullSizeContentView]
         p.titleVisibility = .hidden
@@ -145,8 +154,16 @@ final class WindowManager: NSObject, NSWindowDelegate {
     }
 
     private func present(_ w: NSWindow) {
+        if w === settingsWindow || w === transfersWindow || w === addWindow, lockedWindows.insert(ObjectIdentifier(w)).inserted {
+            model.noteShown()
+        }
         NSApp.activate()
         w.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let w = notification.object as? NSWindow, lockedWindows.remove(ObjectIdentifier(w)) != nil else { return }
+        model.noteHidden()
     }
 }
 

@@ -13,6 +13,23 @@ final class ToastController {
         case transfer(IncomingTransfer)
         case failed(IncomingTransfer)
         case code(StoredClip)
+        case files(FileBatch)
+
+        var clip: StoredClip? {
+            switch self {
+            case .copied(let sc), .received(let sc), .code(let sc): return sc
+            default: return nil
+            }
+        }
+
+        static func == (a: Shown, b: Shown) -> Bool {
+            switch (a, b) {
+            case (.copied(let x), .copied(let y)), (.received(let x), .received(let y)), (.code(let x), .code(let y)): return x == y
+            case (.transfer(let x), .transfer(let y)), (.failed(let x), .failed(let y)): return x == y
+            case (.files(let x), .files(let y)): return x.id == y.id
+            default: return false
+            }
+        }
     }
 
     private let model: AppModel
@@ -36,6 +53,9 @@ final class ToastController {
 
     /// An image that was shown arriving is in history but was not copied (auto-copy off, or an older clip).
     func received(_ sc: StoredClip) { present(.received(sc), hideAfter: 2.5) }
+
+    /// Files copied on another computer are on the clipboard (PROTOCOL.md §12.7).
+    func files(_ batch: FileBatch) { present(.files(batch), hideAfter: 2.5) }
 
     /// The image shown arriving did not make it.
     func failed(_ t: IncomingTransfer) { present(.failed(t), hideAfter: 3.5) }
@@ -99,6 +119,11 @@ final class ToastController {
     }
 
     private func content(_ s: Shown) -> ToastContent {
+        // App lock hides what arrived; sensitive text shows its masked title (DESIGN.md §7.1, §7.3).
+        if model.locked, let sc = s.clip, !(sc.clip.isCode) {
+            return ToastContent(id: sc.id, symbol: model.sourceSymbol(sc), tint: Brand.iris,
+                                title: String(localized: "New item from \(model.sourceName(sc))"), detail: "", progress: .none, image: false)
+        }
         switch s {
         case .copied(let sc):
             return clipContent(sc, title: String(localized: "Copied from \(model.sourceName(sc))"), detail: preview(sc))
@@ -118,10 +143,19 @@ final class ToastController {
                 title: String(localized: "Couldn't receive the image"),
                 detail: String(localized: "Copy it again on \(model.deviceName(t.from))."), progress: .none, image: false)
         case .code(let sc):
+            // While locked the digits stay hidden; Copy still works.
+            let code = model.locked ? String(repeating: "•", count: sc.clip.text?.count ?? 6) : sc.clip.text
             return ToastContent(
                 id: sc.id, symbol: model.sourceSymbol(sc), tint: Brand.iris,
                 title: String(localized: "A verification code arrived from \(model.sourceName(sc)). Copy it?"),
-                detail: "", progress: .none, image: false, code: sc.clip.text)
+                detail: "", progress: .none, image: false, code: code)
+        case .files(let batch):
+            let name = model.deviceName(batch.from)
+            let title = model.locked ? String(localized: "New item from \(name)") : String(localized: "Copied from \(name)")
+            let names = batch.files.map(\.name)
+            let detail = model.locked ? "" : (names.first ?? "") + (names.count > 1 ? " …" : "")
+            return ToastContent(id: batch.id, symbol: model.deviceSymbol(batch.from), tint: Brand.iris, title: title,
+                                detail: detail, progress: .none, image: false)
         }
     }
 
@@ -149,6 +183,7 @@ final class ToastController {
     }
 
     private func preview(_ sc: StoredClip) -> String {
+        if sc.clip.isSensitive { return AppModel.maskedTitle(sc.clip) }
         if sc.clip.isImage {
             let w = sc.clip.w ?? 0, h = sc.clip.h ?? 0
             return w > 0 ? String(localized: "Image · \(w)×\(h)") : String(localized: "Image")
@@ -327,10 +362,12 @@ struct ToastView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .lineLimit(1)
                 if content.progress == .none {
-                    Text(verbatim: content.detail)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if !content.detail.isEmpty {
+                        Text(verbatim: content.detail)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 } else {
                     HStack(spacing: 8) {
                         ToastProgressBar(fraction: content.fraction)

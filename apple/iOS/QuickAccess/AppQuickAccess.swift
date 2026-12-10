@@ -10,8 +10,8 @@ extension AppEnvironment {
     func handleQuickLink(_ link: QuickLink) {
         switch link {
         case .copy(let id):
-            // The widget showed this item; it may have been deleted since.
-            guard started, let item = model.items.first(where: { $0.ids.contains(id) }) else { return }
+            // The widget showed this item; it may have been deleted since. Nothing is copied while App lock is locked.
+            guard started, !model.locked, let item = model.items.first(where: { $0.ids.contains(id) }) else { return }
             copy(item)
         case .sendClipboard:
             QuickRequests.requestSendClipboard()
@@ -39,23 +39,7 @@ extension AppEnvironment {
         guard !text.isEmpty else { throw QuickAccessError.nothingToSend }
         guard settings.onboardingDone, !model.otherMembers.isEmpty else { throw QuickAccessError.noDevices }
         guard !settings.paused else { throw QuickAccessError.paused }
-        await forwardShortcutText(text)
-    }
-
-    /// `forwardCode`'s steps for a text: wake the connection, wait up to 6 s for a device, send, let it sleep again. Its
-    /// pause bookkeeping is private to NearclipApp.swift, so a background pause scheduled just before can still close the
-    /// connection while this waits (the clip then syncs on the next connection); `forwardText` there avoids that.
-    private func forwardShortcutText(_ text: String) async {
-        startEngine()
-        model.node.setPaused(false)
-        model.node.nudge()
-        for _ in 0..<30 where model.connectedCount == 0 {
-            try? await Task.sleep(for: .milliseconds(200))
-        }
-        let sent = model.localCopy(text: text)
-        // A moment for the connections to deliver it before iOS suspends Nearclip again.
-        if sent, model.connectedCount > 0 { try? await Task.sleep(for: .seconds(1.5)) }
-        if UIApplication.shared.applicationState == .background { phaseChanged(.background) }
+        await forwardText(text)
     }
 }
 

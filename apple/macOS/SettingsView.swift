@@ -64,7 +64,8 @@ private struct GeneralSettings: View {
             Section("Sync") {
                 Toggle("Pause syncing", isOn: Binding(get: { settings.paused }, set: { model.setPaused($0) }))
                 Toggle("Copy incoming clips automatically", isOn: $settings.autoApply)
-                Toggle("Sync images", isOn: $settings.syncImages)
+                Toggle("Sync images", isOn: Binding(get: { settings.syncImages }, set: { model.setSyncImages($0) }))
+                CopiedFilesToggles(model: model)
             }
             if model.remoteAvailable { RemoteSection(model: model) }
             Section("Mac") {
@@ -177,6 +178,7 @@ struct DeviceRow: View {
 
     var body: some View {
         let online = isSelf || model.isOnline(member.id)
+        let repair = !isSelf && model.repair[member.id] != nil
         HStack(spacing: 12) {
             Image(systemName: DeviceStyle.symbol(platform: member.platform, model: member.model))
                 .font(.system(size: 17, weight: .regular))
@@ -197,8 +199,12 @@ struct DeviceRow: View {
                 }
                 HStack(spacing: 5) {
                     if !isSelf {
-                        Circle().fill(online ? Brand.online : Color.secondary.opacity(0.5)).frame(width: 6, height: 6)
-                        Text(verbatim: model.connectionText(member.id))
+                        Circle().fill(online ? Brand.online : (repair ? Brand.warning : Color.secondary.opacity(0.5))).frame(width: 6, height: 6)
+                        if repair {
+                            Text("Reconnect needed").foregroundStyle(Brand.warning)
+                        } else {
+                            Text(verbatim: model.connectionText(member.id))
+                        }
                         if model.route(member.id) == .remote {
                             Image(systemName: "globe").font(.system(size: 10, weight: .semibold))
                         }
@@ -248,10 +254,25 @@ private struct DevicesSettings: View {
                     .padding(.vertical, 4)
                 }
                 ForEach(model.otherMembers) { m in
-                    HStack {
-                        DeviceRow(model: model, member: m)
-                        Button { syncMember = m } label: { Image(systemName: "slider.horizontal.3") }
-                            .help("Sync settings…")
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            DeviceRow(model: model, member: m)
+                            Button { syncMember = m } label: { Image(systemName: "slider.horizontal.3") }
+                                .help("Sync settings…")
+                        }
+                        // Missed a key rotation, or uses another key (PROTOCOL.md §12.8).
+                        if let detail = model.repairDetail(m.id) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(verbatim: detail)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                                Button("Pair again") { windows.showAddDevice() }
+                                    .accessibilityIdentifier("device.pairAgain")
+                            }
+                            .padding(.leading, 46)
+                        }
                     }
                         .contextMenu {
                             Button("Sync settings…") { syncMember = m }
@@ -325,6 +346,12 @@ private struct PrivacySettings: View {
     var body: some View {
         @Bindable var settings = model.settings
         Form {
+            Section {
+                SensitiveToggle(model: model)
+            }
+            Section {
+                AppLockSettings(model: model)
+            }
             Section {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: accessSymbol)
@@ -477,11 +504,12 @@ private struct HistorySettings: View {
             } footer: {
                 Text("Pinned clips are kept until you unpin them. History keeps at most 1,000 clips.").foregroundStyle(.secondary)
             }
+            StorageSection(model: model)
             Section {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Clear history")
-                        Text("Deletes every clip on all of your devices.")
+                        Text("Deletes unpinned clips on all of your devices.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -493,10 +521,10 @@ private struct HistorySettings: View {
         }
         .formStyle(.grouped)
         .alert("Clear history on all devices?", isPresented: $confirmClear) {
-            Button("Clear History", role: .destructive) { model.clearHistory() }
+            Button("Clear", role: .destructive) { model.clearHistory() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This can't be undone.")
+            Text("Pinned items stay.")
         }
     }
 }

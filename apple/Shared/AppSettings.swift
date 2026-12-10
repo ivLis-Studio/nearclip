@@ -21,6 +21,14 @@ final class AppSettings {
     var ignoredApps: [String] { didSet { defaults.set(ignoredApps, forKey: "ignoredApps") } }
     /// Remote connection (embedded Tailscale, DESIGN.md §4.7).
     var remoteEnabled: Bool { didSet { defaults.set(remoteEnabled, forKey: "remoteEnabled") } }
+    /// "Detect sensitive info" (DESIGN.md §7.3, PROTOCOL.md §12.6).
+    var detectSensitive: Bool { didSet { defaults.set(detectSensitive, forKey: "detectSensitive") } }
+    /// "App lock" and "Lock after" (seconds in the background or with the window closed; 0: immediately).
+    var appLock: Bool { didSet { defaults.set(appLock, forKey: "appLock") } }
+    var lockAfter: Int { didSet { defaults.set(lockAfter, forKey: "lockAfter") } }
+    /// "Send copied files" (computers) and "Receive copied files automatically" (PROTOCOL.md §12.7).
+    var sendCopiedFiles: Bool { didSet { defaults.set(sendCopiedFiles, forKey: "sendCopiedFiles") } }
+    var receiveCopiedFiles: Bool { didSet { defaults.set(receiveCopiedFiles, forKey: "receiveCopiedFiles") } }
 
     static let defaultIgnoredApps = [
         "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
@@ -33,14 +41,19 @@ final class AppSettings {
         // Reading the clipboard programmatically makes iOS ask every time unless the user allowed it in Settings,
         // so automatic sending on open is opt-in on iOS (the Paste button never asks).
         let sendOnOpenDefault = false
+        // Phones and tablets keep copied files in the received list until the user takes them.
+        let receiveCopiedFilesDefault = false
         #else
         let sendOnOpenDefault = true
+        let receiveCopiedFilesDefault = true
         #endif
         defaults.register(defaults: [
             "autoApply": true, "syncImages": true, "showToasts": true, "pasteAfterChoosing": false,
             "retentionDays": 30, "paused": false, "onboardingDone": false, "sendOnOpen": sendOnOpenDefault,
             "copyLatestOnOpen": true, "hotKeyCode": 9, "hotKeyModifiers": 4352, // ⌃⌘V (controlKey | cmdKey)
             "ignoredApps": Self.defaultIgnoredApps, "remoteEnabled": false,
+            "detectSensitive": true, "appLock": false, "lockAfter": 300, "sendCopiedFiles": true,
+            "receiveCopiedFiles": receiveCopiedFilesDefault,
         ])
         autoApply = defaults.bool(forKey: "autoApply")
         syncImages = defaults.bool(forKey: "syncImages")
@@ -55,6 +68,11 @@ final class AppSettings {
         hotKeyModifiers = defaults.integer(forKey: "hotKeyModifiers")
         ignoredApps = defaults.stringArray(forKey: "ignoredApps") ?? Self.defaultIgnoredApps
         remoteEnabled = defaults.bool(forKey: "remoteEnabled")
+        detectSensitive = defaults.bool(forKey: "detectSensitive")
+        appLock = defaults.bool(forKey: "appLock")
+        lockAfter = defaults.integer(forKey: "lockAfter")
+        sendCopiedFiles = defaults.bool(forKey: "sendCopiedFiles")
+        receiveCopiedFiles = defaults.bool(forKey: "receiveCopiedFiles")
     }
 }
 

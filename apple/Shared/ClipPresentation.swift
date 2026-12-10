@@ -1,6 +1,8 @@
 import Foundation
+import ImageIO
 import NearclipKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum HistoryFilter: String, CaseIterable, Identifiable {
     case all, text, links, images, pinned
@@ -75,8 +77,8 @@ struct ClipReceiptLabels: View {
             if let sc = item.receipts[peer] {
                 Text(verbatim: model.receiptStatus(sc, peer: peer))
                     .font(.caption)
-                    .foregroundStyle(sc.delivered == true ? Brand.online : .secondary)
-                    .lineLimit(1)
+                    .foregroundStyle(sc.delivered == true ? Brand.online : (sc.refused != nil ? Brand.warning : .secondary))
+                    .lineLimit(2)
             }
         }
     }
@@ -134,6 +136,363 @@ enum Brand {
     static let iris = Color("Iris")
     static let online = Color(red: 0x2F / 255, green: 0xBF / 255, blue: 0x71 / 255)
     static let warning = Color(red: 0xF5 / 255, green: 0xA5 / 255, blue: 0x24 / 255)
+}
+
+// MARK: - 1.4 (DESIGN.md §7)
+
+/// The small "Snippet" tag on snippet rows.
+struct SnippetTag: View {
+    var body: some View {
+        Text("Snippet")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Brand.iris)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(Brand.iris.opacity(0.14)))
+    }
+}
+
+/// "New snippet" and Edit: text saved in the app, pinned on every device (PROTOCOL.md §12.4).
+struct SnippetEditor: View {
+    let model: AppModel
+    /// The snippet being edited; nil for a new one.
+    var editing: ClipItem?
+    var onClose: () -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(editing == nil ? "New snippet" : "Edit")
+                .font(.headline)
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $text)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .focused($focused)
+                    .accessibilityIdentifier("snippet.text")
+                if text.isEmpty {
+                    Text("An address, a reply you send often…")
+                        .font(.body)
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+            HStack {
+                Spacer()
+                Button("Cancel", action: onClose)
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    let saved = editing.map { model.editSnippet($0, text: trimmed) } ?? model.saveSnippet(trimmed)
+                    if saved { onClose() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Brand.iris)
+                .disabled(trimmed.isEmpty)
+                .accessibilityIdentifier("snippet.save")
+            }
+        }
+        .padding(16)
+        .onAppear {
+            text = editing?.clip.clip.text ?? ""
+            focused = true
+        }
+    }
+}
+
+/// What a locked surface shows (DESIGN.md §7.3).
+struct LockedView: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image("BrandMark")
+                .resizable()
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .accessibilityHidden(true)
+            Text("Nearclip is locked")
+                .font(.headline)
+            if model.unlocking {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Unlock") { model.unlock() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Brand.iris)
+                    .accessibilityIdentifier("lock.unlock")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("lock.screen")
+    }
+}
+
+/// Shows its content only while App lock is open.
+struct LockGate<Content: View>: View {
+    let model: AppModel
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if model.locked { LockedView(model: model) } else { content }
+    }
+}
+
+/// What was dropped on the history (DESIGN.md §7.1).
+enum Dropped {
+    case text(String)
+    case image(Data, mime: String, width: Int, height: Int)
+    case files([URL])
+
+    /// The first usable kind: files, then an image, then text. Files that only come as data (iOS) are copied to a
+    /// temporary folder.
+    static func load(_ providers: [NSItemProvider]) async -> Dropped? {
+        var files: [URL] = []
+        for p in providers where p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            if let url = await fileURL(p) { files.append(url) }
+        }
+        if !files.isEmpty { return .files(files) }
+        for p in providers where p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            if let image = await image(p) { return image }
+        }
+        for p in providers where p.canLoadObject(ofClass: String.self) || p.canLoadObject(ofClass: URL.self) {
+            if let s = await text(p), !s.isEmpty { return .text(s) }
+        }
+        #if os(iOS)
+        for p in providers {
+            if let url = await copyFile(p) { files.append(url) }
+        }
+        if !files.isEmpty { return .files(files) }
+        #endif
+        return nil
+    }
+
+    /// Where dropped data is copied before it is sent; removed once queued.
+    static let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-drop", isDirectory: true)
+
+    private static func fileURL(_ p: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { c in
+            _ = p.loadObject(ofClass: URL.self) { url, _ in c.resume(returning: url?.isFileURL == true ? url : nil) }
+        }
+    }
+
+    private static func text(_ p: NSItemProvider) async -> String? {
+        if p.canLoadObject(ofClass: String.self) {
+            return await withCheckedContinuation { c in
+                _ = p.loadObject(ofClass: String.self) { s, _ in c.resume(returning: s) }
+            }
+        }
+        return await withCheckedContinuation { c in
+            _ = p.loadObject(ofClass: URL.self) { url, _ in c.resume(returning: url?.absoluteString) }
+        }
+    }
+
+    private static func image(_ p: NSItemProvider) async -> Dropped? {
+        let preferred = [UTType.png, .jpeg].first { p.hasItemConformingToTypeIdentifier($0.identifier) }
+        let data: Data? = await withCheckedContinuation { c in
+            _ = p.loadDataRepresentation(forTypeIdentifier: (preferred ?? .image).identifier) { data, _ in c.resume(returning: data) }
+        }
+        guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        if let preferred { return .image(data, mime: preferred == .jpeg ? "image/jpeg" : "image/png", width: image.width, height: image.height) }
+        // TIFF, HEIC and the like go as PNG.
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return .image(out as Data, mime: "image/png", width: image.width, height: image.height)
+    }
+
+    #if os(iOS)
+    private static func copyFile(_ p: NSItemProvider) async -> URL? {
+        guard let type = p.registeredTypeIdentifiers.first else { return nil }
+        return await withCheckedContinuation { c in
+            _ = p.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                guard let url else { c.resume(returning: nil); return }
+                let folder = scratch.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                let destination = folder.appendingPathComponent(url.lastPathComponent)
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: url, to: destination)
+                    c.resume(returning: destination)
+                } catch {
+                    c.resume(returning: nil)
+                }
+            }
+        }
+    }
+    #endif
+}
+
+/// Shown while something is dragged over the history.
+struct DropOverlay: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        shape.fill(Brand.iris.opacity(0.1))
+            .overlay(shape.strokeBorder(Brand.iris, style: StrokeStyle(lineWidth: 2, dash: [7, 5])))
+            .overlay(
+                Label("Drop to send to your devices", systemImage: "arrow.down.doc")
+                    .font(.headline)
+                    .foregroundStyle(Brand.iris)
+                    .padding()
+            )
+            .padding(8)
+            .allowsHitTesting(false)
+    }
+}
+
+/// "Deleted in 7 min" under a sensitive item, kept current (PROTOCOL.md §12.6).
+struct SensitiveCountdown: View {
+    let clip: StoredClip
+    var font: Font = .caption
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 10)) { context in
+            if let text = AppModel.deletionText(clip, now: Int64(context.date.timeIntervalSince1970 * 1000)) {
+                Label {
+                    Text(verbatim: text)
+                } icon: {
+                    Image(systemName: "timer")
+                }
+                .font(font)
+                .foregroundStyle(Brand.warning)
+                .lineLimit(1)
+            }
+        }
+    }
+}
+
+/// "Reconnect needed" with why and "Pair again" (DESIGN.md §7.2).
+struct RepairNote: View {
+    let model: AppModel
+    let member: MemberRecord
+    var pairAgain: () -> Void
+
+    var body: some View {
+        if let detail = model.repairDetail(member.id) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Reconnect needed", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Brand.warning)
+                Text(verbatim: detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Pair again", action: pairAgain)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("device.pairAgain")
+            }
+            .padding(.vertical, 2)
+        }
+    }
+}
+
+/// "Detect sensitive info" (DESIGN.md §7.3).
+struct SensitiveToggle: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        Toggle(isOn: $settings.detectSensitive) {
+            Text("Detect sensitive info")
+            Text("Card numbers, API keys and private keys you copy are hidden in history and deleted from every device after 10 minutes.")
+        }
+        .accessibilityIdentifier("settings.detectSensitive")
+    }
+}
+
+/// "App lock" and "Lock after" (DESIGN.md §7.3).
+struct AppLockSettings: View {
+    let model: AppModel
+
+    var body: some View {
+        let available = model.lockAvailable
+        let method = model.lockMethod
+        Toggle(isOn: Binding(get: { model.settings.appLock && available }, set: { model.setAppLock($0) })) {
+            Text("App lock")
+            Text(available ? String(localized: "Ask for \(method) before showing history.") : String(localized: "Set up \(method) first."))
+        }
+        .disabled(!available)
+        .accessibilityIdentifier("settings.appLock")
+        if model.settings.appLock && available {
+            Picker("Lock after", selection: Binding(get: { model.settings.lockAfter }, set: { model.settings.lockAfter = $0 })) {
+                Text("Immediately").tag(0)
+                Text("1 minute").tag(60)
+                Text("5 minutes").tag(300)
+                Text("15 minutes").tag(900)
+                Text("1 hour").tag(3600)
+            }
+            .accessibilityIdentifier("settings.lockAfter")
+        }
+    }
+}
+
+/// "Send copied files" (computers) and "Receive copied files automatically" (PROTOCOL.md §12.7).
+struct CopiedFilesToggles: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        #if os(macOS)
+        Toggle(isOn: $settings.sendCopiedFiles) {
+            Text("Send copied files")
+            Text("Files you copy in Finder go to your other computers, up to 200 MB at a time. They ask before taking more than 30 MB.")
+        }
+        .accessibilityIdentifier("settings.sendCopiedFiles")
+        #endif
+        Toggle(isOn: Binding(get: { settings.receiveCopiedFiles }, set: { model.setReceiveCopiedFiles($0) })) {
+            Text("Receive copied files automatically")
+            Text("Files copied on another computer arrive ready to paste, up to 30 MB.")
+        }
+        .accessibilityIdentifier("settings.receiveCopiedFiles")
+    }
+}
+
+/// "Storage": received files and images in history on this device, and deleting all received files (§12.9).
+struct StorageSection: View {
+    let model: AppModel
+    @State private var confirmDelete = false
+
+    var body: some View {
+        let usage = model.storage
+        Section {
+            LabeledContent("Received files") {
+                Text(verbatim: usage.map { Self.files($0.files, $0.fileBytes) } ?? "—")
+            }
+            LabeledContent("Images in history") {
+                Text(verbatim: usage.map { String(localized: "\($0.images) · \(Self.size($0.imageBytes))") } ?? "—")
+            }
+            Button("Delete received files…", role: .destructive) { confirmDelete = true }
+                .disabled((usage?.files ?? 0) == 0)
+                .accessibilityIdentifier("storage.deleteFiles")
+        } header: {
+            Text("Storage")
+        }
+        .onAppear { model.refreshStorage() }
+        .onChange(of: model.fileTransfers.count) { _, _ in model.refreshStorage() }
+        .onChange(of: model.history.count) { _, _ in model.refreshStorage() }
+        .alert("Delete all received files from this device? Other devices keep theirs.", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) { model.deleteAllReceivedFiles() }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    static func size(_ bytes: Int64) -> String {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        f.allowsNonnumericFormatting = false
+        return f.string(fromByteCount: bytes)
+    }
+
+    static func files(_ n: Int, _ bytes: Int64) -> String {
+        n == 1 ? String(localized: "1 file · \(size(bytes))") : String(localized: "\(n) files · \(size(bytes))")
+    }
 }
 
 enum DeviceStyle {

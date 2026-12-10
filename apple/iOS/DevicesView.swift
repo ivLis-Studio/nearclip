@@ -47,18 +47,21 @@ struct DevicesView: View {
                     }
                     ForEach(model.otherMembers) { m in
                         let online = model.isOnline(m.id)
+                        let repair = model.repair[m.id] != nil
                         HStack(spacing: 12) {
                             deviceIcon(DeviceStyle.symbol(platform: m.platform, model: m.model), online: online)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: m.name).font(.body.weight(.medium))
                                 HStack(spacing: 5) {
-                                    Circle().fill(online ? Brand.online : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
-                                    Text(verbatim: model.connectionText(m.id))
+                                    Circle().fill(online ? Brand.online : (repair ? Brand.warning : Color.secondary.opacity(0.5))).frame(width: 7, height: 7)
+                                    if !repair { Text(verbatim: model.connectionText(m.id)) }
                                     if model.route(m.id) == .remote { Image(systemName: "globe") }
                                     Text(verbatim: "· " + DeviceStyle.platformName(m.platform, model: m.model))
                                 }
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                // Missed a key rotation, or uses another key (PROTOCOL.md §12.8).
+                                RepairNote(model: model, member: m) { env.showAddDevice = true }
                             }
                         }
                         .onTapGesture { syncMember = m }

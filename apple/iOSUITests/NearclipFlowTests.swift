@@ -377,6 +377,108 @@ final class NearclipFlowTests: XCTestCase {
         shot("22-add-device")
     }
 
+    /// History additions of 1.4 (DESIGN.md §7, PROTOCOL.md §12), driven by apple/tools/ios_history14.py: pairs through
+    /// NC_PAIR_LINK; the peer saves a snippet and sends a card number, a formatted text and a copied batch of two files.
+    /// The card number is masked until Show; New snippet saves a pinned snippet; on a phone the batch waits in
+    /// Transfers as one row with Receive and Decline; Settings has the new sections.
+    func testHistoryAdditions() throws {
+        let link = try XCTUnwrap(ProcessInfo.processInfo.environment["NC_PAIR_LINK"], "set TEST_RUNNER_NC_PAIR_LINK")
+        let ko = (ProcessInfo.processInfo.environment["NC_LANG"] ?? "en") == "ko"
+        app.launchArguments = language()
+        app.launch()
+        if app.buttons["onboarding.next"].waitForExistence(timeout: 4) {
+            app.buttons["onboarding.next"].tap()
+            app.buttons["onboarding.next"].tap()
+            app.tap()
+            app.buttons["onboarding.next"].tap()
+            if app.buttons["onboarding.later"].waitForExistence(timeout: 5) { app.buttons["onboarding.later"].tap() }
+        }
+        XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        openPairingLink(link)
+        XCTAssertTrue(app.staticTexts["join.success"].waitForExistence(timeout: 30))
+        app.buttons["join.done"].tap()
+        tapIfExists(app.buttons["sheet.done"])
+
+        let rows = app.buttons.matching(identifier: "clip.row")
+        func row(_ text: String) -> XCUIElement { rows.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch }
+        let masked = row(ko ? "카드 번호 •••• 4242" : "Card number •••• 4242")
+        XCTAssertTrue(masked.waitForExistence(timeout: 60), "no masked card number")
+        XCTAssertFalse(masked.label.contains("4242 4242"), "the card number shows unmasked")
+        XCTAssertTrue(masked.label.contains(ko ? "뒤 지워져요" : "Deleted in"), "no countdown: \(masked.label)")
+        XCTAssertTrue(row("Office").waitForExistence(timeout: 20), "no snippet")
+        XCTAssertTrue(row(ko ? "문구" : "Snippet").exists, "no snippet tag")
+        XCTAssertTrue(row("Formatted hello").waitForExistence(timeout: 20))
+        sleep(1)
+        shot("70-history")
+
+        masked.press(forDuration: 1.2)
+        let show = app.buttons[ko ? "보기" : "Show"]
+        XCTAssertTrue(show.waitForExistence(timeout: 5), "no Show")
+        show.tap()
+        XCTAssertTrue(row("4242 4242 4242 4242").waitForExistence(timeout: 5), "Show did not reveal it")
+        shot("71-revealed")
+
+        let newSnippet = app.buttons["history.newSnippet"].firstMatch
+        XCTAssertTrue(newSnippet.waitForExistence(timeout: 5), "no New snippet")
+        newSnippet.tap()
+        let editor = app.textViews["snippet.text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap()
+        editor.typeText("See you at 7")
+        shot("72-new-snippet")
+        app.buttons["snippet.save"].tap()
+        XCTAssertTrue(row("See you at 7").waitForExistence(timeout: 5), "the new snippet is not in history")
+        sleep(1)
+        shot("73-snippet-saved")
+
+        app.buttons[ko ? "전송" : "Transfers"].firstMatch.tap()
+        let receive = app.buttons["batch.receive"]
+        XCTAssertTrue(receive.waitForExistence(timeout: 30), "no copied batch waiting")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@",
+                      ko ? "에서 복사한 파일 2개" : "2 files copied on")).firstMatch.exists)
+        shot("74-batch-waiting")
+        receive.tap()
+        XCTAssertTrue(app.staticTexts[ko ? "받은 파일" : "Received files"].waitForExistence(timeout: 30), "the batch did not arrive")
+        sleep(1)
+        shot("75-batch-received")
+        app.buttons[ko ? "완료" : "Done"].firstMatch.tap()
+
+        app.buttons["home.settings"].tap()
+        XCTAssertTrue(app.switches["settings.detectSensitive"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["settings.receiveCopiedFiles"].exists)
+        XCTAssertEqual(app.switches["settings.receiveCopiedFiles"].value as? String, "0", "phones receive copied files on request")
+        shot("76-settings")
+        let deleteFiles = app.buttons["storage.deleteFiles"]
+        for _ in 0..<6 where !(deleteFiles.exists && deleteFiles.isHittable) { app.swipeUp() }
+        XCTAssertTrue(deleteFiles.isEnabled, "received files are not counted")
+        shot("77-settings-storage")
+    }
+
+    /// App lock (DESIGN.md §7.3) on an onboarded app (run after testHistoryAdditions): turned on in Settings, the app
+    /// opens behind the lock screen, which covers sheets too.
+    func testAppLock() throws {
+        app.launchArguments = language()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.settings"].waitForExistence(timeout: 10))
+        app.buttons["home.settings"].tap()
+        let lock = app.switches["settings.appLock"]
+        XCTAssertTrue(lock.waitForExistence(timeout: 5))
+        guard lock.isEnabled else {
+            shot("80-app-lock-unavailable")
+            throw XCTSkip("no passcode or biometrics on this simulator")
+        }
+        if (lock.value as? String) != "1" { lock.switches.firstMatch.exists ? lock.switches.firstMatch.tap() : lock.tap() }
+        XCTAssertTrue(app.buttons["settings.lockAfter"].waitForExistence(timeout: 5) || app.otherElements["settings.lockAfter"].exists)
+        shot("80-app-lock-on")
+        app.terminate()
+        app.launch()
+        let screen = app.descendants(matching: .any)["lock.screen"]
+        XCTAssertTrue(screen.waitForExistence(timeout: 10), "no lock screen")
+        XCTAssertFalse(app.buttons.matching(identifier: "clip.row").firstMatch.isHittable, "history shows while locked")
+        sleep(2)
+        shot("81-locked")
+    }
+
     /// Settings › About › Open-source licenses: the embedded Tailscale node's components and one full license text.
     /// Needs an already onboarded app.
     func testOpenSourceLicenses() throws {

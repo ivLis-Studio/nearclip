@@ -61,6 +61,13 @@ public struct Clip: Codable, Hashable, Identifiable, Sendable {
     public var recipients: [String]?
     var historyFor: [String]?
     public var receipt: Bool?
+    /// The same text as HTML and as b64u RTF (§12.5).
+    public var html: String?
+    public var rtf: String?
+    /// Kind of sensitive information the origin found (§12.6): card, token, privatekey, rrn (others: generic).
+    public var sensitive: String?
+    /// Text the user saved in the app rather than copied (§12.4).
+    public var snippet: Bool?
 
     public init(id: String, ts: Int64, src: String, kind: String, text: String? = nil, mime: String? = nil,
                 size: Int? = nil, sha: String? = nil, w: Int? = nil, h: Int? = nil, otp: Bool? = nil, recipients: [String]? = nil, receipt: Bool? = nil) {
@@ -68,9 +75,55 @@ public struct Clip: Codable, Hashable, Identifiable, Sendable {
         self.size = size; self.sha = sha; self.w = w; self.h = h; self.otp = otp; self.recipients = recipients; self.receipt = receipt
     }
 
+    enum CodingKeys: String, CodingKey {
+        case id, ts, src, kind, text, mime, size, sha, w, h, otp, recipients, historyFor, receipt, html, rtf, sensitive, snippet
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        ts = try c.decode(Int64.self, forKey: .ts)
+        src = try c.decode(String.self, forKey: .src)
+        kind = try c.decode(String.self, forKey: .kind)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        mime = try c.decodeIfPresent(String.self, forKey: .mime)
+        size = try c.decodeIfPresent(Int.self, forKey: .size)
+        sha = try c.decodeIfPresent(String.self, forKey: .sha)
+        w = try c.decodeIfPresent(Int.self, forKey: .w)
+        h = try c.decodeIfPresent(Int.self, forKey: .h)
+        otp = try c.decodeIfPresent(Bool.self, forKey: .otp)
+        recipients = try c.decodeIfPresent([String].self, forKey: .recipients)
+        historyFor = try c.decodeIfPresent([String].self, forKey: .historyFor)
+        receipt = try c.decodeIfPresent(Bool.self, forKey: .receipt)
+        // Malformed optional 1.4 fields are ignored; the clip itself is kept (§12.5).
+        html = (try? c.decodeIfPresent(String.self, forKey: .html)) ?? nil
+        rtf = (try? c.decodeIfPresent(String.self, forKey: .rtf)) ?? nil
+        sensitive = (try? c.decodeIfPresent(String.self, forKey: .sensitive)) ?? nil
+        snippet = (try? c.decodeIfPresent(Bool.self, forKey: .snippet)) ?? nil
+    }
+
     public var isImage: Bool { kind == "image" }
     public var isText: Bool { kind == "text" }
     public var isCode: Bool { otp == true && isText }
+    public var isSensitive: Bool { isText && sensitive != nil }
+    public var isSnippet: Bool { isText && snippet == true && !isCode }
+    /// Verification codes and sensitive text are never pinned (§12.4).
+    public var isPinnable: Bool { !isCode && !isSensitive }
+    public var rtfData: Data? { rtf.flatMap(Base64URL.decode) }
+
+    /// Formats travel only with ordinary text, within their limits (§12.5); 1.4 fields only on the kinds they belong to.
+    mutating func normalizeExtensions() {
+        if !isText { otp = nil; sensitive = nil; snippet = nil }
+        if !isText || isCode { html = nil; rtf = nil }
+        if isCode { sensitive = nil; snippet = nil }
+        if let s = html, s.isEmpty || s.utf8.count > Wire.maxFormat { html = nil }
+        if let r = rtf {
+            let decoded = Base64URL.decode(r)?.count ?? 0
+            if decoded == 0 || decoded > Wire.maxFormat { rtf = nil }
+        }
+        if let s = sensitive, s.isEmpty || s.utf8.count > 64 { sensitive = nil }
+        if snippet != true { snippet = nil }
+    }
 }
 
 /// A clip in local history.
@@ -87,9 +140,23 @@ public struct StoredClip: Codable, Hashable, Identifiable, Sendable {
 
     var localOrder: Int64?
     public var delivered: Bool?
+    /// Time of the last pin change (PROTOCOL.md §12.4); nil when never changed.
+    public var pinTs: Int64?
+    /// Why the addressed recipient did not take this manual clip (§12.3): `policy`, `images` or another value.
+    public var refused: String?
+    /// `html`/`rtf` are kept in a side file on disk (in memory they are always present).
+    var formatFile: Bool?
 
     public var orderingTs: Int64 { localOrder ?? min(clip.ts, receivedAt > 0 ? receivedAt : clip.ts) }
     public var id: String { clip.id }
+
+    /// When a sensitive clip is deleted (§12.6); nil for other clips.
+    public var sensitiveDeadline: Int64? { clip.isSensitive ? orderingTs + SensitiveText.lifetime : nil }
+
+    /// Verification codes after 3 minutes (§11), sensitive text 10 minutes after its ordering time (§12.6).
+    public func isExpired(at now: Int64 = nowMs()) -> Bool {
+        clip.isExpired(at: now) || (sensitiveDeadline.map { $0 <= now } ?? false)
+    }
 }
 
 public struct NearbyDevice: Hashable, Identifiable, Sendable {
@@ -188,8 +255,30 @@ public struct IncomingTransfer: Hashable, Sendable {
     public var fraction: Double? { total > 0 ? min(1, Double(received) / Double(total)) : nil }
 }
 
+/// Every file of a batch copied on another computer arrived (PROTOCOL.md §12.7).
+public struct FileBatch: Sendable {
+    public var id: String
+    /// The device the files were copied on.
+    public var from: String
+    /// Copied at least as recently as this device's last clipboard action: computers put the files on the clipboard.
+    public var apply: Bool
+    /// When they were copied, in this device's clock.
+    public var copiedAt: Int64
+    public var files: [FileTransfer]
+}
+
+/// Local storage used by received files and by images in history (§12.9).
+public struct StorageUsage: Equatable, Sendable {
+    public var files: Int
+    public var fileBytes: Int64
+    public var images: Int
+    public var imageBytes: Int64
+}
+
 public enum NodeEvent: Sendable {
     case fileTransfersChanged
+    /// Every file of a copied batch arrived (§12.7).
+    case fileBatch(FileBatch)
     case ready(port: UInt16, groupId: String, groupTag: String)
     case ticket(PairingTicket)
     case ticketExpired
@@ -209,6 +298,8 @@ public enum NodeEvent: Sendable {
     case clipsDeleted([String])
     case clipUpdated(StoredClip)
     case membersChanged([MemberRecord])
+    /// Members that need pairing again (§12.8): id → `rekey` or `mismatch`.
+    case repairChanged([String: String])
     case nearbyChanged([NearbyDevice])
     case left(reason: String)
     case tooLarge(kind: String)
@@ -234,5 +325,7 @@ public struct NodeSnapshot: Sendable {
     public var routes: [String: PeerRoute]
     public var remoteEnabled: Bool
     public var tailnet: TailnetStatus
+    /// Members that need pairing again (§12.8): id → `rekey` or `mismatch`.
+    public var repair: [String: String]
 }
 

@@ -9,9 +9,12 @@ import NearclipKit
 @MainActor
 final class PasteboardMonitor: ClipboardWriter {
     enum Content {
-        case text(String)
+        /// The plain text with the HTML and RTF the copied item offered (PROTOCOL.md §12.5).
+        case text(String, html: String?, rtf: Data?)
         /// `announced`: the id from `onImageStart` (PROTOCOL.md §6.6), if the copy was announced.
         case image(Data, mime: String, width: Int, height: Int, announced: String?)
+        /// Files copied in Finder (§12.7); folders are still folders here.
+        case files([URL])
     }
 
     /// What the pasteboard holds for an image, before it is encoded for sending.
@@ -83,7 +86,7 @@ final class PasteboardMonitor: ClipboardWriter {
         if types.contains(Self.marker) { return forget(cc) }
         if types.contains(where: { Self.skipTypes.contains($0.rawValue) }) { return forget(cc) }
         if let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, settings.ignoredApps.contains(app) { return forget(cc) }
-        if types.contains(.fileURL) { return forget(cc) }
+        if types.contains(.fileURL) { return readFiles(change: cc) }
         read(types, change: cc)
     }
 
@@ -94,6 +97,19 @@ final class PasteboardMonitor: ClipboardWriter {
     }
 
     private func forget(_ change: Int) { remember(nil, file: nil, change: change) }
+
+    /// Files copied in Finder go to the other computers as one batch (PROTOCOL.md §12.7). The same files set again are
+    /// not a new copy.
+    private func readFiles(change: Int) {
+        guard let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { return forget(change) }
+        let key = Self.filesKey(urls)
+        let again = key == lastKey
+        remember(key, file: nil, change: change)
+        if !again { onCopy?(.files(urls)) }
+    }
+
+    private static func filesKey(_ urls: [URL]) -> String { "u:" + urls.map(\.path).joined(separator: "\n") }
 
     private func read(_ types: [NSPasteboard.PasteboardType], change: Int) {
         let imageFirst = types.first.map { Self.imageTypes.contains($0) } ?? false
@@ -107,7 +123,7 @@ final class PasteboardMonitor: ClipboardWriter {
         let key = ContentKey.text(s)
         let again = key == lastKey
         remember(key, file: nil, change: change)
-        if !again { onCopy?(.text(s)) }
+        if !again { onCopy?(.text(s, html: pb.string(forType: .html), rtf: pb.data(forType: .rtf))) }
     }
 
     private func rawImage() -> RawImage? {
@@ -198,6 +214,9 @@ final class PasteboardMonitor: ClipboardWriter {
             tiffProvider = provider
         } else if let text = clip.text {
             item.setString(text, forType: .string)
+            // The formats it came with, so it pastes formatted (§12.5).
+            if let html = clip.html { item.setString(html, forType: .html) }
+            if let rtf = clip.rtfData { item.setData(rtf, forType: .rtf) }
         } else {
             return false
         }
@@ -229,6 +248,25 @@ final class PasteboardMonitor: ClipboardWriter {
                 }
             }
         }
+        return true
+    }
+
+    /// Files copied on another computer, as Finder puts them on the clipboard, marked as Nearclip's own write so they
+    /// are not sent back (PROTOCOL.md §12.7).
+    @discardableResult
+    func writeFiles(_ urls: [URL]) -> Bool {
+        guard !urls.isEmpty else { return false }
+        let items = urls.map { url -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            item.setString(url.absoluteString, forType: .fileURL)
+            item.setData(Data(), forType: Self.marker)
+            return item
+        }
+        pb.clearContents()
+        guard pb.writeObjects(items) else { return false }
+        lastChange = pb.changeCount
+        generation += 1
+        remember(Self.filesKey(urls), file: nil, change: lastChange)
         return true
     }
 }

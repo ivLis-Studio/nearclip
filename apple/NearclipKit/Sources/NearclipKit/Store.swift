@@ -81,6 +81,20 @@ public final class KeychainSecretStore: SecretStore {
     public func delete(_ account: String) { SecItemDelete(base(account) as CFDictionary) }
 }
 
+/// The newest "clear history" of the current group, `at` in this device's clock (PROTOCOL.md §12.2).
+struct ClearMarker: Codable, Equatable {
+    var id: String
+    var at: Int64
+    var group: String
+}
+
+/// A pin change for a clip that is not stored yet (§12.4); `at`: when it was remembered.
+struct PendingPin: Codable, Equatable {
+    var pinned: Bool
+    var ts: Int64
+    var at: Int64
+}
+
 struct PersistedState: Codable {
     var deviceId: String
     var deviceName: String
@@ -92,9 +106,16 @@ struct PersistedState: Codable {
     var tombstones: [String: Int64]
     var clipboardOrder: Int64?
     var policies: [String: SyncPolicy]?
+    var clear: ClearMarker?
+    var pendingPins: [String: PendingPin]?
+    /// When this device installed a rotated group key (§12.8).
+    var rekeyedAt: Int64?
+    /// When each member last opened a session with this device (§12.8).
+    var sessionAt: [String: Int64]?
 }
 
 private struct PersistedHistory: Codable { var clips: [StoredClip] }
+private struct SideFormats: Codable { var html: String?; var rtf: String? }
 
 /// Persistent node state. Only touched on the node queue; writes happen on a background queue.
 final class NodeStore {
@@ -128,7 +149,7 @@ final class NodeStore {
             if FileManager.default.fileExists(atPath: u.path) { _ = try vault.read(u) }
         }
         for u in (try? FileManager.default.contentsOfDirectory(at: blobs, includingPropertiesForKeys: nil)) ?? [] {
-            if ["bin", "txt"].contains(u.pathExtension) { _ = try vault.read(u) }
+            if ["bin", "txt", "fmt"].contains(u.pathExtension) { _ = try vault.read(u) }
         }
         if let d = try? vault.read(directory.appendingPathComponent("state.json")),
            let s = try? dec.decode(PersistedState.self, from: d) {
@@ -146,6 +167,11 @@ final class NodeStore {
                     guard let bytes = try? vault.read(textURL(c.id)), let t = String(data: bytes, encoding: .utf8) else { continue }
                     c.clip.text = t
                 }
+                if c.formatFile == true, let bytes = try? vault.read(formatURL(c.id)),
+                   let f = try? dec.decode(SideFormats.self, from: bytes) {
+                    c.clip.html = f.html
+                    c.clip.rtf = f.rtf
+                }
                 loaded.append(c)
             }
             history = loaded.sorted { $0.orderingTs > $1.orderingTs }
@@ -155,6 +181,7 @@ final class NodeStore {
 
     func blobURL(_ id: String) -> URL { blobs.appendingPathComponent(id + ".bin") }
     func textURL(_ id: String) -> URL { blobs.appendingPathComponent(id + ".txt") }
+    func formatURL(_ id: String) -> URL { blobs.appendingPathComponent(id + ".fmt") }
     func blobData(_ id: String) -> Data? { try? vault.read(blobURL(id)) }
     func previewURL(_ id: String) -> URL {
         cacheLock.lock(); defer { cacheLock.unlock() }
@@ -187,6 +214,15 @@ final class NodeStore {
     func markDelivered(_ id: String) -> StoredClip? {
         guard let i = history.firstIndex(where: { $0.id == id }), history[i].delivered != true else { return nil }
         history[i].delivered = true
+        history[i].refused = nil
+        saveSoon()
+        return history[i]
+    }
+
+    /// Changes a stored clip in place (pin state, refusals) and saves soon.
+    func update(_ id: String, _ change: (inout StoredClip) -> Void) -> StoredClip? {
+        guard let i = history.firstIndex(where: { $0.id == id }) else { return nil }
+        change(&history[i])
         saveSoon()
         return history[i]
     }
@@ -198,18 +234,12 @@ final class NodeStore {
         ids.remove(id)
         try? FileManager.default.removeItem(at: blobURL(id))
         try? FileManager.default.removeItem(at: textURL(id))
+        try? FileManager.default.removeItem(at: formatURL(id))
         cacheLock.lock()
         try? FileManager.default.removeItem(at: cache.appendingPathComponent(id + ".bin"))
         cacheLock.unlock()
         saveSoon()
         return true
-    }
-
-    func setPinned(_ id: String, _ pinned: Bool) -> StoredClip? {
-        guard let i = history.firstIndex(where: { $0.id == id }) else { return nil }
-        history[i].pinned = pinned
-        saveSoon()
-        return history[i]
     }
 
     /// Applies retention and the item cap to unpinned clips. Returns removed ids (local only, no tombstones).
@@ -246,11 +276,19 @@ final class NodeStore {
         s.members = Array(members.values).sorted { $0.addedAt < $1.addedAt }
         var clips: [StoredClip] = []
         var sideTexts: [(URL, String)] = []
+        var sideFormats: [(URL, SideFormats)] = []
         for var c in history {
             if let t = c.clip.text, t.utf8.count > Self.inlineTextLimit {
                 sideTexts.append((textURL(c.id), t))
                 c.clip.text = nil
                 c.textFile = true
+            }
+            // HTML and RTF up to 2 MiB each: large ones live next to the text instead of in history.json (§12.5).
+            if (c.clip.html?.utf8.count ?? 0) + (c.clip.rtf?.utf8.count ?? 0) > Self.inlineTextLimit {
+                sideFormats.append((formatURL(c.id), SideFormats(html: c.clip.html, rtf: c.clip.rtf)))
+                c.clip.html = nil
+                c.clip.rtf = nil
+                c.formatFile = true
             }
             clips.append(c)
         }
@@ -260,6 +298,9 @@ final class NodeStore {
             let enc = JSONEncoder()
             for (url, text) in sideTexts where !FileManager.default.fileExists(atPath: url.path) {
                 try? vault.write(Data(text.utf8), to: url)
+            }
+            for (url, formats) in sideFormats where !FileManager.default.fileExists(atPath: url.path) {
+                if let d = try? enc.encode(formats) { try? vault.write(d, to: url) }
             }
             if let d = try? enc.encode(s) { try? vault.write(d, to: dir.appendingPathComponent("state.json")) }
             if let d = try? enc.encode(PersistedHistory(clips: clips)) { try? vault.write(d, to: dir.appendingPathComponent("history.json")) }

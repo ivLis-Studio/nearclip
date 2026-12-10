@@ -1,7 +1,11 @@
 import Foundation
+import ImageIO
+import LocalAuthentication
 import NearclipKit
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
+import Vision
 
 enum JoinState: Equatable {
     case idle
@@ -56,6 +60,8 @@ final class AppModel {
     /// A verification code from another device's messages (PROTOCOL.md §6.7), to offer with "Copy it?". Codes are never
     /// copied on their own.
     @ObservationIgnored var onCode: ((StoredClip) -> Void)?
+    /// Every file of a batch copied on another computer arrived and should go to the clipboard (PROTOCOL.md §12.7).
+    @ObservationIgnored var onFileBatch: ((FileBatch) -> Void)?
     @ObservationIgnored private var offeredCodes = Set<String>()
 
     private(set) var deviceId: String
@@ -75,6 +81,17 @@ final class AppModel {
     private(set) var routes: [String: PeerRoute] = [:]
     /// The embedded Tailscale node (remote connection).
     private(set) var tailnet: TailnetStatus = .off
+    /// Devices that need pairing again (PROTOCOL.md §12.8): id → `rekey` or `mismatch`.
+    private(set) var repair: [String: String] = [:]
+    /// Received files and images in history on this device (§12.9); refreshed by `refreshStorage()`.
+    private(set) var storage: StorageUsage?
+    /// Sensitive items the user chose to show (DESIGN.md §7.1).
+    private(set) var revealed = Set<String>()
+    /// App lock (DESIGN.md §7.3): history, settings and toast contents stay hidden until the user unlocks.
+    private(set) var locked = false
+    private(set) var unlocking = false
+    @ObservationIgnored private var hiddenSince: Date?
+    @ObservationIgnored private var shownSurfaces = 0
     /// Waiting for the Tailscale sign-in page (button pressed, page opened).
     private(set) var tailnetSigningIn = false
     /// iOS shows this sign-in page in an in-app Safari sheet; cleared once the node runs.
@@ -118,6 +135,7 @@ final class AppModel {
         platform = snap.platform
         apply(snap)
         fileTransfers = node.fileTransferList()
+        locked = settings.appLock
         node.eventQueue = .main
         node.onEvent = { [weak self] event in
             MainActor.assumeIsolated { self?.handle(event) }
@@ -128,6 +146,8 @@ final class AppModel {
         node.setRetention(days: settings.retentionDays)
         node.setPaused(settings.paused || pausedForBackground)
         node.setRemoteEnabled(settings.remoteEnabled)
+        node.setSyncImages(settings.syncImages)
+        node.setAutoReceiveCopiedFiles(settings.receiveCopiedFiles)
         node.start()
     }
 
@@ -147,7 +167,8 @@ final class AppModel {
 
     @discardableResult
     func sendText(_ text: String, to peer: String) -> Bool {
-        guard canTarget(peer), node.sendText(text, recipients: [peer], requestReceipt: true) != nil else { return false }
+        guard canTarget(peer),
+              node.sendText(text, recipients: [peer], requestReceipt: true, detectSensitive: settings.detectSensitive) != nil else { return false }
         show(String(localized: "Queued for \(deviceName(peer))"), symbol: "paperplane")
         return true
     }
@@ -167,6 +188,13 @@ final class AppModel {
     func receiptStatus(_ sc: StoredClip, peer: String) -> String {
         let name = deviceName(peer)
         if sc.delivered == true { return String(localized: "Received by \(name)") }
+        // The recipient's own settings kept it out (PROTOCOL.md §12.3).
+        switch sc.refused {
+        case "policy"?: return String(localized: "Not received · \(name) turned off receiving from this device")
+        case "images"?: return String(localized: "Not received · Image sync is off on \(name)")
+        case .some: return String(localized: "Not received by \(name)")
+        case nil: break
+        }
         if online.contains(peer), node.supportsClipReceipts(peer) == false {
             return String(localized: "Delivery status unavailable for \(name)")
         }
@@ -219,6 +247,7 @@ final class AppModel {
         addresses = snap.addresses
         routes = snap.routes
         tailnet = snap.tailnet
+        repair = snap.repair
     }
 
     // MARK: - Derived
@@ -286,8 +315,11 @@ final class AppModel {
 
     func items(filter: HistoryFilter, query: String) -> [ClipItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let now = nowMs()
         return items.filter { item in
             let clip = item.clip.clip
+            // Expired codes and sensitive text are gone before the engine's next sweep (PROTOCOL.md §11, §12.6).
+            guard !item.clip.isExpired(at: now) else { return false }
             switch filter {
             case .all: break
             case .text: guard clip.isText, !ClipContent.of(clip).isLink else { return false }
@@ -296,7 +328,8 @@ final class AppModel {
             case .pinned: guard item.pinned else { return false }
             }
             guard !q.isEmpty else { return true }
-            if let t = clip.text, t.lowercased().contains(q) { return true }
+            // A masked item is found by its device, not by what it hides.
+            if !isMasked(item), let t = clip.text, t.lowercased().contains(q) { return true }
             if sourceName(item.clip).lowercased().contains(q) { return true }
             if clip.isImage, String(localized: "Image").lowercased().contains(q) { return true }
             return false
@@ -328,7 +361,7 @@ final class AppModel {
     /// Writes a history item to this device’s clipboard.
     func copy(_ item: ClipItem) {
         let c = item.clip.clip
-        guard !c.isExpired() else { return }
+        guard !item.clip.isExpired(at: nowMs()) else { return }
         if c.isCode { copyCode(item.clip); return }
         let blob = c.isImage ? node.blobData(for: c.id) : nil
         if c.isImage && blob == nil { return }
@@ -340,10 +373,10 @@ final class AppModel {
     /// Something was copied on this device.
     /// Returns false when it was not sent because it is the newest clip already (see `isNewest`).
     @discardableResult
-    func localCopy(text: String, requestReceipt: Bool = false) -> Bool {
+    func localCopy(text: String, html: String? = nil, rtf: Data? = nil, requestReceipt: Bool = false) -> Bool {
         guard !settings.paused else { return true }
         guard !isNewest(ContentKey.text(text)) else { return false }
-        if let sc = node.sendText(text, requestReceipt: requestReceipt) {
+        if let sc = node.sendText(text, requestReceipt: requestReceipt, html: html, rtf: rtf, detectSensitive: settings.detectSensitive) {
             lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
             onActivity?()
         }
@@ -413,7 +446,9 @@ final class AppModel {
     }
 
     private func considerCatchUp(_ sc: StoredClip) {
+        // Snippets are never written to another device's clipboard (PROTOCOL.md §12.4).
         guard let deadline = catchUpDeadline, Date() < deadline, settings.copyLatestOnOpen, !settings.paused, !sc.clip.isCode,
+              !sc.clip.isSnippet, !sc.isExpired(at: nowMs()),
               sc.clip.src != deviceId, sc.orderingTs > lastAppliedTs, nowMs() - sc.orderingTs < 600_000,
               !(sc.clip.isImage && !settings.syncImages) else { return }
         if let c = catchUpCandidate, c.orderingTs >= sc.orderingTs { return }
@@ -432,6 +467,7 @@ final class AppModel {
     }
 
     func togglePin(_ item: ClipItem) {
+        guard item.clip.clip.isPinnable else { return }
         for id in item.ids { node.setPinned(!item.pinned, id: id) }
     }
 
@@ -456,6 +492,277 @@ final class AppModel {
     func delete(_ item: ClipItem) { node.delete(ids: item.ids) }
     func clearHistory() { node.clearHistory() }
 
+    // MARK: - Snippets (PROTOCOL.md §12.4)
+
+    @discardableResult
+    func saveSnippet(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        return node.saveSnippet(t) != nil
+    }
+
+    /// Editing deletes the snippet and saves a new one.
+    @discardableResult
+    func editSnippet(_ item: ClipItem, text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, item.clip.clip.isSnippet else { return false }
+        if t == item.clip.clip.text { return true }
+        return node.replaceSnippet(item.clip.id, with: t) != nil
+    }
+
+    // MARK: - Sensitive items (PROTOCOL.md §12.6, DESIGN.md §7.1)
+
+    func isMasked(_ item: ClipItem) -> Bool { item.clip.clip.isSensitive && !revealed.contains(item.id) }
+
+    func setRevealed(_ item: ClipItem, _ shown: Bool) {
+        if shown { revealed.insert(item.id) } else { revealed.remove(item.id) }
+    }
+
+    /// The masked title: "Card number •••• 4242", "API key or token", …
+    static func maskedTitle(_ clip: Clip) -> String {
+        switch clip.sensitive {
+        case "card"?:
+            let digits = clip.text.flatMap { SensitiveText.cardNumber(in: $0) } ?? String((clip.text ?? "").filter { ("0"..."9").contains($0) })
+            return String(localized: "Card number •••• \(String(digits.suffix(4)))")
+        case "token"?: return String(localized: "API key or token")
+        case "privatekey"?: return String(localized: "Private key")
+        case "rrn"?: return String(localized: "Registration number")
+        default: return String(localized: "Sensitive info")
+        }
+    }
+
+    /// "Deleted in 7 min" under a sensitive item.
+    static func deletionText(_ sc: StoredClip, now: Int64 = nowMs()) -> String? {
+        guard let deadline = sc.sensitiveDeadline else { return nil }
+        let left = deadline - now
+        if left < 60_000 { return String(localized: "Deleted in under a minute") }
+        return String(localized: "Deleted in \((left + 59_999) / 60_000) min")
+    }
+
+    // MARK: - App lock (DESIGN.md §7.3)
+
+    /// Whether this device can ask for biometrics or its passcode/password.
+    var lockAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
+
+    /// "Touch ID or your password" (Mac), "Face ID or your passcode" / "Touch ID or your passcode" (iPhone, iPad).
+    var lockMethod: String {
+        #if os(macOS)
+        return String(localized: "Touch ID or your password")
+        #else
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return context.biometryType == .touchID ? String(localized: "Touch ID or your passcode") : String(localized: "Face ID or your passcode")
+        #endif
+    }
+
+    func setAppLock(_ on: Bool) {
+        settings.appLock = on
+        if !on { locked = false }
+        hiddenSince = nil
+    }
+
+    /// A locked surface went away (panel or window closed, app in the background). "Lock after" counts from the moment
+    /// the last one is gone.
+    func noteHidden() {
+        shownSurfaces = max(0, shownSurfaces - 1)
+        if shownSurfaces == 0 && hiddenSince == nil { hiddenSince = Date() }
+    }
+
+    /// A locked surface is about to show: it is locked when App lock is on and the "Lock after" time has passed; then
+    /// the system asks for Touch ID, Face ID or the password at once.
+    func noteShown() {
+        if shownSurfaces == 0 {
+            if !settings.appLock {
+                locked = false
+            } else if let since = hiddenSince, Date().timeIntervalSince(since) >= Double(settings.lockAfter) {
+                locked = true
+            }
+            hiddenSince = nil
+        }
+        shownSurfaces += 1
+        if locked { unlock() }
+    }
+
+    func unlock() {
+        guard locked, !unlocking else { return }
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
+            // Nothing to ask for any more (passcode removed): the lock cannot be opened otherwise.
+            locked = false
+            return
+        }
+        unlocking = true
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Unlock Nearclip")) { [weak self] ok, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.unlocking = false
+                if ok {
+                    self.locked = false
+                    self.hiddenSince = nil
+                }
+            }
+        }
+    }
+
+    // MARK: - Copy text (DESIGN.md §7.1)
+
+    /// Recognizes the text in an image item on this device; nil when it could not be read.
+    func recognizeText(_ item: ClipItem) async -> [String]? {
+        guard item.clip.clip.isImage, let data = node.blobData(for: item.clip.id) else { return nil }
+        return await Task.detached(priority: .userInitiated) { TextRecognition.lines(in: data) }.value
+    }
+
+    /// Writes text to this device's clipboard only, marked as Nearclip's own write so it is not sent.
+    func copyHere(_ text: String) {
+        let clip = Clip(id: newNearclipId(), ts: nowMs(), src: deviceId, kind: "text", text: text)
+        clipboard?.write(clip, blob: nil)
+        lastAppliedTs = nowMs()
+        node.noteClipboardWritten()
+    }
+
+    /// "Copy text" on an image: "Reading text…", then "Copied 3 lines" or "No text found" in place. \`done\` gets the
+    /// result line for surfaces without a notice banner.
+    func copyText(from item: ClipItem, done: ((String, Bool) -> Void)? = nil) {
+        let reading = String(localized: "Reading text…")
+        if let done { done(reading, true) } else { show(reading, symbol: "text.viewfinder") }
+        Task {
+            let lines = await recognizeText(item) ?? []
+            let result: String
+            if lines.isEmpty {
+                result = String(localized: "No text found")
+            } else {
+                copyHere(lines.joined(separator: "\n"))
+                result = lines.count == 1 ? String(localized: "Copied 1 line") : String(localized: "Copied \(lines.count) lines")
+            }
+            if let done { done(result, !lines.isEmpty) } else {
+                show(result, symbol: lines.isEmpty ? "text.viewfinder" : "checkmark.circle.fill", tone: lines.isEmpty ? .warning : .success)
+            }
+        }
+    }
+
+    // MARK: - Drag and drop (DESIGN.md §7.1)
+
+    /// An item dragged out of history into another app: its text, or the image as a file.
+    func dragProvider(_ item: ClipItem) -> NSItemProvider {
+        let clip = item.clip.clip
+        if let text = clip.text { return NSItemProvider(object: text as NSString) }
+        let jpeg = clip.mime == "image/jpeg"
+        let provider = NSItemProvider()
+        provider.suggestedName = "Nearclip"
+        let node = node, id = clip.id
+        provider.registerFileRepresentation(forTypeIdentifier: (jpeg ? UTType.jpeg : .png).identifier, fileOptions: [], visibility: .all) { done in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-drag/" + UUID().uuidString, isDirectory: true)
+            guard let data = node.blobData(for: id),
+                  (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+                done(nil, false, CocoaError(.fileReadNoSuchFile))
+                return nil
+            }
+            let url = folder.appendingPathComponent(jpeg ? "Nearclip.jpg" : "Nearclip.png")
+            do {
+                try data.write(to: url)
+                done(url, false, nil)
+            } catch {
+                done(nil, false, error)
+            }
+            return nil
+        }
+        return provider
+    }
+
+    // MARK: - Copied files (PROTOCOL.md §12.7)
+
+    /// Dropped on the history: sent like a new copy (DESIGN.md §7.1). Files go as a copied batch from a computer; a
+    /// phone passes them to `chooseDevices`, which sends them to the devices the user picks.
+    func send(_ dropped: Dropped, chooseDevices: (([URL]) -> Void)? = nil) {
+        switch dropped {
+        case .text(let text):
+            localCopy(text: text)
+        case .image(let data, let mime, let width, let height):
+            localCopy(image: data, mime: mime, width: width, height: height)
+        case .files(let urls):
+            if let chooseDevices { chooseDevices(urls) } else { sendCopiedFiles(urls) }
+        }
+    }
+
+    /// Files copied or dropped here: one batch to the connected computers (folders go as `<name>.zip`).
+    func sendCopiedFiles(_ urls: [URL]) {
+        guard !settings.paused, settings.sendCopiedFiles, !urls.isEmpty else { return }
+        let node = node
+        Task {
+            let sent: Bool? = await Task.detached(priority: .userInitiated) {
+                let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-copied-" + UUID().uuidString, isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: scratch) }
+                guard let files = try? CopiedFiles.prepare(urls, in: scratch) else { return false }
+                guard (try? node.offerCopiedFiles(files)) != nil else { return nil }
+                return true
+            }.value
+            switch sent {
+            case true?: onActivity?()
+            case nil: show(String(localized: "Too large to sync"), symbol: "exclamationmark.triangle.fill", tone: .warning)
+            default: break
+            }
+        }
+    }
+
+    /// Files dropped on a phone go to the devices the user picks as ordinary transfers (DESIGN.md §7.1). Returns how
+    /// many transfers were queued.
+    func sendFiles(_ urls: [URL], to peers: [String]) async -> Int {
+        let node = node
+        let targets = peers.filter { canTarget($0) }
+        guard !targets.isEmpty, !urls.isEmpty else { return 0 }
+        return await Task.detached(priority: .userInitiated) {
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-drop-" + UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            let files = (try? CopiedFiles.prepare(urls, in: scratch, limit: false)) ?? []
+            var count = 0
+            for peer in targets {
+                for file in files where (try? node.queueFile(file, to: peer)) != nil { count += 1 }
+            }
+            // Copies of dropped data are staged now; the originals stay where they were.
+            for url in urls where url.path.hasPrefix(Dropped.scratch.path) {
+                try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+            }
+            return count
+        }.value
+    }
+
+    func acceptBatch(_ batch: String) -> Bool {
+        let answers = node.acceptBatch(batch)
+        fileTransfers = node.fileTransferList()
+        return !answers.isEmpty && answers.allSatisfy(\.accepted)
+    }
+
+    func declineBatch(_ batch: String) {
+        node.declineBatch(batch)
+        fileTransfers = node.fileTransferList()
+    }
+
+    // MARK: - Storage (PROTOCOL.md §12.9)
+
+    func refreshStorage() { storage = node.storageUsage() }
+
+    func deleteAllReceivedFiles() {
+        node.deleteAllReceivedFiles()
+        fileTransfers = node.fileTransferList()
+        refreshStorage()
+    }
+
+    // MARK: - Widgets (DESIGN.md §7.4)
+
+    /// The newest items a widget may show, never sensitive items or codes, and whether App lock is on.
+    func recentForWidget(limit: Int = 3) -> RecentFeed {
+        let now = nowMs()
+        let recent = items.lazy
+            .filter { !$0.clip.clip.isCode && !$0.clip.clip.isSensitive && !$0.clip.isExpired(at: now) }
+            .prefix(max(0, limit))
+            .map { item in
+                RecentItem(id: item.id, kind: item.clip.clip.kind,
+                           preview: item.clip.clip.text.map { Format.preview($0, maxLines: 2) },
+                           source: self.sourceName(item.clip), time: item.clip.orderingTs)
+            }
+        return RecentFeed(items: Array(recent), appLock: settings.appLock)
+    }
+
     // MARK: - Devices & settings
 
     func rename(_ name: String) {
@@ -477,6 +784,26 @@ final class AppModel {
     func setRetention(_ days: Int) {
         settings.retentionDays = days
         node.setRetention(days: days)
+    }
+
+    /// "Sync images": off also refuses images other devices send (PROTOCOL.md §12.3).
+    func setSyncImages(_ on: Bool) {
+        settings.syncImages = on
+        node.setSyncImages(on)
+    }
+
+    func setReceiveCopiedFiles(_ on: Bool) {
+        settings.receiveCopiedFiles = on
+        node.setAutoReceiveCopiedFiles(on)
+    }
+
+    /// "Reconnect needed" and why (DESIGN.md §7.2).
+    func repairDetail(_ id: String) -> String? {
+        switch repair[id] {
+        case "rekey"?: return String(localized: "It was off when the security key changed. Pair it again.")
+        case "mismatch"?: return String(localized: "It uses a different security key. Pair it again.")
+        default: return nil
+        }
     }
 
     // MARK: - Remote connection (embedded Tailscale)
@@ -708,6 +1035,7 @@ final class AppModel {
         case .peerUp(let rec, let route):
             online.insert(rec.id)
             routes[rec.id] = route
+            repair[rec.id] = nil
             if let i = members.firstIndex(where: { $0.id == rec.id }) { members[i] = rec } else { members.append(rec) }
         case .peerDown(let id):
             online.remove(id)
@@ -741,11 +1069,18 @@ final class AppModel {
             updateShownTransfer()
         case .fileTransfersChanged:
             fileTransfers = node.fileTransferList()
+        case .fileBatch(let batch):
+            fileTransfers = node.fileTransferList()
+            onActivity?()
+            if batch.apply, settings.autoApply, !settings.paused { onFileBatch?(batch) }
+        case .repairChanged(let states):
+            repair = states
         case .transfer(let t):
             handleTransfer(t)
         case .clipsDeleted(let ids):
             let set = Set(ids)
             history.removeAll { set.contains($0.id) }
+            revealed.subtract(set)
         case .clipUpdated(let sc):
             if let i = history.firstIndex(where: { $0.id == sc.id }) { history[i] = sc }
         case .membersChanged(let list):
@@ -812,6 +1147,96 @@ final class AppModel {
         guard next != shownTransfer else { return }
         shownTransfer = next
         onShownTransfer?(next)
+    }
+}
+
+/// A history item a widget may show (DESIGN.md §7.4).
+struct RecentItem: Identifiable, Hashable, Sendable {
+    var id: String
+    /// `text` or `image`.
+    var kind: String
+    /// The first lines of a text; nil for images.
+    var preview: String?
+    /// Name of the device it was copied on ("This iPhone" for this one).
+    var source: String
+    /// Local ordering time (Unix ms).
+    var time: Int64
+}
+
+struct RecentFeed: Hashable, Sendable {
+    var items: [RecentItem]
+    /// Lock-screen widgets stay redacted while App lock is on.
+    var appLock: Bool
+}
+
+/// "Copy text" on an image: recognized on this device with Vision (accurate, automatic language detection).
+enum TextRecognition {
+    /// The lines found in the image, in reading order; nil when the image cannot be read.
+    static func lines(in data: Data) -> [String]? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+        let supported = (try? request.supportedRecognitionLanguages()) ?? []
+        var languages = ["ko-KR", "en-US"]
+        for language in Locale.preferredLanguages where supported.contains(language) && !languages.contains(language) {
+            languages.append(language)
+        }
+        request.recognitionLanguages = languages
+        do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) } catch { return nil }
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.filter { !$0.isEmpty }
+    }
+}
+
+/// Files for a copied batch or a drop (PROTOCOL.md §12.7): a folder goes as `<name>.zip`, packed by the system.
+enum CopiedFiles {
+    struct TooLarge: Error {}
+
+    /// Regular files stay where they are; folders are packed into `scratch`. With `limit`, more than 20 items, or a
+    /// folder far over the batch limit, is refused before anything is packed.
+    static func prepare(_ urls: [URL], in scratch: URL, limit: Bool = true) throws -> [URL] {
+        if limit && urls.count > NearclipNode.copiedBatchMaxFiles { throw TooLarge() }
+        var out: [URL] = []
+        for url in urls {
+            guard (try url.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true else {
+                out.append(url)
+                continue
+            }
+            if limit && size(of: url) > 5 * NearclipNode.copiedBatchMaxBytes { throw TooLarge() }
+            out.append(try zip(url, in: scratch))
+        }
+        return out
+    }
+
+    private static func size(of folder: URL) -> Int64 {
+        var total: Int64 = 0
+        let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
+        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return 0 }
+        for case let url as URL in walk {
+            guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isRegularFile == true else { continue }
+            total += Int64(v.fileSize ?? 0)
+        }
+        return total
+    }
+
+    private static func zip(_ folder: URL, in scratch: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        var name = folder.lastPathComponent + ".zip"
+        var n = 2
+        while FileManager.default.fileExists(atPath: scratch.appendingPathComponent(name).path) {
+            name = folder.lastPathComponent + " \(n).zip"
+            n += 1
+        }
+        let destination = scratch.appendingPathComponent(name)
+        var coordination: NSError?
+        var failure: Error?
+        NSFileCoordinator().coordinate(readingItemAt: folder, options: .forUploading, error: &coordination) { zipped in
+            do { try FileManager.default.copyItem(at: zipped, to: destination) } catch { failure = error }
+        }
+        if let error = coordination ?? failure { throw error }
+        return destination
     }
 }
 

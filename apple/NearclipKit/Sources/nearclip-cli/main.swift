@@ -51,6 +51,16 @@ func emit(_ obj: [String: Any]) {
     if let s = c.sha { o["sha"] = s }
     if let m = c.mime { o["mime"] = m }
     if c.isCode { o["otp"] = true }
+    if let h = c.html { o["html"] = h }
+    if let r = c.rtf { o["rtf"] = r }
+    if let s = c.sensitive { o["sensitive"] = s }
+    if c.isSnippet { o["snippet"] = true }
+    return o
+}
+
+@Sendable func storedJSON(_ sc: StoredClip, live: Bool?) -> [String: Any] {
+    var o = clipJSON(sc.clip, live: live)
+    if sc.pinned { o["pinned"] = true }
     return o
 }
 
@@ -77,12 +87,37 @@ do {
                                      tailnet: tailnetOptions)
     config.lanDial = lanDial
     config.blobPace = blobPace
+    // Tests see a member that missed a key rotation at once (PROTOCOL.md §12.8).
+    config.repairGrace = 0
     node = try NearclipNode(config: config)
 } catch {
     errlog("init failed: \(error)")
     exit(1)
 }
 if node.snapshot().deviceName != name { node.rename(name) }
+
+/// Members with `repair` when they need pairing again (§12.8).
+@Sendable func membersJSON(_ list: [MemberRecord]) -> [[String: Any]] {
+    let repair = node.repairStatus()
+    return list.map { m in
+        var o = memberJSON(m)
+        if let r = repair[m.id] { o["repair"] = r }
+        return o
+    }
+}
+
+/// Decrypted copies of a copied batch's files in --state, for the harness to compare (§12.7).
+@Sendable func batchJSON(_ b: FileBatch) -> [String: Any] {
+    var files: [[String: Any]] = []
+    for f in b.files {
+        let dir = stateURL.appendingPathComponent("batches/\(b.id)/\(f.id)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(f.name)
+        let path = (try? node.exportReceivedFile(f.id, to: url)) != nil ? url.path : ""
+        files.append(["id": f.id, "name": f.name, "size": f.size, "sha": f.sha, "path": path])
+    }
+    return ["ev": "file_batch", "batch": b.id, "from": b.from, "apply": b.apply, "files": files]
+}
 
 @Sendable func tailnetJSON(_ st: TailnetStatus) -> [String: Any] {
     var o: [String: Any] = ["ev": "tailnet", "state": st.state, "ip": st.ip ?? "", "peers": st.peers.count]
@@ -114,7 +149,7 @@ node.onEvent = { ev in
         emit(["ev": "peer_down", "id": id])
     case .clipAdded(let sc, let live, let apply, let local):
         if !local {
-            var o = clipJSON(sc.clip, live: live)
+            var o = storedJSON(sc, live: live)
             o["ev"] = "clip"
             o["apply"] = apply
             emit(o)
@@ -127,7 +162,11 @@ node.onEvent = { ev in
         if let r = t.reason { o["reason"] = r }
         emit(o)
     case .membersChanged(let list):
-        emit(["ev": "members", "members": list.map(memberJSON)])
+        emit(["ev": "members", "members": membersJSON(list)])
+    case .repairChanged:
+        emit(["ev": "members", "members": membersJSON(node.snapshot().members)])
+    case .fileBatch(let b):
+        emit(batchJSON(b))
     case .left(let reason):
         emit(["ev": "left", "reason": reason])
     case .tooLarge(let kind):
@@ -185,7 +224,43 @@ func handle(_ cmd: String, _ o: [String: Any]) {
         }
     case "send_text":
         guard let t = o["text"] as? String else { return }
-        node.sendText(t, otp: (o["otp"] as? Bool) ?? false, recipients: (o["peer"] as? String).map { [$0] }, requestReceipt: o["receipt"] as? Bool ?? false)
+        // Formats travel with the clip (§12.5); the CLI always runs the sensitive-text detector (§12.6).
+        node.sendText(t, otp: (o["otp"] as? Bool) ?? false, recipients: (o["peer"] as? String).map { [$0] },
+                      requestReceipt: o["receipt"] as? Bool ?? false, html: o["html"] as? String,
+                      rtf: (o["rtf"] as? String).flatMap(Base64URL.decode), detectSensitive: true)
+    case "clear":
+        node.clearHistory()
+    case "pin":
+        if let id = o["id"] as? String { node.setPinned(o["pinned"] as? Bool ?? true, id: id) }
+    case "snippet":
+        guard let t = o["text"] as? String, let sc = node.saveSnippet(t) else {
+            out.async { emit(["ev": "error", "msg": "cannot save snippet"]) }
+            return
+        }
+        out.async { emit(["ev": "snippet", "id": sc.id]) }
+    case "copy_files":
+        guard let paths = o["paths"] as? [String] else {
+            out.async { emit(["ev": "error", "msg": "copy_files needs paths"]) }
+            return
+        }
+        do {
+            let queued = try node.offerCopiedFiles(paths.map { URL(fileURLWithPath: $0) })
+            out.async { emit(["ev": "batch_queued", "batch": queued.batch, "ids": queued.ids]) }
+        } catch {
+            let msg = error.localizedDescription
+            out.async { emit(["ev": "error", "msg": msg]) }
+        }
+    case "accept_batch":
+        if let batch = o["batch"] as? String {
+            let answers = node.acceptBatch(batch)
+            out.async { for a in answers { emit(["ev": "file_answered", "id": a.id, "accepted": a.accepted]) } }
+        }
+    case "usage":
+        let u = node.storageUsage()
+        out.async { emit(["ev": "usage", "files": u.files, "fileBytes": u.fileBytes, "images": u.images, "imageBytes": u.imageBytes]) }
+    case "detect":
+        let kind = SensitiveText.detect(o["text"] as? String ?? "")
+        out.async { emit(["ev": "detected", "kind": kind.map { $0 as Any } ?? NSNull()]) }
     case "send_image":
         guard let path = o["path"] as? String, let data = FileManager.default.contents(atPath: path) else {
             out.async { emit(["ev": "error", "msg": "cannot read image"]) }
@@ -207,7 +282,8 @@ func handle(_ cmd: String, _ o: [String: Any]) {
     case "list_files":
         let files = node.fileTransferList().map { ["id": $0.id, "peer": $0.peer, "size": $0.size, "bytes": $0.bytes,
                                                    "status": $0.status.rawValue, "name": $0.name, "inLibrary": $0.inLibrary,
-                                                   "hidden": $0.hidden ?? false, "wait": $0.waitReason ?? ""] as [String: Any] }
+                                                   "hidden": $0.hidden ?? false, "wait": $0.waitReason ?? "",
+                                                   "batch": $0.batch ?? ""] as [String: Any] }
         out.async { emit(["ev": "files", "files": files]) }
     case "accept_file":
         if let id = o["id"] as? String {
@@ -240,14 +316,16 @@ func handle(_ cmd: String, _ o: [String: Any]) {
     case "list":
         let snap = node.snapshot()
         let clips = snap.history.filter { $0.groupId == snap.groupId }.map { sc in
-            var entry = clipJSON(sc.clip, live: nil)
+            var entry = storedJSON(sc, live: nil)
             if sc.delivered == true { entry["delivered"] = true }
+            if let r = sc.refused { entry["refused"] = r }
             return entry
         }
         out.async { emit(["ev": "history", "clips": clips]) }
     case "members":
         let snap = node.snapshot()
-        out.async { emit(["ev": "members", "members": snap.members.map(memberJSON)]) }
+        let list = membersJSON(snap.members)
+        out.async { emit(["ev": "members", "members": list]) }
     case "tailnet":
         let st = node.snapshot().tailnet
         out.async { emit(tailnetJSON(st)) }

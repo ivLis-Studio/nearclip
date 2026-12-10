@@ -6,6 +6,10 @@ enum Wire {
     static let maxText = 4 * 1_048_576
     static let maxImage = 32 * 1_048_576
     static let maxCatchUpImage = 16 * 1_048_576
+    /// `html` in UTF-8 and decoded `rtf` (PROTOCOL.md §12.5).
+    static let maxFormat = 2 * 1_048_576
+    /// Clamp for elapsed times on the wire (§6.1, §12.1).
+    static let maxAge: Int64 = 30 * 86_400_000
     static let typeJSON: UInt8 = 0x01
     static let typeChunk: UInt8 = 0x02
     static let serviceType = "_nearclip._tcp"
@@ -31,12 +35,22 @@ enum Wire {
 struct IdTs: Codable, Hashable { var id: String; var ts: Int64 }
 struct GroupWire: Codable { var id: String; var key: String }
 
-struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1"] }
+struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1"] }
 struct ByeMsg: Codable { var t = "bye"; var reason: String? }
 struct ErrorMsg: Codable { var t = "error"; var code: String?; var msg: String? }
-struct ClipMsg: Codable { var t = "clip"; var live: Bool?; var clip: Clip; var ageMs: Int64? }
-struct ClipReceiptMsg: Codable { var t = "clip_receipt"; var id: String }
-struct InvMsg: Codable { var t = "inv"; var clips: [IdTs]?; var dels: [IdTs]? }
+/// Pin state of a clip (§12.4).
+struct PinState: Codable, Hashable { var pinned: Bool; var ts: Int64 }
+struct ClipMsg: Codable { var t = "clip"; var live: Bool?; var clip: Clip; var ageMs: Int64?; var pin: PinState? = nil }
+/// `refused`: the recipient did not store the clip because of its own settings (§12.3).
+struct ClipReceiptMsg: Codable { var t = "clip_receipt"; var id: String; var refused: String? = nil }
+/// An inventory entry; `ageMs` for `clear1` peers, `pinned`/`pinTs` for `pin1` peers (§12.2, §12.4).
+struct InvEntry: Codable, Hashable { var id: String; var ts: Int64; var ageMs: Int64? = nil; var pinned: Bool? = nil; var pinTs: Int64? = nil }
+struct ClearRef: Codable, Hashable { var id: String; var ageMs: Int64? }
+struct InvMsg: Codable { var t = "inv"; var clips: [InvEntry]?; var dels: [IdTs]?; var clear: ClearRef? = nil }
+/// Clear history on every device (§12.2).
+struct ClearMsg: Codable { var t = "clear"; var id: String; var ageMs: Int64? }
+struct PinItem: Codable, Hashable { var id: String; var pinned: Bool; var ts: Int64 }
+struct PinMsg: Codable { var t = "pin"; var items: [PinItem]? }
 struct WantMsg: Codable { var t = "want"; var ids: [String]? }
 struct DelMsg: Codable { var t = "del"; var items: [IdTs]? }
 struct MembersMsg: Codable { var t = "members"; var members: [MemberRecord]? }

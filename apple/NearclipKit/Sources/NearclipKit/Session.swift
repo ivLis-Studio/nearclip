@@ -7,6 +7,7 @@ struct PendingBlob {
     var order: Int64
     var data: Data
     var next: UInt32
+    var pin: PinState? = nil
 }
 
 /// One TCP connection: handshake (member / pair-qr / pair-code) and the encrypted message stream.
@@ -34,6 +35,11 @@ final class PeerSession: Hashable {
     var supportsFreshHistory = false
     var supportsClipReceipts = false
     var supportsRekey = false
+    /// PROTOCOL.md §12: `clear1`, `receipt2`, `pin1`, `fileclip1`.
+    var supportsClear = false
+    var supportsReceipt2 = false
+    var supportsPins = false
+    var supportsFileClips = false
     var peerId: String?
     var peerName: String?
     var peerPlatform: String?

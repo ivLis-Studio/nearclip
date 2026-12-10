@@ -1,17 +1,29 @@
 import AppKit
 import NearclipKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HistoryView: View {
     let model: AppModel
     @Bindable var state: PanelState
     let actions: PanelActions
     @FocusState private var searchFocused: Bool
+    @State private var dropTargeted = false
 
     var body: some View {
+        // App lock (DESIGN.md §7.3): nothing of the history shows until the user unlocks.
+        if model.locked {
+            LockedView(model: model)
+                .frame(width: HistoryPanelController.size.width, height: HistoryPanelController.size.height)
+        } else {
+            history
+        }
+    }
+
+    private var history: some View {
         let sections = state.sections(model)
         let flat = sections.flatMap(\.items)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             header
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
@@ -42,10 +54,39 @@ struct HistoryView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
+        .overlay {
+            if dropTargeted { DropOverlay() }
+        }
+        .overlay {
+            if let editing = state.snippetEditor {
+                snippetEditor(editing)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            }
+        }
+        // Text, images and files dropped here are sent like a new copy; files as a copied batch (DESIGN.md §7.1).
+        .onDrop(of: [.fileURL, .image, .plainText, .url], isTargeted: $dropTargeted) { providers in
+            Task { if let dropped = await Dropped.load(providers) { model.send(dropped) } }
+            return true
+        }
         .animation(.easeOut(duration: 0.15), value: state.previewId)
+        .animation(.easeOut(duration: 0.15), value: state.snippetEditor)
         .onChange(of: state.focusToken) { _, _ in searchFocused = true }
         .onChange(of: state.query) { _, _ in state.selection = state.flat(model).first?.id }
         .onChange(of: state.filter) { _, _ in state.selection = state.flat(model).first?.id }
+    }
+
+    private func snippetEditor(_ editing: PanelState.SnippetEditing) -> some View {
+        var item: ClipItem?
+        if case .edit(let i) = editing { item = i }
+        return SnippetEditor(model: model, editing: item) { state.snippetEditor = nil }
+            .frame(height: 260)
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+            .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
+            .padding(10)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .padding(.top, 40)
     }
 
     // MARK: Header
@@ -147,17 +188,25 @@ struct HistoryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     ForEach(sections) { section in
-                        Text(section.title)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 10)
-                            .padding(.top, section.id == sections.first?.id ? 4 : 12)
-                            .padding(.bottom, 4)
-                            .accessibilityAddTraits(.isHeader)
+                        HStack {
+                            Text(section.title)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            if section.id == "pinned" || (state.filter == .pinned && state.query.isEmpty) {
+                                newSnippetButton
+                            }
+                        }
+                        .padding(.leading, 10)
+                        .padding(.trailing, 6)
+                        .padding(.top, section.id == sections.first?.id ? 4 : 12)
+                        .padding(.bottom, 4)
                         ForEach(section.items) { item in
                             ClipRow(model: model, item: item, index: index[item.id] ?? 99,
                                     selected: state.selection == item.id,
-                                    onCopy: { actions.copy(item) })
+                                    onCopy: { actions.copy(item) },
+                                    onEdit: { state.snippetEditor = .edit(item) })
                                 .id(item.id)
                         }
                     }
@@ -171,6 +220,19 @@ struct HistoryView: View {
                 withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(sel) }
             }
         }
+    }
+
+    /// "New snippet" in the Pinned section and filter (DESIGN.md §7.1).
+    private var newSnippetButton: some View {
+        Button {
+            state.snippetEditor = .new
+        } label: {
+            Label("New snippet", systemImage: "plus")
+                .font(.system(size: 11, weight: .medium))
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(Brand.iris)
+        .accessibilityIdentifier("history.newSnippet")
     }
 
     private var emptyState: some View {
@@ -195,6 +257,10 @@ struct HistoryView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(Brand.iris)
                 .padding(.top, 8)
+            }
+            if state.filter == .pinned && state.query.isEmpty {
+                newSnippetButton
+                    .padding(.top, 8)
             }
         }
         .padding(30)
@@ -279,16 +345,25 @@ struct ClipRow: View {
     let index: Int
     let selected: Bool
     let onCopy: () -> Void
+    var onEdit: () -> Void = {}
     @State private var hovering = false
 
     var body: some View {
         let sc = item.clip
         let content = ClipContent.of(sc.clip)
+        let masked = model.isMasked(item)
         HStack(spacing: 10) {
             leading(content, sc)
                 .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 3) {
-                title(content, sc)
+                if masked {
+                    // Sensitive text stays masked until it is shown (DESIGN.md §7.1).
+                    Text(verbatim: AppModel.maskedTitle(sc.clip))
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                } else {
+                    title(content, sc)
+                }
                 HStack(spacing: 4) {
                     Image(systemName: model.sourceSymbol(sc))
                         .font(.system(size: 9.5))
@@ -303,9 +378,11 @@ struct ClipRow: View {
                             .font(.system(size: 9))
                             .foregroundStyle(Brand.iris)
                     }
+                    if sc.clip.isSnippet { SnippetTag() }
                 }
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+                if sc.clip.isSensitive { SensitiveCountdown(clip: sc, font: .system(size: 11)) }
                 ClipReceiptLabels(item: item, model: model)
             }
             Spacer(minLength: 4)
@@ -320,14 +397,26 @@ struct ClipRow: View {
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onHover { hovering = $0 }
         .onTapGesture(perform: onCopy)
+        .onDrag { model.dragProvider(item) }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc", action: onCopy)
+            if sc.clip.isSensitive {
+                Button(masked ? "Show" : "Hide", systemImage: masked ? "eye" : "eye.slash") { model.setRevealed(item, masked) }
+            }
+            if sc.clip.isSnippet {
+                Button("Edit", systemImage: "pencil", action: onEdit)
+            }
+            if sc.clip.isImage {
+                Button("Copy text", systemImage: "text.viewfinder") { model.copyText(from: item) }
+            }
             SendClipMenu(model: model, item: item)
             RetryClipMenu(item: item, model: model)
             if case .link(let url) = content {
                 Button("Open Link", systemImage: "safari") { NSWorkspace.shared.open(url) }
             }
-            Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
+            if sc.clip.isPinnable {
+                Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
+            }
             Divider()
             Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.delete(item) }
         }
@@ -340,6 +429,8 @@ struct ClipRow: View {
     private func leading(_ content: ClipContent, _ sc: StoredClip) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         switch content {
+        case _ where sc.clip.isSensitive:
+            symbolTile("lock.fill", tint: Brand.warning)
         case .image:
             if let img = Thumbnails.shared.image(id: sc.id, url: model.node.blobURL(for: sc.id)) {
                 Image(nsImage: img)
@@ -364,7 +455,7 @@ struct ClipRow: View {
 
     private func symbolTile(_ symbol: String, tint: Color) -> some View {
         RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(tint == Brand.iris ? Brand.iris.opacity(0.12) : Color.primary.opacity(0.06))
+            .fill(tint == Brand.iris || tint == Brand.warning ? tint.opacity(0.12) : Color.primary.opacity(0.06))
             .overlay(Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(tint))
     }
 
@@ -405,13 +496,25 @@ struct ClipRow: View {
     private var trailing: some View {
         if hovering {
             HStack(spacing: 2) {
-                Button {
-                    model.togglePin(item)
-                } label: {
-                    Image(systemName: item.pinned ? "pin.slash" : "pin")
+                if item.clip.clip.isSensitive {
+                    let masked = model.isMasked(item)
+                    Button {
+                        model.setRevealed(item, masked)
+                    } label: {
+                        Image(systemName: masked ? "eye" : "eye.slash")
+                    }
+                    .help(masked ? Text("Show") : Text("Hide"))
+                    .accessibilityLabel(masked ? Text("Show") : Text("Hide"))
                 }
-                .help(item.pinned ? Text("Unpin") : Text("Pin"))
-                .accessibilityLabel(item.pinned ? Text("Unpin") : Text("Pin"))
+                if item.clip.clip.isPinnable {
+                    Button {
+                        model.togglePin(item)
+                    } label: {
+                        Image(systemName: item.pinned ? "pin.slash" : "pin")
+                    }
+                    .help(item.pinned ? Text("Unpin") : Text("Pin"))
+                    .accessibilityLabel(item.pinned ? Text("Unpin") : Text("Pin"))
+                }
                 Button {
                     model.delete(item)
                 } label: {
@@ -467,6 +570,15 @@ struct ClipPreviewOverlay: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .padding(14)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.isMasked(item) {
+                    VStack(spacing: 10) {
+                        Image(systemName: "lock.fill").font(.system(size: 22)).foregroundStyle(Brand.warning)
+                        Text(verbatim: AppModel.maskedTitle(sc.clip)).font(.system(size: 14, weight: .semibold))
+                        SensitiveCountdown(clip: sc)
+                        Button("Show") { model.setRevealed(item, true) }
+                            .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
                         Text(verbatim: sc.clip.text ?? "")

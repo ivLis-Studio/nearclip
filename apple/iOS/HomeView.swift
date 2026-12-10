@@ -10,6 +10,7 @@ struct RootView: View {
             .fullScreenCover(isPresented: $env.showOnboarding) { OnboardingView(env: env) }
             .sheet(isPresented: $env.showAddDevice) { AddDeviceView(env: env) }
             .sheet(isPresented: $env.showSettings) { SettingsView(env: env) }
+            .onAppear { if UIApplication.shared.applicationState != .background { env.setLockVisible(true) } }
     }
 }
 
@@ -18,6 +19,16 @@ struct HomeView: View {
     @State private var showTransfers = false
     @State private var query = ""
     @State private var filter: HistoryFilter = .all
+    /// "New snippet" (nil item) or Edit, in a sheet (DESIGN.md §7.1).
+    @State private var snippet: SnippetSheet?
+    @State private var dropTargeted = false
+    /// Files dropped on the history, waiting for the user to pick where they go.
+    @State private var droppedFiles: [URL]?
+
+    private struct SnippetSheet: Identifiable {
+        let id = UUID()
+        var item: ClipItem?
+    }
 
     var body: some View {
         let model = env.model
@@ -36,10 +47,16 @@ struct HomeView: View {
                 ForEach(sections(items), id: \.title) { section in
                     Section {
                         ForEach(section.items) { item in
-                            ClipRowView(env: env, item: item)
+                            ClipRowView(env: env, item: item, onEdit: { snippet = SnippetSheet(item: item) })
                         }
                     } header: {
-                        Text(section.title)
+                        HStack {
+                            Text(section.title)
+                            if section.title == String(localized: "Pinned") {
+                                Spacer()
+                                newSnippetButton
+                            }
+                        }
                     }
                 }
             }
@@ -59,7 +76,36 @@ struct HomeView: View {
                         env.showAddDevice = true
                     }
                     .padding(.top, 180)
+                    if filter == .pinned && query.isEmpty {
+                        newSnippetButton
+                            .buttonStyle(.bordered)
+                            .padding(.top, 420)
+                    }
                 }
+            }
+            .overlay {
+                if dropTargeted { DropOverlay() }
+            }
+            // Text and images dropped here are sent like a new copy; files go to the devices the user picks.
+            .onDrop(of: [.fileURL, .image, .plainText, .url, .item], isTargeted: $dropTargeted) { providers in
+                Task {
+                    guard let dropped = await Dropped.load(providers) else { return }
+                    model.send(dropped) { urls in droppedFiles = urls }
+                }
+                return true
+            }
+            .confirmationDialog(Text("Send to Device"), isPresented: Binding(get: { droppedFiles != nil }, set: { if !$0 { droppedFiles = nil } }),
+                                titleVisibility: .visible, presenting: droppedFiles) { urls in
+                if model.otherMembers.count > 1 {
+                    Button("All devices") { sendDropped(urls, to: model.otherMembers.map(\.id)) }
+                }
+                ForEach(model.otherMembers) { member in
+                    Button(member.name) { sendDropped(urls, to: [member.id]) }
+                }
+            }
+            .sheet(item: $snippet) { s in
+                SnippetEditor(model: model, editing: s.item) { snippet = nil }
+                    .presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showTransfers) { FileTransferView(model: model) }
             .toolbar {
@@ -111,6 +157,32 @@ struct HomeView: View {
     }
 
     private struct DaySection { var title: String; var items: [ClipItem] }
+
+    private var newSnippetButton: some View {
+        Button {
+            snippet = SnippetSheet(item: nil)
+        } label: {
+            Label("New snippet", systemImage: "plus")
+                .font(.footnote.weight(.semibold))
+                .textCase(nil)
+        }
+        .accessibilityIdentifier("history.newSnippet")
+    }
+
+    private func sendDropped(_ urls: [URL], to peers: [String]) {
+        droppedFiles = nil
+        Task {
+            let queued = await env.model.sendFiles(urls, to: peers)
+            if queued > 0 {
+                let text = peers.count == 1 ? String(localized: "Queued for \(env.model.deviceName(peers[0]))")
+                                            : String(localized: "Queued for \(peers.count) devices")
+                env.show(Toast(text: text, symbol: "paperplane.fill"))
+            } else {
+                env.show(Toast(text: String(localized: "Couldn’t send the file. Check storage and whether the other device supports file transfers."),
+                               symbol: "exclamationmark.triangle.fill", tint: Brand.warning))
+            }
+        }
+    }
 
     private func sections(_ items: [ClipItem]) -> [DaySection] {
         if filter == .pinned || !query.isEmpty {
@@ -430,11 +502,13 @@ struct TransferOverlay: View {
 struct ClipRowView: View {
     let env: AppEnvironment
     let item: ClipItem
+    var onEdit: () -> Void = {}
 
     var body: some View {
         let model = env.model
         let sc = item.clip
         let content = ClipContent.of(sc.clip)
+        let masked = model.isMasked(item)
         Button {
             env.copy(item)
         } label: {
@@ -442,15 +516,24 @@ struct ClipRowView: View {
                 leading(content, sc)
                     .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 4) {
-                    title(content, sc)
+                    if masked {
+                        // Sensitive text stays masked until it is shown (DESIGN.md §7.1).
+                        Text(verbatim: AppModel.maskedTitle(sc.clip))
+                            .font(.body.weight(.medium))
+                            .lineLimit(1)
+                    } else {
+                        title(content, sc)
+                    }
                     HStack(spacing: 4) {
                         Image(systemName: model.sourceSymbol(sc)).font(.caption2)
                         Text(verbatim: model.sourceName(sc)).lineLimit(1)
                         Text(verbatim: "·")
                         Text(verbatim: Format.relative(sc.orderingTs)).lineLimit(1).layoutPriority(1)
+                        if sc.clip.isSnippet { SnippetTag() }
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    if sc.clip.isSensitive { SensitiveCountdown(clip: sc) }
                     ClipReceiptLabels(item: item, model: model)
                 }
                 Spacer(minLength: 0)
@@ -473,22 +556,48 @@ struct ClipRowView: View {
             }
         }
         .swipeActions(edge: .leading) {
-            Button {
-                model.togglePin(item)
-            } label: {
-                Label(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin")
+            if sc.clip.isPinnable {
+                Button {
+                    model.togglePin(item)
+                } label: {
+                    Label(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin")
+                }
+                .tint(Brand.iris)
+            } else if sc.clip.isSensitive {
+                Button {
+                    model.setRevealed(item, masked)
+                } label: {
+                    Label(masked ? "Show" : "Hide", systemImage: masked ? "eye" : "eye.slash")
+                }
+                .tint(Brand.warning)
             }
-            .tint(Brand.iris)
         }
+        .onDrag { model.dragProvider(item) }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { env.copy(item) }
+            if sc.clip.isSensitive {
+                Button(masked ? "Show" : "Hide", systemImage: masked ? "eye" : "eye.slash") { model.setRevealed(item, masked) }
+            }
+            if sc.clip.isSnippet {
+                Button("Edit", systemImage: "pencil", action: onEdit)
+            }
+            if sc.clip.isImage {
+                Button("Copy text", systemImage: "text.viewfinder") {
+                    model.copyText(from: item) { text, copied in
+                        env.show(Toast(text: text, symbol: copied ? "checkmark.circle.fill" : "text.viewfinder",
+                                       tint: copied ? Brand.online : Brand.iris))
+                    }
+                }
+            }
             SendClipMenu(model: model, item: item)
             RetryClipMenu(item: item, model: model)
-            share(content, sc)
+            if !masked { share(content, sc) }
             if case .link(let url) = content {
                 Link(destination: url) { Label("Open Link", systemImage: "safari") }
             }
-            Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
+            if sc.clip.isPinnable {
+                Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
+            }
             Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.delete(item) }
         } preview: {
             ClipPreview(env: env, item: item)
@@ -511,6 +620,7 @@ struct ClipRowView: View {
     private func leading(_ content: ClipContent, _ sc: StoredClip) -> some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         switch content {
+        case _ where sc.clip.isSensitive: tile("lock.fill", Brand.warning)
         case .image:
             if let img = Thumbs.shared.image(id: sc.id, url: env.model.node.blobURL(for: sc.id)) {
                 Image(uiImage: img).resizable().scaledToFill().frame(width: 44, height: 44).clipShape(shape)
@@ -529,7 +639,7 @@ struct ClipRowView: View {
 
     private func tile(_ symbol: String, _ tint: Color) -> some View {
         RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(tint == Brand.iris ? Brand.iris.opacity(0.13) : Color(.tertiarySystemFill))
+            .fill(tint == Brand.iris || tint == Brand.warning ? tint.opacity(0.13) : Color(.tertiarySystemFill))
             .overlay(Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(tint))
     }
 
@@ -567,6 +677,13 @@ struct ClipPreview: View {
         Group {
             if sc.clip.isImage, let img = UIImage(contentsOfFile: env.model.node.blobURL(for: sc.id).path) {
                 Image(uiImage: img).resizable().scaledToFit()
+            } else if env.model.isMasked(item) {
+                VStack(spacing: 10) {
+                    Image(systemName: "lock.fill").font(.title2).foregroundStyle(Brand.warning)
+                    Text(verbatim: AppModel.maskedTitle(sc.clip)).font(.headline)
+                    SensitiveCountdown(clip: sc)
+                }
+                .padding(30)
             } else {
                 ScrollView {
                     Text(verbatim: sc.clip.text ?? "")

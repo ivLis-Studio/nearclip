@@ -6,20 +6,24 @@ final class Peer {
     let dir: URL
     let name: String
     var node: NearclipNode
+    private let configure: (inout NearclipNode.Config) -> Void
     private let lock = NSLock()
     private var events: [NodeEvent] = []
     private var cursor = 0
 
-    init(_ name: String, dir: URL? = nil) throws {
+    init(_ name: String, dir: URL? = nil, configure: @escaping (inout NearclipNode.Config) -> Void = { _ in }) throws {
         self.name = name
         self.dir = dir ?? FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-test-\(UUID().uuidString)")
-        node = try Peer.makeNode(name, self.dir)
+        self.configure = configure
+        node = try Peer.makeNode(name, self.dir, configure: configure)
         attach()
     }
 
-    static func makeNode(_ name: String, _ dir: URL) throws -> NearclipNode {
-        try NearclipNode(config: .init(stateDirectory: dir, deviceName: name, platform: "cli", appVersion: "test", port: 0,
-                                       bonjour: false, secretStore: FileSecretStore(directory: dir.appendingPathComponent("secrets"))))
+    static func makeNode(_ name: String, _ dir: URL, configure: (inout NearclipNode.Config) -> Void = { _ in }) throws -> NearclipNode {
+        var config = NearclipNode.Config(stateDirectory: dir, deviceName: name, platform: "cli", appVersion: "test", port: 0,
+                                         bonjour: false, secretStore: FileSecretStore(directory: dir.appendingPathComponent("secrets")))
+        configure(&config)
+        return try NearclipNode(config: config)
     }
 
     private func attach() {
@@ -32,10 +36,15 @@ final class Peer {
 
     func restart() throws {
         node.stop()
-        node = try Peer.makeNode(name, dir)
+        node = try Peer.makeNode(name, dir, configure: configure)
         lock.lock(); events = []; cursor = 0; lock.unlock()
         attach()
         node.start()
+    }
+
+    /// Later `wait` calls only look at events from now on.
+    func mark() {
+        lock.lock(); cursor = events.count; lock.unlock()
     }
 
     /// Waits for the next event (after previously consumed ones) matching `match`.
