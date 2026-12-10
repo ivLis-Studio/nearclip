@@ -26,7 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Refresh sideload source from the latest released IPA
-        run: python3 tools/release/altstore_source.py
+        env:
+          # Right after "published", releases/latest can still name the previous release for a little while.
+          EXPECT_TAG: ${{ github.event.action == 'published' && !github.event.release.prerelease && github.event.release.tag_name || '' }}
+        run: python3 tools/release/altstore_source.py --expect-tag "$EXPECT_TAG"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -1,5 +1,5 @@
 import hashlib, io, plistlib, struct, unittest, zipfile
-from altstore_source import generate, entitlements
+from altstore_source import generate, entitlements, wait_for_latest
 
 
 def executable(permissions):
@@ -47,5 +47,15 @@ class SourceTests(unittest.TestCase):
         with self.assertRaises(AssertionError):generate(release,ipa)
     def test_no_extension_is_supported(self):
         release,ipa=fixture(extension=False);self.assertEqual(generate(release,ipa)['apps'][0]['versions'][0]['minOSVersion'],'17.0')
+    def test_waits_until_latest_names_the_published_release(self):
+        answers=[{'tag_name':'v1.2.0'},{'tag_name':'v1.2.0'},{'tag_name':'v1.4.0'}];slept=[]
+        release=wait_for_latest('v1.4.0',fetch=lambda:answers.pop(0),sleep=slept.append)
+        self.assertEqual(release['tag_name'],'v1.4.0');self.assertEqual(len(slept),2)
+    def test_stops_waiting_and_keeps_the_latest(self):
+        calls=[];release=wait_for_latest('v9.9.9',fetch=lambda:calls.append(1) or {'tag_name':'v1.4.0'},sleep=lambda s:None,attempts=3)
+        self.assertEqual(release['tag_name'],'v1.4.0');self.assertEqual(len(calls),3)
+    def test_asks_once_without_an_expected_tag(self):
+        calls=[];wait_for_latest('',fetch=lambda:calls.append(1) or {'tag_name':'v1.4.0'},sleep=lambda s:None)
+        self.assertEqual(len(calls),1)
 
 if __name__=='__main__':unittest.main()

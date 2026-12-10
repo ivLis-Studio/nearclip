@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate a source from a public GitHub release, including the IPA's actual bundle metadata."""
-import argparse, hashlib, io, json, plistlib, struct, urllib.request, zipfile
+import argparse, hashlib, io, json, plistlib, struct, time, urllib.request, zipfile
 from pathlib import Path
 
 REPO = 'ivLis-Studio/nearclip'
@@ -61,9 +61,22 @@ def generate(release, ipa):
            'date':release['published_at'],'downloadURL':url,'size':len(ipa),
            'sha256':hashlib.sha256(ipa).hexdigest(),'minOSVersion':info.get('MinimumOSVersion','17.0')}]}], 'news':[]}
 
+def fetch_latest():
+    return json.load(urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{REPO}/releases/latest',headers={'Accept':'application/vnd.github+json','User-Agent':'Nearclip-release'})))
+
+def wait_for_latest(expect_tag, fetch=fetch_latest, sleep=time.sleep, attempts=12, delay=10):
+    """Right after a release is published, releases/latest can still name the previous one for a while (1.4.0 shipped
+    a 1.2.0 source that way). With expect_tag, ask again until it names that release, then use whatever it says."""
+    release=fetch()
+    for _ in range(attempts-1):
+        if not expect_tag or release.get('tag_name')==expect_tag: break
+        sleep(delay);release=fetch()
+    return release
+
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--release-json');parser.add_argument('--ipa');parser.add_argument('--output', default='website/public/altstore.json');args=parser.parse_args()
-    release=json.loads(Path(args.release_json).read_text()) if args.release_json else json.load(urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{REPO}/releases/latest',headers={'Accept':'application/vnd.github+json','User-Agent':'Nearclip-release'})))
+    parser=argparse.ArgumentParser();parser.add_argument('--release-json');parser.add_argument('--ipa');parser.add_argument('--output', default='website/public/altstore.json')
+    parser.add_argument('--expect-tag', default='', help='the release that was just published; wait until releases/latest names it');args=parser.parse_args()
+    release=json.loads(Path(args.release_json).read_text()) if args.release_json else wait_for_latest(args.expect_tag)
     ipa=Path(args.ipa).read_bytes() if args.ipa else urllib.request.urlopen(next(a['browser_download_url'] for a in release['assets'] if a['name']=='Nearclip-iOS.ipa')).read()
     Path(args.output).write_text(json.dumps(generate(release,ipa),ensure_ascii=False,indent=2)+'\n')
 if __name__=='__main__': main()

@@ -5,6 +5,8 @@
 #                                                                    Developer ID + hardened runtime, notarized, stapled
 # NOTARY_PROFILE is an `xcrun notarytool store-credentials` keychain profile (NOTARY_KEYCHAIN: the keychain holding it
 # when it is not the default one, as in the release workflow).
+# SIGN_KEYCHAIN: the keychain holding SIGN_IDENTITY when it is not in the search list, or when a locked keychain in the
+# list holds the same identity (codesign would otherwise sit on that keychain's password prompt).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
@@ -17,7 +19,11 @@ APP="build/release/Build/Products/Release/Nearclip.app"
 if [ "$SIGN_IDENTITY" = "-" ]; then
   codesign --force --deep --sign - "$APP"
 else
-  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+  # An interrupted codesign leaves Nearclip.cstemp behind, and the next signature would seal it in.
+  find "$APP" -name '*.cstemp' -delete
+  keychain=()
+  if [ -n "${SIGN_KEYCHAIN:-}" ]; then keychain=(--keychain "$SIGN_KEYCHAIN"); fi
+  codesign --force --options runtime --timestamp "${keychain[@]}" --sign "$SIGN_IDENTITY" "$APP"
 fi
 codesign --verify --strict --verbose=2 "$APP"
 mkdir -p "$ROOT/dist"
