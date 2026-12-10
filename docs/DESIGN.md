@@ -307,3 +307,76 @@ VoiceOver / Narrator / TalkBack labels on every control (e.g. "Copy ‘hello wor
 2 minutes ago"), Dynamic Type / text scaling without truncating actions, contrast ≥ 4.5:1, full
 keyboard access on computers, Reduce Motion and Reduce Transparency respected.
 
+## 7. Additions in 1.4
+
+Protocol: PROTOCOL.md section 12. These features add **no new notifications**: status appears inline in history, in
+the transfer list or in Settings. Use exactly these strings (English · Korean); other languages come later from the
+same keys. `{device}` is a device name, `{n}` a count, `{size}` a formatted size, `{min}` minutes.
+
+### 7.1 History
+
+* **Clear history** keeps pinned items. Confirmation: "Clear history on all devices?" · "모든 기기에서 기록을 지울까요?" with
+  "Pinned items stay." · "고정한 항목은 남아요." and the button "Clear" · "지우기".
+* **Pinned and snippets.** Pins sync to every device. The Pinned filter or section has "New snippet" · "새 문구", which
+  opens an editor titled "New snippet" · "새 문구" (placeholder "An address, a reply you send often…" ·
+  "주소나 자주 보내는 답장처럼 자주 쓰는 문구", buttons "Save" · "저장" and "Cancel" · "취소"). Snippet rows show a small
+  "Snippet" · "문구" tag and offer "Edit" · "편집". Choosing a snippet copies it on this device only, like any history item.
+* **Sensitive items** (PROTOCOL 12.6) are masked until revealed: card "Card number •••• {last4}" · "카드 번호 •••• {last4}",
+  token "API key or token" · "API 키 또는 토큰", private key "Private key" · "개인 키", rrn "Registration number" ·
+  "주민등록번호", unknown "Sensitive info" · "민감한 정보". Under the title: "Deleted in {min} min" · "{min}분 뒤 지워져요"
+  (less than a minute: "Deleted in under a minute" · "곧 지워져요"). Actions "Show" · "보기" and "Hide" · "숨기기". No pin action.
+  Toasts and notifications use the masked title. Copying a sensitive item works as usual.
+* **Refused delivery** under a sent item: "Not received · {device} turned off receiving from this device" ·
+  "받지 않음 · {device}에서 이 기기의 항목 받기를 꺼 두었어요", or for `images`: "Not received · Image sync is off on {device}" ·
+  "받지 않음 · {device}에서 이미지 동기화가 꺼져 있어요". Other reasons: "Not received by {device}" · "{device}에서 받지 않았어요".
+  The existing retry action stays.
+* **Copy text** · **텍스트 복사** on image items recognizes text on the device (Vision on Apple, Windows.Media.Ocr on Windows,
+  Tesseract on Android) and copies it on this device only. Inline result: "Copied {n} lines" · "{n}줄을 복사했어요"; nothing
+  found: "No text found" · "글자를 찾지 못했어요". While working: "Reading text…" · "글자를 읽는 중…".
+* **Drag and drop.** Drag any item out of history into another app (text, image or the received file). Dropping text,
+  images or files onto the history window or panel sends them like a new copy; files go as a copied batch (PROTOCOL 12.7)
+  to computers and as a file transfer to the devices the user picks on phones. Drop overlay: "Drop to send to your devices"
+  · "놓으면 내 기기로 보내요".
+
+### 7.2 Devices
+
+* A member with `repair` shows the warning color and "Reconnect needed" · "다시 연결 필요". Detail:
+  `rekey` "It was off when the security key changed. Pair it again." · "보안 키가 바뀔 때 꺼져 있었어요. 다시 연결하세요.",
+  `mismatch` "It uses a different security key. Pair it again." · "보안 키가 서로 달라요. 다시 연결하세요." Button
+  "Pair again" · "다시 연결" opens Add device.
+
+### 7.3 Settings
+
+* "Detect sensitive info" · "민감 정보 감지" (default on): "Card numbers, API keys and private keys you copy are hidden in
+  history and deleted from every device after 10 minutes." · "복사한 카드 번호, API 키, 개인 키를 기록에서 가리고 10분 뒤 모든
+  기기에서 지워요."
+* "App lock" · "앱 잠금" (default off): "Ask for {method} before showing history." · "기록을 보기 전에 {method}(으)로 확인해요."
+  with {method} = "Touch ID or your password" · "Touch ID 또는 암호" (Mac), "Face ID or your passcode" · "Face ID 또는
+  암호" (iPhone, iPad; Touch ID on devices with it), "Windows Hello" (Windows), "your fingerprint, face or screen lock" ·
+  "지문, 얼굴 또는 화면 잠금" (Android). "Lock after" · "자동 잠금": "Immediately" · "바로", "1 minute" · "1분 후", "5 minutes" ·
+  "5분 후" (default), "15 minutes" · "15분 후", "1 hour" · "1시간 후" of the app being in the background or its window
+  closed. Locked surfaces show the app icon, "Nearclip is locked" · "Nearclip이 잠겨 있어요" and "Unlock" · "잠금 해제".
+  While locked, toasts and notifications hide clip contents ("New item from {device}" · "{device}에서 새 항목"). Without
+  biometrics or a passcode set up, the switch is disabled with "Set up {method} first." · "먼저 {method}을(를) 설정하세요."
+* Computers: "Send copied files" · "복사한 파일 보내기" (default on): "Files you copy in Finder go to your other computers,
+  up to 200 MB at a time. They ask before taking more than 30 MB." · "Finder에서 복사한 파일을 다른 컴퓨터로 보내요. 한 번에
+  200MB까지 보내고, 30MB가 넘으면 받는 쪽에서 확인해요." (Windows: "File Explorer" · "파일 탐색기").
+* "Receive copied files automatically" · "복사한 파일 자동으로 받기" (computers default on, phones and tablets default off):
+  "Files copied on another computer arrive ready to paste, up to 30 MB." · "다른 컴퓨터에서 복사한 파일을 바로 붙여넣을 수 있게
+  받아요. 30MB까지예요." When off, batches wait in the transfer list as "{n} files copied on {device} · {size}" ·
+  "{device}에서 복사한 파일 {n}개 · {size}" with "Receive" · "받기" and "Decline" · "거절".
+* "Storage" · "저장 공간": "Received files" · "받은 파일" "{n} files · {size}" · "{n}개 · {size}", "Images in history" ·
+  "기록 속 이미지" "{n} · {size}" · "{n}개 · {size}", and "Delete received files…" · "받은 파일 모두 삭제…" with confirmation
+  "Delete all received files from this device? Other devices keep theirs." · "이 기기에서 받은 파일을 모두 지울까요? 다른 기기에는
+  남아 있어요." and "Delete" · "삭제".
+
+### 7.4 Quick access
+
+* iOS: a widget "Recent" · "최근 항목" (small: the newest item, medium: three) that never shows sensitive items or codes and
+  is redacted on the lock screen. Tapping an item opens Nearclip and copies it. A Control Center control and an Action
+  button action "Send clipboard" · "클립보드 보내기" open Nearclip, which sends the clipboard. Shortcuts actions: "Send
+  Text to My Devices" · "내 기기로 텍스트 보내기" (text parameter, runs without opening the app), "Get Latest Item" ·
+  "최근 항목 가져오기" and the existing "Send Verification Code".
+* Android: a home-screen widget "Recent" · "최근 항목" with up to three items (tap copies on this device) and a "Send
+  clipboard" · "클립보드 보내기" button, using the same rules.
+

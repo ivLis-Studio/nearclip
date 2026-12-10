@@ -274,6 +274,10 @@ All are JSON messages (type byte `0x01`); `t` is the message type.
 | `w`, `h` | image | pixel size (optional) |
 | `historyFor` | all | tokens for members that requested sync only from pairing and were known when the clip was created (optional on older clips) |
 | `receipt` | all | `true` requests delivery confirmation for a manually selected recipient (optional) |
+| `html` | text | the same content as HTML, ≤ 2 MiB UTF-8 (optional, 12.5) |
+| `rtf` | text | b64u of the same content as RTF, ≤ 2 MiB decoded (optional, 12.5) |
+| `sensitive` | text | kind of sensitive information the origin found: `card`, `token`, `privatekey`, `rrn` (optional, 12.6) |
+| `snippet` | text | `true`: text the user saved in the app rather than copied (optional, 12.4) |
 
 For `image` the `clip` message is followed (possibly interleaved with other messages) by
 `ceil(size / 1 MiB)` chunk frames with indexes `0 … n-1` in order. The receiver assembles them, checks
@@ -333,8 +337,9 @@ uses the original clip id. An existing clip can be acknowledged during inventory
 ```
 
 `ts` is the deletion time. The receiver deletes the clips, records tombstones (kept 30 days) and
-forwards the message to its other sessions if at least one id was new to it. Clearing history means
-deleting every clip. Pins are local and not synced.
+forwards the message to its other sessions if at least one id was new to it. Clearing history is
+described in 12.2 (peers without `clear1` receive the resulting `del`). Pins sync between `pin1` peers
+(12.4); older peers keep them local.
 
 ### 6.4 Members
 
@@ -471,6 +476,10 @@ count bounded by the chunk index space and available storage. No Nearclip server
 | Inventory | newest 200 clips ≤ 7 days old |
 | Tombstones | kept 30 days |
 | Local history | default 1 000 unpinned clips / 30 days (user setting) |
+| Formatted text | `html` ≤ 2 MiB UTF-8, `rtf` ≤ 2 MiB decoded; larger formats are dropped, the plain text still syncs |
+| Sensitive text | deleted 10 minutes after its local ordering time on every device |
+| Copied files | a batch of ≤ 20 files and ≤ 200,000,000 bytes; receivers take a batch ≤ 30,000,000 bytes automatically |
+| Synced pins | inventory carries ≤ 500 pinned or recently changed entries beyond the regular 200 |
 
 ## 8. Security notes
 
@@ -543,6 +552,27 @@ object per line on **stdin** (commands). stderr is free-form logging.
 The CLI keeps all state (identity, group, members, known endpoints, history, blobs, tombstones) in
 `--state`, so it can be restarted to test catch-up. It never touches a system clipboard.
 
+Section 12 adds these commands and fields (every implementation's CLI supports them):
+
+| Command | Fields | Effect |
+|---|---|---|
+| `send_text` | optional `html`, `rtf` (b64u) | formats travel with the clip (12.5); the CLI always runs the sensitive-text detector (12.6) |
+| `clear` | | clear history on every device (12.2); pinned clips stay |
+| `pin` | `id`, `pinned` | pin or unpin a stored clip (12.4) |
+| `snippet` | `text` | save a snippet (12.4), emit `snippet` with its `id` |
+| `copy_files` | `paths` (array) | offer the files as one copied batch (12.7), emit `batch_queued` with `batch` and `ids` |
+| `accept_batch` | `batch` | accept every offered file of a copied batch, emit `file_answered` per file |
+| `usage` | | emit `usage` |
+| `detect` | `text` | emit `detected` with `kind` (or `null`), without sending anything |
+
+| Event | Fields |
+|---|---|
+| `clip` | additionally `html`, `rtf`, `sensitive`, `snippet`, `pinned` when present |
+| `history` | each entry additionally carries `pinned`, `sensitive`, `snippet`, `refused`, `html`, `rtf` when present |
+| `members` | each member additionally carries `repair`: `rekey` or `mismatch` when it needs pairing again (12.8) |
+| `file_batch` | `batch`, `from`, `apply`, `files`: `[{id,name,size,sha,path}]` — every file of a copied batch arrived (12.7); `path` is a decrypted export the CLI writes into `--state` |
+| `usage` | `files`, `fileBytes`, `images`, `imageBytes` |
+
 With `--tailnet`, the CLI starts the embedded node as soon as its listener is up (node state in the given
 directory, verbose node logs in `<dir>/tailnet.log`). `--tailnet-control` points it at a test control
 server (`tailnet/out/nctestcontrol`, which approves every node) and enables the node's test mode.
@@ -614,3 +644,169 @@ All implementations expire `otp` text clips at `ts + 180000`, even when pinned, 
 Device removal rotates the group key. A `rekey` message contains `previous` (the old group tag), `groupId`, `key` (base64url of the new 32-byte key) and the updated `members`. It travels only inside an already registered member session. A receiver checks the old tag and group, verifies it remains a member, persists the key, forwards the message to eligible registered sessions excluding removed peers, installs the new derived tag/auth key, then closes old sessions. Fresh handshakes use the new key. Old keys are not kept for recovery. Offline peers and peers without `rekey1` require re-pairing; simultaneous independent rotations may also require re-pairing. Group members remain trusted administrators; this does not make previously shared information retractable.
 
 The local disk envelope is unrelated to the wire protocol: `NCV1 || nonce[12] || ciphertext || tag[16]`, AES-256-GCM with the file's basename as associated data. Each installation uses its own local-history key, separate from the rotatable sync key.
+
+## 12. History, formats and copied files (2026-12)
+
+### 12.1 Features
+
+`welcome.features` additionally advertises `clear1` (12.2), `receipt2` (12.3), `pin1` (12.4) and `fileclip1` (12.7).
+Formatted text (12.5) and sensitive text (12.6) are optional clip fields that older peers ignore (section 0), so they
+need no feature. A sender only uses a featured message or field with a peer that advertised it.
+
+Several rules below compare an **elapsed time** (`ageMs`) instead of two devices' clocks: a receiver turns an age into
+its own clock with `now - clamp(ageMs, 0, 30 days)`, and a relay adds the time it held the value. Clocks that are minutes
+apart therefore still agree on which clips came first.
+
+### 12.2 Clearing history (`clear1`)
+
+"Clear history" removes every **unpinned** clip of the current group on all devices, including clips the clearing
+device never received. Pinned clips (12.4) stay.
+
+```json
+{"t":"clear","id":"<uuid>","ageMs":0}
+```
+
+* Every device keeps at most one **clear marker** per group: `{id, at}` with `at` in its own clock, persisted, dropped after
+  30 days or on a group change.
+* The clearing device creates `{id: new UUID, at: now}` and applies it. **Applying** a marker deletes every unpinned clip of
+  the current group whose local ordering time (6.1) is ≤ `at`, records tombstones with `ts = now`, stores the marker, and
+  sends `{"t":"clear","id":…,"ageMs":now - at}` to every other open `clear1` session and
+  `{"t":"del","items":[the new tombstones]}` to every session without `clear1`.
+* Receiving `clear`: ignore it when `id` equals the stored marker's id or `now - clamp(ageMs)` ≤ the stored `at`. Otherwise
+  apply `{id, at: now - clamp(ageMs)}` (forwarding excludes the session it came from).
+* `inv` sent to a `clear1` peer carries the stored marker as `"clear":{"id":…,"ageMs":now - at}` and an `ageMs`
+  (`now -` local ordering time) on every `clips` entry. A receiver processes `inv.clear` before `dels` and `clips`.
+* A device never requests (`want`) an inventory entry, and never stores a received `clip`, whose ordering time in its
+  own clock (`now - ageMs`, or `min(ts, now)` without `ageMs`) is ≤ its marker's `at`, unless the entry or message says the
+  clip is pinned (12.4). A live clip that was just copied is always newer than any marker.
+
+### 12.3 Refused delivery (`receipt2`)
+
+When both peers advertise `receipt2`, the named recipient of a manual clip (`receipt: true`, `recipients` = only the
+recipient, `src` = the sending peer) that does **not** store it because of its own settings replies
+
+```json
+{"t":"clip_receipt","id":"<uuid>","refused":"policy"}
+```
+
+| `refused` | Meaning |
+|---|---|
+| `policy` | the recipient turned off receiving from this device, or receiving this kind (images, codes) from it |
+| `images` | the recipient does not sync images at all |
+
+The recipient stores nothing (no tombstone), so the same clip can still arrive later. The origin accepts a refusal like a
+receipt (only on the addressed member's current session, only for its own unconfirmed manual clip), persists the
+reason on the history item and shows it. Retrying the clip clears the reason; a later positive receipt replaces it.
+Unknown `refused` values are shown as a generic refusal.
+
+### 12.4 Synced pins and snippets (`pin1`)
+
+Every stored clip has `pinned` and `pinTs` (the time of the last pin change, 0 when never changed).
+
+```json
+{"t":"pin","items":[{"id":"<uuid>","pinned":true,"ts":1792800000000}]}
+```
+
+* A local pin change sets `pinTs = max(now, pinTs + 1)` and sends the item to every `pin1` session that may receive
+  the clip (the rules of 6.1, 6.2 and section 11 for recipients, `historyFor` and policies).
+* An incoming item **wins** when `ts > pinTs`, or `ts == pinTs` and it pins a clip that is unpinned here. A winning item
+  for a stored clip is applied, persisted and forwarded to the other `pin1` sessions. Items for clips that are not stored
+  are remembered (at most 1,000, for 30 days) and applied when the clip arrives.
+* `clip` messages to a `pin1` peer carry the stored pin state as `"pin":{"pinned":true,"ts":…}` next to `live` when
+  `pinTs > 0`; the receiver applies it like an item.
+* `inv` to a `pin1` peer adds `"pinned"` and `"pinTs"` to entries with `pinTs > 0`, and lists, beyond the regular
+  200 entries, every pinned clip of the current group and every clip whose `pinTs` is ≤ 30 days old (at most 500 more,
+  newest pin changes first). The receiver applies pin state for stored clips and requests pinned clips it lacks even
+  when they are older than its retention or the 7-day window.
+* Retention never removes pinned clips; clearing history keeps them (12.2); `del` deletes them everywhere. Verification
+  codes and sensitive text (12.6) cannot be pinned: such items are ignored.
+* A **snippet** is text the user saves in the app. It is a text clip with `"snippet":true`, created pinned
+  (`pinTs = now`) and sent to every session as `{"t":"clip","live":false,"ageMs":0,…}` (older peers store it as an
+  ordinary history item). It is never written to another device's clipboard, does not count as a clipboard action, and
+  is never classified as sensitive. Editing a snippet deletes it and saves a new one.
+
+### 12.5 Formatted text
+
+A text clip may carry the same content as `html` (an HTML fragment or document, ≤ 2 MiB UTF-8) and as `rtf` (b64u of
+RTF bytes, ≤ 2 MiB decoded). `text` stays the plain-text version: history, duplicate detection, verification codes and
+sensitive-text detection use only `text`. A sender includes the formats the copied item offered and drops any that
+exceed the limit; a receiver ignores malformed or oversized formats and keeps the clip. Writing a clip to a clipboard
+writes the plain text plus every format the platform can represent: macOS and iOS `public.html` and `public.rtf`;
+Windows `HTML Format` (CF_HTML) and `Rich Text Format`; Android HTML through `ClipData.newHtmlText`. Windows senders
+use the CF_HTML fragment (between `StartFragment` and `EndFragment`) as `html`; Windows receivers wrap `html` in a CF_HTML
+envelope, using the inner `<body>` of a full document as the fragment. Code clips (6.7) never carry formats.
+
+### 12.6 Sensitive text
+
+When the user's "Detect sensitive info" setting is on (default), the origin runs the detector below on every text it
+copies and sets `"sensitive":"<kind>"` on the clip when it matches. Receivers never classify clips themselves, so all
+devices agree. Every device:
+
+* shows sensitive clips masked (history, toasts, notifications, widgets) until the user reveals one;
+* deletes them 10 minutes after their local ordering time, broadcasting ordinary `del` tombstones; receipt, forwarding,
+  inventory, catch-up and copy actions enforce the expiry without waiting for a timer;
+* never pins them and never puts them in widgets.
+
+A live sensitive clip is otherwise an ordinary clip (6.1) and is applied to the clipboard as usual. Unknown kinds are
+masked as generic sensitive information.
+
+**Detector** (`spec/sensitive.py` is the reference implementation; `spec/sensitive-vectors.json` holds the cases every
+implementation must pass). Patterns are case-sensitive and use ASCII `[0-9]`, never Unicode digit classes.
+
+1. `t` = the text without leading and trailing U+0009–U+000D and U+0020. Empty `t` or more than 8,192 UTF-8 bytes: none.
+2. `privatekey` when `t` contains a match of `-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`.
+3. `token` when `t` contains a match of `(?<![A-Za-z0-9_-])(?:` *alternatives* `)(?![A-Za-z0-9_-])` with the
+   alternatives `sk-[A-Za-z0-9_-]{20,}`, `gh[pousr]_[A-Za-z0-9]{36,}`, `github_pat_[A-Za-z0-9_]{22,}`,
+   `glpat-[A-Za-z0-9_-]{20,}`, `xox[abprs]-[A-Za-z0-9-]{10,}`, `(?:AKIA|ASIA)[A-Z0-9]{16}`, `AIza[A-Za-z0-9_-]{35}`,
+   `ya29\.[A-Za-z0-9_-]{20,}`, `(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}`, `npm_[A-Za-z0-9]{36}`,
+   `pypi-[A-Za-z0-9_-]{50,}`, `hf_[A-Za-z0-9]{30,}`, `SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`,
+   `eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}` and `[0-9]{8,10}:AA[A-Za-z0-9_-]{33}`.
+4. `card` when a **candidate** has 13–19 digits once separators are removed, passes the Luhn check and its digits start
+   with `4`, `5[1-5]`, `2[2-7]`, `3`, `6` or `9`. Candidates are the matches, in `t`, of
+   `(?<![0-9A-Za-z])[0-9]{13,19}(?![0-9A-Za-z])`,
+   `(?<![0-9A-Za-z])[0-9]{4}(?:S[0-9]{4}){2,3}(?:S[0-9]{1,4})?(?![0-9A-Za-z])` and
+   `(?<![0-9A-Za-z])[0-9]{4}S[0-9]{6}S[0-9]{4,5}(?![0-9A-Za-z])`, each with `S` once a space and once a hyphen.
+5. `rrn` (Korean resident or foreigner registration number) when `t` contains a match of
+   `(?<![0-9])[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])-[1-8][0-9]{6}(?![0-9])`.
+
+The first matching rule wins. Passwords are not detected: password managers already mark them (section 8).
+
+### 12.7 Copied files (`fileclip1`)
+
+Files copied in Finder or File Explorer reach the other computers ready to paste. Desktop apps watch the clipboard for
+file URLs (macOS `public.file-url`, Windows `CF_HDROP`); a copied folder is sent as `<name>.zip`. A copy forms one
+**batch** of at most 20 files and 200,000,000 bytes (larger copies are not sent) while syncing is on and the user's "Send
+copied files" setting is on (default on). The batch is offered with section 6.8 to every member that is connected at copy
+time, advertises `fileclip1` and passes the send policy; each `file_offer` carries
+
+```json
+{"t":"file_offer","id":"<uuid>","name":"Report.pdf","size":123,"sha":"…","clip":{"batch":"<uuid>","count":2,"total":4567,"ageMs":0}}
+```
+
+with `ageMs` measured from the copy each time the offer is (re)sent.
+
+* The receiver remembers `batch`, `count`, `total` and `copiedAt = now - clamp(ageMs)` with each file. It accepts all
+  files of a batch automatically when the receive policy allows it, its "Receive copied files automatically" setting is on
+  (default on for computers, off for phones and tablets), `total` ≤ 30,000,000 bytes and the storage check passes.
+  Otherwise the files wait for the user, who accepts or declines the batch as a whole.
+* When every file of a batch is complete, the receiver reports the batch with `apply = true` if `copiedAt` is at least
+  as recent as its last clipboard action (6.1) and syncing is on. Computers then export the files to an app-owned temporary
+  folder and write them to the clipboard as files (marked as Nearclip's own write, so they are not sent back); that counts
+  as a clipboard action. Phones keep them in the received-files list.
+* Copied files never enter clipboard history, inventory or forwarding.
+
+### 12.8 Devices that need pairing again
+
+After a key rotation (section 11) a member that missed it can no longer connect. Implementations SHOULD report a
+member as needing pairing again (`repair`) while it is not connected and either
+
+* `rekey`: this device installed a rotated key at `rekeyedAt`, the member has not had a session since, and at least 30 s
+  have passed (so devices that only reconnect are not flagged); or
+* `mismatch`: DNS-SD shows a service with the member's id and a different group tag.
+
+Apps show "Reconnect needed" with a way to pair it again. The state clears when the member connects.
+
+### 12.9 Storage
+
+Apps show the local storage used by received files (6.8) and by images in history, and let the user delete all
+received files on that device. This is local; nothing is sent.
