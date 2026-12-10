@@ -83,9 +83,11 @@ android() {
         local out="$ROOT/android/app/src/main/jniLibs/$abi/libnctailnet.so"
         mkdir -p "$(dirname "$out")"
         echo "  android/$abi"
+        # No -s: the ELF symbol table stays in this copy. The Android Gradle plugin strips the libraries it packs
+        # into APKs and puts the symbol table into the bundle's native debug symbols for Google Play crash reports.
         env GOOS=android GOARCH=$goarch GOARM=$goarm CC="$tc/$cc" CGO_CFLAGS="-DNCTN_JNI -O2" \
             go build -trimpath -buildmode=c-shared \
-            -ldflags="-s -w -extldflags=-Wl,-soname,libnctailnet.so,-z,max-page-size=16384" \
+            -ldflags="-w -extldflags=-Wl,-soname,libnctailnet.so,-z,max-page-size=16384" \
             -o "$out" ./capi
         retire "${out%.so}.h"
     done

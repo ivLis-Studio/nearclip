@@ -15,6 +15,22 @@ every ordered pair of implementations:
   route as `remote` and carry clips both ways. Needs `tailnet/build.sh desktop testcontrol`: the Swift CLI links the
   bridge statically, the Kotlin and C# CLIs load `tailnet/out/desktop/libnctailnet.dylib`.
 
+Section 12 of PROTOCOL.md (1.4) adds, for every ordered pair:
+
+* **clear** — X clears history while Y holds a clip X never had; after they meet again it is gone on both, the pinned
+  clip stays, X does not take the cleared clips back, and a later clip still syncs.
+* **pins** — pin and unpin live, a pin made while Y is offline arrives with catch-up, a snippet arrives pinned and not
+  live, and verification codes cannot be pinned.
+* **refused** — Y turns off receiving from X: X's manual clip shows the refusal, a retry after turning it back on is
+  delivered; the same for images.
+* **rich** — html and rtf travel with the text; an oversized html is dropped while the text still arrives.
+* **sensitive** — X's CLI answers every case of `spec/sensitive-vectors.json`; a card number arrives marked `card` and
+  cannot be pinned.
+* **fileclip** — a copied batch of two files arrives with `apply` and identical bytes; a 31 MB batch waits for approval
+  and, after a newer clip, arrives without `apply`.
+* **repair** — a member that was offline while another member was removed is reported as needing pairing again until
+  it pairs again.
+
 ```sh
 python3 tools/interop/run.py                 # auto-detects built CLIs
 python3 tools/interop/run.py --only swift,kotlin

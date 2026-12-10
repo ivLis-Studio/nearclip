@@ -1,0 +1,4 @@
+# Runner labels that are not GitHub's standard hosted labels (the Apple jobs run on the Xcode 27 macOS image).
+self-hosted-runner:
+  labels:
+    - xcode-27

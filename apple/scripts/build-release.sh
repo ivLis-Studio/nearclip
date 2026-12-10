@@ -3,7 +3,8 @@
 #   apple/scripts/build-release.sh                                   signed ad hoc (local use)
 #   SIGN_IDENTITY="Developer ID Application: …" NOTARY_PROFILE=<profile> apple/scripts/build-release.sh
 #                                                                    Developer ID + hardened runtime, notarized, stapled
-# NOTARY_PROFILE is an `xcrun notarytool store-credentials` keychain profile.
+# NOTARY_PROFILE is an `xcrun notarytool store-credentials` keychain profile (NOTARY_KEYCHAIN: the keychain holding it
+# when it is not the default one, as in the release workflow).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
@@ -23,7 +24,11 @@ mkdir -p "$ROOT/dist"
 ZIP="$ROOT/dist/Nearclip-macOS.zip"
 ditto -c -k --keepParent "$APP" "$ZIP"
 if [ -n "${NOTARY_PROFILE:-}" ] && [ "$SIGN_IDENTITY" != "-" ]; then
-  xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+  if [ -n "${NOTARY_KEYCHAIN:-}" ]; then
+    xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --keychain "$NOTARY_KEYCHAIN" --wait
+  else
+    xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+  fi
   xcrun stapler staple "$APP"
   ditto -c -k --keepParent "$APP" "$ZIP"
   spctl --assess --type execute --verbose=2 "$APP"

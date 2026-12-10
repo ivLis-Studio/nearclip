@@ -1,0 +1,51 @@
+# Releasing Nearclip
+
+Releases are built by [.github/workflows/release.yml](../.github/workflows/release.yml).
+
+| How | What happens |
+|---|---|
+| Push a tag: `git tag v1.4.0 && git push origin v1.4.0` | Every edition is built and a **draft** GitHub release gets the APK, IPA, Mac zip, Windows zips and SHA256SUMS.txt. Nothing goes to a store. |
+| Actions › Release › Run workflow with `version`, `stores` (`google-play,app-store,microsoft-store`), `play_track` and `submit` | The same builds, uploaded to the chosen stores. With `submit` off they stay drafts (Play draft release, App Store Connect build without submission, Partner Center submission not committed). With `submit` on they go to review. |
+
+Before running it, bump the version everywhere (the first job checks): `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`
+in apple/project.yml, `versionName` and `versionCode` in android/app/build.gradle.kts, `Version` in
+windows/packaging/Package.appxmanifest (`1.4.0.0`). Write the notes:
+
+| File | Used for |
+|---|---|
+| docs/releases/<version>.md | GitHub release notes |
+| docs/releases/<version>/play/whatsnew-en-US, whatsnew-ko-KR | Google Play "What's new" (≤ 500 characters each) |
+| docs/releases/<version>/app-store/en-US.txt, ko.txt | App Store "What's New" for iOS and macOS |
+
+## One-time setup: repository secrets
+
+Set them with `gh secret set NAME --repo ivLis-Studio/nearclip` (paste the value when asked, or pipe a file into it).
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_B64` | `base64 -i ~/.config/nearclip/android-release.jks` (the upload key Google Play knows) |
+| `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` | the keystore and key passwords (macOS Keychain item "Nearclip Android release key") |
+| `ANDROID_KEY_ALIAS` | `nearclip` |
+| `PLAY_SERVICE_ACCOUNT_JSON` | JSON key of a Google Cloud service account invited in Play Console › Users and permissions with release rights for Nearclip |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | an App Store Connect team API key (Users and Access › Integrations): role App Manager with access to cloud-managed distribution certificates, or Admin. The workflow signs with Xcode's cloud signing and also notarizes the Mac zip with it. |
+| `DEVELOPER_ID_P12_B64`, `DEVELOPER_ID_P12_PASSWORD` | optional: the "Developer ID Application" certificate exported as .p12, base64. Without it the direct-download Mac app is signed ad hoc, as with apple/scripts/build-release.sh on a Mac without the certificate. |
+| `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | a Microsoft Entra application added in Partner Center › Account settings › User management › Microsoft Entra applications with the Manager role |
+| `MS_SELLER_ID` | Partner Center › Account settings › Legal info › Developer › Seller ID |
+
+Store identifiers are in the workflow: App Store app 6826568136 (one record for iPhone, iPad and Mac), Google Play
+studio.ivlis.nearclip, Microsoft Store 9PNQ3Z9S83QS.
+
+## What each store step does
+
+* **Google Play** — builds the embedded Tailscale library with its symbol table, builds the bundle and APK, signs them
+  with the upload key, and uploads the bundle with the R8 mapping. The bundle carries the native debug symbols, so Play
+  no longer warns that they are missing.
+* **App Store** — archives NearclipiOS and NearclipAppStore, exports them with tools/release/ExportOptions-AppStore.plist
+  (destination upload), then tools/release/appstore_submit.py waits for processing, copies the export-compliance answer of
+  the previous build, creates or reuses the App Store version, sets "What's New" and submits both platforms. Run it with
+  `--dry-run` first to see what it would change.
+* **Microsoft Store** — publishes the direct-download zips, packs the Store MSIX bundle with windows/scripts/package-msix.ps1
+  and publishes it with the Microsoft Store CLI (`msstore publish`, `--noCommit` unless submitting).
+
+Every job keeps its outputs as workflow artifacts, and the last job attaches the direct downloads to the draft GitHub release.
+

@@ -1,0 +1,297 @@
+name: Release
+# Builds every edition of a tagged version, drafts the GitHub release and, when asked, uploads to the stores.
+#   git tag v1.4.0 && git push origin v1.4.0                     -> builds + draft GitHub release (no store upload)
+#   Actions > Release > Run workflow (version 1.4.0, stores ...)  -> builds + uploads to the chosen stores
+# Secrets and the one-time setup: docs/RELEASING.md.
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release (for example 1.4.0). Apple, Android and Windows version fields must already say so.
+        required: true
+      stores:
+        description: 'Stores to upload to: comma-separated google-play, app-store, microsoft-store, or none'
+        default: none
+      play_track:
+        description: Google Play track
+        default: production
+      submit:
+        description: Submit the uploads for review (otherwise they stay as drafts)
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  APPLE_TEAM_ID: 7NT8ZLSW2P
+  APP_STORE_APP_ID: '6826568136'
+  MICROSOFT_STORE_ID: 9PNQ3Z9S83QS
+  ANDROID_NDK_VERSION: 30.0.14904198
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      stores: ${{ steps.v.outputs.stores }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_STORES: ${{ inputs.stores }}
+        run: |
+          version="${INPUT_VERSION:-$GITHUB_REF_NAME}"
+          version="${version#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$version' is not a version like 1.4.0"; exit 1; }
+          grep -q "MARKETING_VERSION: \"$version\"" apple/project.yml || { echo "::error::apple/project.yml MARKETING_VERSION is not $version"; exit 1; }
+          grep -q "versionName = \"$version\"" android/app/build.gradle.kts || { echo "::error::android versionName is not $version"; exit 1; }
+          grep -q "Version=\"$version.0\"" windows/packaging/Package.appxmanifest || { echo "::error::windows/packaging/Package.appxmanifest is not $version.0"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "stores=,${INPUT_STORES:-none}," | tr -d ' ' >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tailnet/go.mod
+          cache-dependency-path: tailnet/go.sum
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "ndk;$ANDROID_NDK_VERSION"
+      - name: Build the embedded Tailscale library (with symbol tables for Play)
+        run: ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" tailnet/build.sh android
+      - name: Build the bundle and the APK
+        run: android/gradlew -p android --no-daemon :app:bundleRelease :app:assembleRelease
+      - name: Sign
+        shell: bash
+        run: |
+          [ -n "$KEYSTORE_B64" ] || { echo "::error::ANDROID_KEYSTORE_B64 is not set (docs/RELEASING.md)"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          mkdir -p dist
+          cp android/app/build/outputs/bundle/release/app-release.aab "dist/Nearclip-$VERSION.aab"
+          jarsigner -keystore "$RUNNER_TEMP/release.jks" -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 "dist/Nearclip-$VERSION.aab" "$KEY_ALIAS"
+          tools="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)"
+          "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out dist/Nearclip-Android.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify --print-certs dist/Nearclip-Android.apk | head -3
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android
+          path: |
+            dist/Nearclip-Android.apk
+            dist/Nearclip-*.aab
+            android/app/build/outputs/mapping/release/mapping.txt
+            android/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip
+          if-no-files-found: warn
+      - name: Upload to Google Play
+        if: contains(needs.version.outputs.stores, ',google-play,')
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: studio.ivlis.nearclip
+          releaseFiles: dist/Nearclip-${{ needs.version.outputs.version }}.aab
+          track: ${{ inputs.play_track || 'production' }}
+          status: ${{ inputs.submit && 'completed' || 'draft' }}
+          whatsNewDirectory: docs/releases/${{ needs.version.outputs.version }}/play
+          mappingFile: android/app/build/outputs/mapping/release/mapping.txt
+
+  apple:
+    needs: version
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      DEVELOPER_ID_P12_B64: ${{ secrets.DEVELOPER_ID_P12_B64 }}
+      DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tailnet/go.mod
+          cache-dependency-path: tailnet/go.sum
+      - uses: actions/cache@v4
+        id: bridge
+        with:
+          path: apple/NearclipKit/Binaries/NCTailnet.xcframework
+          key: apple-bridge-${{ runner.arch }}-${{ hashFiles('tailnet/go.mod', 'tailnet/go.sum', 'tailnet/capi/**', 'tailnet/bridge/**', 'tailnet/include/**', 'tailnet/build.sh') }}
+      - if: steps.bridge.outputs.cache-hit != 'true'
+        run: tailnet/build.sh apple
+      - run: command -v xcodegen || brew install xcodegen
+      - run: xcodegen generate --spec apple/project.yml
+      - name: App Store Connect key
+        shell: bash
+        run: |
+          if [ -z "$ASC_KEY_P8" ]; then
+            echo "::warning::ASC_KEY_P8 is not set (docs/RELEASING.md): building unsigned archives for the sideload IPA only"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
+      - name: Archive for the App Store (iPhone and iPad, Mac)
+        shell: bash
+        run: |
+          if [ -n "$ASC_KEY_PATH" ]; then
+            auth=(DEVELOPMENT_TEAM="$APPLE_TEAM_ID" -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          else
+            auth=(CODE_SIGNING_ALLOWED=NO)
+          fi
+          xcodebuild -project apple/Nearclip.xcodeproj -scheme NearclipiOS -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Nearclip-iOS.xcarchive" "${auth[@]}" archive | tail -5
+          xcodebuild -project apple/Nearclip.xcodeproj -scheme NearclipAppStore -configuration Release -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/Nearclip-Mac.xcarchive" "${auth[@]}" archive | tail -5
+      - name: Upload to App Store Connect
+        if: contains(needs.version.outputs.stores, ',app-store,')
+        shell: bash
+        run: |
+          [ -n "$ASC_KEY_PATH" ] || { echo "::error::uploading to the App Store needs ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8"; exit 1; }
+          for archive in Nearclip-iOS Nearclip-Mac; do
+            xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/$archive.xcarchive" -exportOptionsPlist tools/release/ExportOptions-AppStore.plist \
+              -exportPath "$RUNNER_TEMP/export-$archive" -allowProvisioningUpdates \
+              -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -5
+          done
+      - name: Submit to App Review
+        if: contains(needs.version.outputs.stores, ',app-store,') && inputs.submit
+        shell: bash
+        run: |
+          python3 -m pip install --quiet pyjwt cryptography
+          python3 tools/release/appstore_submit.py --version "$VERSION" --platform IOS --platform MAC_OS \
+            --notes "docs/releases/$VERSION/app-store" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --app "$APP_STORE_APP_ID"
+      - name: Sideload IPA (AltStore, SideStore)
+        run: apple/scripts/build-ipa.sh "$RUNNER_TEMP/Nearclip-iOS.xcarchive"
+      - name: Developer ID Mac app (direct download)
+        shell: bash
+        run: |
+          if [ -n "$DEVELOPER_ID_P12_B64" ] && [ -n "$ASC_KEY_PATH" ]; then
+            keychain="$RUNNER_TEMP/release.keychain-db"; pass="$(uuidgen)"
+            security create-keychain -p "$pass" "$keychain"
+            security set-keychain-settings -lut 3600 "$keychain"
+            security unlock-keychain -p "$pass" "$keychain"
+            echo "$DEVELOPER_ID_P12_B64" | base64 -D > "$RUNNER_TEMP/devid.p12"
+            security import "$RUNNER_TEMP/devid.p12" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+            rm -f "$RUNNER_TEMP/devid.p12"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
+            security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+            identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)"
+            xcrun notarytool store-credentials nearclip-ci --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --keychain "$keychain"
+            SIGN_IDENTITY="$identity" NOTARY_PROFILE=nearclip-ci NOTARY_KEYCHAIN="$keychain" apple/scripts/build-release.sh
+          else
+            echo "::warning::DEVELOPER_ID_P12_B64 is not set: the direct-download Mac app is signed ad hoc and not notarized"
+            apple/scripts/build-release.sh
+          fi
+      - uses: actions/upload-artifact@v6
+        with:
+          name: apple
+          path: |
+            dist/Nearclip-iOS.ipa
+            dist/Nearclip-macOS.zip
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project windows/tests/Nearclip.Core.Tests
+      - name: Get the native Tailscale bridge of the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          foreach ($arch in @('x64', 'arm64')) {
+            gh release download --repo ${{ github.repository }} --pattern "Nearclip-Windows-$arch.zip" --dir "$env:RUNNER_TEMP/native"
+            Expand-Archive "$env:RUNNER_TEMP/native/Nearclip-Windows-$arch.zip" "$env:RUNNER_TEMP/native/unpacked-$arch"
+            New-Item -ItemType Directory -Force "windows/native/win-$arch" | Out-Null
+            Get-ChildItem "$env:RUNNER_TEMP/native/unpacked-$arch" -Recurse -Filter nctailnet.dll | Select-Object -First 1 | Copy-Item -Destination "windows/native/win-$arch/nctailnet.dll"
+          }
+      - name: Direct-download builds
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          foreach ($p in @(@{ arch = 'x64'; platform = 'x64' }, @{ arch = 'arm64'; platform = 'ARM64' })) {
+            $out = "artifacts/app/win-$($p.arch)"
+            dotnet publish windows/src/Nearclip.App/Nearclip.App.csproj -c Release -p:Platform=$($p.platform) -o $out
+            Compress-Archive -Path "$out/*" -DestinationPath "dist/Nearclip-Windows-$($p.arch).zip" -Force
+          }
+      - name: Microsoft Store package
+        shell: pwsh
+        run: windows/scripts/package-msix.ps1 -Version $env:VERSION -OutDir "$env:RUNNER_TEMP/store"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows
+          path: |
+            dist/Nearclip-Windows-*.zip
+            ${{ runner.temp }}/store/*.msixbundle
+      - name: Set up the Microsoft Store CLI
+        if: contains(needs.version.outputs.stores, ',microsoft-store,')
+        uses: microsoft/microsoft-store-apppublisher@v1.1
+      - name: Upload to Partner Center
+        if: contains(needs.version.outputs.stores, ',microsoft-store,')
+        shell: pwsh
+        env:
+          MS_TENANT_ID: ${{ secrets.MS_TENANT_ID }}
+          MS_SELLER_ID: ${{ secrets.MS_SELLER_ID }}
+          MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
+          MS_CLIENT_SECRET: ${{ secrets.MS_CLIENT_SECRET }}
+          SUBMIT: ${{ inputs.submit }}
+        run: |
+          msstore reconfigure --tenantId $env:MS_TENANT_ID --sellerId $env:MS_SELLER_ID --clientId $env:MS_CLIENT_ID --clientSecret $env:MS_CLIENT_SECRET
+          $bundle = Get-ChildItem "$env:RUNNER_TEMP/store" -Filter *.msixbundle | Select-Object -First 1
+          if ($env:SUBMIT -eq 'true') { msstore publish $bundle.FullName -id $env:MICROSOFT_STORE_ID }
+          else { msstore publish $bundle.FullName -id $env:MICROSOFT_STORE_ID --noCommit }
+
+  github-release:
+    needs: [version, android, apple, windows]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+      - name: Draft the GitHub release
+        shell: bash
+        run: |
+          mkdir -p upload
+          find artifacts \( -name 'Nearclip-Android.apk' -o -name 'Nearclip-iOS.ipa' -o -name 'Nearclip-macOS.zip' -o -name 'Nearclip-Windows-*.zip' \) -exec cp {} upload/ \;
+          (cd upload && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          notes="docs/releases/$VERSION.md"
+          [ -f "$notes" ] || notes=/dev/null
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" upload/* --clobber
+          else
+            gh release create "v$VERSION" upload/* --draft --title "Nearclip ${VERSION%.0}" --notes-file "$notes"
+          fi
+

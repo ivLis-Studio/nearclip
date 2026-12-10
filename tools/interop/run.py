@@ -8,7 +8,7 @@ implementation pairs, syncs, catches up, deletes and removes with every other.
   python3 tools/interop/run.py --impl swift=/path/to/cli --impl kotlin="/path/to/cli"
   python3 tools/interop/run.py --only swift,kotlin  # restrict to some implementations
 """
-import argparse, hashlib, itertools, json, os, queue, random, shlex, shutil, subprocess, sys, tempfile, threading, time, uuid
+import argparse, base64, hashlib, itertools, json, os, queue, random, shlex, shutil, subprocess, sys, tempfile, threading, time, uuid
 from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit, quote
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -632,11 +632,275 @@ def scenario_file_recovery(x_impl, x_cmd, y_impl, y_cmd, tmp):
             y.quit()
             if z: z.quit()
 
+# ---- PROTOCOL.md section 12 (1.4) ----
+
+def wait_until(what, check, timeout=20, step=0.1):
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        last = check()
+        if last:
+            return last
+        time.sleep(step)
+    raise AssertionError(f"timed out waiting for {what} (last: {last!r})")
+
+def history_by_text(peer):
+    return {c.get("text"): c for c in history_ids(peer) if c.get("kind") == "text"}
+
+def query(node, command, event, timeout=10, **args):
+    node.mark()
+    node.send(cmd=command, **args)
+    return node.expect(event, lambda e: e.get("ev") == event, timeout=timeout)
+
+def tag():
+    return random.randint(0, 1 << 30)
+
+def b64u(data):
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+def entry_with(peer, text, field):
+    entry = history_by_text(peer).get(text)
+    return entry if entry and entry.get(field) else None
+
+def scenario_clear(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """12.2: X clears history while Y holds a clip X never had. After they meet again the clip is gone on both, the
+    pinned clip stays, X never asks for Y's old clip, and a clip copied after the clear still syncs."""
+    x = Peer(x_impl, x_cmd, f"{x_impl}-clearer", state=tempfile.mkdtemp(dir=tmp))
+    y = Peer(y_impl, y_cmd, f"{y_impl}-holder", state=tempfile.mkdtemp(dir=tmp))
+    try:
+        pair_qr(x, y)
+        keep, shared = f"pinned {tag()}", f"shared {tag()}"
+        for text in (keep, shared):
+            y.mark()
+            x.send(cmd="send_text", text=text)
+            y.expect("synced clip", is_clip(text=text))
+        keep_id = history_by_text(x)[keep]["id"]
+        x.send(cmd="pin", id=keep_id, pinned=True)
+        wait_until("pin on Y", lambda: entry_with(y, keep, "pinned"))
+        y.mark()
+        x.quit()
+        y.expect("X offline", lambda e: e.get("ev") == "peer_down" and e.get("id") == x.id, timeout=30)
+        only_y = f"only on {y_impl} {tag()}"
+        y.send(cmd="send_text", text=only_y)
+        wait_until("Y stores its own clip", lambda: only_y in history_by_text(y))
+        y.quit()
+        x.restart()
+        x.send(cmd="clear")
+        wait_until("X keeps only the pinned clip", lambda: set(history_by_text(x)) == {keep})
+        y.restart()
+        x.mark()
+        y.send(cmd="connect", host="127.0.0.1", port=x.port)
+        x.expect("Y back", lambda e: e.get("ev") == "peer_up" and e.get("id") == y.id, timeout=30)
+        wait_until("Y applies the clear", lambda: set(history_by_text(y)) == {keep})
+        assert history_by_text(y)[keep].get("pinned"), "the pinned clip lost its pin on Y"
+        time.sleep(1.5)
+        assert set(history_by_text(x)) == {keep}, f"X took cleared clips back: {sorted(history_by_text(x))}"
+        after = f"after clear {tag()}"
+        x.mark()
+        y.send(cmd="send_text", text=after)
+        x.expect("clip after the clear", is_clip(text=after, live=True))
+    finally:
+        x.quit(); y.quit()
+
+def scenario_pins(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """12.4: pins sync live and through catch-up; snippets arrive pinned and are not applied; codes are never pinned."""
+    x = Peer(x_impl, x_cmd, f"{x_impl}-pins", state=tempfile.mkdtemp(dir=tmp))
+    y = Peer(y_impl, y_cmd, f"{y_impl}-pins", state=tempfile.mkdtemp(dir=tmp))
+    try:
+        pair_qr(x, y)
+        text = f"pin me {tag()}"
+        y.mark()
+        x.send(cmd="send_text", text=text)
+        y.expect("clip", is_clip(text=text))
+        cid = history_by_text(x)[text]["id"]
+        x.send(cmd="pin", id=cid, pinned=True)
+        wait_until("pinned on Y", lambda: entry_with(y, text, "pinned"))
+        y.send(cmd="pin", id=cid, pinned=False)
+        wait_until("unpinned on X", lambda: text in history_by_text(x) and not history_by_text(x)[text].get("pinned"))
+        x.mark()
+        y.quit()
+        x.expect("Y offline", lambda e: e.get("ev") == "peer_down" and e.get("id") == y.id, timeout=30)
+        x.send(cmd="pin", id=cid, pinned=True)
+        wait_until("pinned on X", lambda: entry_with(x, text, "pinned"))
+        y.restart()
+        y.send(cmd="connect", host="127.0.0.1", port=x.port)
+        wait_until("pin change caught up", lambda: entry_with(y, text, "pinned"), timeout=30)
+        snippet = f"Snippet {tag()} · 서울특별시 중구 세종대로 110"
+        y.mark()
+        sid = query(x, "snippet", "snippet", text=snippet)["id"]
+        ev = y.expect("snippet", is_clip(cid=sid, text=snippet))
+        assert ev.get("live") is False and ev.get("snippet") is True, ev
+        entry = wait_until("snippet pinned on Y", lambda: entry_with(y, snippet, "pinned"))
+        assert entry.get("snippet") is True, entry
+        code = str(random.randint(100000, 999999))
+        y.mark()
+        x.send(cmd="send_text", text=code, otp=True)
+        y.expect("code", is_clip(text=code))
+        x.send(cmd="pin", id=history_by_text(x)[code]["id"], pinned=True)
+        time.sleep(1.0)
+        assert not history_by_text(x)[code].get("pinned"), "a verification code was pinned"
+        assert not history_by_text(y)[code].get("pinned"), "a verification code pin was synced"
+    finally:
+        x.quit(); y.quit()
+
+def scenario_refused(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """12.3: a recipient that blocks the sender answers with a refusal; a retry after unblocking is delivered."""
+    x = Peer(x_impl, x_cmd, f"{x_impl}-sender", state=tempfile.mkdtemp(dir=tmp))
+    y = Peer(y_impl, y_cmd, f"{y_impl}-blocker", state=tempfile.mkdtemp(dir=tmp))
+    try:
+        pair_qr(x, y)
+        query(y, "policy", "policy", peer=x.id, receive=False)
+        text = f"refuse me {tag()}"
+        x.send(cmd="send_text", text=text, peer=y.id, receipt=True)
+        item = wait_until("refusal", lambda: entry_with(x, text, "refused"))
+        assert item["refused"] == "policy" and not item.get("delivered"), item
+        query(y, "policy", "policy", peer=x.id, receive=True)
+        y.mark()
+        assert query(x, "retry_clip", "clip_retried", id=item["id"])["ok"]
+        y.expect("retried clip", is_clip(cid=item["id"], text=text))
+        done = wait_until("delivery", lambda: entry_with(x, text, "delivered"))
+        assert not done.get("refused"), done
+        query(y, "policy", "policy", peer=x.id, images=False)
+        path = os.path.join(tmp, f"refused-{x_impl}-{y_impl}.png")
+        data = os.urandom(300_000)
+        with open(path, "wb") as f:
+            f.write(data)
+        sha = hashlib.sha256(data).hexdigest()
+        x.send(cmd="send_image", path=path, mime="image/png", peer=y.id, receipt=True)
+        image = wait_until("image refusal", lambda: next((c for c in history_ids(x) if c.get("sha") == sha and c.get("refused")), None))
+        assert image["refused"] == "policy", image
+    finally:
+        x.quit(); y.quit()
+
+def scenario_rich(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """12.5: html and rtf travel with the plain text; an oversized format is dropped while the text still syncs."""
+    x = Peer(x_impl, x_cmd, f"{x_impl}-rich", state=tempfile.mkdtemp(dir=tmp))
+    y = Peer(y_impl, y_cmd, f"{y_impl}-rich", state=tempfile.mkdtemp(dir=tmp))
+    try:
+        pair_qr(x, y)
+        text = f"Bold and link {tag()} 한글"
+        html = f'<p><b>Bold</b> and <a href="https://ivlis.kr">link</a> · {text}</p>'
+        rtf = b64u(b"{\\rtf1\\ansi {\\b Bold} and link}")
+        y.mark()
+        x.send(cmd="send_text", text=text, html=html, rtf=rtf)
+        ev = y.expect("formatted clip", is_clip(text=text))
+        assert ev.get("html") == html and ev.get("rtf") == rtf, ev
+        entry = history_by_text(y)[text]
+        assert entry.get("html") == html and entry.get("rtf") == rtf, entry
+        big = f"big format {tag()}"
+        y.mark()
+        x.send(cmd="send_text", text=big, html="<p>" + "x" * (2 * 1024 * 1024 + 10) + "</p>")
+        ev = y.expect("plain text despite an oversized format", is_clip(text=big), timeout=30)
+        assert not ev.get("html"), "the oversized html was not dropped"
+    finally:
+        x.quit(); y.quit()
+
+def scenario_sensitive(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """12.6: every CLI agrees with spec/sensitive-vectors.json; the origin's mark travels; marked clips are not pinned."""
+    with open(os.path.join(ROOT, "spec/sensitive-vectors.json"), encoding="utf-8") as f:
+        vectors = json.load(f)["cases"]
+    x = Peer(x_impl, x_cmd, f"{x_impl}-sensitive", state=tempfile.mkdtemp(dir=tmp))
+    y = Peer(y_impl, y_cmd, f"{y_impl}-sensitive", state=tempfile.mkdtemp(dir=tmp))
+    try:
+        for case in vectors:
+            got = query(x, "detect", "detected", text=case["text"]).get("kind")
+            assert got == case["kind"], f"{x_impl} detect({case['name']}) = {got!r}, expected {case['kind']!r}"
+        pair_qr(x, y)
+        card = "4242 4242 4242 4242"
+        y.mark()
+        x.send(cmd="send_text", text=card)
+        ev = y.expect("sensitive clip", is_clip(text=card))
+        assert ev.get("sensitive") == "card", ev
+        assert history_by_text(x)[card].get("sensitive") == "card", history_by_text(x)[card]
+        y.send(cmd="pin", id=ev["id"], pinned=True)
+        time.sleep(1.0)
+        assert not history_by_text(y)[card].get("pinned"), "a sensitive clip was pinned"
+        plain = f"plain {tag()}"
+        y.mark()
+        x.send(cmd="send_text", text=plain)
+        assert not y.expect("plain clip", is_clip(text=plain)).get("sensitive")
+    finally:
+        x.quit(); y.quit()
+
+def scenario_fileclip(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """12.7: a copied batch arrives whole and ready to paste; a large batch waits for approval and is not applied
+    after a newer clipboard action."""
+    with tempfile.TemporaryDirectory(dir=tmp, prefix="fileclip-") as root:
+        x = Peer(x_impl, x_cmd, f"{x_impl}-copier", state=os.path.join(root, "x"))
+        y = Peer(y_impl, y_cmd, f"{y_impl}-paster", state=os.path.join(root, "y"))
+        try:
+            pair_qr(x, y)
+            small = []
+            for name, size in (("notes.txt", 12_345), ("사진 1.jpg", 1_500_000)):
+                p = os.path.join(root, name)
+                with open(p, "wb") as f:
+                    f.write(os.urandom(size))
+                small.append(p)
+            y.mark()
+            queued = query(x, "copy_files", "batch_queued", paths=small)
+            assert len(queued["ids"]) == 2, queued
+            batch = y.expect("batch arrived", lambda e: e.get("ev") == "file_batch" and e.get("batch") == queued["batch"], timeout=30)
+            assert batch["apply"] is True and batch.get("from") == x.id, batch
+            got = {f["name"]: f for f in batch["files"]}
+            for p in small:
+                item = got[os.path.basename(p)]
+                with open(p, "rb") as a, open(item["path"], "rb") as b:
+                    assert a.read() == b.read(), f"content differs for {item['name']}"
+            usage = query(y, "usage", "usage")
+            assert usage["files"] >= 2 and usage["fileBytes"] >= 1_512_345, usage
+            large = os.path.join(root, "video.mov")
+            with open(large, "wb") as f:
+                f.truncate(31_000_000)
+            queued = query(x, "copy_files", "batch_queued", paths=[large])
+            wait_until("offered batch", lambda: any(f["id"] in queued["ids"] and f["status"] == "offered"
+                                                    for f in query(y, "list_files", "files")["files"]))
+            newer = f"copied after the batch {tag()}"
+            y.mark()
+            x.send(cmd="send_text", text=newer)
+            y.expect("newer clip", is_clip(text=newer, live=True))
+            y.mark()
+            y.send(cmd="accept_batch", batch=queued["batch"])
+            y.expect("accepted", lambda e: e.get("ev") == "file_answered" and e.get("accepted"))
+            late = y.expect("large batch arrived", lambda e: e.get("ev") == "file_batch" and e.get("batch") == queued["batch"], timeout=90)
+            assert late["apply"] is False, "a batch copied before a newer clip was applied"
+        finally:
+            x.quit(); y.quit()
+
+def scenario_repair(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """12.8: a member that was offline during a key rotation needs pairing again until it re-pairs."""
+    a = Peer(x_impl, x_cmd, f"{x_impl}-A", state=tempfile.mkdtemp(dir=tmp))
+    b = Peer(x_impl, x_cmd, f"{x_impl}-B", state=tempfile.mkdtemp(dir=tmp))
+    c = Peer(y_impl, y_cmd, f"{y_impl}-C", state=tempfile.mkdtemp(dir=tmp))
+
+    def repair_of(peer, member):
+        found = next((m for m in query(peer, "members", "members")["members"] if m.get("id") == member), {})
+        return found.get("repair")
+
+    try:
+        pair_qr(a, b)
+        pair_qr(a, c)
+        a.mark()
+        c.quit()
+        a.expect("C offline", lambda e: e.get("ev") == "peer_down" and e.get("id") == c.id, timeout=30)
+        b.mark()
+        a.send(cmd="remove", peer=b.id)
+        b.expect("B left", lambda e: e.get("ev") == "left", timeout=30)
+        wait_until("C flagged", lambda: repair_of(a, c.id) == "rekey", timeout=15)
+        c.restart()
+        c.send(cmd="connect", host="127.0.0.1", port=a.port)
+        time.sleep(2)
+        assert repair_of(a, c.id) == "rekey", "the flag cleared without pairing again"
+        pair_qr(a, c)
+        wait_until("flag cleared after pairing again", lambda: repair_of(a, c.id) is None, timeout=15)
+    finally:
+        a.quit(); b.quit(); c.quit()
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--impl", action="append", default=[], help="name=command")
     ap.add_argument("--only", default="")
-    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,mesh,readd,remote")
+    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,mesh,readd,remote,"
+                                                    "clear,pins,refused,rich,sensitive,fileclip,repair")
     ap.add_argument("--keep", action="store_true", help="keep temp state dirs")
     args = ap.parse_args()
     impls = detect()
@@ -661,6 +925,13 @@ def main():
         if xi == "swift":
             cases.append((f"file recovery {xi:>6} sends   {yi:<6}", scenario_file_recovery, (xi, xc, yi, yc, tmp)))
         cases.append((f"remote        {xi:>6} meets   {yi:<6}", scenario_remote, (xi, xc, yi, yc, tmp)))
+        cases.append((f"clear         {xi:>6} clears  {yi:<6}", scenario_clear, (xi, xc, yi, yc, tmp)))
+        cases.append((f"pins          {xi:>6} pins    {yi:<6}", scenario_pins, (xi, xc, yi, yc, tmp)))
+        cases.append((f"refused       {xi:>6} sends   {yi:<6}", scenario_refused, (xi, xc, yi, yc, tmp)))
+        cases.append((f"rich text     {xi:>6} sends   {yi:<6}", scenario_rich, (xi, xc, yi, yc, tmp)))
+        cases.append((f"sensitive     {xi:>6} sends   {yi:<6}", scenario_sensitive, (xi, xc, yi, yc, tmp)))
+        cases.append((f"copied files  {xi:>6} copies  {yi:<6}", scenario_fileclip, (xi, xc, yi, yc, tmp)))
+        cases.append((f"repair        {xi:>6} rotates {yi:<6}", scenario_repair, (xi, xc, yi, yc, tmp)))
     if len(names) >= 3:
         for perm in itertools.permutations(names, 3):
             cases.append(("mesh forward  " + " -> ".join(p[0] for p in perm), scenario_mesh, (list(perm), tmp)))
@@ -674,7 +945,9 @@ def main():
     if args.scenarios:
         wanted = {"pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
                   "readd": scenario_readd, "remote": scenario_remote, "files": scenario_files, "file-recovery": scenario_file_recovery,
-                  "clip-receipts": scenario_clip_receipts}
+                  "clip-receipts": scenario_clip_receipts, "clear": scenario_clear, "pins": scenario_pins,
+                  "refused": scenario_refused, "rich": scenario_rich, "sensitive": scenario_sensitive,
+                  "fileclip": scenario_fileclip, "repair": scenario_repair}
         keep = {wanted[s] for s in args.scenarios.split(",") if s in wanted}
         cases = [c for c in cases if c[1] in keep]
     failed = 0

@@ -433,6 +433,9 @@ inventory and are never forwarded by other group members.
 {"t":"file_status","id":"<uuid>","status":"completed"}
 ```
 
+File names travel in Unicode NFC (macOS hands out decomposed names): senders normalize before offering and receivers
+normalize what they store and show.
+
 1. The sender stages the file and persists its manifest before sending the offer. It repeats the offer on
    reconnect while the transfer is pending. The receiver stores the offer without binary data.
 2. The receiver checks storage and device policy before accepting. It can automatically accept files of at
