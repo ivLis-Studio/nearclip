@@ -637,13 +637,19 @@ internal sealed class AppModel
                 var paths = new List<string>();
                 foreach (var file in b.Files)
                 {
-                    var path = Path.Combine(dir, file.Name);
+                    var name = LocalFileName(file.Name);
+                    var path = Path.Combine(dir, name);
                     for (var n = 2; File.Exists(path) || Directory.Exists(path); n++)
-                        path = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(file.Name)} ({n}){Path.GetExtension(file.Name)}");
-                    using (var output = File.Create(path)) _node.ExportReceivedFile(file.Id, output);
-                    paths.Add(path);
+                        path = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+                    // One file that cannot be written does not cost the rest of the batch.
+                    try
+                    {
+                        using (var output = File.Create(path)) _node.ExportReceivedFile(file.Id, output);
+                        paths.Add(path);
+                    }
+                    catch (Exception e) { Log.Write("copied files: could not export one file: " + e.Message); }
                 }
-                return paths;
+                return paths.Count > 0 ? paths : null;
             }
             catch (Exception e)
             {
@@ -653,6 +659,21 @@ internal sealed class AppModel
         });
         if (paths is null || Settings.Paused) return;
         WriteFiles?.Invoke(b.Batch, paths);
+    }
+
+    static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
+    /// <summary>A received file name made safe for a Windows path. Names from a Mac may hold &lt;&gt;:"/\|?*, end in a dot
+    /// or a space, or be a device name such as CON; File.Create throws on those (or, for ':', writes an NTFS stream).</summary>
+    internal static string LocalFileName(string name)
+    {
+        var safe = new string(name.Select(c => c < ' ' || "<>:\"/\\|?*".IndexOf(c) >= 0 ? '_' : c).ToArray()).TrimEnd('.', ' ');
+        if (safe.Length == 0) safe = "File";
+        return ReservedNames.Contains(Path.GetFileNameWithoutExtension(safe).TrimEnd('.', ' ')) ? "_" + safe : safe;
     }
 
     // ------------------------------------------------------------------ app lock (DESIGN.md §7.3)
@@ -704,10 +725,13 @@ internal sealed class AppModel
         return true;
     }
 
-    /// <summary>Turns App lock on (after Windows Hello confirms it works) or off.</summary>
+    /// <summary>Turns App lock on (after Windows Hello confirms it works) or off. Turning it off asks for Windows Hello too,
+    /// since Settings opens from the tray while history is locked; once Windows Hello is gone it simply turns off.</summary>
     public async Task<bool> SetAppLockAsync(bool on, IntPtr hwnd)
     {
         if (on && !await AppLock.VerifyAsync(hwnd, Loc.Plain(Loc.S("Lock_Title")))) return false;
+        if (!on && Settings.AppLock && await AppLock.IsAvailableAsync()
+            && !await AppLock.VerifyAsync(hwnd, Loc.Plain(Loc.S("Locked_Title")))) return false;
         Settings.AppLock = on;
         _unlocked = true;
         SaveSettings();

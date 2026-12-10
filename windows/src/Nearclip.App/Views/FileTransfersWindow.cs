@@ -213,7 +213,7 @@ internal sealed class FileTransfersWindow : Window
                 {
                     var dir = Path.Combine(Path.GetTempPath(), "Nearclip", "Drag", item.Id);
                     Directory.CreateDirectory(dir);
-                    var path = Path.Combine(dir, item.Name);
+                    var path = Path.Combine(dir, AppModel.LocalFileName(item.Name));
                     if (!File.Exists(path))
                         await Task.Run(() =>
                         {
