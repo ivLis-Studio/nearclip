@@ -101,7 +101,7 @@ try
         StateDirectory = Path.GetFullPath(stateDir!),
         DeviceName = name,
         Platform = platform,
-        AppVersion = "1.1.0",
+        AppVersion = "1.4.0",
         Model = "dotnet",
         Port = port,
         SecretStore = new FileSecretStore(Path.Combine(Path.GetFullPath(stateDir!), "secrets")),

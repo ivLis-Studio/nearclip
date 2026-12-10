@@ -36,6 +36,11 @@ def listing_key(code: str, listing: dict) -> str | None:
     c = code.strip().lower()
     if c in listing:
         return c
+    # Chinese: Simplified (zh-hans, zh-cn, zh-sg) and Traditional (zh-hant, zh-tw, zh-hk, zh-mo) are different listings.
+    if c.startswith("zh"):
+        traditional = "hant" in c or c.split("-")[-1] in ("tw", "hk", "mo")
+        wanted = "zh-hant" if traditional else "zh-hans"
+        return wanted if wanted in listing else None
     base = c.split("-")[0]
     for key in listing:
         if key.split("-")[0] == base:

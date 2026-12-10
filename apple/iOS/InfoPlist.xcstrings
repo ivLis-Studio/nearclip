@@ -15,6 +15,36 @@
             "state": "translated",
             "value": "Nearclip이 이 Wi-Fi에 있는 내 다른 기기를 찾아 연결합니다."
           }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip 会查找并连接此 Wi-Fi 中你的其他设备。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclipは、このWi-Fi上にあるほかのデバイスを探して接続します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip 會在這個 Wi-Fi 網路上尋找並連接你的其他裝置。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip busca tus otros dispositivos en esta red Wi-Fi y se conecta a ellos."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip findet deine anderen Geräte in diesem Wi-Fi und verbindet sich mit ihnen."
+          }
         }
       }
     },
@@ -31,6 +61,36 @@
             "state": "translated",
             "value": "다른 기기에 표시된 연결 코드를 스캔하는 데 카메라를 사용합니다."
           }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip 使用相机扫描你其他设备上显示的配对二维码。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclipは、ほかのデバイスに表示されたペアリングコードをスキャンするためにカメラを使用します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip 會使用相機掃描你其他裝置上顯示的配對碼。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip usa la cámara para escanear el código de vinculación que aparece en tu otro dispositivo."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip verwendet die Kamera, um den Kopplungscode auf deinem anderen Gerät zu scannen."
+          }
         }
       }
     },
@@ -46,6 +106,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "앱 잠금이 켜져 있으면 Face ID로 기록의 잠금을 해제합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开“App 锁”后，Nearclip 会使用面容 ID 解锁你的历史记录。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclipは、アプリロックがオンのときにFace IDを使って履歴のロックを解除します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟「App 鎖定」時，Nearclip 會使用 Face ID 解鎖你的記錄。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip usa Face ID para desbloquear tu historial cuando el bloqueo de la app está activado."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip verwendet Face ID, um deinen Verlauf zu entsperren, wenn die App-Sperre aktiv ist."
           }
         }
       }

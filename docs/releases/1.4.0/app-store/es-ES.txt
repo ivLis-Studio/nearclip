@@ -1,0 +1,9 @@
+• Los elementos fijados y los fragmentos guardados ahora se sincronizan en todos tus dispositivos, y el formato, como la negrita y los enlaces, se conserva.
+• Los números de tarjeta, claves de API y claves privadas que copias se ocultan y se eliminan de todos los dispositivos a los 10 minutos.
+• Bloqueo de la app con Face ID, Touch ID o tu código.
+• Copia el texto de una imagen, reconocido en tu dispositivo.
+• Arrastrar y soltar en tu historial.
+• iPhone y iPad: widget Recientes, un control para el Centro de control y acciones de Atajos.
+• Mac: los archivos que copias en el Finder llegan a tus otros Mac listos para pegar.
+• Al borrar el historial también se eliminan los elementos que este dispositivo nunca recibió, y se conservan los fijados.
+• Ahora en japonés, chino, español y alemán.

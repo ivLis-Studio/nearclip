@@ -34,7 +34,8 @@ class App:
                    NC_DEFAULTS_SUITE=self.suite, NC_PASTEBOARD=PASTEBOARD)
         if snapshot:
             env["NC_SNAPSHOT"] = snapshot
-        args = [self.binary, "-AppleLanguages", f"({self.lang})", "-AppleLocale", "ko_KR" if self.lang == "ko" else "en_US"]
+        locales = {"ko": "ko_KR", "ja": "ja_JP", "zh-Hans": "zh_CN", "zh-Hant": "zh_TW", "es": "es_ES", "de": "de_DE"}
+        args = [self.binary, "-AppleLanguages", f"({self.lang})", "-AppleLocale", locales.get(self.lang, "en_US")]
         self.proc = subprocess.Popen(args, env=env, stdout=open(os.path.join(self.base, "app.log"), "a"), stderr=subprocess.STDOUT)
 
     def stop(self):
@@ -80,7 +81,7 @@ def wait_snapshot(path, timeout=20):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dd", default=os.path.join(ROOT, "apple/build/dd"))
-    ap.add_argument("--lang", choices=["en", "ko"], default="en")
+    ap.add_argument("--lang", choices=["en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "de"], default="en")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     out = os.path.abspath(args.out)

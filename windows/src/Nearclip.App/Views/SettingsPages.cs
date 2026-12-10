@@ -154,9 +154,14 @@ internal sealed class SettingsPages
         p.Children.Add(Card("\uE790", Loc.S("Gen_Theme"), "", theme));
         var lang = new ComboBox { MinWidth = 220 };
         lang.Items.Add(Loc.S("Gen_LangSystem"));
-        lang.Items.Add("English");
-        lang.Items.Add("한국어");
-        lang.SelectedIndex = S.Language switch { "en-US" => 1, "ko-KR" => 2, _ => 0 };
+        // Each language in its own name; the codes match Strings\<code>\Resources.resw.
+        (string Code, string Name)[] languages =
+        [
+            ("en-US", "English"), ("ko-KR", "한국어"), ("ja-JP", "日本語"), ("zh-Hans", "简体中文"),
+            ("zh-Hant", "繁體中文"), ("es-ES", "Español"), ("de-DE", "Deutsch"),
+        ];
+        foreach (var (_, label) in languages) lang.Items.Add(label);
+        lang.SelectedIndex = Array.FindIndex(languages, l => l.Code == S.Language) + 1;
         AutomationProperties.SetName(lang, Loc.S("Gen_Language"));
         _restartBar = new InfoBar { IsClosable = false, IsOpen = false, Severity = InfoBarSeverity.Informational, Message = Loc.S("Gen_RestartNeeded"), Margin = new Thickness(0, 4, 0, 0) };
         var restart = new Button { Content = Loc.S("Gen_RestartNow") };
@@ -164,7 +169,7 @@ internal sealed class SettingsPages
         _restartBar.ActionButton = restart;
         lang.SelectionChanged += (_, _) =>
         {
-            S.Language = lang.SelectedIndex switch { 1 => "en-US", 2 => "ko-KR", _ => "" };
+            S.Language = lang.SelectedIndex > 0 ? languages[lang.SelectedIndex - 1].Code : "";
             Model.SaveSettings();
             _restartBar.IsOpen = true;
         };

@@ -4,6 +4,7 @@
     python3 tools/l10n/l10n.py export-apple ja > /tmp/ja-apple.json   # what to translate in the Apple catalogs
     python3 tools/l10n/l10n.py merge-apple ja /tmp/ja-apple.json       # write translations into the catalogs
     python3 tools/l10n/l10n.py check [ja ...]                          # placeholders, missing and extra keys
+    python3 tools/l10n/l10n.py merge-store ja 1.4.0                    # listings and What's New from /tmp/nc-l10n/ja
 
 Language codes are Apple's (ja, zh-Hans, zh-Hant, es, de). Android and Windows folders:
     ja       values-ja        Strings/ja-JP
@@ -19,6 +20,10 @@ import xml.etree.ElementTree as ET
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LANGS = {"ja": ("values-ja", "ja-JP"), "zh-Hans": ("values-zh-rCN", "zh-Hans"), "zh-Hant": ("values-zh-rTW", "zh-Hant"),
          "es": ("values-es", "es-ES"), "de": ("values-de", "de-DE")}
+# Store locale codes per language: App Store Connect, Google Play, Partner Center (docs/store/microsoft-listing.json key).
+STORE_LOCALES = {"ja": (["ja"], ["ja-JP"], "ja-jp"), "zh-Hans": (["zh-Hans"], ["zh-CN"], "zh-hans"),
+                 "zh-Hant": (["zh-Hant"], ["zh-TW"], "zh-hant"), "es": (["es-ES", "es-MX"], ["es-ES", "es-419"], "es-es"),
+                 "de": (["de-DE"], ["de-DE"], "de-de")}
 ANDROID_RES = os.path.join(ROOT, "android/app/src/main/res")
 WINDOWS_STRINGS = os.path.join(ROOT, "windows/src/Nearclip.App/Strings")
 APPLE_FORMAT = re.compile(r"%(?:\d+\$)?(?:ll|l|h|hh|q|z|t|j)?[@dDuUxXoOfFeEgGcCsSpaA]|%%|\$\{[A-Za-z]+\}")
@@ -102,6 +107,53 @@ def merge_apple(lang, source):
     print(f"merged {lang} into {len(data)} catalogs")
 
 
+def _json_write(path, raw, data):
+    indent = 2
+    for line in raw.splitlines()[1:]:
+        stripped = len(line) - len(line.lstrip(" "))
+        if stripped:
+            indent = stripped
+            break
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(json.dumps(data, indent=indent, ensure_ascii=False) + ("\n" if raw.endswith("\n") else ""))
+
+
+def merge_store(lang, version):
+    """Copies a localizer's /tmp/nc-l10n/<lang>/store.json and What's New texts into docs/store and docs/releases."""
+    base = os.path.join("/tmp/nc-l10n", lang)
+    src = json.load(open(os.path.join(base, "store.json"), encoding="utf-8"))
+    app_locales, play_locales, ms_key = STORE_LOCALES[lang]
+    path = os.path.join(ROOT, "docs/store/app-store.json")
+    raw = open(path, encoding="utf-8").read()
+    d = json.loads(raw)
+    for loc in app_locales:
+        d[loc] = {k: src["app-store"][k] for k in d["en-US"] if k in src["app-store"]}
+    _json_write(path, raw, d)
+    path = os.path.join(ROOT, "docs/store/google-play.json")
+    raw = open(path, encoding="utf-8").read()
+    d = json.loads(raw)
+    for loc in play_locales:
+        d[loc] = {k: src["google-play"].get(k, d["en-US"][k]) for k in d["en-US"]}
+    _json_write(path, raw, d)
+    path = os.path.join(ROOT, "docs/store/microsoft-listing.json")
+    raw = open(path, encoding="utf-8").read()
+    d = json.loads(raw)
+    d[ms_key] = {k: src["microsoft"].get(k, d["en-us"][k]) for k in d["en-us"]}
+    _json_write(path, raw, d)
+    notes = os.path.join(ROOT, "docs/releases", version)
+    for name, folder, locales, pattern in (("whatsnew-play.txt", "play", play_locales, "whatsnew-{}"),
+                                          ("whatsnew-appstore.txt", "app-store", app_locales, "{}.txt")):
+        text_path = os.path.join(base, name)
+        if not os.path.exists(text_path):
+            print(f"  no {name} for {lang}")
+            continue
+        body = open(text_path, encoding="utf-8").read().strip() + "\n"
+        for loc in locales:
+            with open(os.path.join(notes, folder, pattern.format(loc)), "w", encoding="utf-8") as f:
+                f.write(body)
+    print(f"merged {lang} store listings ({', '.join(app_locales)} / {', '.join(play_locales)} / {ms_key})")
+
+
 def android_strings(folder):
     path = os.path.join(ANDROID_RES, folder, "strings.xml")
     if not os.path.exists(path):
@@ -166,9 +218,12 @@ def check(langs):
                 if "#" not in name:
                     report(f"android: missing {name}")
             for name in sorted(set(strings) - set(base_android)):
-                report(f"android: extra {name}")
+                # Languages may need plural forms English has not (Spanish "many", for example).
+                if "#" not in name or name.split("#")[0] + "#other" not in base_android:
+                    report(f"android: extra {name}")
             for name, value in strings.items():
-                if name in base_android and placeholders(ANDROID_FORMAT, base_android[name]) != placeholders(ANDROID_FORMAT, value):
+                source = base_android.get(name) or (base_android.get(name.split("#")[0] + "#other") if "#" in name else None)
+                if source is not None and placeholders(ANDROID_FORMAT, source) != placeholders(ANDROID_FORMAT, value):
                     report(f"android {name}: placeholders differ in {value!r}")
             raw = open(path, encoding="utf-8").read()
             if re.search(r"(?<!\\)'", re.sub(r"<!--.*?-->", "", raw, flags=re.S).split("<resources", 1)[-1]):
@@ -193,6 +248,8 @@ def main():
         export_apple(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "merge-apple":
         merge_apple(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] == "merge-store":
+        merge_store(sys.argv[2], sys.argv[3])
     elif len(sys.argv) >= 2 and sys.argv[1] == "check":
         return check(sys.argv[2:] or list(LANGS))
     else:

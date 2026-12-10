@@ -1,0 +1,361 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="ThisPC" xml:space="preserve"><value>このPC</value></data>
+  <data name="Status_Paused" xml:space="preserve"><value>同期を一時停止中</value></data>
+  <data name="Status_NoDevices" xml:space="preserve"><value>ほかのデバイスがまだありません</value></data>
+  <data name="Status_Waiting" xml:space="preserve"><value>デバイスを待っています</value></data>
+  <data name="Status_Connected1" xml:space="preserve"><value>1台のデバイスに接続中</value></data>
+  <data name="Status_ConnectedN" xml:space="preserve"><value>{0}台のデバイスに接続中</value></data>
+  <data name="AnotherDevice" xml:space="preserve"><value>別のデバイス</value></data>
+  <data name="Kind_Image" xml:space="preserve"><value>画像</value></data>
+  <data name="TooLarge" xml:space="preserve"><value>サイズが大きすぎて同期できません</value></data>
+  <data name="Fail_Declined" xml:space="preserve"><value>相手のデバイスで拒否されました。</value></data>
+  <data name="Fail_Expired" xml:space="preserve"><value>コードの有効期限が切れました。相手のデバイスで新しいコードを表示してください。</value></data>
+  <data name="Fail_Unreachable" xml:space="preserve"><value>デバイスに接続できませんでした。両方のデバイスが同じWi-Fiにあるか確認するか、両方でリモート接続をオンにしてください。</value></data>
+  <data name="Fail_Timeout" xml:space="preserve"><value>相手のデバイスから時間内に応答がありませんでした。</value></data>
+  <data name="Fail_Busy" xml:space="preserve"><value>相手のデバイスは別のデバイスとペアリング中です。しばらくしてからもう一度お試しください。</value></data>
+  <data name="Fail_Self" xml:space="preserve"><value>これはこのデバイスです。</value></data>
+  <data name="Fail_BadLink" xml:space="preserve"><value>Nearclipのペアリングコードではありません。</value></data>
+  <data name="Fail_Generic" xml:space="preserve"><value>ペアリングできませんでした。もう一度お試しください。</value></data>
+  <data name="Pair_Joined" xml:space="preserve"><value>「{0}」がマイデバイスに追加されました。</value></data>
+  <data name="Removed_Notice" xml:space="preserve"><value>このPCはマイデバイスから削除されました。</value></data>
+  <data name="Time_JustNow" xml:space="preserve"><value>たった今</value></data>
+  <data name="Time_Minutes" xml:space="preserve"><value>{0}分前</value></data>
+  <data name="Time_Hours" xml:space="preserve"><value>{0}時間前</value></data>
+  <data name="Time_Yesterday" xml:space="preserve"><value>昨日</value></data>
+  <data name="Time_Days" xml:space="preserve"><value>{0}日前</value></data>
+  <data name="Devices_LastSeen" xml:space="preserve"><value>最終接続：{0}</value></data>
+  <data name="Devices_NotNearby" xml:space="preserve"><value>近くにありません</value></data>
+  <data name="Section_Today" xml:space="preserve"><value>今日</value></data>
+  <data name="Section_Yesterday" xml:space="preserve"><value>昨日</value></data>
+  <data name="Section_Pinned" xml:space="preserve"><value>ピン留め</value></data>
+  <data name="DeleteEverywhere" xml:space="preserve"><value>すべてのデバイスから削除</value></data>
+  <data name="Unpin" xml:space="preserve"><value>ピン留めを解除</value></data>
+  <data name="Pin" xml:space="preserve"><value>ピン留め</value></data>
+  <data name="Row_Accessible" xml:space="preserve"><value>{0}、{1}から、{2}</value></data>
+  <data name="Copy" xml:space="preserve"><value>コピー</value></data>
+  <data name="OpenLink" xml:space="preserve"><value>リンクを開く</value></data>
+  <data name="More" xml:space="preserve"><value>その他</value></data>
+  <data name="AddDevice" xml:space="preserve"><value>デバイスを追加</value></data>
+  <data name="AddDevice_Ellipsis" xml:space="preserve"><value>デバイスを追加…</value></data>
+  <data name="Settings_Ellipsis" xml:space="preserve"><value>設定…</value></data>
+  <data name="Quit" xml:space="preserve"><value>Nearclipを終了</value></data>
+  <data name="Search_Placeholder" xml:space="preserve"><value>履歴を検索</value></data>
+  <data name="Filter_All" xml:space="preserve"><value>すべて</value></data>
+  <data name="Filter_Text" xml:space="preserve"><value>テキスト</value></data>
+  <data name="Filter_Links" xml:space="preserve"><value>リンク</value></data>
+  <data name="Filter_Images" xml:space="preserve"><value>画像</value></data>
+  <data name="Filter_Pinned" xml:space="preserve"><value>ピン留め</value></data>
+  <data name="Resume" xml:space="preserve"><value>同期を再開</value></data>
+  <data name="PauseSyncing" xml:space="preserve"><value>同期を一時停止</value></data>
+  <data name="Paused_Body" xml:space="preserve"><value>再開するまで送受信は行われません。</value></data>
+  <data name="Copied" xml:space="preserve"><value>コピーしました</value></data>
+  <data name="Empty_NoMatches" xml:space="preserve"><value>一致する項目はありません</value></data>
+  <data name="Empty_TryDifferent" xml:space="preserve"><value>別のキーワードやフィルターをお試しください。</value></data>
+  <data name="Empty_Title" xml:space="preserve"><value>まだ何もありません</value></data>
+  <data name="Empty_Body" xml:space="preserve"><value>いずれかのデバイスで何かをコピーしてみましょう。</value></data>
+  <data name="Connected" xml:space="preserve"><value>接続済み</value></data>
+  <data name="Menu_Open" xml:space="preserve"><value>履歴を開く</value></data>
+  <data name="Toast_CopiedFrom" xml:space="preserve"><value>{0}からコピー</value></data>
+  <data name="Toast_ImageSize" xml:space="preserve"><value>画像 · {0}×{1}</value></data>
+  <data name="Toast_Receiving" xml:space="preserve"><value>{0}から画像を受信中…</value></data>
+  <data name="Toast_Preparing" xml:space="preserve"><value>準備中…</value></data>
+  <data name="Toast_ImageFrom" xml:space="preserve"><value>{0}からの画像</value></data>
+  <data name="Toast_SavedToHistory" xml:space="preserve"><value>履歴に保存しました</value></data>
+  <data name="Toast_ReceiveFailed" xml:space="preserve"><value>画像を受信できませんでした</value></data>
+  <data name="Toast_CopyAgain" xml:space="preserve"><value>{0}でもう一度コピーしてください。</value></data>
+  <data name="Toast_CodeArrived" xml:space="preserve"><value>{0}から確認コードが届きました。コピーしますか？</value></data>
+  <data name="Toast_NotNow" xml:space="preserve"><value>後で</value></data>
+  <data name="Add_QrAccessible" xml:space="preserve"><value>ペアリング用QRコード</value></data>
+  <data name="Add_ScanTitle" xml:space="preserve"><value>スキャンしてスマートフォンを追加</value></data>
+  <data name="Add_ScanBody" xml:space="preserve"><value>スマートフォンのカメラかNearclipアプリを使ってください。</value></data>
+  <data name="Add_Address" xml:space="preserve"><value>{0} · ポート {1}</value></data>
+  <data name="Add_NewCode" xml:space="preserve"><value>新しいコードまで {0}</value></data>
+  <data name="Add_ReadyToPair" xml:space="preserve"><value>ペアリング待機中</value></data>
+  <data name="Pair" xml:space="preserve"><value>ペアリング</value></data>
+  <data name="Firewall_AllowLink" xml:space="preserve"><value>Windows ファイアウォールがデバイスをブロックする可能性があります。許可…</value></data>
+  <data name="Nearby" xml:space="preserve"><value>近くのデバイス</value></data>
+  <data name="Add_NearbyBody" xml:space="preserve"><value>このネットワーク上にある、まだ追加していないパソコンやスマートフォンです。</value></data>
+  <data name="Add_Looking" xml:space="preserve"><value>デバイスを探しています…</value></data>
+  <data name="Add_LookingBody" xml:space="preserve"><value>ほかのデバイスでNearclipを開くと、ここに表示されます。</value></data>
+  <data name="Add_ConnectByAddress" xml:space="preserve"><value>アドレスで接続</value></data>
+  <data name="Add_IpAddress" xml:space="preserve"><value>IPアドレス</value></data>
+  <data name="Add_Port" xml:space="preserve"><value>ポート</value></data>
+  <data name="Add_PasteLink" xml:space="preserve"><value>またはnearclip://リンクを貼り付け</value></data>
+  <data name="Join" xml:space="preserve"><value>参加</value></data>
+  <data name="Pair_CodeAccessible" xml:space="preserve"><value>ペアリングコード {0}</value></data>
+  <data name="Join_Connecting" xml:space="preserve"><value>「{0}」に接続中…</value></data>
+  <data name="Cancel" xml:space="preserve"><value>キャンセル</value></data>
+  <data name="Join_Waiting" xml:space="preserve"><value>確認を待っています…</value></data>
+  <data name="Join_ConfirmTitle" xml:space="preserve"><value>「{0}」で確認してください</value></data>
+  <data name="Join_ConfirmBody" xml:space="preserve"><value>「{0}」に同じコードが表示されていることを確認し、そのデバイスで「追加」を選択してください。</value></data>
+  <data name="Join_SuccessTitle" xml:space="preserve"><value>接続しました</value></data>
+  <data name="Join_SuccessBody" xml:space="preserve"><value>このPCは「{0}」およびほかのデバイスと同期するようになりました。</value></data>
+  <data name="Done" xml:space="preserve"><value>完了</value></data>
+  <data name="Join_FailedTitle" xml:space="preserve"><value>接続できませんでした</value></data>
+  <data name="OK" xml:space="preserve"><value>OK</value></data>
+  <data name="Prompt_Title" xml:space="preserve"><value>「{0}」を追加しますか？</value></data>
+  <data name="Prompt_Body" xml:space="preserve"><value>「{0}」にこのコードが表示されていることを確認してください。</value></data>
+  <data name="Add" xml:space="preserve"><value>追加</value></data>
+  <data name="Decline" xml:space="preserve"><value>拒否</value></data>
+  <data name="Tagline" xml:space="preserve"><value>ここでコピー、あちらで貼り付け。</value></data>
+  <data name="Tagline_TwoLines" xml:space="preserve"><value>ここでコピー、
+あちらで貼り付け。</value></data>
+  <data name="Onb_WelcomeBody" xml:space="preserve"><value>Nearclipは、Wi-Fi経由でデバイスのクリップボードを同期します。データがネットワークの外に出ることはありません。</value></data>
+  <data name="Onb_SetupTitle" xml:space="preserve"><value>かんたん設定</value></data>
+  <data name="Onb_SetupBody" xml:space="preserve"><value>Nearclipが求めるのは、同期に必要な許可だけです。</value></data>
+  <data name="Onb_DevicesTitle" xml:space="preserve"><value>デバイスを追加</value></data>
+  <data name="Onb_DevicesBody" xml:space="preserve"><value>ほかのデバイスにNearclipをインストールしてから、コードをスキャンするか、下のリストから選択してください。</value></data>
+  <data name="Back" xml:space="preserve"><value>戻る</value></data>
+  <data name="Onb_LocalTitle" xml:space="preserve"><value>ローカルネットワークのみ</value></data>
+  <data name="Onb_LocalBody" xml:space="preserve"><value>デバイス同士が直接通信します。サーバーもアカウントも不要です。</value></data>
+  <data name="Onb_E2eTitle" xml:space="preserve"><value>エンドツーエンドで暗号化</value></data>
+  <data name="Onb_E2eBody" xml:space="preserve"><value>コピーした内容を読み取れるのは、ペアリングした自分のデバイスだけです。</value></data>
+  <data name="Onb_PlatformsTitle" xml:space="preserve"><value>Mac、Windows、Android、iPhone</value></data>
+  <data name="Onb_PlatformsBody" xml:space="preserve"><value>テキストも画像も、すべてのデバイスで同じ履歴に。</value></data>
+  <data name="Firewall_Allow" xml:space="preserve"><value>許可…</value></data>
+  <data name="Firewall_Title" xml:space="preserve"><value>Windows ファイアウォール</value></data>
+  <data name="Firewall_Body" xml:space="preserve"><value>Windowsから確認されたら、プライベート ネットワークでNearclipを許可してください。ほかのデバイスがこのPCに接続できるようになります。</value></data>
+  <data name="Firewall_PublicBody" xml:space="preserve"><value>このネットワークは「パブリック」に設定されています。ほかのデバイスがこのPCに接続できるよう、「許可…」を選択してください。</value></data>
+  <data name="Firewall_BlockedBody" xml:space="preserve"><value>Windows ファイアウォールがほかのデバイスをブロックしています。「許可…」を選択すると、このPCに接続できるようになります。</value></data>
+  <data name="Firewall_AllowedBody" xml:space="preserve"><value>このネットワークでは、ほかのデバイスがこのPCに接続できます。</value></data>
+  <data name="Gen_Shortcut" xml:space="preserve"><value>履歴を開くショートカットキー</value></data>
+  <data name="Onb_ShortcutBody" xml:space="preserve"><value>どこでも{0}を押すと履歴が開きます。キーは設定で変更できます。</value></data>
+  <data name="Gen_OpenAtLogin" xml:space="preserve"><value>サインイン時に開く</value></data>
+  <data name="Gen_OpenAtLoginBody" xml:space="preserve"><value>サインインすると、Nearclipが通知領域で静かに起動します。</value></data>
+  <data name="Allowed" xml:space="preserve"><value>許可済み</value></data>
+  <data name="Firewall_Blocked" xml:space="preserve"><value>ブロック中</value></data>
+  <data name="Firewall_AskedWhenNeeded" xml:space="preserve"><value>必要なときに確認されます</value></data>
+  <data name="Firewall_Off" xml:space="preserve"><value>ファイアウォールはオフ</value></data>
+  <data name="Firewall_NotYet" xml:space="preserve"><value>まだ許可されていません</value></data>
+  <data name="GetStarted" xml:space="preserve"><value>はじめる</value></data>
+  <data name="Continue" xml:space="preserve"><value>続行</value></data>
+  <data name="SkipForNow" xml:space="preserve"><value>今はスキップ</value></data>
+  <data name="SettingsTitle" xml:space="preserve"><value>Nearclipの設定</value></data>
+  <data name="Page_General" xml:space="preserve"><value>全般</value></data>
+  <data name="Page_Devices" xml:space="preserve"><value>デバイス</value></data>
+  <data name="Page_Privacy" xml:space="preserve"><value>プライバシー</value></data>
+  <data name="Page_History" xml:space="preserve"><value>履歴</value></data>
+  <data name="Page_About" xml:space="preserve"><value>バージョン情報</value></data>
+  <data name="On" xml:space="preserve"><value>オン</value></data>
+  <data name="Off" xml:space="preserve"><value>オフ</value></data>
+  <data name="Gen_Name" xml:space="preserve"><value>名前</value></data>
+  <data name="Gen_NameBody" xml:space="preserve"><value>この名前がほかのデバイスに表示されます。</value></data>
+  <data name="Gen_Sync" xml:space="preserve"><value>同期</value></data>
+  <data name="Gen_PauseBody" xml:space="preserve"><value>再開するまで送受信は行われません。</value></data>
+  <data name="Gen_AutoApply" xml:space="preserve"><value>受信したクリップを自動でコピー</value></data>
+  <data name="Gen_AutoApplyBody" xml:space="preserve"><value>ほかのデバイスでコピーしたクリップが、このPCのクリップボードに直接入ります。</value></data>
+  <data name="Gen_SyncImages" xml:space="preserve"><value>画像を同期</value></data>
+  <data name="Gen_SyncImagesBody" xml:space="preserve"><value>32 MBまでの画像を送受信します。</value></data>
+  <data name="Gen_Toasts" xml:space="preserve"><value>クリップを受信したら通知を表示</value></data>
+  <data name="Gen_ToastsBody" xml:space="preserve"><value>タスク バーの上に小さなカードが少しの間表示されます。</value></data>
+  <data name="Gen_Paste" xml:space="preserve"><value>履歴から選んだら貼り付け</value></data>
+  <data name="Gen_PasteBody" xml:space="preserve"><value>ショートカットキーで履歴を開いた場合、使用していたアプリでNearclipが代わりにCtrl+Vを押します。</value></data>
+  <data name="Gen_Appearance" xml:space="preserve"><value>外観</value></data>
+  <data name="Gen_Theme" xml:space="preserve"><value>テーマ</value></data>
+  <data name="Gen_ThemeSystem" xml:space="preserve"><value>Windowsの設定を使用</value></data>
+  <data name="Gen_ThemeLight" xml:space="preserve"><value>ライト</value></data>
+  <data name="Gen_ThemeDark" xml:space="preserve"><value>ダーク</value></data>
+  <data name="Gen_Language" xml:space="preserve"><value>言語</value></data>
+  <data name="Gen_LangSystem" xml:space="preserve"><value>Windowsの設定を使用</value></data>
+  <data name="Gen_RestartNeeded" xml:space="preserve"><value>新しい言語を使用するには、Nearclipを再起動してください。</value></data>
+  <data name="Gen_RestartNow" xml:space="preserve"><value>今すぐ再起動</value></data>
+  <data name="Gen_ShortcutBody" xml:space="preserve"><value>どのアプリからでも履歴を開けます。</value></data>
+  <data name="Gen_ShortcutTaken" xml:space="preserve"><value>このショートカットキーはほかのアプリで使用されています。別のキーを選択してください。</value></data>
+  <data name="Gen_TypeShortcut" xml:space="preserve"><value>キーを押してください…</value></data>
+  <data name="Rename_Ellipsis" xml:space="preserve"><value>名前を変更…</value></data>
+  <data name="Rename_Title" xml:space="preserve"><value>このPCの名前を変更</value></data>
+  <data name="Rename" xml:space="preserve"><value>名前を変更</value></data>
+  <data name="Dev_Address" xml:space="preserve"><value>アドレス</value></data>
+  <data name="Dev_AddressBody" xml:space="preserve"><value>ほかのデバイスはこのアドレスでこのPCに接続します。</value></data>
+  <data name="MyDevices" xml:space="preserve"><value>マイデバイス</value></data>
+  <data name="Advanced" xml:space="preserve"><value>詳細設定</value></data>
+  <data name="Dev_LeaveButton" xml:space="preserve"><value>退出…</value></data>
+  <data name="Dev_LeaveConfirmTitle" xml:space="preserve"><value>マイデバイスから退出しますか？</value></data>
+  <data name="Dev_LeaveConfirmBody" xml:space="preserve"><value>ほかのデバイスはこのPCと同期しなくなります。いつでも再び追加できます。</value></data>
+  <data name="Dev_Leave" xml:space="preserve"><value>退出</value></data>
+  <data name="Dev_LeaveTitle" xml:space="preserve"><value>マイデバイスから退出</value></data>
+  <data name="Dev_LeaveBody" xml:space="preserve"><value>このPCは同期を停止し、新しい空のグループで始め直します。履歴はこのPCに残ります。</value></data>
+  <data name="Dev_EmptyTitle" xml:space="preserve"><value>ほかのデバイスがまだありません</value></data>
+  <data name="Dev_EmptyBody" xml:space="preserve"><value>スマートフォンか別のパソコンを追加して同期を始めましょう。</value></data>
+  <data name="Remove_Ellipsis" xml:space="preserve"><value>削除…</value></data>
+  <data name="Remove_Title" xml:space="preserve"><value>「{0}」を削除しますか？</value></data>
+  <data name="Remove_Body" xml:space="preserve"><value>同期が停止し、暗号化キーが変更されます。オフラインのデバイスや古いバージョンを使用しているデバイスは、もう一度ペアリングする必要があります。</value></data>
+  <data name="Remove" xml:space="preserve"><value>削除</value></data>
+  <data name="Priv_PasswordManagers" xml:space="preserve"><value>パスワード管理アプリ</value></data>
+  <data name="Priv_Skip" xml:space="preserve"><value>パスワードと非公開の項目を除外</value></data>
+  <data name="Priv_SkipBody" xml:space="preserve"><value>パスワード管理アプリが非公開に指定した項目は、記録も同期もされません。</value></data>
+  <data name="Priv_Ignore" xml:space="preserve"><value>以下のアプリでのコピーを無視</value></data>
+  <data name="Priv_AddApp" xml:space="preserve"><value>アプリを追加…</value></data>
+  <data name="Priv_Encryption" xml:space="preserve"><value>暗号化</value></data>
+  <data name="Priv_EncryptionBody" xml:space="preserve"><value>デバイス同士は、ローカルネットワーク上で、またはリモート接続がオンのときはTailscale経由で直接通信します。すべてのデータは自分のデバイスだけが持つ鍵でエンドツーエンドで暗号化され、Nearclipはサーバーを運用していません。</value></data>
+  <data name="Hist_1Day" xml:space="preserve"><value>1日</value></data>
+  <data name="Hist_7Days" xml:space="preserve"><value>7日</value></data>
+  <data name="Hist_30Days" xml:space="preserve"><value>30日</value></data>
+  <data name="Hist_Forever" xml:space="preserve"><value>無期限</value></data>
+  <data name="Hist_Keep" xml:space="preserve"><value>履歴の保存期間</value></data>
+  <data name="Hist_KeepBody" xml:space="preserve"><value>ピン留めしたクリップは、解除するまで保存されます。履歴には最大1,000件のクリップが保存されます。</value></data>
+  <data name="Hist_Clips" xml:space="preserve"><value>クリップ</value></data>
+  <data name="Hist_ClearSection" xml:space="preserve"><value>管理</value></data>
+  <data name="Hist_ClearButton" xml:space="preserve"><value>消去…</value></data>
+  <data name="Hist_ClearConfirmTitle" xml:space="preserve"><value>すべてのデバイスで履歴を消去しますか？</value></data>
+  <data name="Hist_ClearConfirmBody" xml:space="preserve"><value>ピン留めした項目は残ります。</value></data>
+  <data name="Hist_ClearConfirm" xml:space="preserve"><value>消去</value></data>
+  <data name="Hist_Clear" xml:space="preserve"><value>履歴を消去</value></data>
+  <data name="Hist_ClearBody" xml:space="preserve"><value>すべてのデバイスでクリップを削除します。ピン留めした項目は残ります。</value></data>
+  <data name="About_Version" xml:space="preserve"><value>バージョン {0}</value></data>
+  <data name="About_OpenSource" xml:space="preserve"><value>オープンソースソフトウェア</value></data>
+  <data name="About_LicenseTexts" xml:space="preserve"><value>ライセンス本文を表示</value></data>
+  <data name="Remote_Section" xml:space="preserve"><value>リモート接続</value></data>
+  <data name="Remote_Toggle" xml:space="preserve"><value>ネットワークをまたいで同期</value></data>
+  <data name="Remote_Body" xml:space="preserve"><value>自宅、職場、モバイルデータ通信など、異なるネットワーク間でもデバイスをつなぎます。無料のTailscaleアカウントを使用し、クリップはエンドツーエンドで暗号化されたままです。</value></data>
+  <data name="Remote_Starting" xml:space="preserve"><value>起動中…</value></data>
+  <data name="Remote_Paused" xml:space="preserve"><value>一時停止中</value></data>
+  <data name="Remote_PausedHint" xml:space="preserve"><value>同期を再開すると、再びオンになります。</value></data>
+  <data name="Remote_NeedsLogin" xml:space="preserve"><value>Tailscaleにログインすると、オンになります。</value></data>
+  <data name="Remote_Waiting" xml:space="preserve"><value>ログインを待っています…</value></data>
+  <data name="Remote_SignIn" xml:space="preserve"><value>Tailscaleでログイン</value></data>
+  <data name="Remote_NeedsApproval" xml:space="preserve"><value>Tailscaleの管理コンソールでこのデバイスを承認してください。</value></data>
+  <data name="Remote_On" xml:space="preserve"><value>オン</value></data>
+  <data name="Remote_OnAccount" xml:space="preserve"><value>オン · {0}</value></data>
+  <data name="Remote_ThisDevice" xml:space="preserve"><value>このデバイス：{0}</value></data>
+  <data name="Remote_Hint" xml:space="preserve"><value>ほかのデバイスでも同じアカウントでログインしてください。</value></data>
+  <data name="Remote_Error" xml:space="preserve"><value>リモート接続を開始できませんでした。{0}</value></data>
+  <data name="Remote_Retry" xml:space="preserve"><value>再試行</value></data>
+  <data name="Remote_SignOut" xml:space="preserve"><value>Tailscaleからログアウト</value></data>
+  <data name="Remote_Suggest" xml:space="preserve"><value>別のネットワークにいる場合は、リモート接続をオンにしてください。</value></data>
+  <data name="Connected_SameNetwork" xml:space="preserve"><value>接続済み · 同じネットワーク</value></data>
+  <data name="Connected_Remote" xml:space="preserve"><value>接続済み · リモート</value></data>
+  <data name="About_Direct" xml:space="preserve"><value>デバイス間で直接接続</value></data>
+  <data name="SyncSettings_Title" xml:space="preserve"><value>同期設定…</value></data>
+  <data name="SyncPolicy_Send" xml:space="preserve"><value>このデバイスに送信</value></data>
+  <data name="SyncPolicy_Receive" xml:space="preserve"><value>このデバイスから受信</value></data>
+  <data name="SyncPolicy_Images" xml:space="preserve"><value>画像を含める</value></data>
+  <data name="SyncPolicy_Codes" xml:space="preserve"><value>確認コードを含める</value></data>
+  <data name="Save" xml:space="preserve"><value>保存</value></data>
+  <data name="Files_Title" xml:space="preserve"><value>転送</value></data>
+  <data name="Files_TitleCount" xml:space="preserve"><value>転送（{0}）</value></data>
+  <data name="Files_Send" xml:space="preserve"><value>ファイルを送信…</value></data>
+  <data name="Files_SendLatest" xml:space="preserve"><value>最新のクリップを送信</value></data>
+  <data name="Files_SendToDevice" xml:space="preserve"><value>デバイスに送信</value></data>
+  <data name="Files_Device" xml:space="preserve"><value>送信先のデバイス</value></data>
+  <data name="Files_Empty" xml:space="preserve"><value>受信リクエストと送信したファイルがここに表示されます。</value></data>
+  <data name="Files_Queued" xml:space="preserve"><value>転送待ちに追加しました</value></data>
+  <data name="Files_Error" xml:space="preserve"><value>送信できませんでした。空き容量と相手のデバイスを確認してください。</value></data>
+  <data name="Files_AcceptError" xml:space="preserve"><value>空き容量と同期設定を確認してください。</value></data>
+  <data name="Files_WaitDevice" xml:space="preserve"><value>デバイスの接続待ち</value></data>
+  <data name="Files_WaitApproval" xml:space="preserve"><value>相手の承諾待ち</value></data>
+  <data name="Files_Offer" xml:space="preserve"><value>受信リクエスト</value></data>
+  <data name="Files_Active" xml:space="preserve"><value>転送中…</value></data>
+  <data name="Files_Resume" xml:space="preserve"><value>接続されると再開します</value></data>
+  <data name="Files_Received" xml:space="preserve"><value>受信済み</value></data>
+  <data name="Files_Update" xml:space="preserve"><value>相手のデバイスのNearclipをアップデートしてください</value></data>
+  <data name="Files_Declined" xml:space="preserve"><value>拒否されました</value></data>
+  <data name="Files_Cancelled" xml:space="preserve"><value>キャンセルされました</value></data>
+  <data name="Files_Failed" xml:space="preserve"><value>転送に失敗しました</value></data>
+  <data name="Files_Accept" xml:space="preserve"><value>受け入れる</value></data>
+  <data name="Files_Decline" xml:space="preserve"><value>拒否</value></data>
+  <data name="Files_Retry" xml:space="preserve"><value>再試行</value></data>
+  <data name="Files_Remove" xml:space="preserve"><value>削除</value></data>
+  <data name="Files_Save" xml:space="preserve"><value>名前を付けて保存…</value></data>
+  <data name="Files_FileType" xml:space="preserve"><value>ファイル</value></data>
+  <data name="Files_Preparing" xml:space="preserve"><value>ファイルを準備中…</value></data>
+  <data name="Files_Saved" xml:space="preserve"><value>ファイルを保存しました</value></data>
+  <data name="Files_SaveError" xml:space="preserve"><value>ファイルを保存できませんでした</value></data>
+  <data name="Files_Unknown" xml:space="preserve"><value>不明なデバイス</value></data>
+  <data name="Files_Library" xml:space="preserve"><value>受信したファイル</value></data>
+  <data name="Files_Hide" xml:space="preserve"><value>転送一覧から隠す</value></data>
+  <data name="Files_Delete" xml:space="preserve"><value>ファイルを削除</value></data>
+  <data name="Files_DeleteTitle" xml:space="preserve"><value>このファイルを削除しますか？</value></data>
+  <data name="Files_DeleteBody" xml:space="preserve"><value>Nearclipに保存されているこのファイルが、このデバイスから削除されます。</value></data>
+  <data name="Files_DeleteError" xml:space="preserve"><value>ファイルを削除できませんでした。</value></data>
+  <data name="Files_PolicyPause" xml:space="preserve"><value>このデバイスの同期設定により一時停止中</value></data>
+  <data name="Files_PeerPause" xml:space="preserve"><value>相手のデバイスで一時停止中</value></data>
+  <data name="Files_Checking" xml:space="preserve"><value>接続を確認中…</value></data>
+  <data name="Pair_ImportHistory" xml:space="preserve"><value>最近のクリップボード履歴を読み込む</value></data>
+  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>オフ：ペアリング後にコピーした項目だけを同期します。</value></data>
+  <data name="Clip_ReceivedBy" xml:space="preserve"><value>{0}で受信済み</value></data>
+  <data name="Clip_WaitingFor" xml:space="preserve"><value>{0}の受信待ち</value></data>
+  <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>{0}の受信状況を確認できません</value></data>
+  <data name="Clip_RetryTo" xml:space="preserve"><value>{0}に再送信</value></data>
+  <data name="Clip_RetryFailed" xml:space="preserve"><value>再送信できませんでした。</value></data>
+  <data name="NewSnippet" xml:space="preserve"><value>新しい定型文</value></data>
+  <data name="Snippet_Placeholder" xml:space="preserve"><value>住所やよく使う返信など…</value></data>
+  <data name="Snippet_Tag" xml:space="preserve"><value>定型文</value></data>
+  <data name="Edit" xml:space="preserve"><value>編集</value></data>
+  <data name="Sensitive_Card" xml:space="preserve"><value>カード番号 •••• {0}</value></data>
+  <data name="Sensitive_Token" xml:space="preserve"><value>APIキーまたはトークン</value></data>
+  <data name="Sensitive_PrivateKey" xml:space="preserve"><value>秘密鍵</value></data>
+  <data name="Sensitive_Rrn" xml:space="preserve"><value>住民登録番号</value></data>
+  <data name="Sensitive_Other" xml:space="preserve"><value>機密情報</value></data>
+  <data name="Sensitive_DeletedIn" xml:space="preserve"><value>{0}分後に削除</value></data>
+  <data name="Sensitive_DeletedSoon" xml:space="preserve"><value>まもなく削除</value></data>
+  <data name="Show" xml:space="preserve"><value>表示</value></data>
+  <data name="Hide" xml:space="preserve"><value>非表示</value></data>
+  <data name="Refused_Policy" xml:space="preserve"><value>未受信 · {0}でこのデバイスからの受信がオフになっています</value></data>
+  <data name="Refused_Images" xml:space="preserve"><value>未受信 · {0}で画像の同期がオフになっています</value></data>
+  <data name="Refused_Other" xml:space="preserve"><value>{0}は受信しませんでした</value></data>
+  <data name="CopyText" xml:space="preserve"><value>テキストをコピー</value></data>
+  <data name="Ocr_Copied" xml:space="preserve"><value>{0}行をコピーしました</value></data>
+  <data name="Ocr_None" xml:space="preserve"><value>テキストが見つかりません</value></data>
+  <data name="Ocr_Reading" xml:space="preserve"><value>テキストを読み取り中…</value></data>
+  <data name="Drop_Overlay" xml:space="preserve"><value>ドロップしてデバイスに送信</value></data>
+  <data name="Repair_Title" xml:space="preserve"><value>再接続が必要です</value></data>
+  <data name="Repair_Rekey" xml:space="preserve"><value>セキュリティキーが変更されたときにオフでした。もう一度ペアリングしてください。</value></data>
+  <data name="Repair_Mismatch" xml:space="preserve"><value>セキュリティキーが異なります。もう一度ペアリングしてください。</value></data>
+  <data name="Repair_Button" xml:space="preserve"><value>再ペアリング</value></data>
+  <data name="Detect_Title" xml:space="preserve"><value>機密情報を検出</value></data>
+  <data name="Detect_Body" xml:space="preserve"><value>コピーしたカード番号、APIキー、秘密鍵は履歴では伏せて表示され、10分後にすべてのデバイスから削除されます。</value></data>
+  <data name="Lock_Title" xml:space="preserve"><value>アプリロック</value></data>
+  <data name="Lock_Body" xml:space="preserve"><value>履歴を表示する前に、Windows Helloで確認します。</value></data>
+  <data name="Lock_SetUp" xml:space="preserve"><value>先にWindows Helloを設定してください。</value></data>
+  <data name="Lock_After" xml:space="preserve"><value>自動ロック</value></data>
+  <data name="Lock_Immediately" xml:space="preserve"><value>すぐに</value></data>
+  <data name="Lock_1Min" xml:space="preserve"><value>1分後</value></data>
+  <data name="Lock_5Min" xml:space="preserve"><value>5分後</value></data>
+  <data name="Lock_15Min" xml:space="preserve"><value>15分後</value></data>
+  <data name="Lock_1Hour" xml:space="preserve"><value>1時間後</value></data>
+  <data name="Locked_Title" xml:space="preserve"><value>Nearclipはロックされています</value></data>
+  <data name="Unlock" xml:space="preserve"><value>ロック解除</value></data>
+  <data name="Toast_NewItemFrom" xml:space="preserve"><value>{0}から新しい項目</value></data>
+  <data name="SendFiles_Title" xml:space="preserve"><value>コピーしたファイルを送信</value></data>
+  <data name="SendFiles_Body" xml:space="preserve"><value>エクスプローラーでコピーしたファイルをほかのパソコンに送信します（一度に200 MBまで）。30 MBを超える場合は、受信側で確認されます。</value></data>
+  <data name="ReceiveFiles_Title" xml:space="preserve"><value>コピーしたファイルを自動で受信</value></data>
+  <data name="ReceiveFiles_Body" xml:space="preserve"><value>別のパソコンでコピーしたファイルが、すぐに貼り付けられる状態で届きます（30 MBまで）。</value></data>
+  <data name="Batch_Row" xml:space="preserve"><value>{1}でコピーしたファイル{0}個 · {2}</value></data>
+  <data name="Batch_Receive" xml:space="preserve"><value>受信</value></data>
+  <data name="Batch_Decline" xml:space="preserve"><value>拒否</value></data>
+  <data name="Storage_Title" xml:space="preserve"><value>ストレージ</value></data>
+  <data name="Storage_Files" xml:space="preserve"><value>受信したファイル</value></data>
+  <data name="Storage_FilesValue" xml:space="preserve"><value>{0}個のファイル · {1}</value></data>
+  <data name="Storage_Images" xml:space="preserve"><value>履歴内の画像</value></data>
+  <data name="Storage_ImagesValue" xml:space="preserve"><value>{0}枚 · {1}</value></data>
+  <data name="Storage_DeleteButton" xml:space="preserve"><value>受信したファイルを削除…</value></data>
+  <data name="Storage_DeleteConfirm" xml:space="preserve"><value>受信したファイルをこのデバイスからすべて削除しますか？ほかのデバイスのファイルは残ります。</value></data>
+  <data name="Delete" xml:space="preserve"><value>削除</value></data>
+</root>

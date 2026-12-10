@@ -20,7 +20,7 @@ internal sealed class AppSettings
     public List<string> IgnoredApps { get; set; } = ["1Password.exe", "Bitwarden.exe", "KeePassXC.exe", "KeePass.exe"];
     /// <summary>system | light | dark</summary>
     public string Theme { get; set; } = "system";
-    /// <summary>"" (Windows setting) | en-US | ko-KR</summary>
+    /// <summary>"" (Windows setting) | en-US | ko-KR | ja-JP | zh-Hans | zh-Hant | es-ES | de-DE</summary>
     public string Language { get; set; } = "";
     /// <summary>Remote connection through the embedded Tailscale node (DESIGN.md §4.7).</summary>
     public bool RemoteEnabled { get; set; }

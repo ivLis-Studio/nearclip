@@ -1,0 +1,361 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="ThisPC" xml:space="preserve"><value>此电脑</value></data>
+  <data name="Status_Paused" xml:space="preserve"><value>同步已暂停</value></data>
+  <data name="Status_NoDevices" xml:space="preserve"><value>还没有其他设备</value></data>
+  <data name="Status_Waiting" xml:space="preserve"><value>正在等待你的设备</value></data>
+  <data name="Status_Connected1" xml:space="preserve"><value>已连接 1 台设备</value></data>
+  <data name="Status_ConnectedN" xml:space="preserve"><value>已连接 {0} 台设备</value></data>
+  <data name="AnotherDevice" xml:space="preserve"><value>另一台设备</value></data>
+  <data name="Kind_Image" xml:space="preserve"><value>图片</value></data>
+  <data name="TooLarge" xml:space="preserve"><value>太大，无法同步</value></data>
+  <data name="Fail_Declined" xml:space="preserve"><value>另一台设备已拒绝。</value></data>
+  <data name="Fail_Expired" xml:space="preserve"><value>该二维码或链接已过期。请在另一台设备上显示新的二维码。</value></data>
+  <data name="Fail_Unreachable" xml:space="preserve"><value>无法连接到设备。请确认两台设备连接的是同一 Wi-Fi，或在两台设备上都打开“远程连接”。</value></data>
+  <data name="Fail_Timeout" xml:space="preserve"><value>另一台设备未及时响应。</value></data>
+  <data name="Fail_Busy" xml:space="preserve"><value>另一台设备正在与其他设备配对。请稍后重试。</value></data>
+  <data name="Fail_Self" xml:space="preserve"><value>这是此设备本身。</value></data>
+  <data name="Fail_BadLink" xml:space="preserve"><value>这不是 Nearclip 的配对链接。</value></data>
+  <data name="Fail_Generic" xml:space="preserve"><value>配对失败，请重试。</value></data>
+  <data name="Pair_Joined" xml:space="preserve"><value>“{0}”已加入你的设备。</value></data>
+  <data name="Removed_Notice" xml:space="preserve"><value>此电脑已从你的设备中移除。</value></data>
+  <data name="Time_JustNow" xml:space="preserve"><value>刚刚</value></data>
+  <data name="Time_Minutes" xml:space="preserve"><value>{0} 分钟前</value></data>
+  <data name="Time_Hours" xml:space="preserve"><value>{0} 小时前</value></data>
+  <data name="Time_Yesterday" xml:space="preserve"><value>昨天</value></data>
+  <data name="Time_Days" xml:space="preserve"><value>{0} 天前</value></data>
+  <data name="Devices_LastSeen" xml:space="preserve"><value>上次在线：{0}</value></data>
+  <data name="Devices_NotNearby" xml:space="preserve"><value>不在附近</value></data>
+  <data name="Section_Today" xml:space="preserve"><value>今天</value></data>
+  <data name="Section_Yesterday" xml:space="preserve"><value>昨天</value></data>
+  <data name="Section_Pinned" xml:space="preserve"><value>已固定</value></data>
+  <data name="DeleteEverywhere" xml:space="preserve"><value>从所有设备删除</value></data>
+  <data name="Unpin" xml:space="preserve"><value>取消固定</value></data>
+  <data name="Pin" xml:space="preserve"><value>固定</value></data>
+  <data name="Row_Accessible" xml:space="preserve"><value>{0}，来自 {1}，{2}</value></data>
+  <data name="Copy" xml:space="preserve"><value>复制</value></data>
+  <data name="OpenLink" xml:space="preserve"><value>打开链接</value></data>
+  <data name="More" xml:space="preserve"><value>更多</value></data>
+  <data name="AddDevice" xml:space="preserve"><value>添加设备</value></data>
+  <data name="AddDevice_Ellipsis" xml:space="preserve"><value>添加设备…</value></data>
+  <data name="Settings_Ellipsis" xml:space="preserve"><value>设置…</value></data>
+  <data name="Quit" xml:space="preserve"><value>退出 Nearclip</value></data>
+  <data name="Search_Placeholder" xml:space="preserve"><value>搜索历史记录</value></data>
+  <data name="Filter_All" xml:space="preserve"><value>全部</value></data>
+  <data name="Filter_Text" xml:space="preserve"><value>文本</value></data>
+  <data name="Filter_Links" xml:space="preserve"><value>链接</value></data>
+  <data name="Filter_Images" xml:space="preserve"><value>图片</value></data>
+  <data name="Filter_Pinned" xml:space="preserve"><value>已固定</value></data>
+  <data name="Resume" xml:space="preserve"><value>恢复同步</value></data>
+  <data name="PauseSyncing" xml:space="preserve"><value>暂停同步</value></data>
+  <data name="Paused_Body" xml:space="preserve"><value>恢复之前，不会发送或接收任何内容。</value></data>
+  <data name="Copied" xml:space="preserve"><value>已复制</value></data>
+  <data name="Empty_NoMatches" xml:space="preserve"><value>无匹配结果</value></data>
+  <data name="Empty_TryDifferent" xml:space="preserve"><value>试试其他搜索词或筛选条件。</value></data>
+  <data name="Empty_Title" xml:space="preserve"><value>这里还没有内容</value></data>
+  <data name="Empty_Body" xml:space="preserve"><value>在你的任意设备上复制点内容试试。</value></data>
+  <data name="Connected" xml:space="preserve"><value>已连接</value></data>
+  <data name="Menu_Open" xml:space="preserve"><value>打开历史记录</value></data>
+  <data name="Toast_CopiedFrom" xml:space="preserve"><value>复制自 {0}</value></data>
+  <data name="Toast_ImageSize" xml:space="preserve"><value>图片 · {0}×{1}</value></data>
+  <data name="Toast_Receiving" xml:space="preserve"><value>正在接收来自 {0} 的图片…</value></data>
+  <data name="Toast_Preparing" xml:space="preserve"><value>正在准备…</value></data>
+  <data name="Toast_ImageFrom" xml:space="preserve"><value>来自 {0} 的图片</value></data>
+  <data name="Toast_SavedToHistory" xml:space="preserve"><value>已保存到历史记录</value></data>
+  <data name="Toast_ReceiveFailed" xml:space="preserve"><value>无法接收图片</value></data>
+  <data name="Toast_CopyAgain" xml:space="preserve"><value>请在 {0} 上重新复制。</value></data>
+  <data name="Toast_CodeArrived" xml:space="preserve"><value>收到来自 {0} 的验证码。要复制吗？</value></data>
+  <data name="Toast_NotNow" xml:space="preserve"><value>以后再说</value></data>
+  <data name="Add_QrAccessible" xml:space="preserve"><value>配对二维码</value></data>
+  <data name="Add_ScanTitle" xml:space="preserve"><value>扫码添加手机</value></data>
+  <data name="Add_ScanBody" xml:space="preserve"><value>使用手机相机或 Nearclip 应用扫描。</value></data>
+  <data name="Add_Address" xml:space="preserve"><value>{0} · 端口 {1}</value></data>
+  <data name="Add_NewCode" xml:space="preserve"><value>{0} 后刷新二维码</value></data>
+  <data name="Add_ReadyToPair" xml:space="preserve"><value>可配对</value></data>
+  <data name="Pair" xml:space="preserve"><value>配对</value></data>
+  <data name="Firewall_AllowLink" xml:space="preserve"><value>Windows 防火墙可能会阻止你的设备连接。允许…</value></data>
+  <data name="Nearby" xml:space="preserve"><value>附近的设备</value></data>
+  <data name="Add_NearbyBody" xml:space="preserve"><value>此网络中尚未添加的电脑和手机。</value></data>
+  <data name="Add_Looking" xml:space="preserve"><value>正在查找设备…</value></data>
+  <data name="Add_LookingBody" xml:space="preserve"><value>在另一台设备上打开 Nearclip，它就会显示在这里。</value></data>
+  <data name="Add_ConnectByAddress" xml:space="preserve"><value>通过地址连接</value></data>
+  <data name="Add_IpAddress" xml:space="preserve"><value>IP 地址</value></data>
+  <data name="Add_Port" xml:space="preserve"><value>端口</value></data>
+  <data name="Add_PasteLink" xml:space="preserve"><value>或粘贴 nearclip:// 链接</value></data>
+  <data name="Join" xml:space="preserve"><value>加入</value></data>
+  <data name="Pair_CodeAccessible" xml:space="preserve"><value>配对码 {0}</value></data>
+  <data name="Join_Connecting" xml:space="preserve"><value>正在连接“{0}”…</value></data>
+  <data name="Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="Join_Waiting" xml:space="preserve"><value>正在等待确认…</value></data>
+  <data name="Join_ConfirmTitle" xml:space="preserve"><value>请在“{0}”上确认</value></data>
+  <data name="Join_ConfirmBody" xml:space="preserve"><value>请确认“{0}”显示相同的配对码，然后在那台设备上选择“添加”。</value></data>
+  <data name="Join_SuccessTitle" xml:space="preserve"><value>已连接</value></data>
+  <data name="Join_SuccessBody" xml:space="preserve"><value>此电脑现在会与“{0}”及你的其他设备同步。</value></data>
+  <data name="Done" xml:space="preserve"><value>完成</value></data>
+  <data name="Join_FailedTitle" xml:space="preserve"><value>无法连接</value></data>
+  <data name="OK" xml:space="preserve"><value>确定</value></data>
+  <data name="Prompt_Title" xml:space="preserve"><value>要添加“{0}”吗？</value></data>
+  <data name="Prompt_Body" xml:space="preserve"><value>请确认“{0}”显示的是此配对码。</value></data>
+  <data name="Add" xml:space="preserve"><value>添加</value></data>
+  <data name="Decline" xml:space="preserve"><value>拒绝</value></data>
+  <data name="Tagline" xml:space="preserve"><value>这边复制，那边粘贴。</value></data>
+  <data name="Tagline_TwoLines" xml:space="preserve"><value>这边复制，
+那边粘贴。</value></data>
+  <data name="Onb_WelcomeBody" xml:space="preserve"><value>Nearclip 通过 Wi-Fi 让你各台设备的剪贴板保持同步，任何数据都不会离开你的网络。</value></data>
+  <data name="Onb_SetupTitle" xml:space="preserve"><value>快速设置</value></data>
+  <data name="Onb_SetupBody" xml:space="preserve"><value>Nearclip 只请求同步所需的权限。</value></data>
+  <data name="Onb_DevicesTitle" xml:space="preserve"><value>添加你的设备</value></data>
+  <data name="Onb_DevicesBody" xml:space="preserve"><value>在你的其他设备上安装 Nearclip，然后扫描二维码或在下方选择设备。</value></data>
+  <data name="Back" xml:space="preserve"><value>返回</value></data>
+  <data name="Onb_LocalTitle" xml:space="preserve"><value>仅限本地网络</value></data>
+  <data name="Onb_LocalBody" xml:space="preserve"><value>你的设备之间直接通信，无需服务器，也无需账号。</value></data>
+  <data name="Onb_E2eTitle" xml:space="preserve"><value>端到端加密</value></data>
+  <data name="Onb_E2eBody" xml:space="preserve"><value>只有与你配对的设备才能读取你复制的内容。</value></data>
+  <data name="Onb_PlatformsTitle" xml:space="preserve"><value>Mac、Windows、Android 和 iPhone</value></data>
+  <data name="Onb_PlatformsBody" xml:space="preserve"><value>文本和图片，所有设备共享同一份历史记录。</value></data>
+  <data name="Firewall_Allow" xml:space="preserve"><value>允许…</value></data>
+  <data name="Firewall_Title" xml:space="preserve"><value>Windows 防火墙</value></data>
+  <data name="Firewall_Body" xml:space="preserve"><value>Windows 询问时，请允许 Nearclip 在专用网络上通信，以便你的其他设备连接到此电脑。</value></data>
+  <data name="Firewall_PublicBody" xml:space="preserve"><value>此网络已设为“公用”。请选择“允许…”，以便你的其他设备连接到此电脑。</value></data>
+  <data name="Firewall_BlockedBody" xml:space="preserve"><value>Windows 防火墙正在阻止你的其他设备。请选择“允许…”，让它们能够连接到此电脑。</value></data>
+  <data name="Firewall_AllowedBody" xml:space="preserve"><value>你的其他设备可以在此网络中连接到此电脑。</value></data>
+  <data name="Gen_Shortcut" xml:space="preserve"><value>历史记录快捷键</value></data>
+  <data name="Onb_ShortcutBody" xml:space="preserve"><value>在任意位置按 {0} 即可打开历史记录。你可以在“设置”中更改。</value></data>
+  <data name="Gen_OpenAtLogin" xml:space="preserve"><value>登录时打开</value></data>
+  <data name="Gen_OpenAtLoginBody" xml:space="preserve"><value>登录时，Nearclip 会在通知区域中静默启动。</value></data>
+  <data name="Allowed" xml:space="preserve"><value>已允许</value></data>
+  <data name="Firewall_Blocked" xml:space="preserve"><value>已阻止</value></data>
+  <data name="Firewall_AskedWhenNeeded" xml:space="preserve"><value>需要时询问</value></data>
+  <data name="Firewall_Off" xml:space="preserve"><value>防火墙已关闭</value></data>
+  <data name="Firewall_NotYet" xml:space="preserve"><value>尚未允许</value></data>
+  <data name="GetStarted" xml:space="preserve"><value>开始使用</value></data>
+  <data name="Continue" xml:space="preserve"><value>继续</value></data>
+  <data name="SkipForNow" xml:space="preserve"><value>暂时跳过</value></data>
+  <data name="SettingsTitle" xml:space="preserve"><value>Nearclip 设置</value></data>
+  <data name="Page_General" xml:space="preserve"><value>常规</value></data>
+  <data name="Page_Devices" xml:space="preserve"><value>设备</value></data>
+  <data name="Page_Privacy" xml:space="preserve"><value>隐私</value></data>
+  <data name="Page_History" xml:space="preserve"><value>历史记录</value></data>
+  <data name="Page_About" xml:space="preserve"><value>关于</value></data>
+  <data name="On" xml:space="preserve"><value>开</value></data>
+  <data name="Off" xml:space="preserve"><value>关</value></data>
+  <data name="Gen_Name" xml:space="preserve"><value>名称</value></data>
+  <data name="Gen_NameBody" xml:space="preserve"><value>你的其他设备会看到这个名称。</value></data>
+  <data name="Gen_Sync" xml:space="preserve"><value>同步</value></data>
+  <data name="Gen_PauseBody" xml:space="preserve"><value>恢复之前，不会发送或接收任何内容。</value></data>
+  <data name="Gen_AutoApply" xml:space="preserve"><value>自动复制收到的内容</value></data>
+  <data name="Gen_AutoApplyBody" xml:space="preserve"><value>在你的其他设备上复制的内容会直接进入此电脑的剪贴板。</value></data>
+  <data name="Gen_SyncImages" xml:space="preserve"><value>同步图片</value></data>
+  <data name="Gen_SyncImagesBody" xml:space="preserve"><value>发送和接收最大 32 MB 的图片。</value></data>
+  <data name="Gen_Toasts" xml:space="preserve"><value>收到内容时显示通知</value></data>
+  <data name="Gen_ToastsBody" xml:space="preserve"><value>任务栏上方会短暂出现一张小卡片。</value></data>
+  <data name="Gen_Paste" xml:space="preserve"><value>从历史记录中选择后直接粘贴</value></data>
+  <data name="Gen_PasteBody" xml:space="preserve"><value>用快捷键打开历史记录时，Nearclip 会在你刚才使用的应用中替你按下 Ctrl+V。</value></data>
+  <data name="Gen_Appearance" xml:space="preserve"><value>外观</value></data>
+  <data name="Gen_Theme" xml:space="preserve"><value>主题</value></data>
+  <data name="Gen_ThemeSystem" xml:space="preserve"><value>使用 Windows 设置</value></data>
+  <data name="Gen_ThemeLight" xml:space="preserve"><value>浅色</value></data>
+  <data name="Gen_ThemeDark" xml:space="preserve"><value>深色</value></data>
+  <data name="Gen_Language" xml:space="preserve"><value>语言</value></data>
+  <data name="Gen_LangSystem" xml:space="preserve"><value>使用 Windows 设置</value></data>
+  <data name="Gen_RestartNeeded" xml:space="preserve"><value>重新启动 Nearclip 以使用新语言。</value></data>
+  <data name="Gen_RestartNow" xml:space="preserve"><value>立即重新启动</value></data>
+  <data name="Gen_ShortcutBody" xml:space="preserve"><value>在任意应用中打开历史记录。</value></data>
+  <data name="Gen_ShortcutTaken" xml:space="preserve"><value>其他应用已在使用此快捷键。请另选一个。</value></data>
+  <data name="Gen_TypeShortcut" xml:space="preserve"><value>请按下快捷键…</value></data>
+  <data name="Rename_Ellipsis" xml:space="preserve"><value>重命名…</value></data>
+  <data name="Rename_Title" xml:space="preserve"><value>重命名此电脑</value></data>
+  <data name="Rename" xml:space="preserve"><value>重命名</value></data>
+  <data name="Dev_Address" xml:space="preserve"><value>地址</value></data>
+  <data name="Dev_AddressBody" xml:space="preserve"><value>你的其他设备通过此地址连接到此电脑。</value></data>
+  <data name="MyDevices" xml:space="preserve"><value>我的设备</value></data>
+  <data name="Advanced" xml:space="preserve"><value>高级</value></data>
+  <data name="Dev_LeaveButton" xml:space="preserve"><value>退出…</value></data>
+  <data name="Dev_LeaveConfirmTitle" xml:space="preserve"><value>要退出设备组吗？</value></data>
+  <data name="Dev_LeaveConfirmBody" xml:space="preserve"><value>你的其他设备将不再与此电脑同步。你可以随时重新添加。</value></data>
+  <data name="Dev_Leave" xml:space="preserve"><value>退出</value></data>
+  <data name="Dev_LeaveTitle" xml:space="preserve"><value>退出设备组</value></data>
+  <data name="Dev_LeaveBody" xml:space="preserve"><value>此电脑将停止同步，并以一个新的空设备组重新开始。历史记录会保留在此电脑上。</value></data>
+  <data name="Dev_EmptyTitle" xml:space="preserve"><value>还没有其他设备</value></data>
+  <data name="Dev_EmptyBody" xml:space="preserve"><value>添加你的手机或另一台电脑即可开始同步。</value></data>
+  <data name="Remove_Ellipsis" xml:space="preserve"><value>移除…</value></data>
+  <data name="Remove_Title" xml:space="preserve"><value>要移除“{0}”吗？</value></data>
+  <data name="Remove_Body" xml:space="preserve"><value>它将停止同步，加密密钥也会更换。离线或运行旧版本的设备需要重新配对。</value></data>
+  <data name="Remove" xml:space="preserve"><value>移除</value></data>
+  <data name="Priv_PasswordManagers" xml:space="preserve"><value>密码管理器</value></data>
+  <data name="Priv_Skip" xml:space="preserve"><value>跳过密码和私密内容</value></data>
+  <data name="Priv_SkipBody" xml:space="preserve"><value>密码管理器标记为私密的内容永远不会被记录或同步。</value></data>
+  <data name="Priv_Ignore" xml:space="preserve"><value>忽略从以下应用复制的内容</value></data>
+  <data name="Priv_AddApp" xml:space="preserve"><value>添加应用…</value></data>
+  <data name="Priv_Encryption" xml:space="preserve"><value>加密</value></data>
+  <data name="Priv_EncryptionBody" xml:space="preserve"><value>你的设备之间直接通信：在本地网络中，或在打开“远程连接”时通过 Tailscale。所有内容都使用只有你的设备持有的密钥进行端到端加密，Nearclip 不运行任何服务器。</value></data>
+  <data name="Hist_1Day" xml:space="preserve"><value>1 天</value></data>
+  <data name="Hist_7Days" xml:space="preserve"><value>7 天</value></data>
+  <data name="Hist_30Days" xml:space="preserve"><value>30 天</value></data>
+  <data name="Hist_Forever" xml:space="preserve"><value>永久</value></data>
+  <data name="Hist_Keep" xml:space="preserve"><value>历史记录保留时长</value></data>
+  <data name="Hist_KeepBody" xml:space="preserve"><value>已固定的内容会一直保留，直到你取消固定。历史记录最多保留 1,000 条内容。</value></data>
+  <data name="Hist_Clips" xml:space="preserve"><value>剪贴内容</value></data>
+  <data name="Hist_ClearSection" xml:space="preserve"><value>管理</value></data>
+  <data name="Hist_ClearButton" xml:space="preserve"><value>清除…</value></data>
+  <data name="Hist_ClearConfirmTitle" xml:space="preserve"><value>要清除所有设备上的历史记录吗？</value></data>
+  <data name="Hist_ClearConfirmBody" xml:space="preserve"><value>已固定的内容会保留。</value></data>
+  <data name="Hist_ClearConfirm" xml:space="preserve"><value>清除</value></data>
+  <data name="Hist_Clear" xml:space="preserve"><value>清除历史记录</value></data>
+  <data name="Hist_ClearBody" xml:space="preserve"><value>删除你所有设备上的全部内容。已固定的内容会保留。</value></data>
+  <data name="About_Version" xml:space="preserve"><value>版本 {0}</value></data>
+  <data name="About_OpenSource" xml:space="preserve"><value>开源软件</value></data>
+  <data name="About_LicenseTexts" xml:space="preserve"><value>查看许可证全文</value></data>
+  <data name="Remote_Section" xml:space="preserve"><value>远程连接</value></data>
+  <data name="Remote_Toggle" xml:space="preserve"><value>跨网络同步</value></data>
+  <data name="Remote_Body" xml:space="preserve"><value>即使设备在不同网络（家里、办公室或移动数据），也能保持连接。使用免费的 Tailscale 账号，内容依然端到端加密。</value></data>
+  <data name="Remote_Starting" xml:space="preserve"><value>正在启动…</value></data>
+  <data name="Remote_Paused" xml:space="preserve"><value>已暂停</value></data>
+  <data name="Remote_PausedHint" xml:space="preserve"><value>恢复同步后会重新打开。</value></data>
+  <data name="Remote_NeedsLogin" xml:space="preserve"><value>登录 Tailscale 即可完成开启。</value></data>
+  <data name="Remote_Waiting" xml:space="preserve"><value>正在等待登录…</value></data>
+  <data name="Remote_SignIn" xml:space="preserve"><value>使用 Tailscale 登录</value></data>
+  <data name="Remote_NeedsApproval" xml:space="preserve"><value>请在 Tailscale 管理控制台中批准此设备。</value></data>
+  <data name="Remote_On" xml:space="preserve"><value>已打开</value></data>
+  <data name="Remote_OnAccount" xml:space="preserve"><value>已打开 · {0}</value></data>
+  <data name="Remote_ThisDevice" xml:space="preserve"><value>此设备：{0}</value></data>
+  <data name="Remote_Hint" xml:space="preserve"><value>请在你的其他设备上登录同一个账号。</value></data>
+  <data name="Remote_Error" xml:space="preserve"><value>无法启动远程连接。{0}</value></data>
+  <data name="Remote_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="Remote_SignOut" xml:space="preserve"><value>退出 Tailscale 登录</value></data>
+  <data name="Remote_Suggest" xml:space="preserve"><value>不在同一网络？请打开“远程连接”。</value></data>
+  <data name="Connected_SameNetwork" xml:space="preserve"><value>已连接 · 同一网络</value></data>
+  <data name="Connected_Remote" xml:space="preserve"><value>已连接 · 远程</value></data>
+  <data name="About_Direct" xml:space="preserve"><value>设备间直连</value></data>
+  <data name="SyncSettings_Title" xml:space="preserve"><value>同步设置…</value></data>
+  <data name="SyncPolicy_Send" xml:space="preserve"><value>发送到此设备</value></data>
+  <data name="SyncPolicy_Receive" xml:space="preserve"><value>接收此设备的内容</value></data>
+  <data name="SyncPolicy_Images" xml:space="preserve"><value>包括图片</value></data>
+  <data name="SyncPolicy_Codes" xml:space="preserve"><value>包括验证码</value></data>
+  <data name="Save" xml:space="preserve"><value>保存</value></data>
+  <data name="Files_Title" xml:space="preserve"><value>传输</value></data>
+  <data name="Files_TitleCount" xml:space="preserve"><value>传输（{0}）</value></data>
+  <data name="Files_Send" xml:space="preserve"><value>发送文件…</value></data>
+  <data name="Files_SendLatest" xml:space="preserve"><value>发送最新内容</value></data>
+  <data name="Files_SendToDevice" xml:space="preserve"><value>发送到设备</value></data>
+  <data name="Files_Device" xml:space="preserve"><value>目标设备</value></data>
+  <data name="Files_Empty" xml:space="preserve"><value>收到的请求和发送的文件会显示在这里。</value></data>
+  <data name="Files_Queued" xml:space="preserve"><value>已加入传输队列</value></data>
+  <data name="Files_Error" xml:space="preserve"><value>无法加入传输队列。请检查存储空间和另一台设备。</value></data>
+  <data name="Files_AcceptError" xml:space="preserve"><value>请检查可用存储空间和同步设置。</value></data>
+  <data name="Files_WaitDevice" xml:space="preserve"><value>等待设备连接</value></data>
+  <data name="Files_WaitApproval" xml:space="preserve"><value>等待对方接受</value></data>
+  <data name="Files_Offer" xml:space="preserve"><value>等待你确认</value></data>
+  <data name="Files_Active" xml:space="preserve"><value>正在传输…</value></data>
+  <data name="Files_Resume" xml:space="preserve"><value>连接后继续传输</value></data>
+  <data name="Files_Received" xml:space="preserve"><value>已接收</value></data>
+  <data name="Files_Update" xml:space="preserve"><value>请更新另一台设备上的 Nearclip</value></data>
+  <data name="Files_Declined" xml:space="preserve"><value>已拒绝</value></data>
+  <data name="Files_Cancelled" xml:space="preserve"><value>已取消</value></data>
+  <data name="Files_Failed" xml:space="preserve"><value>传输失败</value></data>
+  <data name="Files_Accept" xml:space="preserve"><value>接受</value></data>
+  <data name="Files_Decline" xml:space="preserve"><value>拒绝</value></data>
+  <data name="Files_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="Files_Remove" xml:space="preserve"><value>移除</value></data>
+  <data name="Files_Save" xml:space="preserve"><value>另存为…</value></data>
+  <data name="Files_FileType" xml:space="preserve"><value>文件</value></data>
+  <data name="Files_Preparing" xml:space="preserve"><value>正在准备文件…</value></data>
+  <data name="Files_Saved" xml:space="preserve"><value>文件已保存</value></data>
+  <data name="Files_SaveError" xml:space="preserve"><value>无法保存文件</value></data>
+  <data name="Files_Unknown" xml:space="preserve"><value>未知设备</value></data>
+  <data name="Files_Library" xml:space="preserve"><value>收到的文件</value></data>
+  <data name="Files_Hide" xml:space="preserve"><value>从传输列表中隐藏</value></data>
+  <data name="Files_Delete" xml:space="preserve"><value>删除文件</value></data>
+  <data name="Files_DeleteTitle" xml:space="preserve"><value>要删除此文件吗？</value></data>
+  <data name="Files_DeleteBody" xml:space="preserve"><value>此设备上 Nearclip 保存的副本将被删除。</value></data>
+  <data name="Files_DeleteError" xml:space="preserve"><value>无法删除文件。</value></data>
+  <data name="Files_PolicyPause" xml:space="preserve"><value>已按此设备的同步设置暂停</value></data>
+  <data name="Files_PeerPause" xml:space="preserve"><value>已在另一台设备上暂停</value></data>
+  <data name="Files_Checking" xml:space="preserve"><value>正在检查连接…</value></data>
+  <data name="Pair_ImportHistory" xml:space="preserve"><value>导入最近的剪贴板历史记录</value></data>
+  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>关闭时，只同步配对后复制的内容。</value></data>
+  <data name="Clip_ReceivedBy" xml:space="preserve"><value>{0} 已接收</value></data>
+  <data name="Clip_WaitingFor" xml:space="preserve"><value>等待 {0} 接收</value></data>
+  <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>无法获取 {0} 的送达状态</value></data>
+  <data name="Clip_RetryTo" xml:space="preserve"><value>重新发送到 {0}</value></data>
+  <data name="Clip_RetryFailed" xml:space="preserve"><value>无法重新发送。</value></data>
+  <data name="NewSnippet" xml:space="preserve"><value>新建常用语</value></data>
+  <data name="Snippet_Placeholder" xml:space="preserve"><value>例如地址、常用回复…</value></data>
+  <data name="Snippet_Tag" xml:space="preserve"><value>常用语</value></data>
+  <data name="Edit" xml:space="preserve"><value>编辑</value></data>
+  <data name="Sensitive_Card" xml:space="preserve"><value>卡号 •••• {0}</value></data>
+  <data name="Sensitive_Token" xml:space="preserve"><value>API 密钥或令牌</value></data>
+  <data name="Sensitive_PrivateKey" xml:space="preserve"><value>私钥</value></data>
+  <data name="Sensitive_Rrn" xml:space="preserve"><value>居民登记号</value></data>
+  <data name="Sensitive_Other" xml:space="preserve"><value>敏感信息</value></data>
+  <data name="Sensitive_DeletedIn" xml:space="preserve"><value>{0} 分钟后删除</value></data>
+  <data name="Sensitive_DeletedSoon" xml:space="preserve"><value>1 分钟内删除</value></data>
+  <data name="Show" xml:space="preserve"><value>显示</value></data>
+  <data name="Hide" xml:space="preserve"><value>隐藏</value></data>
+  <data name="Refused_Policy" xml:space="preserve"><value>未接收 · {0} 已关闭接收此设备的内容</value></data>
+  <data name="Refused_Images" xml:space="preserve"><value>未接收 · {0} 已关闭图片同步</value></data>
+  <data name="Refused_Other" xml:space="preserve"><value>{0} 未接收</value></data>
+  <data name="CopyText" xml:space="preserve"><value>复制文字</value></data>
+  <data name="Ocr_Copied" xml:space="preserve"><value>已复制 {0} 行</value></data>
+  <data name="Ocr_None" xml:space="preserve"><value>未找到文字</value></data>
+  <data name="Ocr_Reading" xml:space="preserve"><value>正在识别文字…</value></data>
+  <data name="Drop_Overlay" xml:space="preserve"><value>松开即可发送到你的设备</value></data>
+  <data name="Repair_Title" xml:space="preserve"><value>需要重新连接</value></data>
+  <data name="Repair_Rekey" xml:space="preserve"><value>安全密钥更改时它处于离线状态。请重新配对。</value></data>
+  <data name="Repair_Mismatch" xml:space="preserve"><value>它使用的安全密钥不同。请重新配对。</value></data>
+  <data name="Repair_Button" xml:space="preserve"><value>重新配对</value></data>
+  <data name="Detect_Title" xml:space="preserve"><value>检测敏感信息</value></data>
+  <data name="Detect_Body" xml:space="preserve"><value>你复制的卡号、API 密钥和私钥会在历史记录中隐藏，并在 10 分钟后从所有设备上删除。</value></data>
+  <data name="Lock_Title" xml:space="preserve"><value>应用锁</value></data>
+  <data name="Lock_Body" xml:space="preserve"><value>显示历史记录前，要求通过 Windows Hello 验证。</value></data>
+  <data name="Lock_SetUp" xml:space="preserve"><value>请先设置 Windows Hello。</value></data>
+  <data name="Lock_After" xml:space="preserve"><value>自动锁定</value></data>
+  <data name="Lock_Immediately" xml:space="preserve"><value>立即</value></data>
+  <data name="Lock_1Min" xml:space="preserve"><value>1 分钟后</value></data>
+  <data name="Lock_5Min" xml:space="preserve"><value>5 分钟后</value></data>
+  <data name="Lock_15Min" xml:space="preserve"><value>15 分钟后</value></data>
+  <data name="Lock_1Hour" xml:space="preserve"><value>1 小时后</value></data>
+  <data name="Locked_Title" xml:space="preserve"><value>Nearclip 已锁定</value></data>
+  <data name="Unlock" xml:space="preserve"><value>解锁</value></data>
+  <data name="Toast_NewItemFrom" xml:space="preserve"><value>来自 {0} 的新内容</value></data>
+  <data name="SendFiles_Title" xml:space="preserve"><value>发送复制的文件</value></data>
+  <data name="SendFiles_Body" xml:space="preserve"><value>你在文件资源管理器中复制的文件会发送到你的其他电脑，每次最多 200 MB。超过 30 MB 时，对方会先询问再接收。</value></data>
+  <data name="ReceiveFiles_Title" xml:space="preserve"><value>自动接收复制的文件</value></data>
+  <data name="ReceiveFiles_Body" xml:space="preserve"><value>在另一台电脑上复制的文件会传到这里，可直接粘贴，最大 30 MB。</value></data>
+  <data name="Batch_Row" xml:space="preserve"><value>在 {1} 上复制的 {0} 个文件 · {2}</value></data>
+  <data name="Batch_Receive" xml:space="preserve"><value>接收</value></data>
+  <data name="Batch_Decline" xml:space="preserve"><value>拒绝</value></data>
+  <data name="Storage_Title" xml:space="preserve"><value>存储空间</value></data>
+  <data name="Storage_Files" xml:space="preserve"><value>收到的文件</value></data>
+  <data name="Storage_FilesValue" xml:space="preserve"><value>{0} 个文件 · {1}</value></data>
+  <data name="Storage_Images" xml:space="preserve"><value>历史记录中的图片</value></data>
+  <data name="Storage_ImagesValue" xml:space="preserve"><value>{0} 张 · {1}</value></data>
+  <data name="Storage_DeleteButton" xml:space="preserve"><value>删除收到的文件…</value></data>
+  <data name="Storage_DeleteConfirm" xml:space="preserve"><value>要删除此设备上所有收到的文件吗？其他设备上的文件会保留。</value></data>
+  <data name="Delete" xml:space="preserve"><value>删除</value></data>
+</root>

@@ -22,7 +22,7 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefaultLanguage>en-US</DefaultLanguage>
-    <SatelliteResourceLanguages>en;ko</SatelliteResourceLanguages>
+    <SatelliteResourceLanguages>en;ko;ja;zh-Hans;zh-Hant;es;de</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);CA1416;CS8305</NoWarn>
   </PropertyGroup>
   <ItemGroup>

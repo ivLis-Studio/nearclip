@@ -129,7 +129,7 @@ fun main(args: Array<String>) {
         TailnetOptions(d, controlUrl = tailnetControl, logPath = File(d, "tailnet.log").absolutePath, testMode = tailnetControl != null)
     }
     val engine = try {
-        NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.1.0", port = port,
+        NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.4.0", port = port,
             tailnet = tailnet, repairGraceMs = 0))
     } catch (e: Exception) {
         log("init failed: ${e}")

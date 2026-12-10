@@ -37,13 +37,10 @@ object Format {
         val zone = ZoneId.systemDefault()
         val date = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()
         val sameYear = date.year == Instant.ofEpochMilli(now).atZone(zone).year
-        val loc = locale(context)
-        val pattern = if (sameYear) {
-            if (loc.language == "ko") "M월 d일" else "MMM d"
-        } else {
-            if (loc.language == "ko") "yyyy년 M월 d일" else "MMM d, yyyy"
-        }
-        return DateTimeFormatter.ofPattern(pattern, loc).format(date)
+        // The locale's own order and words for "Dec 11" / "Dec 11, 2025" (12월 11일, 12月11日, 11. Dez.).
+        val format = android.icu.text.DateFormat.getInstanceForSkeleton(if (sameYear) "MMMd" else "yMMMd", locale(context))
+        format.timeZone = android.icu.util.TimeZone.getDefault()
+        return format.format(java.util.Date(ts))
     }
 
     /** History section titles: Today / Yesterday / weekday / date (DESIGN §4.4). */

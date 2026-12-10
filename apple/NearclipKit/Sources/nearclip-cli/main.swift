@@ -81,7 +81,7 @@ if let tailnetDir {
 }
 let node: NearclipNode
 do {
-    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.1.0",
+    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.4.0",
                                      port: port, bonjour: false,
                                      secretStore: FileSecretStore(directory: stateURL.appendingPathComponent("secrets")),
                                      tailnet: tailnetOptions)

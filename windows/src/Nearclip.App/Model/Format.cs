@@ -8,6 +8,11 @@ internal static partial class Format
 {
     static DateTime Local(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime;
 
+    /// <summary>The culture's month-and-day pattern with an abbreviated month ("MMM d", "M월 d일", "M月d日", "d. MMM").</summary>
+    static string MonthDay(CultureInfo culture) => culture.DateTimeFormat.MonthDayPattern.Replace("MMMM", "MMM");
+
+    static bool EastAsian(CultureInfo culture) => culture.TwoLetterISOLanguageName is "ko" or "ja" or "zh";
+
     public static string Relative(long ms)
     {
         var delta = DateTime.Now - Local(ms);
@@ -17,7 +22,7 @@ internal static partial class Format
         var days = (DateTime.Today - Local(ms).Date).Days;
         if (days == 1) return Loc.S("Time_Yesterday");
         if (days < 7) return Loc.F("Time_Days", days);
-        return Local(ms).ToString(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ko" ? "M월 d일" : "MMM d", CultureInfo.CurrentUICulture);
+        return Local(ms).ToString(MonthDay(CultureInfo.CurrentUICulture), CultureInfo.CurrentUICulture);
     }
 
     public static string LastSeen(long? ms)
@@ -38,7 +43,7 @@ internal static partial class Format
         if (days == 1) return Loc.S("Section_Yesterday");
         var culture = CultureInfo.CurrentUICulture;
         if (days < 7) return culture.DateTimeFormat.GetDayName(d.DayOfWeek);
-        return d.ToString(culture.TwoLetterISOLanguageName == "ko" ? "M월 d일 (ddd)" : "ddd, MMM d", culture);
+        return d.ToString(EastAsian(culture) ? MonthDay(culture) + " (ddd)" : "ddd, " + MonthDay(culture), culture);
     }
 
     public static string Bytes(long n)

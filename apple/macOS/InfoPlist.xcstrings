@@ -15,6 +15,36 @@
             "state": "translated",
             "value": "Nearclip이 이 네트워크에 있는 내 다른 기기를 찾아 연결합니다."
           }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip 会查找并连接此网络中你的其他设备。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclipは、このネットワーク上にあるほかのデバイスを探して接続します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip 會在這個網路上尋找並連接你的其他裝置。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip busca tus otros dispositivos en esta red y se conecta a ellos."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip findet deine anderen Geräte in diesem Netzwerk und verbindet sich mit ihnen."
+          }
         }
       }
     }

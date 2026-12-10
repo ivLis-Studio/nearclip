@@ -16,6 +16,11 @@
 	<array>
 		<string>en</string>
 		<string>ko</string>
+		<string>ja</string>
+		<string>zh-Hans</string>
+		<string>zh-Hant</string>
+		<string>es</string>
+		<string>de</string>
 	</array>
 	<key>CFBundleName</key>
 	<string>Nearclip</string>
