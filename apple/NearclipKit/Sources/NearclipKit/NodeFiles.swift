@@ -292,7 +292,7 @@ extension NearclipNode {
             guard let size = message.size, (0...FileTransfers.maximumSize).contains(size),
                   let sha = message.sha, sha.utf8.count == 64, Hex.decode(sha)?.count == 32,
                   let name = message.name, name.utf8.count <= 640 else { return }
-            guard policy.receive, fileTransfers.hasCapacity(group: store.state.groupId) else {
+            guard policy.receive else {
                 s.sendJSON(FileMessage(t: "file_status", id: id, status: .declined))
                 return
             }
@@ -305,6 +305,13 @@ extension NearclipNode {
                 item.batchTotal = info.total
                 item.copiedAt = currentMs() - max(0, min(info.ageMs ?? 0, Wire.maxAge))
                 item.status = batchStatus(item)
+                // Only the newest copy waiting for the user matters (§12.7): it replaces the member's older waiting
+                // copies, and a copy older than one already waiting is declined. This comes before the capacity check,
+                // so a journal that copies nobody opened filled up frees itself.
+                if item.status == .offered {
+                    if newerBatchWaits(than: item) { item.status = .declined }
+                    else { replaceWaitingBatches(with: item, from: s) }
+                }
                 if item.status == .declined {
                     item.hidden = true
                     if saveFile(item) { reportFile(item, to: s) }
@@ -312,6 +319,10 @@ extension NearclipNode {
                 }
             } else {
                 item.status = size <= Int64(Self.automaticTransferLimit) && fileTransfers.canStore(size) ? .active : .offered
+            }
+            guard fileTransfers.hasCapacity(group: store.state.groupId) else {
+                s.sendJSON(FileMessage(t: "file_status", id: id, status: .declined))
+                return
             }
             if saveFile(item), item.status == .active { pullFile(item, at: 0, from: s) }
         case "file_pause":
@@ -552,6 +563,31 @@ extension NearclipNode {
             return .active
         }
         return .offered
+    }
+
+    /// The member's copied batches other than `item`'s that wait for the user as a whole (§12.7).
+    private func waitingBatches(besides item: FileTransfer) -> [[FileTransfer]] {
+        let others = fileTransfers.items.values.filter {
+            !$0.outgoing && $0.peer == item.peer && $0.group == item.group && $0.batch != nil && $0.batch != item.batch
+        }
+        return Dictionary(grouping: others) { $0.batch ?? "" }.values
+            .filter { files in files.contains { $0.status == .offered } && files.allSatisfy { $0.status == .offered || $0.terminal } }
+    }
+
+    private func newestCopy(_ files: [FileTransfer]) -> Int64 { files.compactMap(\.copiedAt).max() ?? 0 }
+
+    private func newerBatchWaits(than item: FileTransfer) -> Bool {
+        waitingBatches(besides: item).contains { newestCopy($0) > (item.copiedAt ?? 0) }
+    }
+
+    /// Declines the member's older waiting batches; the sender hears it and closes them too.
+    private func replaceWaitingBatches(with item: FileTransfer, from s: PeerSession) {
+        for files in waitingBatches(besides: item) where newestCopy(files) <= (item.copiedAt ?? 0) {
+            for var file in files where file.status == .offered {
+                file.status = .declined
+                if saveFile(file) { reportFile(file, to: s) }
+            }
+        }
     }
 
     /// Every file of the batch is in: `apply` when it was copied at least as recently as this device's last clipboard

@@ -405,6 +405,30 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertThrowsError(try a.node.offerCopiedFiles(Array(repeating: one, count: 21)))
     }
 
+    /// §12.7: on a device that asks first, only the newest waiting copy stays, and the older one closes on both ends.
+    func testNewerWaitingCopyReplacesOlder() throws {
+        let a = try peer("Mac"), b = try peer("iPhone")
+        pair(a, b)
+        b.node.setAutoReceiveCopiedFiles(false)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-copies-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let one = dir.appendingPathComponent("One.txt"), two = dir.appendingPathComponent("Two.txt"), three = dir.appendingPathComponent("Three.txt")
+        try Data("one".utf8).write(to: one)
+        try Data("two".utf8).write(to: two)
+        try Data("three".utf8).write(to: three)
+        let first = try a.node.offerCopiedFiles([one, two])
+        b.waitUntil("first copy waits") { b.node.fileTransferList().filter { $0.batch == first.batch && $0.status == .offered }.count == 2 }
+        let second = try a.node.offerCopiedFiles([three])
+        b.waitUntil("second copy waits") { b.node.fileTransferList().contains { $0.batch == second.batch && $0.status == .offered } }
+        b.waitUntil("first copy replaced") { b.node.fileTransferList().filter { $0.batch == first.batch }.allSatisfy { $0.status == .declined } }
+        a.waitUntil("sender closed the first copy") {
+            let files = a.node.fileTransferList().filter { $0.batch == first.batch }
+            return files.count == 2 && files.allSatisfy { $0.status == .declined }
+        }
+        XCTAssertTrue(a.node.fileTransferList().filter { $0.batch == second.batch }.allSatisfy { !$0.terminal })
+    }
+
     /// macOS file URLs carry decomposed Hangul; offers name files composed, as other systems expect.
     func testFileNamesAreComposed() {
         let decomposed = "/tmp/\u{1109}\u{1161}\u{110C}\u{1175}\u{11AB} 1.jpg"

@@ -262,6 +262,26 @@ public sealed partial class NearclipNode
         return null;
     }
 
+    /// <summary>The member's copied batches other than <paramref name="batch"/> that wait for the user as a whole (§12.7).</summary>
+    List<List<FileTransfer>> WaitingBatches(string peer, string batch) =>
+        _files.Values.Where(f => !f.Outgoing && f.Peer == peer && f.Group == GroupId && f.Batch is not null && f.Batch != batch)
+            .GroupBy(f => f.Batch!).Select(g => g.ToList())
+            .Where(files => files.Any(f => f.Status == "offered") && files.All(f => f.Status == "offered" || f.Terminal)).ToList();
+
+    bool NewerBatchWaits(string peer, string batch, long copiedAt) =>
+        WaitingBatches(peer, batch).Any(files => files.Max(f => f.CopiedAt) > copiedAt);
+
+    /// <summary>Declines the member's older waiting batches; the sender hears it and closes them too.</summary>
+    void ReplaceWaitingBatches(string peer, string batch, long copiedAt, PeerSession session)
+    {
+        foreach (var files in WaitingBatches(peer, batch).Where(files => files.Max(f => f.CopiedAt) <= copiedAt))
+            foreach (var file in files.Where(f => f.Status == "offered"))
+            {
+                var declined = file with { Status = "declined" };
+                if (SaveFileTransfer(declined)) ReportFile(declined, session);
+            }
+    }
+
     static (string Batch, int Count, long Total, long AgeMs)? ReadBatch(JsonElement offer, long size)
     {
         if (Prop(offer, "clip") is not { ValueKind: JsonValueKind.Object } c || !Guid.TryParseExact(Str(c, "batch"), "D", out var batch) ||
@@ -502,7 +522,7 @@ public sealed partial class NearclipNode
                         Emit(new NodeEvent.FileTransfersChanged());
                     }
                 }
-                else if (!policy.Receive || !HasFileCapacity())
+                else if (!policy.Receive)
                     ReportFile(id, "declined", session);
                 else
                 {
@@ -520,9 +540,27 @@ public sealed partial class NearclipNode
                     var automatic = batch is { } b
                         ? decided == true ? CanStoreFile(size) : _autoReceiveCopiedFiles && b.Total <= AutomaticTransferLimit && CanStoreFile(b.Total)
                         : size <= AutomaticTransferLimit && CanStoreFile(size);
+                    var copiedAt = batch is { } c ? now - Math.Clamp(c.AgeMs, 0, Wire.MaxAgeMs) : 0;
+                    // Only the newest copy waiting for the user matters (§12.7): it replaces the member's older waiting copies,
+                    // and a copy older than one already waiting is declined. This comes before the capacity check, so a
+                    // journal that copies nobody opened filled up frees itself.
+                    if (batch is { } waiting && decided is null && !automatic)
+                    {
+                        if (NewerBatchWaits(peer, waiting.Batch, copiedAt))
+                        {
+                            ReportFile(id, "declined", session);
+                            return;
+                        }
+                        ReplaceWaitingBatches(peer, waiting.Batch, copiedAt, session);
+                    }
+                    if (!HasFileCapacity())
+                    {
+                        ReportFile(id, "declined", session);
+                        return;
+                    }
                     var offer = new FileTransfer(id, peer, GroupId, SafeFileName(name), size, sha, false, now,
                         automatic ? "active" : "offered", Batch: batch?.Batch, BatchCount: batch?.Count ?? 0, BatchTotal: batch?.Total ?? 0,
-                        CopiedAt: batch is { } c ? now - Math.Clamp(c.AgeMs, 0, Wire.MaxAgeMs) : 0);
+                        CopiedAt: copiedAt);
                     if (SaveFileTransfer(offer) && automatic) PullFile(offer, 0, session);
                 }
                 break;

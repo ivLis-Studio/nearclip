@@ -397,6 +397,32 @@ public sealed class HistoryTests : IDisposable
         finally { Directory.Delete(dir, true); }
     }
 
+    /// <summary>§12.7: on a device that asks first, only the newest waiting copy stays, and the older one closes on both ends.</summary>
+    [Fact]
+    public void CopiedFiles_NewerWaitingCopyReplacesOlder()
+    {
+        var a = Peer("Copies A");
+        var b = Peer("Copies B");
+        Pair(a, b);
+        b.Node.SetAutoReceiveCopiedFiles(false);
+        var dir = Directory.CreateTempSubdirectory("nearclip-copies-").FullName;
+        try
+        {
+            var one = Path.Combine(dir, "one.txt");
+            File.WriteAllText(one, "one");
+            var two = Path.Combine(dir, "two.txt");
+            File.WriteAllText(two, "two");
+            var first = a.Node.OfferCopiedFiles([(one, "one.txt"), (two, "two.txt")])!;
+            Until(() => b.Node.FileTransfers().Count(f => f.Batch == first.Batch && f.Status == "offered") == 2, "first copy waits");
+            var second = a.Node.OfferCopiedFiles([(one, "three.txt")])!;
+            Until(() => b.Node.FileTransfers().Any(f => f.Batch == second.Batch && f.Status == "offered"), "second copy waits");
+            Until(() => b.Node.FileTransfers().Where(f => f.Batch == first.Batch).All(f => f.Status == "declined"), "first copy replaced");
+            Until(() => a.Node.FileTransfers().Where(f => f.Batch == first.Batch).All(f => f.Status == "declined"), "sender closed the first copy");
+            Assert.All(a.Node.FileTransfers().Where(f => f.Batch == second.Batch), f => Assert.False(f.Terminal));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     [Fact]
     public void FileNames_TravelInNfc()
     {
