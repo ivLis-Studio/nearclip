@@ -4,7 +4,7 @@ Releases are built by [.github/workflows/release.yml](../.github/workflows/relea
 
 | How | What happens |
 |---|---|
-| Push a tag: `git tag v1.4.0 && git push origin v1.4.0` | Every edition is built and a **draft** GitHub release gets the APK, IPA, Mac zip, Windows zips and SHA256SUMS.txt. Nothing goes to a store. |
+| Push a tag: `git tag v1.4.0 && git push origin v1.4.0` | Once the repository variable `RELEASE_ON_TAG` is `true`: every edition is built and a **draft** GitHub release gets the APK, IPA, Mac zip, Windows zips and SHA256SUMS.txt. Nothing goes to a store. Without the variable a tag starts nothing, so releases made by hand stay quiet. |
 | Actions › Release › Run workflow with `version`, `stores` (`google-play,app-store,microsoft-store`), `play_track` and `submit` | The same builds, uploaded to the chosen stores. With `submit` off they stay drafts (Play draft release, App Store Connect build without submission, Partner Center submission not committed). With `submit` on they go to review. |
 
 Before running it, bump the version everywhere (the first job checks): `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`

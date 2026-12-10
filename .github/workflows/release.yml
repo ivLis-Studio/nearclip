@@ -34,6 +34,9 @@ env:
 
 jobs:
   version:
+    # A pushed tag only starts the release once the repository variable RELEASE_ON_TAG is "true" (set it after adding
+    # the secrets of docs/RELEASING.md); a manual run always starts.
+    if: github.event_name == 'workflow_dispatch' || vars.RELEASE_ON_TAG == 'true'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
