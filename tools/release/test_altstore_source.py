@@ -34,9 +34,12 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(app['appPermissions']['entitlements'],['keychain-access-groups'])
         self.assertIn('NSLocalNetworkUsageDescription',app['appPermissions']['privacy'])
         self.assertIn('NSCameraUsageDescription',app['appPermissions']['privacy'])
-    def test_rejects_mismatched_release_version(self):
-        release,ipa=fixture('1.1.0')
+    def test_rejects_an_ipa_newer_than_its_release(self):
+        release,ipa=fixture('1.3.0')
         with self.assertRaises(AssertionError):generate(release,ipa)
+    def test_a_patch_release_may_carry_the_previous_ipa(self):
+        release,ipa=fixture('1.1.0');version=generate(release,ipa)['apps'][0]['versions'][0]
+        self.assertEqual(version['version'],'1.1.0');self.assertTrue(version['downloadURL'].endswith('/v1.2.0/Nearclip-iOS.ipa'))
     def test_rejects_mismatched_size(self):
         release,ipa=fixture();release['assets'][0]['size']+=1
         with self.assertRaises(AssertionError):generate(release,ipa)

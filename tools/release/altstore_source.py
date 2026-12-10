@@ -49,7 +49,8 @@ def generate(release, ipa):
         permissions.difference_update({'application-identifier','com.apple.developer.team-identifier'})
     assert info['CFBundleIdentifier'] == 'studio.ivlis.nearclip', 'wrong app bundle'
     version = info['CFBundleShortVersionString']
-    assert release['tag_name'].removeprefix('v') == version, 'release and app version differ'
+    # A patch release that left the iPhone app alone carries the previous IPA, so the IPA may be older than its release.
+    assert tuple(map(int, version.split('.'))) <= tuple(map(int, release['tag_name'].removeprefix('v').split('.'))), 'the IPA is newer than its release'
     url = f'https://github.com/{REPO}/releases/download/{release["tag_name"]}/Nearclip-iOS.ipa'
     return {'name':'Nearclip by ivLis Studio', 'identifier':'studio.ivlis.nearclip.source',
         'sourceURL':BASE+'/altstore.json', 'website':BASE+'/', 'tintColor':'4C5BF5',
