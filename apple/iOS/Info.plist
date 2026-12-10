@@ -44,6 +44,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Nearclip uses the camera to scan the pairing code shown on your other device.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Nearclip uses Face ID to unlock your history when App lock is on.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Nearclip finds and connects to your other devices on this Wi-Fi.</string>
 	<key>UIApplicationSceneManifest</key>

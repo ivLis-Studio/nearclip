@@ -146,6 +146,7 @@ targets:
         NSLocalNetworkUsageDescription: Nearclip finds and connects to your other devices on this Wi-Fi.
         NSBonjourServices: [_nearclip._tcp]
         NSCameraUsageDescription: Nearclip uses the camera to scan the pairing code shown on your other device.
+        NSFaceIDUsageDescription: Nearclip uses Face ID to unlock your history when App lock is on.
         CFBundleURLTypes:
           - CFBundleURLName: studio.ivlis.nearclip.pair
             CFBundleURLSchemes: [nearclip]
