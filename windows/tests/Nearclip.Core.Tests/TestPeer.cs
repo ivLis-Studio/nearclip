@@ -2,10 +2,31 @@ using Xunit.Sdk;
 
 namespace Nearclip.Core.Tests;
 
+/// <summary>A clock that runs with real time and can be moved ahead (or started behind).</summary>
+internal sealed class FakeClock(long offsetMs = 0)
+{
+    long _offset = offsetMs;
+    public long Now => Clock.NowMs() + Interlocked.Read(ref _offset);
+    public void Advance(TimeSpan by) => Interlocked.Add(ref _offset, (long)by.TotalMilliseconds);
+}
+
+/// <summary>DNS-SD the test controls: <see cref="Publish"/> reports services as if they were on the network.</summary>
+internal sealed class FakeDiscovery : IDiscovery
+{
+    public event Action<IReadOnlyList<DiscoveredService>>? Changed;
+    public void Start(ServiceAdvertisement advertisement) { }
+    public void Update(ServiceAdvertisement advertisement) { }
+    public void Stop() { }
+    public void Dispose() { }
+    public void Publish(params DiscoveredService[] services) => Changed?.Invoke(services);
+}
+
 /// <summary>A real node on 127.0.0.1 (no DNS-SD) with an event log that tests can wait on.</summary>
 internal sealed class TestPeer : IDisposable
 {
     readonly object _lock = new();
+    readonly FakeClock? _clock;
+    readonly IDiscovery? _discovery;
     List<NodeEvent> _events = [];
     int _cursor;
 
@@ -14,10 +35,12 @@ internal sealed class TestPeer : IDisposable
     public NearclipNode Node { get; private set; }
     public string Id => Node.DeviceId;
 
-    public TestPeer(string name, string? dir = null)
+    public TestPeer(string name, string? dir = null, FakeClock? clock = null, IDiscovery? discovery = null)
     {
         Name = name;
         Dir = dir ?? Path.Combine(Path.GetTempPath(), "nearclip-test-" + Guid.NewGuid().ToString("N"));
+        _clock = clock;
+        _discovery = discovery;
         Node = Make();
         Node.Start();
     }
@@ -33,6 +56,9 @@ internal sealed class TestPeer : IDisposable
             Port = 0,
             SecretStore = new FileSecretStore(Path.Combine(Dir, "secrets")),
             AddressProvider = () => ["127.0.0.1"],
+            TimeSource = _clock is null ? null : () => _clock.Now,
+            Discovery = _discovery,
+            RepairGrace = TimeSpan.Zero,
         });
         node.Event += e =>
         {

@@ -3,6 +3,12 @@ using System.Text.Json.Serialization;
 
 namespace Nearclip.Core;
 
+/// <summary>The clear marker of a group (PROTOCOL.md §12.2): <see cref="At"/> in this device's clock.</summary>
+internal sealed record ClearMarker(string Id, long At, string GroupId);
+
+/// <summary>A pin change for a clip that is not stored yet (PROTOCOL.md §12.4); <see cref="At"/> is when it arrived.</summary>
+internal sealed record PendingPin(bool Pinned, long Ts, long At);
+
 /// <summary>Persistent node state: <c>state.json</c>, <c>history.json</c> and <c>blobs/</c>. Owned by the node queue;
 /// file writes happen on a background queue.</summary>
 internal sealed class NodeStore : IDisposable
@@ -19,6 +25,12 @@ internal sealed class NodeStore : IDisposable
         public Dictionary<string, long> Tombstones { get; set; } = new();
         public long ClipboardOrder { get; set; }
         public Dictionary<string, SyncPolicy> Policies { get; set; } = new();
+        public ClearMarker? Clear { get; set; }
+        public Dictionary<string, PendingPin> PendingPins { get; set; } = new();
+        /// <summary>When this device installed a rotated group key (PROTOCOL.md §12.8); 0: not in this group.</summary>
+        public long RekeyedAt { get; set; }
+        /// <summary>Per member: when its latest session started (or it joined).</summary>
+        public Dictionary<string, long> SessionAt { get; set; } = new();
     }
 
     internal sealed class PersistedClip
@@ -33,6 +45,10 @@ internal sealed class NodeStore : IDisposable
         public bool TextFile { get; set; }
         public long? LocalOrder { get; set; }
         public bool? Delivered { get; set; }
+        public long PinTs { get; set; }
+        public string? Refused { get; set; }
+        /// <summary>The clip's <c>html</c> / <c>rtf</c> live in <c>blobs/&lt;id&gt;.fmt</c>.</summary>
+        public bool FormatFile { get; set; }
     }
 
     sealed class PersistedHistory
@@ -102,7 +118,9 @@ internal sealed class NodeStore : IDisposable
                     try { clip = clip with { Text = System.Text.Encoding.UTF8.GetString(_vault.Read(TextPath(clip.Id))) }; }
                     catch (IOException) { continue; }
                 }
-                var sc = new StoredClip(clip, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly, pc.LocalOrder, pc.Delivered);
+                clip = pc.FormatFile ? ReadFormats(clip) : clip with { Html = null, Rtf = null };
+                var sc = new StoredClip(clip, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly, pc.LocalOrder, pc.Delivered,
+                    pc.PinTs, pc.Refused);
                 if (_byId.TryAdd(sc.Id, sc)) _history.Add(sc);
             }
             _history.Sort((a, b) => b.OrderingTs.CompareTo(a.OrderingTs));
@@ -130,6 +148,35 @@ internal sealed class NodeStore : IDisposable
         }
     }
     string TextPath(string id) => Path.Combine(_blobs, id + ".txt");
+    string FormatPath(string id) => Path.Combine(_blobs, id + ".fmt");
+
+    /// <summary>Formats are written once, next to the clip, so that history.json stays small (PROTOCOL.md §12.5).</summary>
+    Clip WriteFormats(Clip clip)
+    {
+        if (!clip.HasFormats) return clip;
+        try
+        {
+            _vault.Write(FormatPath(clip.Id), JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, string?> { ["html"] = clip.Html, ["rtf"] = clip.Rtf }));
+            return clip;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return clip with { Html = null, Rtf = null };
+        }
+    }
+
+    Clip ReadFormats(Clip clip)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(_vault.Read(FormatPath(clip.Id)));
+            return clip with { Html = WireJson.ValidHtml(WireJson.Str(doc.RootElement, "html")), Rtf = WireJson.ValidRtf(WireJson.Str(doc.RootElement, "rtf")) };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return clip with { Html = null, Rtf = null };
+        }
+    }
 
     public byte[]? ReadBlob(string id)
     {
@@ -145,6 +192,7 @@ internal sealed class NodeStore : IDisposable
     {
         if (_byId.ContainsKey(clip.Id)) return;
         if (blob is not null) _vault.Write(RawBlobPath(clip.Id), blob);
+        if (clip.Clip.HasFormats) clip = clip with { Clip = WriteFormats(clip.Clip) };
         var idx = _history.FindIndex(c => c.OrderingTs <= clip.OrderingTs);
         if (idx < 0) idx = _history.Count;
         _history.Insert(idx, clip);
@@ -159,6 +207,7 @@ internal sealed class NodeStore : IDisposable
         TryDelete(RawBlobPath(id));
         lock (_cacheLock) TryDelete(Path.Combine(_cache, id + ".bin"));
         TryDelete(TextPath(id));
+        TryDelete(FormatPath(id));
         SaveSoon();
         return true;
     }
@@ -223,11 +272,13 @@ internal sealed class NodeStore : IDisposable
                 clip = clip with { Text = null };
                 textFile = true;
             }
+            var formatFile = clip.HasFormats;
+            if (formatFile) clip = clip with { Html = null, Rtf = null };
             clips.Add(new PersistedClip
             {
                 Clip = clip, GroupId = c.GroupId, Pinned = c.Pinned, ReceivedAt = c.ReceivedAt, SrcName = c.SrcName,
                 SrcPlatform = c.SrcPlatform, LocalOnly = c.LocalOnly, TextFile = textFile,
-                LocalOrder = c.LocalOrder, Delivered = c.Delivered,
+                LocalOrder = c.LocalOrder, Delivered = c.Delivered, PinTs = c.PinTs, Refused = c.Refused, FormatFile = formatFile,
             });
         }
         var stateBytes = JsonSerializer.SerializeToUtf8Bytes(State, JsonOptions);

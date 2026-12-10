@@ -4,10 +4,13 @@
     scripts\package-msix.ps1 -Version 1.1.0                          # x64 and Arm64 into artifacts\store
     scripts\package-msix.ps1 -Version 1.1.0 -TestCertificate         # ...plus test-signed copies to sideload in a VM
 
-  Each package is the GitHub build of the app (self-contained, nctailnet.dll included) published with -p:NearclipStore=true,
-  which packs it with packaging\Package.appxmanifest and packaging\Images (single-project MSIX: the build merges the app's
-  resources and the logos into one resources.pri). Nearclip.exe tells the Store edition apart at run time by its package
-  identity (src\Nearclip.App\Platform\PackageInfo.cs).
+  Each package is the app (nctailnet.dll included) published with -p:NearclipStore=true, which packs it with
+  packaging\Package.appxmanifest and packaging\Images (single-project MSIX: the build merges the app's resources and the
+  logos into one resources.pri). Unlike the self-contained GitHub build, the Store edition uses the Windows App SDK as a
+  framework package (the manifest depends on Microsoft.WindowsAppRuntime, which the Store installs with the app; a test PC
+  needs it installed, e.g. from work-<version>\appx-<arch>\*\Dependencies), trims .NET and leaves out Windows ML (see
+  Nearclip.App.csproj). Nearclip.exe tells the Store edition apart at run time by its package identity
+  (src\Nearclip.App\Platform\PackageInfo.cs).
 
   Output, in -OutDir (default artifacts\store):
     Nearclip-<version>.msixbundle      unsigned: the Partner Center upload (the Store signs it)
@@ -88,7 +91,9 @@ foreach ($a in $Arch) {
     if ($LASTEXITCODE -ne 0) { throw "clean win-$a failed with exit code $LASTEXITCODE" }
     & dotnet publish $Project -c Release "-p:Platform=$platform" -r "win-$a" -p:NearclipStore=true "-p:Version=$Version" "-p:AppxPackageDir=$appx" -v:minimal | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish win-$a failed with exit code $LASTEXITCODE" }
-    $msix = @(Get-ChildItem -LiteralPath $appx -Recurse -Filter *.msix | Sort-Object LastWriteTime -Descending)
+    # Next to the package, Dependencies\ holds the Windows App Runtime packages for sideloading.
+    $msix = @(Get-ChildItem -LiteralPath $appx -Recurse -Filter *.msix | Where-Object { $_.FullName -notmatch '\\Dependencies\\' } |
+        Sort-Object LastWriteTime -Descending)
     if ($msix.Count -eq 0) { throw "the Store build for win-$a made no .msix in $appx" }
     & (Join-Path $PSScriptRoot "validate-msix-resources.ps1") -PackagePath $msix[0].FullName -MakePri (Find-Tool "makepri.exe") -ExpectedIdentity $identity.Name
     $target = Join-Path $Packages "Nearclip-$Version-$a.msix"

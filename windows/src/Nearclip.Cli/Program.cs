@@ -1,5 +1,5 @@
 // Headless Nearclip peer for cross-implementation tests (PROTOCOL.md §9).
-//   Nearclip.Cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]]
+//   Nearclip.Cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]] [--platform <pf>]
 // One JSON event per line on stdout, one JSON command per line on stdin, free-form log on stderr.
 using System.Buffers;
 using System.Text;
@@ -12,6 +12,7 @@ var name = "Nearclip CLI";
 var port = 0;
 string? tailnetDir = null;
 string? tailnetControl = null;
+var platform = "cli";
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
@@ -21,6 +22,8 @@ for (var i = 0; i < args.Length; i++)
         case "--port" when i + 1 < args.Length: port = int.TryParse(args[++i], out var p) ? p : 0; break;
         case "--tailnet" when i + 1 < args.Length: tailnetDir = args[++i]; break;
         case "--tailnet-control" when i + 1 < args.Length: tailnetControl = args[++i]; break;
+        // Demo flag, like the Swift CLI: look like that kind of device.
+        case "--platform" when i + 1 < args.Length: platform = args[++i]; break;
         default: Usage(); break;
     }
 }
@@ -49,7 +52,7 @@ void Emit(Action<Utf8JsonWriter> body)
 
 void Log(string s) => Console.Error.WriteLine(s);
 
-void WriteClip(Utf8JsonWriter w, Clip c, bool? live)
+void WriteClip(Utf8JsonWriter w, Clip c, bool? live, bool pinned = false)
 {
     w.WriteString("id", c.Id);
     w.WriteString("src", c.Src);
@@ -61,12 +64,32 @@ void WriteClip(Utf8JsonWriter w, Clip c, bool? live)
     if (c.Sha is not null) w.WriteString("sha", c.Sha);
     if (c.Mime is not null) w.WriteString("mime", c.Mime);
     if (c.IsCode) w.WriteBoolean("otp", true);
+    // PROTOCOL.md §9, section 12 additions.
+    if (c.Html is not null) w.WriteString("html", c.Html);
+    if (c.Rtf is not null) w.WriteString("rtf", c.Rtf);
+    if (c.IsSensitive) w.WriteString("sensitive", c.Sensitive);
+    if (c.IsSnippet) w.WriteBoolean("snippet", true);
+    if (pinned) w.WriteBoolean("pinned", true);
 }
 
-void WriteMembers(Utf8JsonWriter w, IEnumerable<MemberRecord> members)
+void WriteMembers(Utf8JsonWriter w, IEnumerable<MemberRecord> members, IReadOnlyDictionary<string, string>? repair)
 {
     w.WriteStartArray("members");
-    foreach (var m in members) WireJson.WriteMember(w, m);
+    foreach (var m in members)
+    {
+        w.WriteStartObject();
+        w.WriteString("id", m.Id);
+        w.WriteString("name", m.Name);
+        w.WriteString("platform", m.Platform);
+        if (m.Model is not null) w.WriteString("model", m.Model);
+        if (m.App is not null) w.WriteString("app", m.App);
+        w.WriteNumber("addedAt", m.AddedAt);
+        w.WriteNumber("updatedAt", m.UpdatedAt);
+        w.WriteBoolean("removed", m.Removed);
+        if (m.HistoryToken is not null) w.WriteString("historyToken", m.HistoryToken);
+        if (repair?.GetValueOrDefault(m.Id) is { } needed) w.WriteString("repair", needed);
+        w.WriteEndObject();
+    }
     w.WriteEndArray();
 }
 
@@ -77,13 +100,15 @@ try
     {
         StateDirectory = Path.GetFullPath(stateDir!),
         DeviceName = name,
-        Platform = "cli",
+        Platform = platform,
         AppVersion = "1.1.0",
         Model = "dotnet",
         Port = port,
         SecretStore = new FileSecretStore(Path.Combine(Path.GetFullPath(stateDir!), "secrets")),
         Tailnet = tailnetDir is null ? null : new TailnetOptions(Path.GetFullPath(tailnetDir), tailnetControl,
             Path.Combine(Path.GetFullPath(tailnetDir), "tailnet.log"), TestMode: tailnetControl is not null),
+        // A member that missed a key rotation counts as needing pairing again at once (PROTOCOL.md §12.8).
+        RepairGrace = TimeSpan.Zero,
     });
 }
 catch (Exception e)
@@ -97,6 +122,32 @@ void EmitTailnet(TailnetStatus st) => Emit(w =>
     w.WriteString("ev", "tailnet"); w.WriteString("state", st.State); w.WriteString("ip", st.Ip ?? ""); w.WriteNumber("peers", st.Peers.Count);
 });
 var lastTailnet = "";
+
+/// <summary>Decrypted copies of a completed copied batch, in --state (PROTOCOL.md §9 <c>file_batch</c>).</summary>
+List<(FileTransfer File, string Path)> ExportBatch(string batch, IReadOnlyList<FileTransfer> files)
+{
+    var dir = Path.Combine(Path.GetFullPath(stateDir!), "batches", batch);
+    Directory.CreateDirectory(dir);
+    var exported = new List<(FileTransfer, string)>();
+    foreach (var file in files)
+    {
+        var path = Path.Combine(dir, file.Name);
+        for (var n = 2; File.Exists(path); n++)
+            path = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(file.Name)} ({n}){Path.GetExtension(file.Name)}");
+        try
+        {
+            using var output = File.Create(path);
+            node.ExportReceivedFile(file.Id, output);
+        }
+        catch (Exception e)
+        {
+            Log("export failed: " + e.Message);
+            path = "";
+        }
+        exported.Add((file, path));
+    }
+    return exported;
+}
 
 node.Event += ev =>
 {
@@ -131,7 +182,7 @@ node.Event += ev =>
             Emit(w => { w.WriteString("ev", "peer_down"); w.WriteString("id", d.Id); });
             break;
         case NodeEvent.ClipAdded { Local: false } a:
-            Emit(w => { w.WriteString("ev", "clip"); w.WriteBoolean("apply", a.Apply); WriteClip(w, a.Clip.Clip, a.Live); });
+            Emit(w => { w.WriteString("ev", "clip"); w.WriteBoolean("apply", a.Apply); WriteClip(w, a.Clip.Clip, a.Live, a.Clip.Pinned); });
             break;
         case NodeEvent.TransferChanged tc:
             Emit(w =>
@@ -150,8 +201,29 @@ node.Event += ev =>
             foreach (var id in d.Ids) Emit(w => { w.WriteString("ev", "deleted"); w.WriteString("id", id); });
             break;
         case NodeEvent.MembersChanged m:
-            Emit(w => { w.WriteString("ev", "members"); WriteMembers(w, m.Members); });
+            Emit(w => { w.WriteString("ev", "members"); WriteMembers(w, m.Members, m.Repair); });
             break;
+        case NodeEvent.BatchCompleted b:
+        {
+            var exported = ExportBatch(b.Batch, b.Files);
+            Emit(w =>
+            {
+                w.WriteString("ev", "file_batch");
+                w.WriteString("batch", b.Batch);
+                w.WriteString("from", b.From);
+                w.WriteBoolean("apply", b.Apply);
+                w.WriteStartArray("files");
+                foreach (var (file, path) in exported)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("id", file.Id); w.WriteString("name", file.Name); w.WriteNumber("size", file.Size);
+                    w.WriteString("sha", file.Sha); w.WriteString("path", path);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            });
+            break;
+        }
         case NodeEvent.Left l:
             Emit(w => { w.WriteString("ev", "left"); w.WriteString("reason", l.Reason); });
             break;
@@ -220,8 +292,75 @@ void Handle(string cmd, JsonElement o)
             }
             break;
         case "send_text":
-            if (WireJson.Str(o, "text") is { } text) node.SendText(text, WireJson.Bool(o, "otp") == true, WireJson.Str(o, "peer"), WireJson.Bool(o, "receipt") == true);
+            // Formats travel with the clip (§12.5); the CLI always runs the sensitive-text detector (§12.6).
+            if (WireJson.Str(o, "text") is { } text)
+                node.SendText(text, WireJson.Bool(o, "otp") == true, WireJson.Str(o, "peer"), WireJson.Bool(o, "receipt") == true,
+                    WireJson.Str(o, "html"), B64u.Decode(WireJson.Str(o, "rtf")), detectSensitive: true);
             break;
+        case "clear":
+            node.ClearHistory();
+            break;
+        case "pin":
+            if (WireJson.Str(o, "id") is { } pinId) node.SetPinned(pinId, WireJson.Bool(o, "pinned") ?? true);
+            break;
+        case "snippet":
+            if (WireJson.Str(o, "text") is { } snippetText && node.SaveSnippet(snippetText) is { } snippet)
+                Emit(w => { w.WriteString("ev", "snippet"); w.WriteString("id", snippet.Id); });
+            else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "snippet needs text"); });
+            break;
+        case "copy_files":
+        {
+            // A copied folder goes as <name>.zip (§12.7).
+            var files = new List<(string Path, string Name)>();
+            foreach (var item in WireJson.Arr(o, "paths").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!))
+            {
+                var full = Path.GetFullPath(item);
+                if (Directory.Exists(full))
+                {
+                    var zip = Path.Combine(Path.GetFullPath(stateDir!), "zip-" + Guid.NewGuid().ToString("N") + ".zip");
+                    System.IO.Compression.ZipFile.CreateFromDirectory(full, zip);
+                    files.Add((zip, Path.GetFileName(full.TrimEnd(Path.DirectorySeparatorChar)) + ".zip"));
+                }
+                else files.Add((full, Path.GetFileName(full)));
+            }
+            var batch = files.Count == 0 ? null : node.OfferCopiedFiles(files);
+            if (batch is null) Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "cannot copy these files"); });
+            else Emit(w =>
+            {
+                w.WriteString("ev", "batch_queued");
+                w.WriteString("batch", batch.Batch);
+                w.WriteStartArray("ids");
+                foreach (var id in batch.Ids) w.WriteStringValue(id);
+                w.WriteEndArray();
+            });
+            break;
+        }
+        case "accept_batch":
+            if (WireJson.Str(o, "batch") is { } acceptBatch)
+                foreach (var (id, accepted) in node.AcceptBatch(acceptBatch))
+                    Emit(w => { w.WriteString("ev", "file_answered"); w.WriteString("id", id); w.WriteBoolean("accepted", accepted); });
+            break;
+        case "usage":
+        {
+            var usage = node.Usage();
+            Emit(w =>
+            {
+                w.WriteString("ev", "usage");
+                w.WriteNumber("files", usage.Files); w.WriteNumber("fileBytes", usage.FileBytes);
+                w.WriteNumber("images", usage.Images); w.WriteNumber("imageBytes", usage.ImageBytes);
+            });
+            break;
+        }
+        case "detect":
+        {
+            var kind = SensitiveText.Detect(WireJson.Str(o, "text"));
+            Emit(w =>
+            {
+                w.WriteString("ev", "detected");
+                if (kind is null) w.WriteNull("kind"); else w.WriteString("kind", kind);
+            });
+            break;
+        }
         case "send_image":
         {
             var path = WireJson.Str(o, "path");
@@ -323,8 +462,9 @@ void Handle(string cmd, JsonElement o)
                 foreach (var c in clips)
                 {
                     w.WriteStartObject();
-                    WriteClip(w, c.Clip, null);
+                    WriteClip(w, c.Clip, null, c.Pinned);
                     if (c.Delivered == true) w.WriteBoolean("delivered", true);
+                    if (c.Refused is not null) w.WriteString("refused", c.Refused);
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
@@ -334,7 +474,7 @@ void Handle(string cmd, JsonElement o)
         case "members":
         {
             var snap = node.Snapshot();
-            Emit(w => { w.WriteString("ev", "members"); WriteMembers(w, snap.Members); });
+            Emit(w => { w.WriteString("ev", "members"); WriteMembers(w, snap.Members, snap.Repair); });
             break;
         }
         case "tailnet":

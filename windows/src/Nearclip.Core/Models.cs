@@ -14,6 +14,15 @@ public static class Wire
     public const string ServiceType = "_nearclip._tcp";
     public const int DefaultPort = 45821;
     public const long DayMs = 86_400_000;
+    /// <summary><c>html</c> (UTF-8) and decoded <c>rtf</c> limit (PROTOCOL.md §12.5).</summary>
+    public const int MaxFormat = 2 * 1_048_576;
+    /// <summary>Sensitive text is deleted this long after its local ordering time (PROTOCOL.md §12.6).</summary>
+    public const long SensitiveLifetimeMs = 600_000;
+    /// <summary>A copied batch (PROTOCOL.md §12.7).</summary>
+    public const int MaxBatchFiles = 20;
+    public const long MaxBatchBytes = 200_000_000;
+    /// <summary>Clamp for elapsed times on the wire (PROTOCOL.md §12.1).</summary>
+    public const long MaxAgeMs = 30 * DayMs;
 }
 
 /// <summary>A listener endpoint (<c>{"h":"192.168.0.12","p":45821}</c>).</summary>
@@ -35,7 +44,9 @@ public sealed record MemberRecord(
     string? HistoryToken = null);
 
 /// <summary>Wire form of a clip (PROTOCOL.md §6.1). <see cref="Otp"/>: a verification code a phone found in a message
-/// (§6.7), offered rather than copied by the devices that receive it.</summary>
+/// (§6.7), offered rather than copied by the devices that receive it. <see cref="Html"/> and <see cref="Rtf"/> (b64u) are
+/// the same text with formatting (§12.5), <see cref="Sensitive"/> the kind of sensitive text the origin found (§12.6) and
+/// <see cref="Snippet"/> marks text the user saved in the app (§12.4).</summary>
 public sealed record Clip(
     string Id,
     long Ts,
@@ -50,17 +61,27 @@ public sealed record Clip(
     bool? Otp = null,
     string[]? Recipients = null,
     string[]? HistoryFor = null,
-    bool? Receipt = null)
+    bool? Receipt = null,
+    string? Html = null,
+    string? Rtf = null,
+    string? Sensitive = null,
+    bool? Snippet = null)
 {
     public bool IsImage => Kind == "image";
     public bool IsText => Kind == "text";
     public bool IsCode => Otp == true && IsText;
+    public bool IsSensitive => IsText && Sensitive is { Length: > 0 };
+    public bool IsSnippet => IsText && Snippet == true;
+    /// <summary>Verification codes and sensitive text cannot be pinned (PROTOCOL.md §12.4).</summary>
+    public bool IsPinnable => !IsCode && !IsSensitive;
+    public bool HasFormats => Html is not null || Rtf is not null;
     public bool IsAddressedTo(string device) => Recipients is null || Recipients.Contains(device) || Src == device;
     public bool IsExpired(long now) => IsCode && (Ts <= now - 180_000 || Ts > now + 60_000);
 }
 
 /// <summary>A clip in local history. <see cref="GroupId"/> is the group it belongs to; <see cref="LocalOnly"/> clips
-/// (too large to sync) are never advertised.</summary>
+/// (too large to sync) are never advertised. <see cref="PinTs"/> is the time of the last pin change (0: never, §12.4);
+/// <see cref="Refused"/> the reason the recipient of a manual clip gave for not taking it (§12.3).</summary>
 public sealed record StoredClip(
     Clip Clip,
     string GroupId,
@@ -70,13 +91,29 @@ public sealed record StoredClip(
     string? SrcPlatform,
     bool LocalOnly = false,
     long? LocalOrder = null,
-    bool? Delivered = null)
+    bool? Delivered = null,
+    long PinTs = 0,
+    string? Refused = null)
 {
     public long OrderingTs => LocalOrder ?? Math.Min(Clip.Ts, ReceivedAt > 0 ? ReceivedAt : Clip.Ts);
     public string Id => Clip.Id;
+
+    /// <summary>When the clip goes away on its own: a code (§11) or sensitive text (§12.6); null for other clips.</summary>
+    public long? ExpiresAt => Clip.IsCode ? Clip.Ts + 180_000 : Clip.IsSensitive ? OrderingTs + Wire.SensitiveLifetimeMs : null;
+
+    public bool IsExpired(long now) => Clip.IsExpired(now) || (Clip.IsSensitive && OrderingTs + Wire.SensitiveLifetimeMs <= now);
 }
 
 public sealed record IdTs(string Id, long Ts);
+
+/// <summary>An entry of <c>inv.clips</c>: <see cref="AgeMs"/> for <c>clear1</c> peers (§12.2), pin state for <c>pin1</c> peers (§12.4).</summary>
+public sealed record InvEntry(string Id, long Ts, long? AgeMs = null, bool? Pinned = null, long? PinTs = null);
+
+/// <summary>Local storage shown in Settings (PROTOCOL.md §12.9).</summary>
+public sealed record StorageUsage(int Files, long FileBytes, int Images, long ImageBytes);
+
+/// <summary>A copied batch offered to other computers (PROTOCOL.md §12.7): its id and the transfer ids of its offers.</summary>
+public sealed record CopiedBatch(string Batch, IReadOnlyList<string> Ids);
 
 public sealed record NearbyDevice(string Id, string Name, string Platform, bool PairingMode);
 
@@ -158,7 +195,11 @@ public abstract record NodeEvent
     public sealed record ClipUpdated(StoredClip Clip) : NodeEvent;
     /// <summary>A clip made on this device went out to <paramref name="Devices"/> connected devices.</summary>
     public sealed record Sent(string ClipId, int Devices) : NodeEvent;
-    public sealed record MembersChanged(IReadOnlyList<MemberRecord> Members) : NodeEvent;
+    /// <param name="Repair">Members that need pairing again (<c>rekey</c> or <c>mismatch</c>, PROTOCOL.md §12.8).</param>
+    public sealed record MembersChanged(IReadOnlyList<MemberRecord> Members, IReadOnlyDictionary<string, string>? Repair = null) : NodeEvent;
+    /// <summary>Every file of a batch copied on <paramref name="From"/> arrived (PROTOCOL.md §12.7). <paramref name="Apply"/>:
+    /// the copy is newer than the last clipboard action here, so a computer puts the files on its clipboard.</summary>
+    public sealed record BatchCompleted(string Batch, string From, bool Apply, IReadOnlyList<FileTransfer> Files) : NodeEvent;
     public sealed record NearbyChanged(IReadOnlyList<NearbyDevice> Nearby) : NodeEvent;
     public sealed record Left(string Reason) : NodeEvent;
     public sealed record TooLarge(string Kind) : NodeEvent;
@@ -212,4 +253,6 @@ public sealed record NodeSnapshot(
     /// <summary>Route of every connected member.</summary>
     IReadOnlyDictionary<string, PeerRoute> Routes,
     bool RemoteEnabled,
-    TailnetStatus Tailnet);
+    TailnetStatus Tailnet,
+    /// <summary>Members that need pairing again: <c>rekey</c> or <c>mismatch</c> (PROTOCOL.md §12.8).</summary>
+    IReadOnlyDictionary<string, string> Repair);

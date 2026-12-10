@@ -59,9 +59,15 @@ public sealed partial class ToastWindow : Window
         if (CodeWaiting) return;
         var model = AppHost.Current.Model;
         var c = sc.Clip;
+        // While App lock is on, toasts say only that something came (DESIGN.md §7.3).
+        if (model.IsLocked)
+        {
+            ShowClip(sc, Loc.F("Toast_NewItemFrom", model.SourceName(sc)), "", Kind.Copied);
+            return;
+        }
         var detail = c.IsImage
             ? (c.W ?? 0) > 0 ? Loc.F("Toast_ImageSize", c.W!, c.H ?? 0) : Loc.S("Kind_Image")
-            : Format.Preview(c.Text ?? "", 1);
+            : c.IsSensitive ? Format.SensitiveTitle(c) : Format.Preview(c.Text ?? "", 1);
         ShowClip(sc, Loc.F("Toast_CopiedFrom", model.SourceName(sc)), detail, Kind.Copied);
     }
 
@@ -69,7 +75,9 @@ public sealed partial class ToastWindow : Window
     internal void ShowReceived(StoredClip sc)
     {
         if (CodeWaiting) return;
-        ShowClip(sc, Loc.F("Toast_ImageFrom", AppHost.Current.Model.SourceName(sc)), Loc.S("Toast_SavedToHistory"), Kind.Received);
+        var model = AppHost.Current.Model;
+        if (model.IsLocked) ShowClip(sc, Loc.F("Toast_NewItemFrom", model.SourceName(sc)), "", Kind.Received);
+        else ShowClip(sc, Loc.F("Toast_ImageFrom", model.SourceName(sc)), Loc.S("Toast_SavedToHistory"), Kind.Received);
     }
 
     /// <summary>A large image is on its way; stays up (no timer) until it is in or gone.</summary>
@@ -130,8 +138,10 @@ public sealed partial class ToastWindow : Window
         SetCodeLayout(true);
         SetIcon(model.SourceGlyph(sc), warning: false);
         TitleText.Text = Loc.F("Toast_CodeArrived", model.SourceName(sc));
-        CodeText.Text = sc.Clip.Text ?? "";
-        AutomationProperties.SetName(CodeText, string.Join(' ', (sc.Clip.Text ?? "").ToCharArray()));
+        // Locked: the offer stands, its digits stay hidden (DESIGN.md §7.3).
+        var digits = model.IsLocked ? new string('•', (sc.Clip.Text ?? "").Length) : sc.Clip.Text ?? "";
+        CodeText.Text = digits;
+        AutomationProperties.SetName(CodeText, model.IsLocked ? "" : string.Join(' ', digits.ToCharArray()));
         CopyButton.Content = Loc.S("Copy");
         NotNowButton.Content = Loc.S("Toast_NotNow");
         _kind = Kind.Code;
@@ -196,16 +206,17 @@ public sealed partial class ToastWindow : Window
         SetIcon(model.SourceGlyph(sc), warning: false);
         TitleText.Text = title;
         PreviewText.Text = detail;
-        PreviewText.Visibility = Visibility.Visible;
+        PreviewText.Visibility = detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ProgressRow.Visibility = Visibility.Collapsed;
-        var image = sc.Clip.IsImage;
+        // No thumbnail while locked.
+        var image = sc.Clip.IsImage && !AppHost.Current.Model.IsLocked;
         ThumbBorder.Visibility = image ? Visibility.Visible : Visibility.Collapsed;
         Thumb.Source = null;
         ThumbPlaceholder.Visibility = Visibility.Visible;
         if (image) _ = LoadThumb(sc);
         _kind = kind;
         _transferId = null;
-        Present(title + ". " + detail, TimeSpan.FromSeconds(2.5));
+        Present(detail.Length > 0 ? title + ". " + detail : title, TimeSpan.FromSeconds(2.5));
     }
 
     void SetIcon(string glyph, bool warning)

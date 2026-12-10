@@ -5,9 +5,12 @@ using static Nearclip.Core.WireJson;
 
 namespace Nearclip.Core;
 
+/// <summary>A file transfer (PROTOCOL.md §6.8). <see cref="Batch"/>, <see cref="BatchCount"/>, <see cref="BatchTotal"/> and
+/// <see cref="CopiedAt"/> (this device's clock) describe the copied batch it belongs to (§12.7), if any.</summary>
 public sealed record FileTransfer(string Id, string Peer, string Group, string Name, long Size, string Sha,
     bool Outgoing, long Created, string Status, long Bytes = 0,
-    bool Hidden = false, bool SavedLocally = true, string? PayloadId = null, string? WaitReason = null)
+    bool Hidden = false, bool SavedLocally = true, string? PayloadId = null, string? WaitReason = null,
+    string? Batch = null, int BatchCount = 0, long BatchTotal = 0, long CopiedAt = 0)
 {
     internal string StorageId => PayloadId ?? Id;
     public bool InLibrary => !Outgoing && Status == "completed" && SavedLocally && Bytes >= 0;
@@ -29,6 +32,8 @@ public sealed partial class NearclipNode
     readonly Dictionary<string, PeerSession> _remotePausedFiles = new(StringComparer.Ordinal);
     TransferPayload _payloads = null!;
     LocalVault? _fileVault;
+    bool _autoReceiveCopiedFiles = true;
+    readonly HashSet<string> _reportedBatches = new(StringComparer.Ordinal);
 
     void LoadTransfers()
     {
@@ -64,9 +69,20 @@ public sealed partial class NearclipNode
             return i with { WaitReason = reason };
         }).ToArray());
 
-    static string SafeFileName(string raw)
+    /// <summary>The last path component without control characters, in Unicode NFC (PROTOCOL.md §6.8): applied to names
+    /// this device offers and to names it receives.</summary>
+    internal static string SafeFileName(string raw)
     {
-        var last = raw.Replace('\\', '/').Split('/').Last();
+        var name = raw;
+        try
+        {
+            if (!name.IsNormalized(NormalizationForm.FormC)) name = name.Normalize(NormalizationForm.FormC);
+        }
+        catch (ArgumentException)
+        {
+            // Ill-formed UTF-16 (a lone surrogate) cannot be normalized: keep it as it is.
+        }
+        var last = name.Replace('\\', '/').Split('/').Last();
         var safe = new string(last.Where(ch => !char.IsControl(ch)).Take(160).ToArray()).Trim();
         return safe is "" or "." or ".." ? "File" : safe;
     }
@@ -119,7 +135,7 @@ public sealed partial class NearclipNode
 
     string EnqueueFile(string id, long size, string sha, string name, string peer, string? payloadId = null)
     {
-        var item = new FileTransfer(id, peer, GroupId, SafeFileName(name), size, sha, true, Clock.NowMs(), "waiting", PayloadId: payloadId);
+        var item = new FileTransfer(id, peer, GroupId, SafeFileName(name), size, sha, true, Now(), "waiting", PayloadId: payloadId);
         if (!SaveFileTransfer(item)) throw new IOException("Could not save the transfer.");
         if (_online.GetValueOrDefault(peer) is { SupportsFiles: true } session) OfferFile(item, session);
         return id;
@@ -147,6 +163,131 @@ public sealed partial class NearclipNode
         DeleteTransferData(item);
         if (_online.GetValueOrDefault(item.Peer) is { SupportsFiles: true } session) ReportFile(updated, session);
     });
+
+    // ================================================================ copied files (§12.7)
+
+    /// <summary>"Receive copied files automatically" (default on for computers): batches up to 30,000,000 bytes are taken
+    /// without asking.</summary>
+    public void SetAutoReceiveCopiedFiles(bool on) => Q.Post(() => _autoReceiveCopiedFiles = on);
+
+    /// <summary>Offers files copied on this device as one batch (PROTOCOL.md §12.7) to every connected member that takes
+    /// copied files and passes the send policy. The caller zips folders first. Stages the files on the caller's thread.
+    /// Returns null when the batch is too large (more than 20 files or 200,000,000 bytes) or cannot be read; the batch
+    /// has no transfer ids when no device can take it. Copying files counts as a clipboard action either way.</summary>
+    /// <param name="copiedAt">When the files were copied (this device's clock); now when null.</param>
+    public CopiedBatch? OfferCopiedFiles(IReadOnlyList<(string Path, string Name)> files, long? copiedAt = null)
+    {
+        var copied = copiedAt ?? Q.Invoke(Now);
+        var (group, peers) = Q.Invoke(() =>
+        {
+            if (copied > _newestLocalTs)
+            {
+                _newestLocalTs = copied;
+                _store.State.ClipboardOrder = copied;
+                _store.SaveSoon();
+            }
+            var targets = _paused ? [] : _online.Values
+                .Where(s => s.SupportsFileClips && FilePeer(s) is { } peer && FilePolicy(peer).Send)
+                .Select(s => s.PeerId!).ToList();
+            return (GroupId, targets);
+        });
+        if (files.Count is 0 or > Wire.MaxBatchFiles) return null;
+        long total = 0;
+        try { foreach (var (path, _) in files) total += new FileInfo(path).Length; }
+        catch (Exception e) when (IsFileError(e)) { return null; }
+        if (total > Wire.MaxBatchBytes) return null;
+        var batch = Ids.New();
+        if (peers.Count == 0) return new CopiedBatch(batch, []);
+        // Each file is staged once and shared by the offers to every device.
+        var staged = new List<(string Payload, string Name, long Size, string Sha)>();
+        try
+        {
+            foreach (var (path, name) in files)
+            {
+                var payload = Ids.New();
+                using var input = File.OpenRead(path);
+                var (size, sha) = _payloads.Stage(input, payload, Wire.MaxBatchBytes);
+                staged.Add((payload, name, size, sha));
+            }
+            if (staged.Sum(f => f.Size) > Wire.MaxBatchBytes) throw new IOException("The batch is too large.");
+        }
+        catch (Exception e) when (IsFileError(e))
+        {
+            foreach (var f in staged) _payloads.Delete(f.Payload);
+            return null;
+        }
+        total = staged.Sum(f => f.Size);
+        var result = Q.Invoke(() =>
+        {
+            if (GroupId != group || _files.Values.Count(i => i.Group == GroupId && !i.Terminal) + peers.Count * staged.Count > FileJournalCapacity)
+                return null;
+            var now = Now();
+            var items = peers.SelectMany(peer => staged.Select(f => new FileTransfer(Ids.New(), peer, GroupId, SafeFileName(f.Name), f.Size, f.Sha,
+                true, now, "waiting", PayloadId: f.Payload, Batch: batch, BatchCount: staged.Count, BatchTotal: total, CopiedAt: copied))).ToList();
+            foreach (var item in items) _files[item.Id] = item;
+            if (!PersistFileTransfers())
+            {
+                foreach (var item in items) _files.Remove(item.Id);
+                return null;
+            }
+            Emit(new NodeEvent.FileTransfersChanged());
+            foreach (var item in items)
+                if (_online.GetValueOrDefault(item.Peer) is { SupportsFiles: true } session && FilePeer(session) == item.Peer) OfferFile(item, session);
+            return new CopiedBatch(batch, items.Select(i => i.Id).ToList());
+        });
+        if (result is null) foreach (var f in staged) _payloads.Delete(f.Payload);
+        return result;
+    }
+
+    /// <summary>Accepts every offered file of a copied batch. Returns each file's id and whether it was accepted.</summary>
+    public IReadOnlyList<(string Id, bool Accepted)> AcceptBatch(string batch) => Q.Invoke(() =>
+        OfferedFiles(Ids.Norm(batch)).Select(id => (id, AcceptFile(id))).ToList());
+
+    /// <summary>Declines every offered file of a copied batch.</summary>
+    public void DeclineBatch(string batch) => Q.Invoke(() =>
+    {
+        foreach (var id in OfferedFiles(Ids.Norm(batch))) CancelFile(id);
+    });
+
+    List<string> OfferedFiles(string batch) => _files.Values
+        .Where(f => !f.Outgoing && f.Batch == batch && f.Group == GroupId && f.Status == "offered")
+        .OrderBy(f => f.Created).Select(f => f.Id).ToList();
+
+    /// <summary>What the user (or the automatic rule) decided for a batch: true accepted, false declined, null not yet.</summary>
+    bool? BatchDecision(string peer, string batch)
+    {
+        var files = _files.Values.Where(f => !f.Outgoing && f.Peer == peer && f.Batch == batch && f.Group == GroupId).ToList();
+        if (files.Any(f => f.Status is "active" or "completed")) return true;
+        if (files.Any(f => f.Status == "declined")) return false;
+        return null;
+    }
+
+    static (string Batch, int Count, long Total, long AgeMs)? ReadBatch(JsonElement offer, long size)
+    {
+        if (Prop(offer, "clip") is not { ValueKind: JsonValueKind.Object } c || !Guid.TryParseExact(Str(c, "batch"), "D", out var batch) ||
+            Long(c, "count") is not { } count || count is < 1 or > Wire.MaxBatchFiles ||
+            Long(c, "total") is not { } total || total < size || total > Wire.MaxBatchBytes) return null;
+        return (batch.ToString("D"), (int)count, total, Long(c, "ageMs") ?? 0);
+    }
+
+    /// <summary>Every file of a copied batch arrived: reports it, applying it when the copy is newer than the last
+    /// clipboard action here and syncing is on (PROTOCOL.md §12.7).</summary>
+    void CompleteBatch(FileTransfer item)
+    {
+        if (item.Outgoing || item.Batch is not { } batch) return;
+        var files = _files.Values.Where(f => !f.Outgoing && f.Batch == batch && f.Peer == item.Peer && f.Group == GroupId)
+            .OrderBy(f => f.Created).ThenBy(f => f.Name, StringComparer.Ordinal).ToList();
+        if (files.Count < item.BatchCount || files.Any(f => f.Status != "completed") || !_reportedBatches.Add(batch)) return;
+        var copiedAt = files.Max(f => f.CopiedAt);
+        var apply = !_paused && copiedAt >= Math.Min(_newestLocalTs, Now());
+        if (apply)
+        {
+            _newestLocalTs = copiedAt;
+            _store.State.ClipboardOrder = copiedAt;
+            _store.SaveSoon();
+        }
+        Emit(new NodeEvent.BatchCompleted(batch, item.Peer, apply, files));
+    }
 
     public void DismissFile(string id) => Q.Invoke(() =>
     {
@@ -313,9 +454,23 @@ public sealed partial class NearclipNode
         Emit(new NodeEvent.FileTransfersChanged());
     }
 
-    static void OfferFile(FileTransfer item, PeerSession session) => session.SendJson(JsonSerializer.SerializeToUtf8Bytes(new
+    /// <summary>A file of a copied batch carries the batch and the age of the copy at every (re)offer (§12.7).</summary>
+    void OfferFile(FileTransfer item, PeerSession session) => session.SendJson(WireJson.Object(w =>
     {
-        t = "file_offer", id = item.Id, name = item.Name, size = item.Size, sha = item.Sha,
+        w.WriteString("t", "file_offer");
+        w.WriteString("id", item.Id);
+        w.WriteString("name", item.Name);
+        w.WriteNumber("size", item.Size);
+        w.WriteString("sha", item.Sha);
+        if (item.Batch is { } batch && session.SupportsFileClips)
+        {
+            w.WriteStartObject("clip");
+            w.WriteString("batch", batch);
+            w.WriteNumber("count", item.BatchCount);
+            w.WriteNumber("total", item.BatchTotal);
+            w.WriteNumber("ageMs", Math.Clamp(Now() - item.CopiedAt, 0, Wire.MaxAgeMs));
+            w.WriteEndObject();
+        }
     }));
 
     static void ReportFile(FileTransfer item, PeerSession session) => ReportFile(item.Id, item.Status, session);
@@ -351,9 +506,23 @@ public sealed partial class NearclipNode
                     ReportFile(id, "declined", session);
                 else
                 {
-                    var automatic = size <= AutomaticTransferLimit && CanStoreFile(size);
-                    var offer = new FileTransfer(id, peer, GroupId, SafeFileName(name), size, sha, false, Clock.NowMs(),
-                        automatic ? "active" : "offered");
+                    var now = Now();
+                    var batch = session.SupportsFileClips ? ReadBatch(message, size) : null;
+                    var decided = batch is { } known ? BatchDecision(peer, known.Batch) : null;
+                    if (decided == false)
+                    {
+                        // The user declined this batch as a whole.
+                        ReportFile(id, "declined", session);
+                        return;
+                    }
+                    // A copied batch is taken whole when the setting is on and it is at most 30,000,000 bytes (§12.7);
+                    // other files one by one up to that size (§6.8).
+                    var automatic = batch is { } b
+                        ? decided == true ? CanStoreFile(size) : _autoReceiveCopiedFiles && b.Total <= AutomaticTransferLimit && CanStoreFile(b.Total)
+                        : size <= AutomaticTransferLimit && CanStoreFile(size);
+                    var offer = new FileTransfer(id, peer, GroupId, SafeFileName(name), size, sha, false, now,
+                        automatic ? "active" : "offered", Batch: batch?.Batch, BatchCount: batch?.Count ?? 0, BatchTotal: batch?.Total ?? 0,
+                        CopiedAt: batch is { } c ? now - Math.Clamp(c.AgeMs, 0, Wire.MaxAgeMs) : 0);
                     if (SaveFileTransfer(offer) && automatic) PullFile(offer, 0, session);
                 }
                 break;
@@ -459,7 +628,9 @@ public sealed partial class NearclipNode
                 }
                 if (!valid) { FailFile(item, latest); return; }
                 var completed = item with { Status = "completed", Bytes = item.Size };
-                if (SaveFileTransfer(completed)) ReportFile(completed, latest);
+                if (!SaveFileTransfer(completed)) return;
+                ReportFile(completed, latest);
+                CompleteBatch(completed);
             });
         });
     }

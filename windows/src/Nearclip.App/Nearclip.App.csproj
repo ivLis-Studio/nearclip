@@ -38,10 +38,20 @@
     <Content Include="Assets\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- Microsoft Store edition (scripts\package-msix.ps1): the same app as an MSIX package with the manifest and logos in
-       ..\..\packaging. dotnet publish … -p:NearclipStore=true writes an unsigned .msix to artifacts\msix (the Store signs it). -->
+       ..\..\packaging. dotnet publish … -p:NearclipStore=true writes an unsigned .msix to artifacts\msix (the Store signs it).
+       It uses the Windows App SDK as a framework package: the package declares a dependency on the Windows App Runtime,
+       which the Store installs with it, instead of carrying its own copy. .NET stays inside the package. -->
   <PropertyGroup Condition="'$(NearclipStore)' == 'true'">
     <WindowsPackageType>MSIX</WindowsPackageType>
-    <GenerateAppxPackageOnBuild>true</GenerateAppxPackageOnBuild>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <!-- .NET is trimmed (partial: only assemblies marked trimmable) and the package is packed after Publish from the
+         trimmed files (on build it would pack the untrimmed build output). Settings and state use reflection-based
+         System.Text.Json, which trimming would otherwise turn off. Trimming also turns off built-in COM interop, so the
+         app must not use it (Platform\Firewall.cs calls COM through vtables). -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <PublishAppxPackage>true</PublishAppxPackage>
     <AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
     <AppxBundle>Never</AppxBundle>
     <AppxSymbolPackageEnabled>false</AppxSymbolPackageEnabled>
@@ -52,6 +62,13 @@
     <AppxManifest Include="..\..\packaging\Package.appxmanifest" />
     <Content Include="..\..\packaging\Images\*.png" Link="Images\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- Windows ML (ONNX Runtime and DirectML, about 40 MB) comes with the Windows App SDK packages; Nearclip does not use it. -->
+  <Target Name="OmitWindowsMLFromStorePackage" AfterTargets="ResolvePackageAssets" Condition="'$(NearclipStore)' == 'true'">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.NuGetPackageId)' == 'Microsoft.Windows.AI.MachineLearning'" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' == 'Microsoft.Windows.AI.MachineLearning'" />
+    </ItemGroup>
+  </Target>
   <!-- Embedded Tailscale node (tailnet/build.sh windows): nctailnet.dll next to Nearclip.exe. -->
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-arm64'">
     <None Include="..\..\native\win-arm64\nctailnet.dll" Link="nctailnet.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml.Media;
 using Nearclip.App.Model;
 using Nearclip.App.Platform;
 using Nearclip.Core;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 
 namespace Nearclip.App.Views;
@@ -106,8 +108,15 @@ internal sealed class FileTransfersWindow : Window
         var items = files.ToList();
         if (items.Count == 0) return;
         _list.Children.Add(new TextBlock { Text = Loc.S(library ? "Files_Library" : "Files_Title"), FontWeight = FontWeights.SemiBold });
+        var batches = new HashSet<string>();
         foreach (var item in items)
         {
+            // A copied batch waiting for the user is one row, received or declined as a whole (DESIGN.md §7.3).
+            if (!library && !item.Outgoing && item.Status == "offered" && item.Batch is { } batch)
+            {
+                if (batches.Add(batch)) _list.Children.Add(BatchRow(batch, items.Where(i => !i.Outgoing && i.Batch == batch && i.Status == "offered").ToList()));
+                continue;
+            }
             var column = new StackPanel { Spacing = 6 };
             column.Children.Add(new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
             var peer = _model.Members.FirstOrDefault(m => m.Id == item.Peer)?.Name ?? Loc.S("Files_Unknown");
@@ -152,12 +161,71 @@ internal sealed class FileTransfersWindow : Window
                 else actions.Children.Add(Action("Files_Hide", () => _model.Node.DismissFile(item.Id)));
             }
             column.Children.Add(actions);
-            _list.Children.Add(new Border
+            var row = new Border
             {
                 Child = column, Padding = new Thickness(12), CornerRadius = new CornerRadius(8),
                 Background = Application.Current.Resources["CardBackgroundFillColorDefaultBrush"] as Brush,
-            });
+            };
+            if (library) AllowDragOut(row, item);
+            _list.Children.Add(row);
         }
+    }
+
+    Border BatchRow(string batch, List<FileTransfer> files)
+    {
+        var first = files[0];
+        var peer = _model.Members.FirstOrDefault(m => m.Id == first.Peer)?.Name ?? Loc.S("Files_Unknown");
+        var column = new StackPanel { Spacing = 6 };
+        column.Children.Add(new TextBlock
+        {
+            Text = Loc.F("Batch_Row", Math.Max(first.BatchCount, files.Count), peer, Format.Bytes(first.BatchTotal)),
+            FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
+        });
+        column.Children.Add(new TextBlock
+        {
+            Text = string.Join(", ", files.Select(f => f.Name)), TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = Application.Current.Resources["TextFillColorSecondaryBrush"] as Brush,
+        });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var receive = new Button { Content = Loc.S("Batch_Receive"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        receive.Click += (_, _) => _model.AcceptBatch(batch);
+        actions.Children.Add(receive);
+        actions.Children.Add(Action("Batch_Decline", () => _model.DeclineBatch(batch)));
+        column.Children.Add(actions);
+        return new Border
+        {
+            Child = column, Padding = new Thickness(12), CornerRadius = new CornerRadius(8),
+            Background = Application.Current.Resources["CardBackgroundFillColorDefaultBrush"] as Brush,
+        };
+    }
+
+    /// <summary>A received file can be dragged into another app (DESIGN.md §7.1); it is decrypted when dropped.</summary>
+    void AllowDragOut(UIElement row, FileTransfer item)
+    {
+        row.CanDrag = true;
+        row.DragStarting += (_, e) =>
+        {
+            e.Data.RequestedOperation = DataPackageOperation.Copy;
+            e.Data.SetDataProvider(StandardDataFormats.StorageItems, async request =>
+            {
+                var deferral = request.GetDeferral();
+                try
+                {
+                    var dir = Path.Combine(Path.GetTempPath(), "Nearclip", "Drag", item.Id);
+                    Directory.CreateDirectory(dir);
+                    var path = Path.Combine(dir, item.Name);
+                    if (!File.Exists(path))
+                        await Task.Run(() =>
+                        {
+                            using var output = File.Create(path);
+                            _model.Node.ExportReceivedFile(item.Id, output);
+                        });
+                    request.SetData(new IStorageItem[] { await StorageFile.GetFileFromPathAsync(path) });
+                }
+                catch (Exception ex) { Log.Write("drag file: " + ex.Message); }
+                finally { deferral.Complete(); }
+            });
+        };
     }
 
     void UpdateProgress(FileTransfer item)

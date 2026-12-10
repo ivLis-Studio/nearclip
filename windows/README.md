@@ -24,7 +24,8 @@ Requires the .NET 10 SDK.
 
 ```sh
 cd windows
-dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj   # 28 tests
+dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj   # 144 tests
+dotnet run --project tests/Nearclip.Core.Tests                               # the same, where dotnet test is unavailable
 dotnet build Nearclip.slnx                                                   # Core + CLI + tests (the app is skipped for Any CPU)
 dotnet build src/Nearclip.Cli/Nearclip.Cli.csproj -c Release
 ```
@@ -44,6 +45,12 @@ this path automatically:
 python3 tools/interop/run.py                     # swift, kotlin and dotnet if built
 python3 tools/interop/run.py --only swift,dotnet
 ```
+
+The 1.4 additions (PROTOCOL.md §12) are there too: `clear`, `pin`, `snippet`, `copy_files` (a folder goes as
+`<name>.zip`), `accept_batch`, `usage`, `detect`, `send_text` with `html`/`rtf` (the CLI always runs the
+sensitive-text detector), the `file_batch` event (the batch is exported to `<state>/batches/<batch>/`) and the new
+fields of `clip`, `history` and `members`. Copied files are received automatically, and the repair grace is 0 so
+`members` reports `repair` at once. `--platform <name>` sets the platform the peer announces (default `cli`).
 
 ## Build, run and publish the app (Windows 10 1809+ / Windows 11)
 
@@ -73,16 +80,20 @@ WM_COPYDATA to its hidden window) and exits.
 |---|---|
 | `nearclip://pair?…` | pair with the device that showed this QR link (also registered as the `nearclip:` URL handler) |
 | `--background` | start in the notification area only (used by "Open at login") |
-| `--show <surface>` | open a surface: `flyout`, `shortcut`, `add`, `add:address`, `settings` or `settings:<general, devices, privacy, history, about>`, `onboarding:<0, 1, 2>`, and the screenshot previews `toast` and `prompt:<name>` |
+| `--show <surface>` | open a surface: `flyout`, `shortcut`, `add`, `add:address`, `settings` or `settings:<general, devices, privacy, history, about>`, `transfers`, `onboarding:<0, 1, 2>`, and the screenshot previews `toast` and `prompt:<name>` |
 | `--theme <light, dark, system>`, `--lang <en-US, ko-KR, system>` | theme now; language at the next start (`--lang` is applied at startup) |
 | `--login <on, off>` | turn Open at login on or off (the Run key; the startup task in the Microsoft Store edition) |
 | `--quit` | quit the running instance (sends `bye` and withdraws the DNS-SD advertisement) |
+| `--debug-lock [off]`, `--debug-send-to <name or id> <text>`, `--debug-copy-text` | Debug builds only, for the test VM: the locked surfaces without Windows Hello, a text with a delivery receipt to one device, Copy text on the newest image |
 
 Environment: `NEARCLIP_DATA` (data directory, default `%LOCALAPPDATA%\Nearclip`), `NEARCLIP_PORT` (default 45821, any free port
 if taken), `NEARCLIP_TAILNET_CONTROL` (a test Tailscale control server; Debug builds also read
 `%LOCALAPPDATA%\Nearclip\tailnet-control.txt`), `NEARCLIP_TAILNET_LOG` (the node's log file). Data: `settings.json`,
-`state\` (identity, group, members, history, blobs, tombstones; the group key is encrypted with DPAPI for the current
-user), `tailnet\` (the embedded node's keys and state), `logs\nearclip.log`.
+`state\` (identity, group, members, history with pins and the clear marker, blobs with a clip's HTML and RTF in
+`<id>.fmt`, tombstones; the group key is encrypted with DPAPI for the current user), `tailnet\` (the embedded node's keys
+and state), `logs\nearclip.log`. Copied files received from another computer are put on the clipboard from
+`%TEMP%\Nearclip\Clipboard\<batch>` (Store edition: the package's temporary folder, which File Explorer can read); exports
+older than ten minutes are removed when another batch arrives, and older than a day at start.
 
 **Windows Firewall.** The first time Nearclip listens, Windows asks whether to allow it. If that prompt is dismissed,
 Windows adds block rules and other devices cannot connect to this PC (this PC can still connect out). Onboarding,
@@ -113,6 +124,22 @@ At run time `Platform\PackageInfo.cs` tells the editions apart by package identi
 * adds its inbound firewall rules on install (TCP and UDP, all profiles), so the first-run firewall prompt does not appear;
 * keeps its data in the same `%LOCALAPPDATA%\Nearclip` as the GitHub build, so switching editions keeps the pairing.
 
+Unlike the self-contained GitHub build, the Store edition uses the Windows App SDK as a framework package: its manifest
+declares a `PackageDependency` on `Microsoft.WindowsAppRuntime.2` (MinVersion 2.5.1.0), which the Store installs with
+the app. To sideload a test-signed package, install that Windows App Runtime first (the build leaves its packages in
+`work-<version>\appx-<arch>\*\Dependencies`). .NET stays inside the package but is trimmed (`PublishTrimmed`,
+`TrimMode=partial`, reflection-based System.Text.Json kept on; the package is packed after Publish), and Windows ML
+(ONNX Runtime and DirectML, which come with the Windows App SDK and are unused) is left out. Because trimming turns off
+built-in COM interop, the app must not use `dynamic` or COM interop RCWs (the firewall check calls COM through vtables).
+Package sizes in bytes (version 1.3.0 manifest, same sources):
+
+| Store edition | arm64 .msix | x64 .msix | .msixbundle |
+|---|---|---|---|
+| self-contained Windows App SDK (before) | 101,372,916 | 104,918,082 | 206,292,978 |
+| framework-dependent Windows App SDK | 71,779,165 | 74,509,132 | 146,290,271 |
+| + trimmed .NET | 37,425,007 | 39,097,874 | 76,524,859 |
+| + without Windows ML (current) | 20,176,256 | 21,432,103 | 41,610,335 |
+
 The listing (copy, screenshots, art and trailers) is built from `docs/store/microsoft-listing.json` and `promo/store.sh`:
 export the listing CSV in Partner Center, run `python3 docs/store/build-listing-csv.py EXPORT.csv`, then use Import listings ›
 Upload folder with `promo/out/store/import/nearclip-listing`.
@@ -133,12 +160,20 @@ Upload folder with `promo/out/store/import/nearclip-listing`.
 * **Core** mirrors the Swift reference engine (`apple/NearclipKit/Sources/NearclipKit/{Session,Node}.swift`): all state is
   owned by one serial queue; socket reads/writes run on tasks and post back. Crypto uses .NET primitives only
   (ECDiffieHellman P-256 raw agreement, HKDF, AesGcm, HMACSHA256, SHA256).
-* **Clipboard** (`Platform/ClipboardService.cs`): AddClipboardFormatListener on a message-only window. Reads text and images
-  (PNG, else DIB → PNG; JPEG at quality 0.9 when the PNG would exceed 32 MiB). Writes incoming clips with a private
-  `Nearclip.ClipId` format so they are not sent back out. Never records items carrying
+* **Clipboard** (`Platform/ClipboardService.cs`): AddClipboardFormatListener on a message-only window. Reads text with its
+  HTML (`HTML Format`, the fragment) and RTF, images (PNG, else DIB → PNG; JPEG at quality 0.9 when the PNG would exceed
+  32 MiB), and files copied in File Explorer (CF_HDROP) as a copied batch (PROTOCOL.md §12.7: up to 20 files and
+  200,000,000 bytes, folders zipped first). Writes incoming clips with a private `Nearclip.ClipId` format so they are not
+  sent back out: HTML as a CF_HTML envelope next to the text and RTF, a received batch as files (CF_HDROP with Preferred
+  DropEffect), and sensitive clips (§12.6) excluded from Windows clipboard history and cloud sync. Never records items carrying
   `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory=0`, `CanUploadToCloudClipboard=0` or
   "Clipboard Viewer Ignore", nor copies from ignored apps (matched by the clipboard owner's executable; defaults:
   1Password, Bitwarden, KeePassXC, KeePass).
+* **App lock** (`Platform/AppLock.cs`): Windows Hello through UserConsentVerifier, with the prompt parented to the app window
+  (UserConsentVerifierInterop.RequestVerificationForWindowAsync); without Windows Hello the switch is disabled.
+  **Copy text** (`Platform/TextRecognition.cs`): Windows.Media.Ocr in the user's profile languages, images larger than
+  OcrEngine.MaxImageDimension scaled down first. **Drag and drop**: history rows drag out as text (with HTML and RTF), a
+  bitmap or files, and text, pictures or files dropped on the flyout are sent like a copy.
 * **Discovery** (`Platform/DnsSdDiscovery.cs`): advertises with DnsServiceRegister (mDNS) and browses with the Windows
   DNS-SD association-endpoint watcher; both work unpackaged. TXT updates are serialized (one register/deregister in
   flight).
@@ -166,6 +201,8 @@ Screenshots of every surface in English/Korean × light/dark are in ../docs/scre
 * Ignoring apps matches the executable name of the clipboard owner; apps that copy through a helper process are not
   matched. Password managers that set the exclusion formats are always skipped.
 * Pairing screens were exercised in an ARM64 VM at 200 % scale; x64 was build-verified (not run).
+* The Windows Hello prompt itself is untested (the test VM has no Windows Hello; the locked surfaces were checked with
+  `--debug-lock`), and dragging rows in and out of the flyout was not tried with real mouse input.
 * Remote connection was verified in the ARM64 VM against a throwaway control server (Devices showed the Mac as
   *Connected · Remote*, its clip reached the clipboard). Against the real Tailscale service and on x64 it is untested.
 * The unpackaged app has no MSIX/Store identity: no Start-menu tile is created by the build; use the published folder

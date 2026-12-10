@@ -20,8 +20,8 @@ internal sealed class SettingsPages
     readonly SettingsWindow _window;
     StackPanel? _members;
     StackPanel? _remote;
-    TextBlock? _address, _firewallState, _clipCount, _pinCount;
-    Button? _firewallButton, _leaveButton, _clearButton;
+    TextBlock? _address, _firewallState, _clipCount, _pinCount, _storageFiles, _storageImages;
+    Button? _firewallButton, _leaveButton, _clearButton, _deleteFiles;
     SettingsCard? _firewallCard, _selfCard;
     InfoBar? _restartBar;
 
@@ -49,7 +49,7 @@ internal sealed class SettingsPages
         if (page == "devices" && (change & (ModelChange.Members | ModelChange.Online | ModelChange.Network | ModelChange.Identity | ModelChange.Settings)) != 0)
             RefreshDevices();
         if (page == "general" && (change & (ModelChange.Remote | ModelChange.Settings)) != 0) RefreshRemote();
-        if (page == "history" && change.HasFlag(ModelChange.History)) RefreshCounts();
+        if (page == "history" && (change & (ModelChange.History | ModelChange.Transfers)) != 0) RefreshCounts();
     }
 
     // ------------------------------------------------------------------ building blocks
@@ -114,6 +114,11 @@ internal sealed class SettingsPages
         p.Children.Add(Card("\uE8C8", Loc.S("Gen_AutoApply"), Loc.S("Gen_AutoApplyBody"),
             Toggle(S.AutoApply, v => { S.AutoApply = v; Model.SaveSettings(); }, Loc.S("Gen_AutoApply"))));
         p.Children.Add(Card("\uE91B", Loc.S("Gen_SyncImages"), Loc.S("Gen_SyncImagesBody"), Toggle(S.SyncImages, Model.SetSyncImages, Loc.S("Gen_SyncImages"))));
+        // Copied files (DESIGN.md §7.3, PROTOCOL.md §12.7).
+        p.Children.Add(Card("\uE898", Loc.S("SendFiles_Title"), Loc.S("SendFiles_Body"),
+            Toggle(S.SendCopiedFiles, v => { S.SendCopiedFiles = v; Model.SaveSettings(); }, Loc.S("SendFiles_Title"))));
+        p.Children.Add(Card("\uE896", Loc.S("ReceiveFiles_Title"), Loc.S("ReceiveFiles_Body"),
+            Toggle(S.ReceiveCopiedFiles, Model.SetReceiveCopiedFiles, Loc.S("ReceiveFiles_Title"))));
 
         if (Model.RemoteAvailable)
         {
@@ -381,20 +386,43 @@ internal sealed class SettingsPages
         var tile = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(8), Style = St(online ? "TileIris" : "TileSubtle") };
         tile.Child = new FontIcon { Glyph = Format.PlatformGlyph(m.Platform, m.Model), FontSize = 17, FontFamily = (FontFamily)Application.Current.Resources["Icons"], Style = St(online ? "IconIris" : "IconSecondary") };
         g.Children.Add(tile);
+        // A member that missed a key change or uses another key (PROTOCOL.md §12.8, DESIGN.md §7.2).
+        var repair = Model.Repair.GetValueOrDefault(m.Id);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         text.Children.Add(new TextBlock { Text = m.Name.Length > 0 ? m.Name : Format.PlatformName(m.Platform, m.Model), FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        status.Children.Add(new Ellipse { Width = 7, Height = 7, Style = St(online ? "DotOnline" : "DotOffline"), VerticalAlignment = VerticalAlignment.Center });
-        var statusText = online ? Model.ConnectionText(m.Id) : Format.LastSeen(Model.LastSeen.TryGetValue(m.Id, out var seen) ? seen : null);
-        status.Children.Add(new TextBlock { Text = statusText, FontSize = 12, Style = St("TextSecondary") });
+        status.Children.Add(new Ellipse { Width = 7, Height = 7, Style = St(repair is not null ? "DotWarning" : online ? "DotOnline" : "DotOffline"), VerticalAlignment = VerticalAlignment.Center });
+        var statusText = repair is not null ? Loc.S("Repair_Title")
+            : online ? Model.ConnectionText(m.Id) : Format.LastSeen(Model.LastSeen.TryGetValue(m.Id, out var seen) ? seen : null);
+        status.Children.Add(new TextBlock { Text = statusText, FontSize = 12, Style = St(repair is not null ? "TextWarning" : "TextSecondary") });
         if (online && Model.Route(m.Id) == PeerRoute.Remote)
             status.Children.Add(new FontIcon { Glyph = "\uE774", FontSize = 11, Style = St("IconOnline"), VerticalAlignment = VerticalAlignment.Center });
         text.Children.Add(status);
+        if (repair is not null)
+        {
+            text.Children.Add(new TextBlock
+            {
+                Text = Loc.S(repair == "mismatch" ? "Repair_Mismatch" : "Repair_Rekey"), FontSize = 12, TextWrapping = TextWrapping.WrapWholeWords,
+                Style = St("TextSecondary"),
+            });
+            tile.Style = St("TileSubtle");
+            ((FontIcon)tile.Child).Style = St("IconWarning");
+        }
         Grid.SetColumn(text, 1);
         g.Children.Add(text);
-        var platform = new TextBlock { Text = Format.PlatformName(m.Platform, m.Model), FontSize = 12, Style = St("TextTertiary"), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(platform, 2);
-        g.Children.Add(platform);
+        if (repair is not null)
+        {
+            var again = new Button { Content = Loc.S("Repair_Button"), VerticalAlignment = VerticalAlignment.Center, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+            again.Click += (_, _) => Host.ShowAddDevice();
+            Grid.SetColumn(again, 2);
+            g.Children.Add(again);
+        }
+        else
+        {
+            var platform = new TextBlock { Text = Format.PlatformName(m.Platform, m.Model), FontSize = 12, Style = St("TextTertiary"), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(platform, 2);
+            g.Children.Add(platform);
+        }
         var more = new Button { Style = (Style)Application.Current.Resources["SubtleIconButton"], Content = new FontIcon { Glyph = "\uE712", FontSize = 14 } };
         AutomationProperties.SetName(more, Loc.S("More") + " " + m.Name);
         var menu = new MenuFlyout();
@@ -423,7 +451,7 @@ internal sealed class SettingsPages
         more.Flyout = menu;
         Grid.SetColumn(more, 3);
         g.Children.Add(more);
-        AutomationProperties.SetName(g, $"{m.Name}, {statusText}, {Format.PlatformName(m.Platform, m.Model)}");
+        AutomationProperties.SetName(g, $"{m.Name}, {statusText}, {(repair is null ? Format.PlatformName(m.Platform, m.Model) : Loc.S(repair == "mismatch" ? "Repair_Mismatch" : "Repair_Rekey"))}");
         return new Border { Child = g, CornerRadius = new CornerRadius(4), Style = St("CardBorder"), ContextFlyout = menu };
     }
 
@@ -450,6 +478,10 @@ internal sealed class SettingsPages
     FrameworkElement Privacy()
     {
         var p = Page(Loc.S("Page_Privacy"));
+        // Sensitive text and App lock (DESIGN.md §7.3).
+        p.Children.Add(Card("\uED1A", Loc.S("Detect_Title"), Loc.S("Detect_Body"),
+            Toggle(S.DetectSensitive, v => { S.DetectSensitive = v; Model.SaveSettings(); }, Loc.S("Detect_Title"))));
+        p.Children.Add(AppLockCards());
         p.Children.Add(Section(Loc.S("Priv_PasswordManagers")));
         p.Children.Add(Card("\uE8D7", Loc.S("Priv_Skip"), Loc.S("Priv_SkipBody"), Toggle(true, _ => { }, Loc.S("Priv_Skip"), enabled: false)));
         p.Children.Add(Section(Loc.S("Priv_Ignore")));
@@ -496,6 +528,58 @@ internal sealed class SettingsPages
         return p;
     }
 
+    /// <summary>"App lock" with Windows Hello and "Lock after"; the switch is off and disabled until Windows Hello is set up.</summary>
+    FrameworkElement AppLockCards()
+    {
+        var panel = new StackPanel { Spacing = 4 };
+        var label = new TextBlock { Text = Loc.S(S.AppLock ? "On" : "Off"), VerticalAlignment = VerticalAlignment.Center, Style = St("TextSecondary") };
+        var sw = new ToggleSwitch { IsOn = S.AppLock, OnContent = "", OffContent = "", MinWidth = 0, IsEnabled = false };
+        AutomationProperties.SetName(sw, Loc.S("Lock_Title"));
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        row.Children.Add(label);
+        row.Children.Add(sw);
+        var card = Card("\uE72E", Loc.S("Lock_Title"), Loc.S("Lock_Body"), row);
+        panel.Children.Add(card);
+        int[] minutes = [0, 1, 5, 15, 60];
+        var after = new ComboBox { MinWidth = 180, IsEnabled = S.AppLock };
+        foreach (var key in new[] { "Lock_Immediately", "Lock_1Min", "Lock_5Min", "Lock_15Min", "Lock_1Hour" }) after.Items.Add(Loc.S(key));
+        after.SelectedIndex = Math.Max(0, Array.IndexOf(minutes, S.LockAfterMinutes));
+        AutomationProperties.SetName(after, Loc.S("Lock_After"));
+        after.SelectionChanged += (_, _) =>
+        {
+            S.LockAfterMinutes = minutes[Math.Max(0, after.SelectedIndex)];
+            Model.SaveSettings();
+        };
+        panel.Children.Add(Card("\uE823", Loc.S("Lock_After"), "", after));
+        var applying = false;
+        sw.Toggled += async (_, _) =>
+        {
+            if (applying) return;
+            var wanted = sw.IsOn;
+            sw.IsEnabled = false;
+            var done = await Model.SetAppLockAsync(wanted, WindowHelper.Hwnd(_window));
+            if (!done)
+            {
+                applying = true;
+                sw.IsOn = S.AppLock;
+                applying = false;
+            }
+            sw.IsEnabled = true;
+            label.Text = Loc.S(S.AppLock ? "On" : "Off");
+            after.IsEnabled = S.AppLock;
+        };
+        _ = CheckHelloAsync();
+        return panel;
+
+        async Task CheckHelloAsync()
+        {
+            var available = await AppLock.IsAvailableAsync();
+            // Without Windows Hello the switch cannot be turned on (it can still be turned off).
+            sw.IsEnabled = available || S.AppLock;
+            if (!available) card.Description = Loc.S("Lock_SetUp");
+        }
+    }
+
     // ------------------------------------------------------------------ History
 
     FrameworkElement History()
@@ -524,6 +608,25 @@ internal sealed class SettingsPages
             if (await d.ShowAsync() == ContentDialogResult.Primary) Model.ClearHistory();
         };
         p.Children.Add(Card("\uE74D", Loc.S("Hist_Clear"), Loc.S("Hist_ClearBody"), _clearButton));
+
+        // Storage on this PC (DESIGN.md §7.3, PROTOCOL.md §12.9).
+        p.Children.Add(Section(Loc.S("Storage_Title")));
+        _storageFiles = new TextBlock { Style = St("TextSecondary"), VerticalAlignment = VerticalAlignment.Center };
+        _deleteFiles = new Button { Content = Loc.S("Storage_DeleteButton") };
+        _deleteFiles.Click += async (_, _) =>
+        {
+            var d = Dialog("", Loc.S("Storage_DeleteConfirm"), Loc.S("Delete"));
+            d.Title = null;
+            if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+            Model.DeleteReceivedFiles();
+            RefreshCounts();
+        };
+        var files = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        files.Children.Add(_storageFiles);
+        files.Children.Add(_deleteFiles);
+        p.Children.Add(Card("\uE8B7", Loc.S("Storage_Files"), "", files));
+        _storageImages = new TextBlock { Style = St("TextSecondary") };
+        p.Children.Add(Card("\uE91B", Loc.S("Storage_Images"), "", _storageImages));
         RefreshCounts();
         return p;
     }
@@ -534,6 +637,11 @@ internal sealed class SettingsPages
         _clipCount.Text = Model.Items.Count.ToString("N0");
         _pinCount.Text = Model.Items.Count(i => i.Pinned).ToString("N0");
         _clearButton.IsEnabled = Model.Items.Count > 0;
+        if (_storageFiles is null || _storageImages is null || _deleteFiles is null) return;
+        var usage = Model.Usage();
+        _storageFiles.Text = Loc.F("Storage_FilesValue", usage.Files.ToString("N0"), Format.Bytes(usage.FileBytes));
+        _storageImages.Text = Loc.F("Storage_ImagesValue", usage.Images.ToString("N0"), Format.Bytes(usage.ImageBytes));
+        _deleteFiles.IsEnabled = usage.Files > 0;
     }
 
     // ------------------------------------------------------------------ About

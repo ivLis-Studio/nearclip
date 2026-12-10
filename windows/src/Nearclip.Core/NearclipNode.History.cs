@@ -1,0 +1,199 @@
+using System.Text.Json;
+using static Nearclip.Core.WireJson;
+
+namespace Nearclip.Core;
+
+public sealed partial class NearclipNode
+{
+    const int PendingPinLimit = 1000;
+    Dictionary<string, string> _repair = new();
+
+    // ================================================================ clearing history (§12.2)
+
+    /// <summary>Clears history on every device: every unpinned clip of the group, including clips this device never
+    /// received, goes everywhere (PROTOCOL.md §12.2). Pinned clips stay.</summary>
+    public void ClearHistory() => Q.Post(() =>
+    {
+        ApplyMarker(new ClearMarker(Ids.New(), Now(), GroupId), null);
+        // Clips of earlier groups are never advertised: they only go here.
+        var old = _store.History.Where(c => c.GroupId != GroupId && !c.Pinned).Select(c => c.Id).ToList();
+        foreach (var id in old) _store.Remove(id);
+        if (old.Count > 0) Emit(new NodeEvent.ClipsDeleted(old));
+    });
+
+    /// <summary>The group's clear marker, dropped after 30 days or when the group changed.</summary>
+    ClearMarker? CurrentMarker()
+    {
+        if (_store.State.Clear is not { } marker) return null;
+        if (marker.GroupId == GroupId && Now() - marker.At <= Wire.MaxAgeMs) return marker;
+        _store.State.Clear = null;
+        _store.SaveSoon();
+        return null;
+    }
+
+    /// <summary>A clip with this local ordering time was cleared: it is not requested or stored again.</summary>
+    bool IsCleared(long order) => CurrentMarker() is { } marker && order <= marker.At;
+
+    void HandleClear(JsonElement o, PeerSession s)
+    {
+        if (!s.SupportsClear || !Guid.TryParseExact(Str(o, "id"), "D", out var guid)) return;
+        var id = guid.ToString("D");
+        var at = Now() - Math.Clamp(Long(o, "ageMs") ?? 0, 0, Wire.MaxAgeMs);
+        if (CurrentMarker() is { } marker && (marker.Id == id || at <= marker.At)) return;
+        ApplyMarker(new ClearMarker(id, at, GroupId), s);
+    }
+
+    /// <summary>Deletes every unpinned clip of the group up to the marker, stores the marker and passes it on: as
+    /// <c>clear</c> to <c>clear1</c> peers, as the new tombstones to the others.</summary>
+    void ApplyMarker(ClearMarker marker, PeerSession? from)
+    {
+        var now = Now();
+        var cleared = _store.History.Where(c => c.GroupId == GroupId && !c.Pinned && c.OrderingTs <= marker.At)
+            .Select(c => new IdTs(c.Id, now)).ToList();
+        foreach (var it in cleared)
+        {
+            _store.State.Tombstones[it.Id] = it.Ts;
+            _store.Remove(it.Id);
+            _store.State.PendingPins.Remove(it.Id);
+        }
+        _store.State.Clear = marker;
+        _store.SaveSoon();
+        foreach (var s in _online.Values.ToList())
+        {
+            if (s == from || !s.IsMember) continue;
+            if (s.SupportsClear) s.SendJson(WireJson.Clear(marker.Id, now - Math.Min(marker.At, now)));
+            else if (cleared.Count > 0) s.SendJson(WireJson.Delete(cleared));
+        }
+        if (cleared.Count > 0) Emit(new NodeEvent.ClipsDeleted(cleared.Select(c => c.Id).ToList()));
+    }
+
+    // ================================================================ pins and snippets (§12.4)
+
+    /// <summary>Pins or unpins a clip on every device that has it. Codes and sensitive text cannot be pinned.</summary>
+    public void SetPinned(string id, bool pinned) => Q.Post(() =>
+    {
+        if (_store.Get(Ids.Norm(id)) is not { } sc || sc.Pinned == pinned) return;
+        // A code pinned by an earlier version can still be unpinned (locally: such items are not sent).
+        if (pinned && !sc.Clip.IsPinnable) return;
+        if (_store.Replace(sc with { Pinned = pinned, PinTs = Math.Max(Now(), sc.PinTs + 1) }) is not { } updated) return;
+        Emit(new NodeEvent.ClipUpdated(updated));
+        SendPins([updated], null);
+    });
+
+    /// <summary>Pin changes to every <c>pin1</c> session that may receive the clip (the rules of §6.1, §6.2 and §11).</summary>
+    void SendPins(IReadOnlyList<StoredClip> clips, PeerSession? except)
+    {
+        foreach (var s in _online.Values.ToList())
+        {
+            if (s == except || !s.IsMember || !s.SupportsPins) continue;
+            var items = clips.Where(c => c.GroupId == GroupId && !c.LocalOnly && c.PinTs > 0 && c.Clip.IsPinnable && CanSend(c.Clip, s))
+                .Select(c => (c.Id, c.Pinned, c.PinTs)).ToList();
+            if (items.Count > 0) s.SendJson(WireJson.Pin(items));
+        }
+    }
+
+    void HandlePin(JsonElement o, PeerSession s)
+    {
+        if (!s.SupportsPins) return;
+        var changed = new List<StoredClip>();
+        foreach (var item in Arr(o, "items").Take(PendingPinLimit))
+        {
+            if (item.ValueKind != JsonValueKind.Object || !Guid.TryParseExact(Str(item, "id"), "D", out var guid) ||
+                Bool(item, "pinned") is not { } pinned || Long(item, "ts") is not { } ts || ts <= 0) continue;
+            if (ApplyPin(guid.ToString("D"), pinned, ts) is { } updated) changed.Add(updated);
+        }
+        // Winning items go on to the other pin1 sessions.
+        if (changed.Count > 0) SendPins(changed, s);
+    }
+
+    internal static bool PinWins(bool pinned, long ts, bool currentPinned, long currentTs) =>
+        ts > currentTs || (ts == currentTs && pinned && !currentPinned);
+
+    /// <summary>Applies a pin item that wins (last writer wins; a tie pins). Items for clips that are not here yet are
+    /// remembered (at most 1,000, for 30 days) and applied when the clip arrives. Returns the changed clip.</summary>
+    StoredClip? ApplyPin(string id, bool pinned, long ts)
+    {
+        if (_store.Get(id) is not { } sc)
+        {
+            if (_store.State.Tombstones.ContainsKey(id)) return null;
+            var pending = _store.State.PendingPins;
+            if (pending.TryGetValue(id, out var known) && !PinWins(pinned, ts, known.Pinned, known.Ts)) return null;
+            pending[id] = new PendingPin(pinned, ts, Now());
+            if (pending.Count > PendingPinLimit)
+                foreach (var oldest in pending.OrderBy(kv => kv.Value.At).Take(pending.Count - PendingPinLimit).Select(kv => kv.Key).ToList())
+                    pending.Remove(oldest);
+            _store.SaveSoon();
+            return null;
+        }
+        if (sc.GroupId != GroupId || sc.LocalOnly || !sc.Clip.IsPinnable || !PinWins(pinned, ts, sc.Pinned, sc.PinTs)) return null;
+        if (_store.Replace(sc with { Pinned = pinned, PinTs = ts }) is not { } updated) return null;
+        Emit(new NodeEvent.ClipUpdated(updated));
+        return updated;
+    }
+
+    void PrunePendingPins(long now)
+    {
+        var pending = _store.State.PendingPins;
+        if (pending.Count == 0) return;
+        var expired = pending.Where(kv => now - kv.Value.At > Wire.MaxAgeMs).Select(kv => kv.Key).ToList();
+        foreach (var id in expired) pending.Remove(id);
+        if (expired.Count > 0) _store.SaveSoon();
+    }
+
+    // ================================================================ devices that need pairing again (§12.8)
+
+    /// <summary>Members that are not connected and either missed this device's key rotation (<c>rekey</c>, after the
+    /// grace period) or advertise another group tag over DNS-SD (<c>mismatch</c>).</summary>
+    Dictionary<string, string> RepairStates()
+    {
+        var now = Now();
+        var rekeyedAt = _store.State.RekeyedAt;
+        var grace = (long)_o.RepairGrace.TotalMilliseconds;
+        var states = new Dictionary<string, string>();
+        foreach (var m in _store.Members.Values)
+        {
+            if (m.Id == DeviceId || m.Removed || _online.ContainsKey(m.Id)) continue;
+            if (rekeyedAt > 0 && _store.State.SessionAt.GetValueOrDefault(m.Id) < rekeyedAt && now - rekeyedAt >= grace)
+                states[m.Id] = "rekey";
+            else if (_discovered.TryGetValue(m.Id, out var d) && d.Gt.Length > 0 && d.Gt != GroupTag)
+                states[m.Id] = "mismatch";
+        }
+        return states;
+    }
+
+    NodeEvent.MembersChanged MembersEvent()
+    {
+        _repair = RepairStates();
+        return new NodeEvent.MembersChanged(MemberList(), _repair);
+    }
+
+    /// <summary>Reports members whose repair state changed (grace period over, a member connected, discovery).</summary>
+    void UpdateRepair()
+    {
+        var states = RepairStates();
+        if (states.Count == _repair.Count && states.All(kv => _repair.TryGetValue(kv.Key, out var v) && v == kv.Value)) return;
+        _repair = states;
+        Emit(new NodeEvent.MembersChanged(MemberList(), states));
+    }
+
+    // ================================================================ test hooks
+
+    internal string? ClearMarkerId => Q.Invoke(() => CurrentMarker()?.Id);
+    internal bool IsTombstoned(string id) => Q.Invoke(() => _store.State.Tombstones.ContainsKey(Ids.Norm(id)));
+    internal int PendingPinCount => Q.Invoke(() => _store.State.PendingPins.Count);
+    internal long LastClipboardAction => Q.Invoke(() => _newestLocalTs);
+
+    // ================================================================ storage (§12.9)
+
+    /// <summary>Received files and images in history on this device.</summary>
+    public StorageUsage Usage() => Q.Invoke(() =>
+    {
+        var files = _files.Values.Where(f => f.InLibrary).ToList();
+        var images = _store.History.Where(c => c.Clip.IsImage).ToList();
+        return new StorageUsage(files.Count, files.Sum(f => f.Size), images.Count, images.Sum(c => c.Clip.Size ?? 0));
+    });
+
+    /// <summary>Deletes every received file on this device (other devices keep theirs). Returns how many went.</summary>
+    public int DeleteAllReceivedFiles() => Q.Invoke(() =>
+        _files.Values.Where(f => f.InLibrary).Select(f => f.Id).ToList().Count(DeleteReceivedFile));
+}

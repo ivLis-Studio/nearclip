@@ -24,6 +24,11 @@ public sealed partial class NearclipNode : IDisposable
         public Func<IReadOnlyList<string>> AddressProvider { get; init; } = LocalAddresses.Ipv4;
         /// <summary>Embedded Tailscale node for remote connection (PROTOCOL.md §10). null = not available.</summary>
         public TailnetOptions? Tailnet { get; init; }
+        /// <summary>Unix epoch milliseconds; tests pass a fake clock. Session keep-alives always use the real clock.</summary>
+        public Func<long>? TimeSource { get; init; }
+        /// <summary>How long after installing a rotated key a member that has not reconnected counts as needing pairing
+        /// again (PROTOCOL.md §12.8).</summary>
+        public TimeSpan RepairGrace { get; init; } = TimeSpan.FromSeconds(30);
     }
 
     sealed record Discovered(string Id, string Name, string Platform, string Gt, bool Pm, IReadOnlyList<Endpoint> Endpoints);
@@ -108,7 +113,7 @@ public sealed partial class NearclipNode : IDisposable
             // First launch (or the key is gone): start a fresh solo group.
             key = NcCrypto.Random(32);
             _store.State.GroupId = Ids.New();
-            _store.State.JoinedAt = Clock.NowMs();
+            _store.State.JoinedAt = Now();
             _store.Members.Clear();
             _store.State.Endpoints.Clear();
             options.SecretStore.Save(key, "group-key-" + _store.State.GroupId);
@@ -172,7 +177,12 @@ public sealed partial class NearclipNode : IDisposable
     /// <param name="otp">A verification code found in a message (PROTOCOL.md §6.7).</param>
     public bool? SupportsTargeting(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer)?.SupportsPolicies);
 
-    public StoredClip? SendText(string text, bool otp = false, string? recipient = null, bool requestReceipt = false) => Q.Invoke(() =>
+    /// <param name="html">The copied item's HTML; <paramref name="rtf"/> its RTF. Formats over 2 MiB are dropped and codes
+    /// carry none (PROTOCOL.md §12.5).</param>
+    /// <param name="detectSensitive">The user's "Detect sensitive info" setting: card numbers, keys and tokens are marked
+    /// sensitive (§12.6). Never for codes.</param>
+    public StoredClip? SendText(string text, bool otp = false, string? recipient = null, bool requestReceipt = false,
+        string? html = null, byte[]? rtf = null, bool detectSensitive = false) => Q.Invoke(() =>
     {
         if (string.IsNullOrEmpty(text)) return null;
         if (System.Text.Encoding.UTF8.GetByteCount(text) > Wire.MaxText)
@@ -180,8 +190,34 @@ public sealed partial class NearclipNode : IDisposable
             Emit(new NodeEvent.TooLarge("text"));
             return null;
         }
-        var c = new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Otp: otp ? true : null, Recipients: recipient is null ? null : [recipient], Receipt: requestReceipt ? true : null);
+        var c = new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Otp: otp ? true : null, Recipients: recipient is null ? null : [recipient],
+            Receipt: requestReceipt ? true : null,
+            Html: otp ? null : WireJson.ValidHtml(html),
+            Rtf: !otp && rtf is { Length: > 0 and <= Wire.MaxFormat } ? B64u.Encode(rtf) : null,
+            Sensitive: detectSensitive && !otp ? SensitiveText.Detect(text) : null);
         return Produce(c, null);
+    });
+
+    /// <summary>Saves text the user wrote in the app as a snippet (PROTOCOL.md §12.4): pinned, sent to every device as
+    /// history rather than to their clipboards, not a clipboard action here, never sensitive.</summary>
+    public StoredClip? SaveSnippet(string text) => Q.Invoke(() =>
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (System.Text.Encoding.UTF8.GetByteCount(text) > Wire.MaxText)
+        {
+            Emit(new NodeEvent.TooLarge("text"));
+            return null;
+        }
+        return Produce(new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Snippet: true), null, live: false);
+    });
+
+    /// <summary>Editing a snippet saves a new one and deletes the old one everywhere (PROTOCOL.md §12.4).</summary>
+    public StoredClip? EditSnippet(string id, string text) => Q.Invoke(() =>
+    {
+        if (_store.Get(Ids.Norm(id)) is not { Clip.IsSnippet: true } old) return null;
+        var saved = SaveSnippet(text);
+        if (saved is not null) ApplyDeletes([new IdTs(old.Id, Now())], null);
+        return saved;
     });
 
     /// <param name="id">From <see cref="AnnounceImage"/> (PROTOCOL.md §6.6), or null.</param>
@@ -241,9 +277,9 @@ public sealed partial class NearclipNode : IDisposable
     {
         var c = new Clip(Ids.New(), NextLocalTs(), DeviceId, kind, Text: text, Mime: mime, Size: blob?.Length,
             Sha: blob is null ? null : Hex.Encode(SHA256.HashData(blob)), W: width, H: height);
-        _newestLocalTs = Clock.NowMs();
+        _newestLocalTs = Now();
         _store.State.ClipboardOrder = _newestLocalTs;
-        var sc = new StoredClip(c, GroupId, false, Clock.NowMs(), DeviceName, Platform, LocalOnly: true);
+        var sc = new StoredClip(c, GroupId, false, Now(), DeviceName, Platform, LocalOnly: true);
         _store.Add(sc, blob);
         Emit(new NodeEvent.ClipAdded(sc, true, false, true));
         Prune();
@@ -253,30 +289,16 @@ public sealed partial class NearclipNode : IDisposable
     /// <summary>Tells the engine that the app wrote a clip to the system clipboard (keeps "newest" ordering right).</summary>
     public void NoteClipboardWritten() => Q.Post(() =>
     {
-        _newestLocalTs = Clock.NowMs();
+        _newestLocalTs = Now();
         _store.State.ClipboardOrder = _newestLocalTs;
         _store.SaveSoon();
     });
 
     public void Delete(IEnumerable<string> ids)
     {
-        var now = Clock.NowMs();
-        var items = ids.Select(i => new IdTs(Ids.Norm(i), now)).ToList();
-        Q.Post(() => ApplyDeletes(items, null));
+        var list = ids.Select(Ids.Norm).ToList();
+        Q.Post(() => ApplyDeletes(list.Select(i => new IdTs(i, Now())).ToList(), null));
     }
-
-    public void ClearHistory() => Q.Post(() =>
-    {
-        var now = Clock.NowMs();
-        ApplyDeletes(_store.History.Select(c => new IdTs(c.Id, now)).ToList(), null);
-    });
-
-    public void SetPinned(string id, bool pinned) => Q.Post(() =>
-    {
-        if (_store.Get(Ids.Norm(id)) is not { } sc || sc.Pinned == pinned) return;
-        var updated = _store.Replace(sc with { Pinned = pinned });
-        if (updated is not null) Emit(new NodeEvent.ClipUpdated(updated));
-    });
 
     /// <summary><paramref name="days"/> = 0 keeps history forever.</summary>
     public void SetRetention(int days, int maxItems = 1000) => Q.Post(() =>
@@ -298,12 +320,12 @@ public sealed partial class NearclipNode : IDisposable
             DeviceName = trimmed;
             _store.State.DeviceName = trimmed;
             var me = OwnRecord with { Name = trimmed };
-            me = me with { UpdatedAt = Math.Max(Clock.NowMs(), OwnRecord.UpdatedAt + 1) };
+            me = me with { UpdatedAt = Math.Max(Now(), OwnRecord.UpdatedAt + 1) };
             _store.Members[DeviceId] = me;
             _store.SaveSoon();
             foreach (var s in _online.Values.ToList()) s.SendJson(Members([me]));
             RefreshAdvertisement();
-            Emit(new NodeEvent.MembersChanged(MemberList()));
+            Emit(MembersEvent());
         });
     }
 
@@ -311,12 +333,12 @@ public sealed partial class NearclipNode : IDisposable
     {
         id = Ids.Norm(id);
         if (id == DeviceId || !_store.Members.TryGetValue(id, out var r)) return;
-        r = r with { Removed = true, UpdatedAt = Math.Max(Clock.NowMs(), r.UpdatedAt + 1) };
+        r = r with { Removed = true, UpdatedAt = Math.Max(Now(), r.UpdatedAt + 1) };
         _store.Members[id] = r;
         if (_online.TryGetValue(id, out var s)) s.Bye("removed");
         foreach (var (pid, o) in _online.ToList()) if (pid != id && !o.SupportsRekey) o.SendJson(Members([r]));
         RotateAfterRemoval();
-        Emit(new NodeEvent.MembersChanged(MemberList()));
+        Emit(MembersEvent());
     });
 
     /// <summary>This device leaves its group and starts a new, empty one (history is kept).</summary>
@@ -467,14 +489,14 @@ public sealed partial class NearclipNode : IDisposable
         get
         {
             if (_store.Members.TryGetValue(DeviceId, out var r)) return r;
-            var now = Clock.NowMs();
+            var now = Now();
             return new MemberRecord(DeviceId, DeviceName, Platform, _o.Model, _o.AppVersion, now, now, false);
         }
     }
 
     void EnsureOwnRecord()
     {
-        var now = Clock.NowMs();
+        var now = Now();
         var rec = _store.Members.TryGetValue(DeviceId, out var r) ? r : new MemberRecord(DeviceId, DeviceName, Platform, _o.Model, _o.AppVersion, now, now, false);
         if (rec.Name != DeviceName || rec.Platform != Platform || rec.App != _o.AppVersion || rec.Model != _o.Model || rec.Removed)
         {
@@ -487,7 +509,10 @@ public sealed partial class NearclipNode : IDisposable
         _store.Members[DeviceId] = rec;
     }
 
-    long NextLocalTs() => Clock.NowMs();
+    long NextLocalTs() => Now();
+
+    /// <summary>This device's clock (Unix ms); the fake one in tests.</summary>
+    internal long Now() => _o.TimeSource?.Invoke() ?? Clock.NowMs();
 
     List<MemberRecord> MemberList() =>
         _store.Members.Values.OrderBy(m => m.AddedAt).ThenBy(m => m.Id, StringComparer.Ordinal).ToList();
@@ -495,7 +520,8 @@ public sealed partial class NearclipNode : IDisposable
     NodeSnapshot SnapshotInternal() => new(
         DeviceId, DeviceName, Platform, GroupId, GroupTag, MemberList(), _online.Keys.ToHashSet(),
         new Dictionary<string, long>(_store.State.LastSeen), _store.History.ToList(), NearbyList(), _port, _paused,
-        _pairingMode, _o.AddressProvider(), _online.ToDictionary(kv => kv.Key, kv => kv.Value.Route), _remoteEnabled, _tailnet);
+        _pairingMode, _o.AddressProvider(), _online.ToDictionary(kv => kv.Key, kv => kv.Value.Route), _remoteEnabled, _tailnet,
+        RepairStates());
 
     void Emit(NodeEvent e)
     {
@@ -906,6 +932,7 @@ public sealed partial class NearclipNode : IDisposable
         ExpireTransfers(now);
         RetryFilePulls(now);
         Prune();
+        UpdateRepair();
         if (_tick++ % 5 != 0 || _paused) return;
         RedialDisconnected(now);
     }
@@ -981,15 +1008,18 @@ public sealed partial class NearclipNode : IDisposable
             {
                 _online[pid] = s;
                 existing.Bye("duplicate");
+                _store.State.SessionAt[pid] = Now();
                 return true;
             }
             s.Bye("duplicate");
             return false;
         }
         _online[pid] = s;
-        _store.State.LastSeen[pid] = Clock.NowMs();
+        _store.State.LastSeen[pid] = Now();
+        _store.State.SessionAt[pid] = Now();
         _store.SaveSoon();
         if (_store.Members.TryGetValue(pid, out var rec)) Emit(new NodeEvent.PeerUp(rec, s.Route));
+        UpdateRepair();
         return true;
     }
 
@@ -1002,7 +1032,7 @@ public sealed partial class NearclipNode : IDisposable
                 ApplyRekey(o, s);
                 break;
             case "clip":
-                if (Prop(o, "clip") is { } ce && ReadClip(ce) is { } clip) HandleClip(clip, Bool(o, "live") ?? false, Long(o, "ageMs"), s);
+                if (Prop(o, "clip") is { } ce && ReadClip(ce) is { } clip) HandleClip(clip, Bool(o, "live") ?? false, Long(o, "ageMs"), ReadPinState(o), s);
                 break;
             case "clip_receipt":
                 HandleClipReceipt(o, s);
@@ -1015,6 +1045,12 @@ public sealed partial class NearclipNode : IDisposable
                 break;
             case "del":
                 ApplyDeletes(ReadIdTs(o, "items"), s);
+                break;
+            case "clear":
+                HandleClear(o, s);
+                break;
+            case "pin":
+                HandlePin(o, s);
                 break;
             case "members":
                 MergeMembers(ReadMembers(o, "members"), s);
@@ -1054,7 +1090,7 @@ public sealed partial class NearclipNode : IDisposable
         if (s.PeerId is { } pid && _online.TryGetValue(pid, out var cur) && cur == s)
         {
             _online.Remove(pid);
-            _store.State.LastSeen[pid] = Clock.NowMs();
+            _store.State.LastSeen[pid] = Now();
             _store.SaveSoon();
             Emit(new NodeEvent.PeerDown(pid));
             Emit(new NodeEvent.FileTransfersChanged());

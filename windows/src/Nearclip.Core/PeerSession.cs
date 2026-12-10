@@ -8,11 +8,12 @@ using static Nearclip.Core.WireJson;
 
 namespace Nearclip.Core;
 
-internal sealed class PendingBlob(Clip clip, bool live, long order)
+internal sealed class PendingBlob(Clip clip, bool live, long order, (bool Pinned, long Ts)? pin)
 {
     public Clip Clip { get; } = clip;
     public bool Live { get; } = live;
     public long Order { get; } = order;
+    public (bool Pinned, long Ts)? Pin { get; } = pin;
     public MemoryStream Data { get; } = new((int)Math.Min(clip.Size ?? 0, Wire.MaxImage));
     public uint Next { get; set; }
 }
@@ -61,6 +62,11 @@ internal sealed class PeerSession
     public bool SupportsFiles { get; set; }
     public bool SupportsFileWindow { get; set; }
     public bool SupportsRekey { get; set; }
+    /// <summary>PROTOCOL.md §12.1: clear markers, refused receipts, synced pins, copied files.</summary>
+    public bool SupportsClear { get; private set; }
+    public bool SupportsReceipt2 { get; private set; }
+    public bool SupportsPins { get; private set; }
+    public bool SupportsFileClips { get; private set; }
     public string? PeerId { get; private set; }
     public string? PeerName { get; private set; }
     public string? PeerPlatform { get; private set; }
@@ -630,12 +636,16 @@ internal sealed class PeerSession
                         throw NearclipException.Protocol("expected welcome");
                     ReceivedWelcome = true;
                     PeerRecord = dev with { Id = PeerId ?? dev.Id };
-                    SupportsPolicies = Arr(o, "features").Any(x => x.GetString() == "policy1");
-                    SupportsFreshHistory = Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "freshhistory1");
-                    SupportsClipReceipts = Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "clipreceipt1");
-                    SupportsFileWindow = Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "filewindow1");
-                    SupportsFiles = Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "file1");
-                    SupportsRekey = Arr(o, "features").Any(x => x.GetString() == "rekey1");
+                    SupportsPolicies = HasFeature(o, "policy1");
+                    SupportsFreshHistory = HasFeature(o, "freshhistory1");
+                    SupportsClipReceipts = HasFeature(o, "clipreceipt1");
+                    SupportsFileWindow = HasFeature(o, "filewindow1");
+                    SupportsFiles = HasFeature(o, "file1");
+                    SupportsRekey = HasFeature(o, "rekey1");
+                    SupportsClear = HasFeature(o, "clear1");
+                    SupportsReceipt2 = HasFeature(o, "receipt2");
+                    SupportsPins = HasFeature(o, "pin1");
+                    SupportsFileClips = HasFeature(o, "fileclip1");
                     _node.SessionWelcome(this, PeerRecord, ReadMembers(o, "members"), ReadEndpoints(o, "addrs"));
                     return;
                 }

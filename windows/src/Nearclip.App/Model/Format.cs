@@ -48,6 +48,29 @@ internal static partial class Format
         return (n / 1048576.0).ToString("0.0", CultureInfo.CurrentUICulture) + " MB";
     }
 
+    /// <summary>What a sensitive item shows instead of its text (DESIGN.md §7.1).</summary>
+    public static string SensitiveTitle(Clip c) => c.Sensitive switch
+    {
+        "card" => Loc.F("Sensitive_Card", SensitiveText.CardSuffix(c.Text) ?? LastDigits(c.Text ?? "")),
+        "token" => Loc.S("Sensitive_Token"),
+        "privatekey" => Loc.S("Sensitive_PrivateKey"),
+        "rrn" => Loc.S("Sensitive_Rrn"),
+        _ => Loc.S("Sensitive_Other"),
+    };
+
+    static string LastDigits(string text)
+    {
+        var digits = new string(text.Where(char.IsAsciiDigit).ToArray());
+        return digits.Length >= 4 ? digits[^4..] : "••••";
+    }
+
+    /// <summary>"Deleted in 9 min" / "Deleted in under a minute".</summary>
+    public static string DeletedIn(long expiresAt)
+    {
+        var left = expiresAt - Clock.NowMs();
+        return left < 60_000 ? Loc.S("Sensitive_DeletedSoon") : Loc.F("Sensitive_DeletedIn", (int)Math.Ceiling(left / 60_000.0));
+    }
+
     /// <summary>First lines of a text, trimmed, for a two-line preview.</summary>
     public static string Preview(string text, int maxLines = 2)
     {

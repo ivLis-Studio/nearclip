@@ -41,6 +41,12 @@ public sealed class ClipItem
 
     public string Text => Clip.Clip.Text ?? "";
 
+    /// <summary>Sensitive text (PROTOCOL.md §12.6): masked until revealed, deleted after 10 minutes, never pinned.</summary>
+    public bool IsSensitive => Clip.Clip.IsSensitive;
+    /// <summary>Text the user saved in the app (PROTOCOL.md §12.4).</summary>
+    public bool IsSnippet => Clip.Clip.IsSnippet;
+    public bool CanPin => Clip.Clip.IsPinnable;
+
     public bool Matches(HistoryFilter filter) => filter switch
     {
         HistoryFilter.Text => Kind is ClipKind.Text or ClipKind.Color,
@@ -65,7 +71,15 @@ public sealed class ClipItem
 /// <summary>A day group of the history list.</summary>
 public sealed class ClipGroup : List<ClipItem>
 {
-    public ClipGroup(string title, IEnumerable<ClipItem> items) : base(items) => Title = title;
+    public ClipGroup(string title, IEnumerable<ClipItem> items, bool pinned = false) : base(items)
+    {
+        Title = title;
+        IsPinned = pinned;
+    }
+
     public string Title { get; }
+    /// <summary>The Pinned section, which offers "New snippet".</summary>
+    public bool IsPinned { get; }
+    public Microsoft.UI.Xaml.Visibility SnippetButton => IsPinned ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
     public override string ToString() => Title;
 }

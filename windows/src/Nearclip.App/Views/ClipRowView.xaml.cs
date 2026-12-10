@@ -10,7 +10,8 @@ using Nearclip.App.Model;
 namespace Nearclip.App.Views;
 
 /// <summary>One history row (DESIGN.md §4.4): leading glyph / thumbnail / swatch, two-line title, source · time caption,
-/// pin indicator, Ctrl+N hint or hover actions.</summary>
+/// pin indicator, Ctrl+N hint or hover actions. Sensitive text is masked until shown and counts down to its deletion;
+/// snippets carry a tag (DESIGN.md §7.1).</summary>
 public sealed partial class ClipRowView : UserControl
 {
     public static readonly DependencyProperty ItemProperty =
@@ -19,11 +20,17 @@ public sealed partial class ClipRowView : UserControl
     /// <summary>Pixel sizes read from blob headers for clips received without w/h.</summary>
     static readonly Dictionary<string, (int W, int H)?> s_sizes = new();
 
+    Microsoft.UI.Dispatching.DispatcherQueueTimer? _countdown;
+    ClipItem? _countdownItem;
+    long _countdownExpires;
+
     public ClipRowView()
     {
         InitializeComponent();
         ToolTipService.SetToolTip(DeleteButton, Loc.S("DeleteEverywhere"));
         AutomationProperties.SetName(DeleteButton, Loc.S("DeleteEverywhere"));
+        SnippetTagText.Text = Loc.S("Snippet_Tag");
+        Unloaded += (_, _) => _countdown?.Stop();
     }
 
     public ClipItem? Item { get => (ClipItem?)GetValue(ItemProperty); set => SetValue(ItemProperty, value); }
@@ -45,9 +52,21 @@ public sealed partial class ClipRowView : UserControl
         TitleExtra.Text = "";
         GlyphTile.Style = Controls.Themed.Style("TileSubtle");
         Glyph.Style = Controls.Themed.Style("IconSecondary");
+        Countdown.Visibility = Visibility.Collapsed;
+        _countdown?.Stop();
+        var masked = item.IsSensitive && !Model.IsRevealed(item);
         string accessible;
-        switch (item.Kind)
+        switch (masked ? (ClipKind?)null : item.Kind)
         {
+            case null:
+            {
+                // Sensitive text shows what it is, not what it says, until the user shows it.
+                Glyph.Glyph = "\uE72E";
+                TitleMain.Text = Format.SensitiveTitle(c);
+                Title.MaxLines = 1;
+                accessible = TitleMain.Text;
+                break;
+            }
             case ClipKind.Image:
             {
                 Glyph.Glyph = "\uE91B";
@@ -98,18 +117,32 @@ public sealed partial class ClipRowView : UserControl
                 break;
             }
         }
-        if (item.Kind != ClipKind.Link && item.Kind != ClipKind.Text) Title.MaxLines = 1;
+        if (masked || (item.Kind != ClipKind.Link && item.Kind != ClipKind.Text)) Title.MaxLines = 1;
+        if (item.IsSensitive && sc.ExpiresAt is { } expires)
+        {
+            Countdown.Text = Format.DeletedIn(expires);
+            Countdown.Visibility = Visibility.Visible;
+            StartCountdown(item, expires);
+        }
         SourceGlyph.Glyph = Model.SourceGlyph(sc);
         var source = Model.SourceName(sc);
         var when = Format.Relative(sc.OrderingTs);
         Caption.Text = sc.LocalOnly ? source + " · " + Loc.S("TooLarge") : source + " · " + when;
         Caption.Style = Controls.Themed.Style(sc.LocalOnly ? "TextWarning" : "TextSecondary");
         PinGlyph.Visibility = item.Pinned ? Visibility.Visible : Visibility.Collapsed;
+        SnippetTag.Visibility = item.IsSnippet ? Visibility.Visible : Visibility.Collapsed;
         Shortcut.Text = item.Index is >= 0 and < 9 ? "Ctrl+" + (item.Index + 1) : "";
         PinButtonGlyph.Glyph = item.Pinned ? "\uE77A" : "\uE718";
         var pinLabel = Loc.S(item.Pinned ? "Unpin" : "Pin");
         ToolTipService.SetToolTip(PinButton, pinLabel);
         AutomationProperties.SetName(PinButton, pinLabel);
+        // No pin action for codes and sensitive text (PROTOCOL.md §12.4); sensitive items get Show / Hide instead.
+        PinButton.Visibility = item.CanPin || item.Pinned ? Visibility.Visible : Visibility.Collapsed;
+        RevealButton.Visibility = item.IsSensitive ? Visibility.Visible : Visibility.Collapsed;
+        RevealGlyph.Glyph = masked ? "\uE890" : "\uED1A";
+        var revealLabel = Loc.S(masked ? "Show" : "Hide");
+        ToolTipService.SetToolTip(RevealButton, revealLabel);
+        AutomationProperties.SetName(RevealButton, revealLabel);
         AutomationProperties.SetName(this, Loc.F("Row_Accessible", accessible, source, when));
         ReceiptLabels.Children.Clear();
         var statuses = new List<string>();
@@ -119,12 +152,30 @@ public sealed partial class ClipRowView : UserControl
             statuses.Add(status);
             ReceiptLabels.Children.Add(new TextBlock
             {
-                Text = status, FontSize = 11.5, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis,
-                Style = Controls.Themed.Style("TextSecondary"),
+                Text = status, FontSize = 11.5, MaxLines = 2, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
+                // A refusal (PROTOCOL.md §12.3) stands out.
+                Style = Controls.Themed.Style(sent.Refused is not null && sent.Delivered != true ? "TextWarning" : "TextSecondary"),
             });
         }
         if (statuses.Count > 0) AutomationProperties.SetName(this, AutomationProperties.GetName(this) + " · " + string.Join(" · ", statuses));
         ContextFlyout = BuildMenu(item);
+    }
+
+    void StartCountdown(ClipItem item, long expires)
+    {
+        _countdownItem = item;
+        _countdownExpires = expires;
+        if (_countdown is null)
+        {
+            _countdown = DispatcherQueue.CreateTimer();
+            _countdown.Interval = TimeSpan.FromSeconds(5);
+            _countdown.Tick += (timer, _) =>
+            {
+                if (Item is { } current && current == _countdownItem) Countdown.Text = Format.DeletedIn(_countdownExpires);
+                else timer.Stop();
+            };
+        }
+        _countdown.Start();
     }
 
     static (int W, int H)? PixelSize(string id)
@@ -152,6 +203,26 @@ public sealed partial class ClipRowView : UserControl
         var copy = new MenuFlyoutItem { Text = Loc.S("Copy"), Icon = new FontIcon { Glyph = "\uE8C8" } };
         copy.Click += (_, _) => AppHost.Current.Flyout?.CopyItem(item);
         menu.Items.Add(copy);
+        if (item.IsSensitive)
+        {
+            var revealed = Model.IsRevealed(item);
+            var reveal = new MenuFlyoutItem { Text = Loc.S(revealed ? "Hide" : "Show"), Icon = new FontIcon { Glyph = revealed ? "\uED1A" : "\uE890" } };
+            reveal.Click += (_, _) => Model.ToggleReveal(item);
+            menu.Items.Add(reveal);
+        }
+        if (item.Kind == ClipKind.Image && !item.Clip.LocalOnly)
+        {
+            // Recognizes the text on this PC and copies it here only (DESIGN.md §7.1).
+            var copyText = new MenuFlyoutItem { Text = Loc.S("CopyText"), Icon = new FontIcon { Glyph = "\uE8D2" } };
+            copyText.Click += async (_, _) => await Model.CopyTextAsync(item);
+            menu.Items.Add(copyText);
+        }
+        if (item.IsSnippet)
+        {
+            var edit = new MenuFlyoutItem { Text = Loc.S("Edit"), Icon = new FontIcon { Glyph = "\uE70F" } };
+            edit.Click += (_, _) => AppHost.Current.Flyout?.EditSnippet(item);
+            menu.Items.Add(edit);
+        }
         if (!item.Clip.Clip.IsCode && !item.Clip.LocalOnly && !Model.Settings.Paused && Model.OtherMembers.Any())
         {
             var send = new MenuFlyoutSubItem { Text = Loc.S("Files_SendToDevice"), Icon = new FontIcon { Glyph = "\uE724" } };
@@ -176,10 +247,13 @@ public sealed partial class ClipRowView : UserControl
             open.Click += (_, _) => AppHost.Current.OpenUrl(link);
             menu.Items.Add(open);
         }
-        var pin = new MenuFlyoutItem { Text = Loc.S(item.Pinned ? "Unpin" : "Pin"), Icon = new FontIcon { Glyph = item.Pinned ? "\uE77A" : "\uE718" } };
-        pin.KeyboardAcceleratorTextOverride = "Ctrl+P";
-        pin.Click += (_, _) => Model.TogglePin(item);
-        menu.Items.Add(pin);
+        if (item.CanPin || item.Pinned)
+        {
+            var pin = new MenuFlyoutItem { Text = Loc.S(item.Pinned ? "Unpin" : "Pin"), Icon = new FontIcon { Glyph = item.Pinned ? "\uE77A" : "\uE718" } };
+            pin.KeyboardAcceleratorTextOverride = "Ctrl+P";
+            pin.Click += (_, _) => Model.TogglePin(item);
+            menu.Items.Add(pin);
+        }
         menu.Items.Add(new MenuFlyoutSeparator());
         var delete = new MenuFlyoutItem { Text = Loc.S("DeleteEverywhere"), Icon = new FontIcon { Glyph = "\uE74D" } };
         delete.KeyboardAcceleratorTextOverride = "Delete";
@@ -203,6 +277,11 @@ public sealed partial class ClipRowView : UserControl
     void PinButton_Click(object sender, RoutedEventArgs e)
     {
         if (Item is { } item) Model.TogglePin(item);
+    }
+
+    void RevealButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (Item is { } item) Model.ToggleReveal(item);
     }
 
     void DeleteButton_Click(object sender, RoutedEventArgs e)

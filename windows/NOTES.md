@@ -12,7 +12,8 @@ Running notes (decisions, commands, status) so work can resume after a context r
 
 ## Commands (Mac)
 
-- Tests: `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj`
+- Tests: `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj`, or
+  `dotnet run --project tests/Nearclip.Core.Tests --no-restore` where `dotnet test` is unavailable
 - CLI: `dotnet build src/Nearclip.Cli/Nearclip.Cli.csproj -c Release` → `src/Nearclip.Cli/bin/Release/net10.0/Nearclip.Cli`
 - Interop: `python3 tools/interop/run.py --only swift,dotnet`
 
@@ -188,3 +189,85 @@ Nearclip.slnx includes the app only for the ARM64/x64 solution platforms (Any CP
   written); published arm64 and x64 builds pair through a nearclip:// link and sync text both ways through the
   Windows clipboard; x64 and arm64 CLIs with `--tailnet` reach needsLogin without errors and exit cleanly. The stuck
   processes from before the fix only went away with a VM restart.
+
+## 1.4: PROTOCOL §12 and DESIGN §7 (2026-12-11)
+
+Core (`src/Nearclip.Core`):
+
+- `NearclipNode.History.cs` (new): clear markers (§12.2), pins with last-writer-wins, pending pins and `pin` forwarding
+  (§12.4), repair states (§12.8), storage usage and deleting received files (§12.9). `SensitiveText.cs` ports
+  `spec/sensitive.py` (§12.6); `CfHtml.cs` reads and writes the CF_HTML envelope (§12.5).
+- `NearclipNode.Sync.cs`: refused receipts (§12.3), formats on text clips, sensitive expiry with tombstones, `ageMs`,
+  pin state and `clear` in inventories, pinned clips past retention. `NearclipNode.Files.cs`: copied batches (§12.7)
+  with the `clip` object recomputed on every (re)offer, the auto-accept rule, whole-batch accept and decline,
+  `BatchCompleted` with `apply`; file names in NFC (§6.8, `SafeFileName`).
+- `NearclipNode.Options`: `TimeSource` (fake clocks in tests) and `RepairGrace` (30 s; 0 in tests and the CLI).
+
+Decisions / interpretations:
+
+- Clear history also drops unpinned clips of earlier groups on this device (no tombstones for them).
+- A refusal is only sent for a clip that would otherwise be accepted (not tombstoned, addressed here, not expired); a
+  clip this device already has always gets a positive receipt. Unknown `refused` values are kept, cut to 32 characters.
+- Pins from 1.3 (`pinTs` 0) are not migrated: they stay pinned here and lose to any pin message. Pending pins are
+  persisted (at most 1000, 30 days).
+- Formats live in `blobs/<id>.fmt` (vault JSON) and are loaded with the history; a clip frame that would be too large
+  goes without them.
+- Copied batches: `batch_queued.ids` lists every transfer (devices × files) and is empty when no device can take the
+  batch. The app also honours "apply incoming clips automatically" before putting a received batch on the clipboard, and
+  shows no toast for batches.
+- Repair: the last session time is also set when a member is learned or paired; `rekey` wins over `mismatch`.
+- Sensitive: the masked title ends in the last four digits of the text; searching a masked row matches the masked title.
+- App lock: a verification-code toast keeps Copy but hides the digits while locked; "Lock after" counts from the flyout
+  being hidden. Korean lock copy is one sentence per platform (DESIGN §7.3, no "(으)로" templates).
+
+Verified (2026-12-11):
+
+- Mac: `dotnet run --project tests/Nearclip.Core.Tests --no-restore` 144/144. `tools/interop/run.py` with swift, kotlin
+  and dotnet in every ordered pair: §12 scenarios (clear, pins, refused, rich, sensitive, fileclip, repair) 63/63;
+  earlier scenarios (pair, code, clip-receipts, transfer, files, file-recovery, mesh, readd) 60/60.
+- VM, ARM64 Debug, Korean UI, against the C# CLI on the Mac: masked card with countdown and masked toast, pinned snippet
+  with New snippet and Edit, refused label under a sent item, batch row with Receive/Decline (Receive via UIA), repair
+  row in Devices, Settings General/Privacy/History (Storage), Copy text (OCR), locked flyout and toast
+  (`--debug-lock`). Live: CF_HTML and RTF both ways (a test CF_HTML must be UTF-8 bytes; .NET Framework WinForms writes
+  ANSI), card detection on copy, File Explorer copies sent as a batch (a folder as .zip), batches from the Mac put on
+  the clipboard as files from `%TEMP%\Nearclip\Clipboard\<batch>`.
+- Not verified: the Windows Hello prompt (no Windows Hello in the VM), drag and drop with real mouse input (prlctl has
+  no mouse injection), the x64 build running, English-UI screenshots.
+
+Store package (`scripts/package-msix.ps1`, x64 + arm64, 1.3.0 manifest):
+
+- Framework-dependent Windows App SDK (`WindowsAppSDKSelfContained=false`): the manifest gets
+  `<PackageDependency Name="Microsoft.WindowsAppRuntime.2" MinVersion="2.5.1.0" …>`; in the VM it resolved to
+  Microsoft.WindowsAppRuntime.2 2.7.2.0 (Arm64), already installed there.
+- Trimmed (`PublishTrimmed`, `TrimMode=partial`, `JsonSerializerIsReflectionEnabledByDefault=true`), packed after
+  Publish (`PublishAppxPackage`; `GenerateAppxPackageOnBuild` packed the untrimmed build output, same size).
+  Warnings: IL2026 for reflection-based System.Text.Json (Core, AppSettings), IL2104 for Microsoft.Windows.SDK.NET and
+  WinRT.Runtime. Trimming turns off built-in COM: the old `dynamic` firewall check then failed ("Built-in COM has been
+  disabled via a feature switch"), and with `BuiltInComInteropSupport=true` it crashed the app with an access violation
+  in the COM binder (ITypeInfo.ReleaseTypeAttr) when Settings › Devices opened. `Platform/Firewall.cs` now calls
+  INetFwPolicy2 / INetFwRules / IEnumVARIANT / INetFwRule through their vtables, in both editions.
+- Windows ML (onnxruntime.dll, DirectML.dll, Microsoft.Windows.AI.MachineLearning.dll: about 40 MB, unused) is left out
+  by the `OmitWindowsMLFromStorePackage` target; the managed Microsoft.ML.OnnxRuntime.dll (238 KB) stays.
+- Sizes in bytes (arm64 .msix / x64 .msix / bundle): self-contained 101,372,916 / 104,918,082 / 206,292,978;
+  framework-dependent 71,779,165 / 74,509,132 / 146,290,271; + trimmed 37,425,007 / 39,097,874 / 76,524,859;
+  + without Windows ML and `dynamic` (final) 20,176,256 / 21,432,103 / 41,610,335.
+- Sideloading in the VM: import the build's `test-signed\Nearclip-<version>-test.cer` into LocalMachine\TrustedPeople
+  (prlctl exec without --current-user); a package of the same version only installs after Remove-AppxPackage (the
+  package data was copied to `C:\dev\backup\pkgdata-*` and back). The packaged app reads and writes the real
+  `%LOCALAPPDATA%\Nearclip`; its package folder only holds TempState (clipboard exports) and settings hives.
+- Smoke test of the installed final package against the C# CLI on the Mac (port 45960): launched from shell:AppsFolder;
+  text both ways; HTML and RTF onto the Windows clipboard; card detected on copy; images both ways; copied files both
+  ways (export in the package's TempState\Clipboard); flyout, Settings General/Privacy/History/Devices (firewall
+  "Allowed" from the manifest rules), Add device, transfers window and toast.
+
+VM notes:
+
+- Parallels clipboard sharing was off during these tests (`prlctl set 'Windows 11' --shared-clipboard off`) so guest
+  copies did not reach the Mac's clipboard, and was turned back on at the end. Early test clips (before it was turned
+  off) may have reached the Mac's clipboard.
+- `package-msix.ps1` writes the `dotnet publish` output with Out-Host: to log it (trim warnings), run the script in a
+  child `powershell -File … *>&1`. Array parameters such as `-Arch x64,arm64` do not survive `-File`; leave the default.
+- The guest's original data directory was moved to `%LOCALAPPDATA%\Nearclip-pre14-20261211012828`;
+  `%LOCALAPPDATA%\Nearclip` holds test data now. The old 1.0.0.0 Store sideload was replaced by the test-signed 1.3.0.0
+  package (its data was copied to `C:\dev\backup` first).
+

@@ -180,6 +180,8 @@ public sealed partial class AddDeviceView : UserControl
     {
         ImportHistory.IsChecked = false;
         LinkBox.Text = link;
+        // TextChanged does not fire for a box that is not loaded yet (a link that opened this window).
+        JoinButton.IsEnabled = link.Trim().Length > 0;
         AddressExpander.IsExpanded = true;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => JoinButton.Focus(FocusState.Keyboard));
     }

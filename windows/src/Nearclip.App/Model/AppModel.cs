@@ -38,6 +38,10 @@ internal sealed class AppModel
     /// <summary>Writes a clip to the system clipboard (marked so it is not picked up again). False when nothing was
     /// written because the clipboard already holds the same content.</summary>
     public Func<Clip, byte[]?, Task<bool>>? WriteClipboard { get; set; }
+    /// <summary>Writes text recognized here (Copy text) to the clipboard, marked as Nearclip's own.</summary>
+    public Func<string, Task<bool>>? WriteText { get; set; }
+    /// <summary>Writes a received copied batch to the clipboard as files (PROTOCOL.md §12.7).</summary>
+    public Func<string, IReadOnlyList<string>, bool>? WriteFiles { get; set; }
     /// <summary>A live clip from another device was written to the clipboard.</summary>
     public Action<StoredClip>? OnReceive { get; set; }
     public Action<PairPrompt>? OnPairPrompt { get; set; }
@@ -65,6 +69,10 @@ internal sealed class AppModel
     public List<StoredClip> History { get; private set; } = [];
     public IReadOnlyList<FileTransfer> FileTransfers { get; private set; } = [];
     public List<ClipItem> Items { get; private set; } = [];
+    /// <summary>Members that need pairing again: <c>rekey</c> or <c>mismatch</c> (PROTOCOL.md §12.8).</summary>
+    public Dictionary<string, string> Repair { get; private set; } = [];
+    /// <summary>Sensitive items the user chose to show (until the history closes).</summary>
+    readonly HashSet<string> _revealed = [];
     /// <summary><see cref="ContentKey.Of"/> per clip id, so history rows of the same content group cheaply.</summary>
     readonly Dictionary<string, string?> _keys = new();
     public List<NearbyDevice> Nearby { get; private set; } = [];
@@ -108,9 +116,11 @@ internal sealed class AppModel
     {
         _node.SetRetention(Settings.RetentionDays);
         _node.SetSyncImages(Settings.SyncImages);
+        _node.SetAutoReceiveCopiedFiles(Settings.ReceiveCopiedFiles);
         _node.SetPaused(Settings.Paused);
         _node.SetRemoteEnabled(Settings.RemoteEnabled);
         _node.Start();
+        _ = Task.Run(CleanClipboardFolder);
     }
 
     public void Refresh()
@@ -133,6 +143,7 @@ internal sealed class AppModel
         Addresses = snap.Addresses.ToList();
         Routes = snap.Routes.ToDictionary();
         Tailnet = snap.Tailnet;
+        Repair = snap.Repair.ToDictionary();
         RebuildItems();
     }
 
@@ -261,7 +272,9 @@ internal sealed class AppModel
         {
             if (!item.Matches(filter)) return false;
             if (q.Length == 0) return true;
-            if (item.Text.Contains(q, StringComparison.CurrentCultureIgnoreCase)) return true;
+            // Masked items match by what they show, so searching cannot reveal them.
+            var shown = item.IsSensitive && !IsRevealed(item) ? Format.SensitiveTitle(item.Clip.Clip) : item.Text;
+            if (shown.Contains(q, StringComparison.CurrentCultureIgnoreCase)) return true;
             if (SourceName(item.Clip).Contains(q, StringComparison.CurrentCultureIgnoreCase)) return true;
             return item.Kind == ClipKind.Image && Loc.S("Kind_Image").Contains(q, StringComparison.CurrentCultureIgnoreCase);
         }).ToList();
@@ -317,7 +330,8 @@ internal sealed class AppModel
             Show(Loc.S("Files_Error"), NoticeTone.Warning);
             return false;
         }
-        var sent = clip.Text is { } text ? _node.SendText(text, recipient: peer, requestReceipt: true) :
+        var sent = clip.Text is { } text
+            ? _node.SendText(text, recipient: peer, requestReceipt: true, html: clip.Html, rtf: B64u.Decode(clip.Rtf), detectSensitive: Settings.DetectSensitive) :
             Settings.SyncImages && _node.ReadBlob(clip.Id) is { } data
                 ? _node.SendImage(data, clip.Mime ?? "image/png", clip.W, clip.H, recipient: peer, requestReceipt: true)
                 : null;
@@ -331,6 +345,14 @@ internal sealed class AppModel
     {
         var name = DeviceNameOf(peer);
         if (sc.Delivered == true) return Loc.F("Clip_ReceivedBy", name);
+        // The recipient's reason for not taking it (PROTOCOL.md §12.3).
+        if (sc.Refused is { } reason)
+            return reason switch
+            {
+                "policy" => Loc.F("Refused_Policy", name),
+                "images" => Loc.F("Refused_Images", name),
+                _ => Loc.F("Refused_Other", name),
+            };
         if (IsOnline(peer) && _node.SupportsClipReceipts(peer) == false) return Loc.F("Clip_ReceiptUnavailable", name);
         return Loc.F("Clip_WaitingFor", name);
     }
@@ -347,7 +369,7 @@ internal sealed class AppModel
     public async Task CopyAsync(ClipItem item)
     {
         var c = item.Clip.Clip;
-        if (c.IsExpired(Clock.NowMs())) return;
+        if (item.Clip.IsExpired(Clock.NowMs())) return;
         if (c.IsCode) { await CopyCodeAsync(item.Clip); return; }
         var blob = c.IsImage ? _node.ReadBlob(c.Id) : null;
         if (c.IsImage && blob is null) return;
@@ -394,7 +416,10 @@ internal sealed class AppModel
                     Show(Loc.S("TooLarge"), NoticeTone.Warning);
                     return;
                 }
-                if (_node.SendText(t.Value) is not null) OnActivity?.Invoke();
+                if (_node.SendText(t.Value, html: t.Html, rtf: t.Rtf, detectSensitive: Settings.DetectSensitive) is not null) OnActivity?.Invoke();
+                break;
+            case CopiedContent.Files f:
+                if (Settings.SendCopiedFiles) _ = SendFilesAsync(f.Paths, f.CopiedAt);
                 break;
             case CopiedContent.Image img:
                 if (!Settings.SyncImages)
@@ -431,12 +456,274 @@ internal sealed class AppModel
 
     public void TogglePin(ClipItem item)
     {
+        // Codes and sensitive text cannot be pinned (PROTOCOL.md §12.4).
+        if (!item.Pinned && !item.CanPin) return;
         foreach (var id in item.Ids) _node.SetPinned(id, !item.Pinned);
     }
 
     public void Delete(ClipItem item) => _node.Delete(item.Ids);
 
     public void ClearHistory() => _node.ClearHistory();
+
+    // ------------------------------------------------------------------ snippets, sensitive items, Copy text (§7.1)
+
+    public bool SaveSnippet(string text) => _node.SaveSnippet(text) is not null;
+
+    /// <summary>Editing a snippet saves a new one and deletes the old one everywhere.</summary>
+    public bool EditSnippet(ClipItem item, string text) => _node.EditSnippet(item.Clip.Id, text) is not null;
+
+    public bool IsRevealed(ClipItem item) => _revealed.Contains(item.Id);
+
+    public void ToggleReveal(ClipItem item)
+    {
+        if (!_revealed.Remove(item.Id)) _revealed.Add(item.Id);
+        Raise(ModelChange.History);
+    }
+
+    /// <summary>Recognizes the text in an image item and copies it on this PC only.</summary>
+    public async Task CopyTextAsync(ClipItem item)
+    {
+        if (_node.ReadBlob(item.Clip.Id) is not { } blob) return;
+        Show(Loc.S("Ocr_Reading"), NoticeTone.Info);
+        IReadOnlyList<string> lines;
+        try { lines = await TextRecognition.RecognizeAsync(blob); }
+        catch (Exception e)
+        {
+            Log.Write("copy text failed: " + e.Message);
+            lines = [];
+        }
+        if (lines.Count == 0)
+        {
+            Show(Loc.S("Ocr_None"), NoticeTone.Warning);
+            return;
+        }
+        if (WriteText is { } write) await write(string.Join("\r\n", lines));
+        _node.NoteClipboardWritten();
+        Show(Loc.F("Ocr_Copied", lines.Count), NoticeTone.Success);
+    }
+
+    // ------------------------------------------------------------------ drag and drop (§7.1)
+
+    /// <summary>Text dropped on the history: sent like a new copy.</summary>
+    public void SendDroppedText(string text, string? html)
+    {
+        if (Settings.Paused || text.Length == 0) return;
+        if (System.Text.Encoding.UTF8.GetByteCount(text) > Wire.MaxText)
+        {
+            Show(Loc.S("TooLarge"), NoticeTone.Warning);
+            return;
+        }
+        if (_node.SendText(text, html: html, detectSensitive: Settings.DetectSensitive) is not null) OnActivity?.Invoke();
+    }
+
+    /// <summary>A picture dropped on the history: sent like a new copy.</summary>
+    public void SendDroppedImage(byte[] png, int width, int height) => LocalCopy(new CopiedContent.Image(png, "image/png", width, height));
+
+    /// <summary>Files dropped on the history go to the other computers as a copied batch.</summary>
+    public void SendDroppedFiles(IReadOnlyList<string> paths)
+    {
+        if (!Settings.Paused && paths.Count > 0) _ = SendFilesAsync(paths, Clock.NowMs());
+    }
+
+    // ------------------------------------------------------------------ copied files (PROTOCOL.md §12.7)
+
+    /// <summary>Offers copied files (folders zipped) to the other computers as one batch.</summary>
+    async Task SendFilesAsync(IReadOnlyList<string> paths, long copiedAt)
+    {
+        if (Settings.Paused) return;
+        var batch = await Task.Run(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), "Nearclip", "Outgoing", Guid.NewGuid().ToString("N"));
+            try
+            {
+                return PrepareFiles(paths, temp) is { } files ? _node.OfferCopiedFiles(files, copiedAt) : null;
+            }
+            catch (Exception e)
+            {
+                Log.Write("copied files: " + e.Message);
+                return null;
+            }
+            finally
+            {
+                try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch (Exception) { }
+            }
+        });
+        if (batch is { Ids.Count: > 0 }) OnActivity?.Invoke();
+        else if (batch is null) Log.Write("copied files: not sent (more than 20 files or 200 MB, or unreadable)");
+    }
+
+    /// <summary>The files of a copy, a folder as &lt;name&gt;.zip; null when the batch would be over 20 files or 200 MB.</summary>
+    static List<(string Path, string Name)>? PrepareFiles(IReadOnlyList<string> paths, string temp)
+    {
+        if (paths.Count > Wire.MaxBatchFiles) return null;
+        var files = new List<(string, string)>();
+        long total = 0;
+        foreach (var path in paths)
+        {
+            if (File.Exists(path))
+            {
+                total += new FileInfo(path).Length;
+                if (total > Wire.MaxBatchBytes) return null;
+                files.Add((path, Path.GetFileName(path)));
+                continue;
+            }
+            if (!Directory.Exists(path)) continue;
+            // Measured first: a folder over the limit is not zipped at all.
+            long size = 0;
+            var count = 0;
+            foreach (var f in Directory.EnumerateFiles(path, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 }))
+            {
+                size += new FileInfo(f).Length;
+                if (++count > 100_000 || total + size > Wire.MaxBatchBytes) return null;
+            }
+            Directory.CreateDirectory(temp);
+            var name = Path.GetFileName(path.TrimEnd('\\', '/'));
+            if (name.Length == 0) name = "Folder";
+            var zip = Path.Combine(temp, name + ".zip");
+            for (var n = 2; File.Exists(zip); n++) zip = Path.Combine(temp, $"{name} ({n}).zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(path, zip, System.IO.Compression.CompressionLevel.Fastest, includeBaseDirectory: false);
+            total += new FileInfo(zip).Length;
+            if (total > Wire.MaxBatchBytes) return null;
+            files.Add((zip, name + ".zip"));
+        }
+        return files.Count == 0 ? null : files;
+    }
+
+    public void AcceptBatch(string batch)
+    {
+        if (_node.AcceptBatch(batch).Any(x => !x.Accepted)) Show(Loc.S("Files_AcceptError"), NoticeTone.Warning);
+    }
+
+    public void DeclineBatch(string batch) => _node.DeclineBatch(batch);
+
+    /// <summary>Where received batches are exported for the clipboard: a real folder File Explorer can read (the
+    /// packaged app's TempState, which is not virtualized; %TEMP%\Nearclip\Clipboard otherwise).</summary>
+    static string ClipboardFolder()
+    {
+        if (PackageInfo.IsPackaged)
+        {
+            try { return Path.Combine(Windows.Storage.ApplicationData.Current.TemporaryFolder.Path, "Clipboard"); }
+            catch (Exception e) { Log.Write("package temp folder unavailable: " + e.Message); }
+        }
+        return Path.Combine(Path.GetTempPath(), "Nearclip", "Clipboard");
+    }
+
+    /// <summary>Exports older than a day go; the clipboard may still hold the newest.</summary>
+    static void CleanClipboardFolder() => CleanClipboardFolder(TimeSpan.FromDays(1), null);
+
+    static void CleanClipboardFolder(TimeSpan age, string? keep)
+    {
+        try
+        {
+            var root = new DirectoryInfo(ClipboardFolder());
+            if (!root.Exists) return;
+            foreach (var dir in root.EnumerateDirectories())
+                if (dir.Name != keep && DateTime.UtcNow - dir.CreationTimeUtc > age)
+                    try { dir.Delete(true); } catch (Exception) { }
+        }
+        catch (Exception e) { Log.Write("clipboard folder cleanup: " + e.Message); }
+    }
+
+    /// <summary>A batch copied on another computer is in: export it and put the files on the clipboard.</summary>
+    async Task ApplyBatchAsync(NodeEvent.BatchCompleted b)
+    {
+        var paths = await Task.Run(() =>
+        {
+            var dir = Path.Combine(ClipboardFolder(), b.Batch);
+            try
+            {
+                CleanClipboardFolder(TimeSpan.FromMinutes(10), b.Batch);
+                Directory.CreateDirectory(dir);
+                var paths = new List<string>();
+                foreach (var file in b.Files)
+                {
+                    var path = Path.Combine(dir, file.Name);
+                    for (var n = 2; File.Exists(path) || Directory.Exists(path); n++)
+                        path = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(file.Name)} ({n}){Path.GetExtension(file.Name)}");
+                    using (var output = File.Create(path)) _node.ExportReceivedFile(file.Id, output);
+                    paths.Add(path);
+                }
+                return paths;
+            }
+            catch (Exception e)
+            {
+                Log.Write("copied files: export failed: " + e.Message);
+                return null;
+            }
+        });
+        if (paths is null || Settings.Paused) return;
+        WriteFiles?.Invoke(b.Batch, paths);
+    }
+
+    // ------------------------------------------------------------------ app lock (DESIGN.md §7.3)
+
+    bool _unlocked;
+    DateTime _hiddenAt = DateTime.MinValue;
+
+    /// <summary>The history is showing (the flyout is open).</summary>
+    public bool HistoryVisible { get; private set; }
+#if DEBUG
+    /// <summary>Test VM hook (--debug-lock): the locked surfaces without Windows Hello.</summary>
+    public bool DebugLocked { get; set; }
+#endif
+
+    /// <summary>App lock is on and the history needs Windows Hello before it shows. Toasts hide contents meanwhile.</summary>
+    public bool IsLocked
+    {
+        get
+        {
+#if DEBUG
+            if (DebugLocked) return true;
+#endif
+            if (!Settings.AppLock) return false;
+            if (!_unlocked) return true;
+            if (HistoryVisible) return false;
+            return DateTime.UtcNow - _hiddenAt >= TimeSpan.FromMinutes(Math.Max(0, Settings.LockAfterMinutes));
+        }
+    }
+
+    public void HistoryShown()
+    {
+        if (IsLocked) _unlocked = false;
+        HistoryVisible = true;
+    }
+
+    public void HistoryHidden()
+    {
+        HistoryVisible = false;
+        _hiddenAt = DateTime.UtcNow;
+        if (_revealed.Count > 0) _revealed.Clear();
+    }
+
+    /// <summary>Unlocks with Windows Hello, the prompt owned by <paramref name="hwnd"/>.</summary>
+    public async Task<bool> UnlockAsync(IntPtr hwnd)
+    {
+        if (!await AppLock.VerifyAsync(hwnd, Loc.Plain(Loc.S("Locked_Title")))) return false;
+        _unlocked = true;
+        Raise(ModelChange.Settings);
+        return true;
+    }
+
+    /// <summary>Turns App lock on (after Windows Hello confirms it works) or off.</summary>
+    public async Task<bool> SetAppLockAsync(bool on, IntPtr hwnd)
+    {
+        if (on && !await AppLock.VerifyAsync(hwnd, Loc.Plain(Loc.S("Lock_Title")))) return false;
+        Settings.AppLock = on;
+        _unlocked = true;
+        SaveSettings();
+        return true;
+    }
+
+    // ------------------------------------------------------------------ storage (§12.9)
+
+    public StorageUsage Usage() => _node.Usage();
+
+    public void DeleteReceivedFiles()
+    {
+        _node.DeleteAllReceivedFiles();
+        FileTransfers = _node.FileTransfers();
+        Raise(ModelChange.Transfers);
+    }
 
     // ------------------------------------------------------------------ devices & settings
 
@@ -475,6 +762,14 @@ internal sealed class AppModel
         Settings.SyncImages = on;
         Settings.Save();
         _node.SetSyncImages(on);
+        Raise(ModelChange.Settings);
+    }
+
+    public void SetReceiveCopiedFiles(bool on)
+    {
+        Settings.ReceiveCopiedFiles = on;
+        Settings.Save();
+        _node.SetAutoReceiveCopiedFiles(on);
         Raise(ModelChange.Settings);
     }
 
@@ -729,7 +1024,15 @@ internal sealed class AppModel
                 break;
             case NodeEvent.MembersChanged m:
                 Members = m.Members.ToList();
+                if (m.Repair is { } repair) Repair = repair.ToDictionary();
                 Raise(ModelChange.Members);
+                break;
+            case NodeEvent.BatchCompleted b:
+                FileTransfers = _node.FileTransfers();
+                Raise(ModelChange.Transfers);
+                OnActivity?.Invoke();
+                // A computer pastes it like a clip: when it is the newest copy and auto-copy is on (PROTOCOL.md §12.7).
+                if (b.Apply && Settings.AutoApply && !Settings.Paused) await ApplyBatchAsync(b);
                 break;
             case NodeEvent.NearbyChanged n:
                 Nearby = n.Nearby.ToList();

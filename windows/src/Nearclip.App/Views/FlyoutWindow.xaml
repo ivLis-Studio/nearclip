@@ -4,7 +4,12 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:m="using:Nearclip.App.Model"
     xmlns:v="using:Nearclip.App.Views">
-    <Grid x:Name="Root" PreviewKeyDown="Root_PreviewKeyDown">
+    <Grid x:Name="Root"
+          AllowDrop="True"
+          DragLeave="Root_DragLeave"
+          DragOver="Root_DragOver"
+          Drop="Root_Drop"
+          PreviewKeyDown="Root_PreviewKeyDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -76,9 +81,12 @@
 
         <Border Grid.Row="3" Height="1" VerticalAlignment="Bottom" Background="{ThemeResource FlyoutDividerBrush}" />
 
-        <Grid Grid.Row="4">
+        <Grid x:Name="ListArea" Grid.Row="4">
             <ListView x:Name="List"
                       Padding="4,4,4,8"
+                      CanDragItems="True"
+                      DragItemsCompleted="List_DragItemsCompleted"
+                      DragItemsStarting="List_DragItemsStarting"
                       IsItemClickEnabled="True"
                       ItemClick="List_ItemClick"
                       SelectionMode="Single"
@@ -112,7 +120,10 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListViewHeaderItem">
-                                            <ContentPresenter Padding="{TemplateBinding Padding}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                                            <ContentPresenter Padding="{TemplateBinding Padding}"
+                                                              HorizontalContentAlignment="Stretch"
+                                                              Content="{TemplateBinding Content}"
+                                                              ContentTemplate="{TemplateBinding ContentTemplate}" />
                                         </ControlTemplate>
                                     </Setter.Value>
                                 </Setter>
@@ -120,7 +131,25 @@
                         </GroupStyle.HeaderContainerStyle>
                         <GroupStyle.HeaderTemplate>
                             <DataTemplate x:DataType="m:ClipGroup">
-                                <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Title}" />
+                                <Grid Margin="0,0,6,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Title}" />
+                                    <!--  The Pinned section offers "New snippet" (DESIGN.md §7.1)  -->
+                                    <HyperlinkButton Grid.Column="1"
+                                                     Margin="0,-6,0,-4"
+                                                     Padding="6,2"
+                                                     Click="NewSnippet_Click"
+                                                     FontSize="12"
+                                                     Visibility="{x:Bind SnippetButton}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <FontIcon FontFamily="{StaticResource Icons}" FontSize="11" Glyph="&#xE710;" />
+                                            <TextBlock Text="{m:Str Key=NewSnippet}" />
+                                        </StackPanel>
+                                    </HyperlinkButton>
+                                </Grid>
                             </DataTemplate>
                         </GroupStyle.HeaderTemplate>
                     </GroupStyle>
@@ -153,6 +182,12 @@
                         <TextBlock Text="{m:Str Key=AddDevice}" />
                     </StackPanel>
                 </Button>
+                <Button x:Name="EmptySnippet" Margin="0,10,0,0" HorizontalAlignment="Center" Click="NewSnippet_Click" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontFamily="{StaticResource Icons}" FontSize="12" Glyph="&#xE710;" />
+                        <TextBlock Text="{m:Str Key=NewSnippet}" />
+                    </StackPanel>
+                </Button>
             </StackPanel>
 
             <Border x:Name="CopiedPill"
@@ -170,6 +205,41 @@
                 </StackPanel>
             </Border>
         </Grid>
+
+        <!--  App lock (DESIGN.md §7.3): nothing of the history shows until Windows Hello unlocks it  -->
+        <StackPanel x:Name="LockPanel"
+                    Grid.Row="1"
+                    Grid.RowSpan="4"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Spacing="10"
+                    Visibility="Collapsed">
+            <Image Width="56" Height="56" HorizontalAlignment="Center" Source="ms-appx:///Assets/win-128.png" />
+            <TextBlock x:Name="LockTitle" HorizontalAlignment="Center" FontSize="15" FontWeight="SemiBold" Text="{m:Str Key=Locked_Title}" />
+            <Button x:Name="UnlockButton" MinWidth="120" Margin="0,6,0,0" HorizontalAlignment="Center" Click="Unlock_Click" Style="{StaticResource AccentButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE785;" />
+                    <TextBlock Text="{m:Str Key=Unlock}" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+
+        <!--  Dropping text, pictures or files sends them (DESIGN.md §7.1)  -->
+        <Border x:Name="DropOverlay"
+                Grid.Row="1"
+                Grid.RowSpan="4"
+                Margin="10"
+                BorderBrush="{ThemeResource IrisBrush}"
+                BorderThickness="2"
+                CornerRadius="8"
+                IsHitTestVisible="False"
+                Style="{StaticResource ChipIris}"
+                Visibility="Collapsed">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                <FontIcon FontFamily="{StaticResource Icons}" FontSize="28" Foreground="{ThemeResource IrisBrush}" Glyph="&#xE898;" />
+                <TextBlock HorizontalAlignment="Center" FontSize="14" FontWeight="SemiBold" Text="{m:Str Key=Drop_Overlay}" />
+            </StackPanel>
+        </Border>
 
         <Border Grid.Row="5" Height="1" VerticalAlignment="Top" Background="{ThemeResource FlyoutDividerBrush}" />
         <Grid Grid.Row="5" Padding="14,5,6,6" ColumnSpacing="7">

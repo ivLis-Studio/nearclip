@@ -347,7 +347,7 @@ public sealed class LoopbackTests : IDisposable
     }
 
     [Fact]
-    public void History_IsPersisted_PinsAreLocal_AndRetentionPrunes()
+    public void History_IsPersisted_PinsSync_AndRetentionPrunes()
     {
         var a = Peer("A");
         var b = Peer("B");
@@ -356,7 +356,8 @@ public sealed class LoopbackTests : IDisposable
         b.Wait<NodeEvent.ClipAdded>("clip", e => e.Clip.Id == t.Id);
         a.Node.SetPinned(t.Id, true);
         a.Wait<NodeEvent.ClipUpdated>("pinned", e => e.Clip.Id == t.Id && e.Clip.Pinned);
-        Assert.False(b.Node.Snapshot().History.Single(c => c.Id == t.Id).Pinned);
+        // Pins sync between pin1 peers (PROTOCOL.md §12.4).
+        b.Wait<NodeEvent.ClipUpdated>("pin synced", e => e.Clip.Id == t.Id && e.Clip.Pinned);
         a.Restart();
         var after = a.Node.Snapshot().History.Single(c => c.Id == t.Id);
         Assert.True(after.Pinned);

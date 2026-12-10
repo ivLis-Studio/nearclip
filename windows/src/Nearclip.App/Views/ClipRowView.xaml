@@ -38,10 +38,18 @@
                        MaxLines="2"
                        TextTrimming="CharacterEllipsis"
                        TextWrapping="Wrap"><Run x:Name="TitleMain" /><Run x:Name="TitleExtra" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></TextBlock>
+            <!--  Sensitive text: when it goes (PROTOCOL.md §12.6)  -->
+            <TextBlock x:Name="Countdown"
+                       FontSize="11.5"
+                       MaxLines="1"
+                       Style="{StaticResource TextWarning}"
+                       TextTrimming="CharacterEllipsis"
+                       Visibility="Collapsed" />
             <Grid ColumnSpacing="5">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <FontIcon x:Name="SourceGlyph"
@@ -55,8 +63,17 @@
                            MaxLines="1"
                            Style="{StaticResource TextSecondary}"
                            TextTrimming="CharacterEllipsis" />
+                <Border x:Name="SnippetTag"
+                        Grid.Column="2"
+                        Padding="5,0,5,1"
+                        VerticalAlignment="Center"
+                        CornerRadius="4"
+                        Style="{StaticResource ChipIris}"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="SnippetTagText" FontSize="10.5" Foreground="{ThemeResource IrisBrush}" />
+                </Border>
                 <FontIcon x:Name="PinGlyph"
-                          Grid.Column="2"
+                          Grid.Column="3"
                           VerticalAlignment="Center"
                           FontFamily="{StaticResource Icons}"
                           FontSize="10.5"
@@ -72,6 +89,9 @@
                        FontSize="11"
                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
             <StackPanel x:Name="HoverActions" Orientation="Horizontal" Visibility="Collapsed">
+                <Button x:Name="RevealButton" Click="RevealButton_Click" Style="{StaticResource SubtleIconButton}" Visibility="Collapsed">
+                    <FontIcon x:Name="RevealGlyph" FontFamily="{StaticResource Icons}" FontSize="12" Glyph="&#xE890;" />
+                </Button>
                 <Button x:Name="PinButton" Click="PinButton_Click" Style="{StaticResource SubtleIconButton}">
                     <FontIcon x:Name="PinButtonGlyph" FontFamily="{StaticResource Icons}" FontSize="12" Glyph="&#xE718;" />
                 </Button>

@@ -70,7 +70,12 @@ public static class WireJson
     public static byte[] Welcome(MemberRecord device, IEnumerable<MemberRecord> members, IEnumerable<Endpoint> addrs, bool extended = false) => Object(w =>
     {
         w.WriteString("t", "welcome");
-        if (extended) { w.WriteStartArray("features"); w.WriteStringValue("policy1"); w.WriteStringValue("rekey1"); w.WriteStringValue("file1"); w.WriteStringValue("filewindow1"); w.WriteStringValue("freshhistory1"); w.WriteStringValue("clipreceipt1"); w.WriteEndArray(); }
+        if (extended)
+        {
+            w.WriteStartArray("features");
+            foreach (var feature in Features) w.WriteStringValue(feature);
+            w.WriteEndArray();
+        }
         w.WritePropertyName("device"); WriteMember(w, device);
         w.WritePropertyName("members"); WriteMembers(w, members);
         w.WriteStartArray("addrs");
@@ -78,11 +83,34 @@ public static class WireJson
         w.WriteEndArray();
     });
 
-    public static byte[] Inventory(IEnumerable<IdTs> clips, IEnumerable<IdTs> dels) => Object(w =>
+    /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1).</summary>
+    public static readonly string[] Features =
+        ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1"];
+
+    /// <param name="clear">The stored clear marker for a <c>clear1</c> peer: its id and its age (PROTOCOL.md §12.2).</param>
+    public static byte[] Inventory(IEnumerable<InvEntry> clips, IEnumerable<IdTs> dels, (string Id, long AgeMs)? clear = null) => Object(w =>
     {
         w.WriteString("t", "inv");
-        w.WritePropertyName("clips"); WriteIdTs(w, clips);
+        w.WriteStartArray("clips");
+        foreach (var c in clips)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", c.Id);
+            w.WriteNumber("ts", c.Ts);
+            if (c.AgeMs is { } age) w.WriteNumber("ageMs", age);
+            if (c.Pinned is { } pinned) w.WriteBoolean("pinned", pinned);
+            if (c.PinTs is { } pinTs) w.WriteNumber("pinTs", pinTs);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
         w.WritePropertyName("dels"); WriteIdTs(w, dels);
+        if (clear is { } marker)
+        {
+            w.WriteStartObject("clear");
+            w.WriteString("id", marker.Id);
+            w.WriteNumber("ageMs", marker.AgeMs);
+            w.WriteEndObject();
+        }
     });
 
     public static byte[] Want(IEnumerable<string> ids) => Object(w =>
@@ -93,11 +121,19 @@ public static class WireJson
         w.WriteEndArray();
     });
 
-    public static byte[] ClipMessage(Clip c, bool live, long ageMs) => Object(w =>
+    /// <param name="pin">The stored pin state for a <c>pin1</c> peer (PROTOCOL.md §12.4).</param>
+    public static byte[] ClipMessage(Clip c, bool live, long ageMs, (bool Pinned, long Ts)? pin = null) => Object(w =>
     {
         w.WriteString("t", "clip");
         w.WriteBoolean("live", live);
         w.WriteNumber("ageMs", ageMs);
+        if (pin is { } p)
+        {
+            w.WriteStartObject("pin");
+            w.WriteBoolean("pinned", p.Pinned);
+            w.WriteNumber("ts", p.Ts);
+            w.WriteEndObject();
+        }
         w.WritePropertyName("clip"); WriteClip(w, c);
     });
 
@@ -121,6 +157,30 @@ public static class WireJson
     {
         w.WriteString("t", "del");
         w.WritePropertyName("items"); WriteIdTs(w, items);
+    });
+
+    /// <summary>Clear history everywhere (PROTOCOL.md §12.2).</summary>
+    public static byte[] Clear(string id, long ageMs) => Object(w =>
+    {
+        w.WriteString("t", "clear");
+        w.WriteString("id", id);
+        w.WriteNumber("ageMs", ageMs);
+    });
+
+    /// <summary>Pin changes (PROTOCOL.md §12.4).</summary>
+    public static byte[] Pin(IEnumerable<(string Id, bool Pinned, long Ts)> items) => Object(w =>
+    {
+        w.WriteString("t", "pin");
+        w.WriteStartArray("items");
+        foreach (var (id, pinned, ts) in items)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", id);
+            w.WriteBoolean("pinned", pinned);
+            w.WriteNumber("ts", ts);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
     });
 
     public static byte[] Members(IEnumerable<MemberRecord> members) => Object(w =>
@@ -158,10 +218,12 @@ public static class WireJson
         w.WriteEndObject();
     }
 
-    public static byte[] ClipReceipt(string id) => Object(w =>
+    /// <param name="refused">Why the recipient did not store the clip (PROTOCOL.md §12.3), or null for a receipt.</param>
+    public static byte[] ClipReceipt(string id, string? refused = null) => Object(w =>
     {
         w.WriteString("t", "clip_receipt");
         w.WriteString("id", id);
+        if (refused is not null) w.WriteString("refused", refused);
     });
 
     public static void WriteMembers(Utf8JsonWriter w, IEnumerable<MemberRecord> members)
@@ -186,6 +248,13 @@ public static class WireJson
         if (c.H is { } height) w.WriteNumber("h", height);
         if (c.IsCode) w.WriteBoolean("otp", true);
         if (c.Receipt == true) w.WriteBoolean("receipt", true);
+        if (c.IsText && !c.IsCode)
+        {
+            if (c.Html is not null) w.WriteString("html", c.Html);
+            if (c.Rtf is not null) w.WriteString("rtf", c.Rtf);
+        }
+        if (c.IsSensitive) w.WriteString("sensitive", c.Sensitive);
+        if (c.IsSnippet) w.WriteBoolean("snippet", true);
         if (c.HistoryFor is { } historyFor)
         {
             w.WriteStartArray("historyFor");
@@ -242,6 +311,18 @@ public static class WireJson
     public static List<MemberRecord> ReadMembers(JsonElement o, string key) =>
         Arr(o, key).Select(ReadMember).Where(m => m is not null).Select(m => m!).ToList();
 
+    /// <summary>Whether <c>welcome.features</c> lists <paramref name="feature"/>.</summary>
+    public static bool HasFeature(JsonElement o, string feature) =>
+        Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == feature);
+
+    /// <summary><c>html</c> within the limit (PROTOCOL.md §12.5), else null.</summary>
+    public static string? ValidHtml(string? html) =>
+        string.IsNullOrEmpty(html) || System.Text.Encoding.UTF8.GetByteCount(html) > Wire.MaxFormat ? null : html;
+
+    /// <summary><c>rtf</c> as canonical b64u when it decodes to 1 … 2 MiB (PROTOCOL.md §12.5), else null.</summary>
+    public static string? ValidRtf(string? rtf) =>
+        B64u.Decode(rtf) is { Length: > 0 and <= Wire.MaxFormat } bytes ? B64u.Encode(bytes) : null;
+
     public static Clip? ReadClip(JsonElement e)
     {
         if (e.ValueKind != JsonValueKind.Object) return null;
@@ -259,13 +340,22 @@ public static class WireJson
             }
             recipients = list.ToArray();
         }
+        var text = kind == "text";
+        var code = text && Bool(e, "otp") == true;
+        var sensitive = text ? Str(e, "sensitive") : null;
+        if (sensitive is { Length: 0 or > 64 }) sensitive = null;
         return new Clip(id, Long(e, "ts") ?? 0, Ids.Norm(Str(e, "src")), kind, Str(e, "text"), Str(e, "mime"), Long(e, "size"),
             Str(e, "sha")?.ToLowerInvariant(), (int?)Long(e, "w"), (int?)Long(e, "h"),
-            kind == "text" && Bool(e, "otp") == true ? true : null,
+            code ? true : null,
             recipients,
             Prop(e, "historyFor") is null ? null : Arr(e, "historyFor").Where(x => x.ValueKind == JsonValueKind.String)
                 .Select(x => ReadHistoryToken(x.GetString())).OfType<string>().ToArray(),
-            Bool(e, "receipt"));
+            Bool(e, "receipt"),
+            // Malformed or oversized formats are dropped, the clip is kept; codes never carry formats (§12.5).
+            text && !code ? ValidHtml(Str(e, "html")) : null,
+            text && !code ? ValidRtf(Str(e, "rtf")) : null,
+            sensitive,
+            text && Bool(e, "snippet") == true ? true : null);
     }
 
     public static List<IdTs> ReadIdTs(JsonElement o, string key) =>

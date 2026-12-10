@@ -15,5 +15,7 @@
   <ItemGroup>
     <!-- The shared, normative vectors (generated with CryptoKit by spec/gen-vectors.swift). -->
     <None Include="..\..\..\spec\test-vectors.json" Link="test-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Sensitive-text cases every implementation must agree on (spec/sensitive.py, PROTOCOL.md §12.6). -->
+    <None Include="..\..\..\spec\sensitive-vectors.json" Link="sensitive-vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -24,6 +24,16 @@ internal sealed class AppSettings
     public string Language { get; set; } = "";
     /// <summary>Remote connection through the embedded Tailscale node (DESIGN.md §4.7).</summary>
     public bool RemoteEnabled { get; set; }
+    /// <summary>Card numbers, keys and tokens copied here are marked sensitive (DESIGN.md §7.3, PROTOCOL.md §12.6).</summary>
+    public bool DetectSensitive { get; set; } = true;
+    /// <summary>Ask for Windows Hello before showing history (DESIGN.md §7.3).</summary>
+    public bool AppLock { get; set; }
+    /// <summary>Minutes the history may stay closed before it locks again; 0 locks at once.</summary>
+    public int LockAfterMinutes { get; set; } = 5;
+    /// <summary>Files copied in File Explorer go to the other computers (PROTOCOL.md §12.7).</summary>
+    public bool SendCopiedFiles { get; set; } = true;
+    /// <summary>Batches copied on another computer up to 30 MB are taken without asking.</summary>
+    public bool ReceiveCopiedFiles { get; set; } = true;
 
     [JsonIgnore] public string? FilePath { get; private set; }
 

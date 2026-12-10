@@ -84,6 +84,8 @@ internal sealed class AppHost
         };
         _clipboard.Copied += c => Model.LocalCopy(c);
         Model.WriteClipboard = (clip, blob) => _clipboard.WriteAsync(clip, blob);
+        Model.WriteText = text => _clipboard.WriteTextAsync(text);
+        Model.WriteFiles = (batch, paths) => _clipboard.WriteFiles(batch, paths);
         Model.OnReceive = ShowToast;
         Model.OnShownTransfer = t =>
         {
@@ -206,6 +208,24 @@ internal sealed class AppHost
                     var done = Startup.Set(on);
                     Log.Write("open at login " + (on ? "on" : "off") + ": " + (done ? "ok" : "failed") + ", now " + (Startup.IsEnabled ? "on" : "off") + (PackageInfo.IsPackaged ? " (startup task)" : " (Run key)"));
                     break;
+#if DEBUG
+                // Test VM hooks (no mouse there): the locked surfaces without Windows Hello, and a manual send with a
+                // delivery receipt to a device by name.
+                case "--debug-lock":
+                    Model.DebugLocked = Next() != "off";
+                    Flyout?.Hide();
+                    break;
+                case "--debug-send-to":
+                    var target = Next() ?? "";
+                    var sendText = Next() ?? "";
+                    var member = Model.OtherMembers.FirstOrDefault(m => m.Name == target || m.Id == target);
+                    var sent = member is not null && Node.SendText(sendText, recipient: member.Id, requestReceipt: true) is not null;
+                    Log.Write("debug send to " + target + ": " + (sent ? "sent" : "failed"));
+                    break;
+                case "--debug-copy-text": // Copy text on the newest image in history
+                    if (Model.Items.FirstOrDefault(i => i.Kind == ClipKind.Image) is { } image) _ = Model.CopyTextAsync(image);
+                    break;
+#endif
             }
         }
     }
@@ -218,6 +238,7 @@ internal sealed class AppHost
             case "flyout": if (Flyout is { IsOpen: false }) Flyout.ToggleNearTray(_tray.Bounds()); break;
             case "shortcut": Flyout?.ShowFromShortcut(); break;
             case "settings": ShowSettings(parts.Length > 1 ? parts[1] : "general"); break;
+            case "transfers": ShowTransfers(); break;
             case "add":
                 ShowAddDevice();
                 if (parts.Length > 1 && parts[1] == "address") _addDevice?.AddView.FocusAddress();

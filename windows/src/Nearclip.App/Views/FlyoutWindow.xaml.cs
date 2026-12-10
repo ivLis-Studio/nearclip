@@ -11,13 +11,19 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Nearclip.App.Model;
 using Nearclip.App.Platform;
+using Nearclip.Core;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.Storage;
+using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI.Core;
 
 namespace Nearclip.App.Views;
 
-/// <summary>The Win+V-style history flyout (DESIGN.md §5 Windows): 360 × 520, Mica, above the tray, closes on deactivate.</summary>
+/// <summary>The Win+V-style history flyout (DESIGN.md §5 Windows): 360 × 520, Mica, above the tray, closes on deactivate.
+/// Items can be dragged out; text, pictures and files dropped on it are sent (DESIGN.md §7.1). With App lock on, nothing
+/// of the history shows until Windows Hello unlocks it (§7.3).</summary>
 public sealed partial class FlyoutWindow : Window
 {
     public const double LogicalWidth = 360, LogicalHeight = 520;
@@ -30,6 +36,11 @@ public sealed partial class FlyoutWindow : Window
     bool _openedByShortcut;
     bool _busy;
     DateTime _shownAt;
+    /// <summary>Windows Hello or the snippet editor is up: deactivation does not close the flyout.</summary>
+    bool _keepOpen;
+    /// <summary>A mouse button went down outside while the flyout was open: maybe a drag towards it.</summary>
+    bool _watchingDrag;
+    bool _dropped;
 
     static AppHost Host => AppHost.Current;
     static AppModel Model => AppHost.Current.Model;
@@ -52,8 +63,11 @@ public sealed partial class FlyoutWindow : Window
         AppWindow.Closing += (_, e) => { e.Cancel = true; Hide(); };
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState == WindowActivationState.Deactivated && AppWindow.IsVisible && DateTime.UtcNow - _shownAt > TimeSpan.FromMilliseconds(300))
-                Hide();
+            if (e.WindowActivationState != WindowActivationState.Deactivated || !AppWindow.IsVisible || _keepOpen ||
+                DateTime.UtcNow - _shownAt <= TimeSpan.FromMilliseconds(300)) return;
+            // A press outside may start dragging something onto the flyout: wait for the button to come up.
+            if (MouseButtonDown()) _ = WatchForDropAsync();
+            else Hide();
         };
         AutomationProperties.SetName(MoreButton, Loc.S("More"));
         ToolTipService.SetToolTip(MoreButton, Loc.S("More"));
@@ -76,6 +90,7 @@ public sealed partial class FlyoutWindow : Window
     {
         if (change.HasFlag(ModelChange.History) || change.HasFlag(ModelChange.Members) || change.HasFlag(ModelChange.Online) || change == ModelChange.All) Refresh();
         else UpdateChrome();
+        if (change.HasFlag(ModelChange.Settings)) ApplyLock();
     }
 
     // ------------------------------------------------------------------ show / hide
@@ -134,6 +149,8 @@ public sealed partial class FlyoutWindow : Window
     {
         Search.Text = "";
         _query = "";
+        Model.HistoryShown();
+        ApplyLock();
         Refresh();
         AppWindow.MoveAndResize(rect);
         _shownAt = DateTime.UtcNow;
@@ -141,8 +158,12 @@ public sealed partial class FlyoutWindow : Window
         Activate();
         Native.SetForegroundWindow(WindowHelper.Hwnd(this));
         Animate(fromBelow);
-        Search.Focus(FocusState.Programmatic);
-        SelectFirst();
+        if (Model.IsLocked) UnlockButton.Focus(FocusState.Programmatic);
+        else
+        {
+            Search.Focus(FocusState.Programmatic);
+            SelectFirst();
+        }
     }
 
     void Animate(bool fromBelow)
@@ -172,6 +193,35 @@ public sealed partial class FlyoutWindow : Window
     {
         if (!AppWindow.IsVisible) return;
         AppWindow.Hide();
+        DropOverlay.Visibility = Visibility.Collapsed;
+        Model.HistoryHidden();
+    }
+
+    // ------------------------------------------------------------------ app lock (DESIGN.md §7.3)
+
+    void ApplyLock()
+    {
+        var locked = Model.IsLocked;
+        LockPanel.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var part in new FrameworkElement[] { Search, Filters, Banners, ListArea })
+            part.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    async void Unlock_Click(object sender, RoutedEventArgs e) => await UnlockAsync();
+
+    async Task UnlockAsync()
+    {
+        _keepOpen = true;
+        try
+        {
+            if (!await Model.UnlockAsync(WindowHelper.Hwnd(this))) return;
+        }
+        finally { _keepOpen = false; }
+        ApplyLock();
+        Refresh();
+        Activate();
+        Search.Focus(FocusState.Programmatic);
+        SelectFirst();
     }
 
     // ------------------------------------------------------------------ content
@@ -184,13 +234,13 @@ public sealed partial class FlyoutWindow : Window
         if (_filter != HistoryFilter.Pinned)
         {
             var pinned = items.Where(i => i.Pinned).ToList();
-            if (pinned.Count > 0) groups.Add(new ClipGroup(Loc.S("Section_Pinned"), pinned));
+            if (pinned.Count > 0) groups.Add(new ClipGroup(Loc.S("Section_Pinned"), pinned, pinned: true));
             foreach (var day in items.Where(i => !i.Pinned).GroupBy(i => Format.DaySection(i.Clip.OrderingTs)))
                 groups.Add(new ClipGroup(day.Key, day));
         }
         else if (items.Count > 0)
         {
-            groups.Add(new ClipGroup(Loc.S("Section_Pinned"), items));
+            groups.Add(new ClipGroup(Loc.S("Section_Pinned"), items, pinned: true));
         }
         _flat = groups.SelectMany(g => g).ToList();
         for (var i = 0; i < _flat.Count; i++) _flat[i].Index = i;
@@ -206,6 +256,7 @@ public sealed partial class FlyoutWindow : Window
         EmptyTitle.Text = Loc.S(filtered ? "Empty_NoMatches" : "Empty_Title");
         EmptyBody.Text = Loc.S(filtered ? "Empty_TryDifferent" : "Empty_Body");
         EmptyAdd.Visibility = !filtered && !Model.OtherMembers.Any() ? Visibility.Visible : Visibility.Collapsed;
+        EmptySnippet.Visibility = _filter == HistoryFilter.Pinned && _query.Trim().Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateChrome();
     }
 
@@ -296,7 +347,7 @@ public sealed partial class FlyoutWindow : Window
 
     public async void CopyItem(ClipItem item)
     {
-        if (_busy) return;
+        if (_busy || Model.IsLocked) return;
         _busy = true;
         try
         {
@@ -323,6 +374,15 @@ public sealed partial class FlyoutWindow : Window
     {
         var ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
         var inSearch = FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox;
+        if (Model.IsLocked)
+        {
+            if (e.Key == VirtualKey.Escape) Hide();
+            else if (e.Key != VirtualKey.Enter && e.Key != VirtualKey.Space && e.Key != VirtualKey.Tab) e.Handled = true;
+            if (e.Key == VirtualKey.Escape) e.Handled = true;
+            return;
+        }
+        // The snippet editor (a dialog in this window) handles its own keys.
+        if (_keepOpen) return;
         var selected = List.SelectedItem as ClipItem;
         switch (e.Key)
         {
@@ -405,4 +465,186 @@ public sealed partial class FlyoutWindow : Window
     }
 
     void Quit_Click(object sender, RoutedEventArgs e) => Host.Quit();
+
+    // ------------------------------------------------------------------ snippets (DESIGN.md §7.1)
+
+    void NewSnippet_Click(object sender, RoutedEventArgs e) => _ = EditSnippetAsync(null);
+
+    public void EditSnippet(ClipItem item) => _ = EditSnippetAsync(item);
+
+    async Task EditSnippetAsync(ClipItem? item)
+    {
+        if (Model.IsLocked || _keepOpen) return;
+        var box = new TextBox
+        {
+            Text = item?.Text ?? "", PlaceholderText = Loc.S("Snippet_Placeholder"), AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap, MinHeight = 120, MaxHeight = 220, MaxLength = 100_000,
+        };
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        AutomationProperties.SetName(box, Loc.S("NewSnippet"));
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            RequestedTheme = ((FrameworkElement)Content).ActualTheme,
+            Title = Loc.S(item is null ? "NewSnippet" : "Edit"),
+            Content = box,
+            PrimaryButtonText = Loc.S("Save"),
+            CloseButtonText = Loc.S("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = box.Text.Trim().Length > 0,
+        };
+        box.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = box.Text.Trim().Length > 0;
+        dialog.Opened += (_, _) => box.Focus(FocusState.Programmatic);
+        _keepOpen = true;
+        ContentDialogResult result;
+        try { result = await dialog.ShowAsync(); }
+        finally { _keepOpen = false; }
+        if (result != ContentDialogResult.Primary) return;
+        var text = box.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+        var saved = item is null ? Model.SaveSnippet(text) : Model.EditSnippet(item, text);
+        if (!saved) Model.Show(Loc.S("TooLarge"), NoticeTone.Warning);
+    }
+
+    // ------------------------------------------------------------------ drag and drop (DESIGN.md §7.1)
+
+    static bool MouseButtonDown() =>
+        Native.GetAsyncKeyState(Native.VK_LBUTTON) < 0 || Native.GetAsyncKeyState(Native.VK_RBUTTON) < 0;
+
+    /// <summary>The flyout lost focus while a mouse button was down: it stays until the button comes up, so something
+    /// dragged from another window can be dropped on it, then closes unless it was used.</summary>
+    async Task WatchForDropAsync()
+    {
+        if (_watchingDrag) return;
+        _watchingDrag = true;
+        _dropped = false;
+        try
+        {
+            while (MouseButtonDown() && AppWindow.IsVisible) await Task.Delay(80);
+            await Task.Delay(150);
+        }
+        finally { _watchingDrag = false; }
+        if (_dropped)
+        {
+            // Back to normal: focused, and closing when the user moves on.
+            _shownAt = DateTime.UtcNow;
+            Activate();
+            Native.SetForegroundWindow(WindowHelper.Hwnd(this));
+        }
+        else if (!_keepOpen) Hide();
+    }
+
+    void List_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
+    {
+        if (Model.IsLocked || e.Items.FirstOrDefault() is not ClipItem item || item.Clip.IsExpired(Clock.NowMs()))
+        {
+            e.Cancel = true;
+            return;
+        }
+        var c = item.Clip.Clip;
+        _draggingOut = true;
+        e.Data.RequestedOperation = DataPackageOperation.Copy;
+        if (c.IsText)
+        {
+            e.Data.SetText(c.Text ?? "");
+            if (c.Html is { } html) e.Data.SetHtmlFormat(HtmlFormatHelper.CreateHtmlFormat(html));
+            if (B64u.Decode(c.Rtf) is { Length: > 0 } rtf) e.Data.SetRtf(System.Text.Encoding.UTF8.GetString(rtf));
+            return;
+        }
+        if (!c.IsImage) return;
+        // The picture as a bitmap and as a file; both are made when the drop needs them.
+        var id = c.Id;
+        var ext = c.Mime == "image/jpeg" ? ".jpg" : ".png";
+        e.Data.SetDataProvider(StandardDataFormats.Bitmap, async request =>
+        {
+            var deferral = request.GetDeferral();
+            try
+            {
+                if (Model.Node.ReadBlob(id) is not { } blob) return;
+                var stream = new InMemoryRandomAccessStream();
+                await stream.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(blob));
+                stream.Seek(0);
+                request.SetData(RandomAccessStreamReference.CreateFromStream(stream));
+            }
+            catch (Exception ex) { Log.Write("drag bitmap: " + ex.Message); }
+            finally { deferral.Complete(); }
+        });
+        e.Data.SetDataProvider(StandardDataFormats.StorageItems, async request =>
+        {
+            var deferral = request.GetDeferral();
+            try
+            {
+                var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Nearclip", "Drag", id);
+                Directory.CreateDirectory(dir);
+                var path = System.IO.Path.Combine(dir, "Nearclip " + DateTimeOffset.FromUnixTimeMilliseconds(item.Clip.OrderingTs).LocalDateTime.ToString("yyyy-MM-dd HH.mm.ss", System.Globalization.CultureInfo.InvariantCulture) + ext);
+                if (!File.Exists(path) && Model.Node.ReadBlob(id) is { } blob) await File.WriteAllBytesAsync(path, blob);
+                request.SetData(new IStorageItem[] { await StorageFile.GetFileFromPathAsync(path) });
+            }
+            catch (Exception ex) { Log.Write("drag file: " + ex.Message); }
+            finally { deferral.Complete(); }
+        });
+    }
+
+    static bool CanTake(DataPackageView view) =>
+        view.Contains(StandardDataFormats.StorageItems) || view.Contains(StandardDataFormats.Bitmap) || view.Contains(StandardDataFormats.Text);
+
+    void Root_DragOver(object sender, DragEventArgs e)
+    {
+        // Only while syncing and unlocked, and not an item dragged out of this list.
+        if (Model.IsLocked || Model.Settings.Paused || _draggingOut || !CanTake(e.DataView))
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = Loc.Plain(Loc.S("Drop_Overlay"));
+        DropOverlay.Visibility = Visibility.Visible;
+    }
+
+    void Root_DragLeave(object sender, DragEventArgs e) => DropOverlay.Visibility = Visibility.Collapsed;
+
+    async void Root_Drop(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+        if (Model.IsLocked || Model.Settings.Paused || _draggingOut) return;
+        _dropped = true;
+        var deferral = e.GetDeferral();
+        try
+        {
+            var view = e.DataView;
+            if (view.Contains(StandardDataFormats.StorageItems))
+            {
+                // Files go to the other computers as a copied batch (PROTOCOL.md §12.7).
+                var items = await view.GetStorageItemsAsync();
+                Model.SendDroppedFiles(items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList());
+            }
+            else if (view.Contains(StandardDataFormats.Bitmap))
+            {
+                var reference = await view.GetBitmapAsync();
+                using var stream = await reference.OpenReadAsync();
+                var bytes = new byte[stream.Size];
+                using (var reader = new DataReader(stream.GetInputStreamAt(0)))
+                {
+                    await reader.LoadAsync((uint)stream.Size);
+                    reader.ReadBytes(bytes);
+                }
+                var (bgra, w, h) = await ImageCodec.DecodeAsync(bytes);
+                Model.SendDroppedImage(await ImageCodec.EncodeAsync(bgra, w, h, jpeg: false), w, h);
+            }
+            else if (view.Contains(StandardDataFormats.Text))
+            {
+                var text = await view.GetTextAsync();
+                string? html = null;
+                if (view.Contains(StandardDataFormats.Html))
+                    html = CfHtml.Fragment(System.Text.Encoding.UTF8.GetBytes(await view.GetHtmlFormatAsync()));
+                Model.SendDroppedText(text, html);
+            }
+        }
+        catch (Exception ex) { Log.Write("drop: " + ex.Message); }
+        finally { deferral.Complete(); }
+    }
+
+    /// <summary>An item of this list is being dragged out (it is not dropped back in).</summary>
+    bool _draggingOut;
+
+    void List_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args) => _draggingOut = false;
 }
