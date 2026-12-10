@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import studio.ivlis.nearclip.core.proto.arr
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import studio.ivlis.nearclip.core.crypto.B64u
 import studio.ivlis.nearclip.core.crypto.Crypto
 import studio.ivlis.nearclip.core.crypto.Hex
 import studio.ivlis.nearclip.core.proto.bool
@@ -99,7 +100,8 @@ object ClipKind {
 
 /**
  * A clip as stored locally. The wire fields are those of PROTOCOL §6.1; [groupId], [pinned], [receivedAt],
- * [sourceName], [sourcePlatform] and [localOnly] never leave the device.
+ * [sourceName], [sourcePlatform], [localOnly] and [refused] never leave the device ([pinned] and [pinTs] travel as the
+ * pin state of §12.4).
  */
 data class Clip(
     val id: String,
@@ -126,13 +128,28 @@ data class Clip(
     val receipt: Boolean = false,
     val delivered: Boolean = false,
     val localOrder: Long? = null,
+    /** Time of the last pin change (PROTOCOL §12.4), 0 when never changed. */
+    val pinTs: Long = 0,
+    /** The same text as HTML and as b64u RTF (PROTOCOL §12.5). */
+    val html: String? = null,
+    val rtf: String? = null,
+    /** Kind of sensitive information the origin found (PROTOCOL §12.6): card, token, privatekey, rrn or unknown. */
+    val sensitive: String? = null,
+    /** Text the user saved in the app rather than copied (PROTOCOL §12.4). */
+    val snippet: Boolean = false,
+    /** Why the recipient of this manual clip did not store it (PROTOCOL §12.3), until a retry or a receipt. */
+    val refused: String? = null,
 ) {
     val orderingTs: Long get() = localOrder ?: minOf(ts, receivedAt.takeIf { it > 0 } ?: ts)
     val isImage: Boolean get() = kind == ClipKind.IMAGE
     val isText: Boolean get() = kind == ClipKind.TEXT
     val isCode: Boolean get() = otp && isText
+    val isSensitive: Boolean get() = sensitive != null && isText
+    /** Verification codes and sensitive text cannot be pinned (PROTOCOL §12.4). */
+    val pinnable: Boolean get() = !isCode && !isSensitive
     fun isAddressedTo(device: String) = recipients == null || device in recipients || src == device
-    fun isExpired(now: Long) = isCode && (ts <= now - 180_000 || ts > now + 60_000)
+    fun isExpired(now: Long) = isCode && (ts <= now - 180_000 || ts > now + 60_000) ||
+        isSensitive && orderingTs <= now - SensitiveText.TTL_MS
 
     fun wireJson(): JsonObject = buildJsonObject {
         put("id", id)
@@ -146,6 +163,12 @@ data class Clip(
             ClipKind.TEXT -> {
                 put("text", text ?: "")
                 if (otp) put("otp", true)
+                if (!otp) {
+                    html?.let { put("html", it) }
+                    rtf?.let { put("rtf", it) }
+                    sensitive?.let { put("sensitive", it) }
+                }
+                if (snippet) put("snippet", true)
             }
             ClipKind.IMAGE -> {
                 put("mime", mime)
@@ -161,6 +184,20 @@ data class Clip(
         const val MAX_TEXT_BYTES = 4 * 1024 * 1024
         const val MAX_IMAGE_BYTES = 32L * 1024 * 1024
         const val MAX_CATCHUP_IMAGE_BYTES = 16L * 1024 * 1024
+        /** html (UTF-8) and rtf (decoded) limits (PROTOCOL §12.5). */
+        const val MAX_FORMAT_BYTES = 2 * 1024 * 1024
+
+        /** [html] when it fits the limit (PROTOCOL §12.5), else null. */
+        fun validHtml(html: String?): String? =
+            html?.takeIf { it.isNotEmpty() && it.length <= MAX_FORMAT_BYTES && it.toByteArray(Charsets.UTF_8).size <= MAX_FORMAT_BYTES }
+
+        /** [rtf] as canonical b64u when it decodes and fits the limit (PROTOCOL §12.5), else null. */
+        fun validRtf(rtf: String?): String? {
+            val bytes = B64u.decodeOrNull(rtf?.takeIf { it.length <= MAX_FORMAT_BYTES / 3 * 4 + 8 }) ?: return null
+            return if (bytes.isEmpty() || bytes.size > MAX_FORMAT_BYTES) null else B64u.encode(bytes)
+        }
+
+        private fun validKind(kind: String?): String? = kind?.trim()?.takeIf { it.isNotEmpty() && it.length <= 32 }
 
         /** Parses and validates the "clip" object of a clip message. Returns null for invalid or unknown kinds. */
         fun fromWire(obj: JsonObject?, groupId: String, now: Long): Clip? {
@@ -179,7 +216,12 @@ data class Clip(
                 ClipKind.TEXT -> {
                     val text = obj.str("text") ?: return null
                     if (text.toByteArray(Charsets.UTF_8).size > MAX_TEXT_BYTES) return null
-                    Clip(id, ts, src, ClipKind.TEXT, text = text, groupId = groupId, receivedAt = now, otp = obj.bool("otp") == true, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) }, historyFor = historyFor, receipt = receipt)
+                    val otp = obj.bool("otp") == true
+                    val snippet = obj.bool("snippet") == true
+                    // Codes never carry formats, and snippets are never sensitive (§12.4, §12.5): a receiver keeps the clip.
+                    Clip(id, ts, src, ClipKind.TEXT, text = text, groupId = groupId, receivedAt = now, otp = otp, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) }, historyFor = historyFor, receipt = receipt,
+                        html = if (otp) null else validHtml(obj.str("html")), rtf = if (otp) null else validRtf(obj.str("rtf")),
+                        sensitive = if (otp || snippet) null else validKind(obj.str("sensitive")), snippet = snippet)
                 }
                 ClipKind.IMAGE -> {
                     val mime = obj.str("mime")?.lowercase() ?: return null

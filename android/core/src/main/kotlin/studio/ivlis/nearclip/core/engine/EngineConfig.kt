@@ -34,6 +34,12 @@ data class EngineConfig(
     val localAddresses: () -> List<String> = ::defaultLocalAddresses,
     /** Embedded Tailscale node for remote connection (PROTOCOL §10). null = not available. */
     val tailnet: TailnetOptions? = null,
+    /** A member that missed a key rotation is reported (PROTOCOL §12.8) only this long after the rotation. */
+    val repairGraceMs: Long = 30_000,
+    /** "Receive copied files automatically" (PROTOCOL §12.7): computers on, phones off; see [NearclipEngine.setReceiveCopiedFiles]. */
+    val receiveCopiedFiles: Boolean = true,
+    /** A complete copied batch goes to this device's clipboard (computers and the CLI); phones keep it in their file list (§12.7). */
+    val pastesCopiedFiles: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_PORT = 45821

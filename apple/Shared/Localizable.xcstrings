@@ -4246,6 +4246,16 @@
           }
         }
       }
+    },
+    "Files copied on a computer arrive here automatically, up to 30 MB.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "컴퓨터에서 복사한 파일을 자동으로 받아요. 30MB까지예요."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

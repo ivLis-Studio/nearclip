@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import studio.ivlis.nearclip.core.crypto.Hex
 import studio.ivlis.nearclip.core.model.newId
 import studio.ivlis.nearclip.core.proto.Plain
@@ -11,12 +12,14 @@ import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.bool
 import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.normalizeId
+import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.Store
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.text.Normalizer
 
 data class FileTransfer(
     val id: String,
@@ -33,11 +36,19 @@ data class FileTransfer(
     val savedLocally: Boolean = true,
     val payloadId: String? = null,
     val waitReason: String? = null,
+    /** Copied files (PROTOCOL §12.7): the batch, its file count and total size, and when it was copied (local clock). */
+    val batch: String? = null,
+    val batchCount: Int = 0,
+    val batchTotal: Long = 0,
+    val copiedAt: Long = 0,
 ) {
     internal val storageId get() = payloadId ?: id
     val inLibrary get() = !outgoing && status == "completed" && savedLocally && bytes >= 0
     val terminal: Boolean get() = status in setOf("completed", "declined", "cancelled", "failed")
 }
+
+/** The copied batch a file belongs to (PROTOCOL §12.7). */
+internal class BatchInfo(val batch: String, val count: Int, val total: Long, val copiedAt: Long)
 
 internal class FileTransfers(
     private val store: Store,
@@ -48,11 +59,27 @@ internal class FileTransfers(
     companion object {
         const val AUTO_LIMIT = 30_000_000
         const val SIZE_LIMIT = 0x1_0000_0000L * Plain.CHUNK_SIZE
+        /** A copied batch: at most 20 files and 200,000,000 bytes (PROTOCOL §12.7). */
+        const val BATCH_FILES = 20
+        const val BATCH_BYTES = 200_000_000L
         private const val CAPACITY = 200
         private const val RETAINED_RECEIPTS = 800
         private const val JOURNAL = "file-transfers"
         private val shaPattern = Regex("[0-9a-f]{64}")
+
+        /** Whether a copied batch is taken without asking (PROTOCOL §12.7); the receive policy is checked before. */
+        fun takesBatch(automatic: Boolean, total: Long, fits: Boolean): Boolean = automatic && total <= AUTO_LIMIT && fits
+
+        /** Names travel, and are stored, in NFC (PROTOCOL §6.8). */
+        internal fun safeName(name: String): String =
+            Normalizer.normalize(name.substringAfterLast('/').substringAfterLast('\\'), Normalizer.Form.NFC)
+                .filterNot(Char::isISOControl).trim().take(160).takeUnless { it in setOf("", ".", "..") } ?: "File"
     }
+
+    /** "Receive copied files automatically". */
+    @Volatile var receiveCopiedFiles = true
+    /** Every file of a copied batch from a member is complete. */
+    var onBatchComplete: (batch: String, peer: String, files: List<FileTransfer>) -> Unit = { _, _, _ -> }
 
     private val root = store.transferDirectory()
     private val payloads = TransferPayload(root, store.transferKey())
@@ -77,9 +104,12 @@ internal class FileTransfers(
             val bytes = obj.long("bytes") ?: 0
             val payloadId = obj.str("payloadId")
             if (payloadId != null && normalizeId(payloadId) != payloadId) return@forEach
+            val batch = normalizeId(obj.str("batch"))
             items[id] = FileTransfer(id, peer, group, safeName(obj.str("name") ?: "File"), size, sha,
                 outgoing, obj.long("created") ?: 0, state, bytes,
-                obj.bool("hidden") ?: false, obj.bool("savedLocally") ?: true, payloadId)
+                obj.bool("hidden") ?: false, obj.bool("savedLocally") ?: true, payloadId,
+                batch = batch, batchCount = if (batch != null) (obj.long("batchCount") ?: 1).toInt() else 0,
+                batchTotal = if (batch != null) obj.long("batchTotal") ?: size else 0, copiedAt = obj.long("copiedAt") ?: 0)
         }
         val legacy = items.values.filter { it.inLibrary || !it.terminal || it.outgoing && it.status == "failed" }
         if (legacy.isNotEmpty()) runIo { legacy.forEach { runCatching { payloads.migrate(it) } } }
@@ -102,8 +132,6 @@ internal class FileTransfers(
     private fun deletePayload(item: FileTransfer) {
         if (items.values.none { it.id != item.id && it.storageId == item.storageId }) payloads.delete(item.storageId)
     }
-    private fun safeName(name: String): String = name.substringAfterLast('/').substringAfterLast('\\')
-        .filterNot(Char::isISOControl).trim().take(160).takeUnless { it in setOf("", ".", "..") } ?: "File"
 
     fun stage(input: InputStream): Triple<String, Long, String> {
         val id = newId()
@@ -128,6 +156,9 @@ internal class FileTransfers(
         put("created", item.created); put("status", item.status); put("bytes", item.bytes)
         put("hidden", item.hidden); put("savedLocally", item.savedLocally)
         item.payloadId?.let { put("payloadId", it) }
+        item.batch?.let {
+            put("batch", it); put("batchCount", item.batchCount); put("batchTotal", item.batchTotal); put("copiedAt", item.copiedAt)
+        }
     } }).toString())
 
     private fun status(session: MemberSession, id: String, status: String) = session.sendJson(buildJsonObject {
@@ -143,16 +174,23 @@ internal class FileTransfers(
         return items.values.count { it.group == group && !it.terminal } < CAPACITY
     }
 
-    fun enqueue(id: String, size: Long, sha: String, name: String, peer: String, group: String, session: MemberSession?, payloadId: String? = null): String {
+    fun enqueue(id: String, size: Long, sha: String, name: String, peer: String, group: String, session: MemberSession?, payloadId: String? = null,
+                batch: BatchInfo? = null): String {
         check(hasCapacity(group)) { "transfer journal is full" }
-        val item = FileTransfer(id, peer, group, safeName(name), size, sha, true, clock(), "waiting", payloadId = payloadId)
+        val item = FileTransfer(id, peer, group, safeName(name), size, sha, true, clock(), "waiting", payloadId = payloadId,
+            batch = batch?.batch, batchCount = batch?.count ?: 0, batchTotal = batch?.total ?: 0, copiedAt = batch?.copiedAt ?: 0)
         check(save(item)) { "could not persist a transfer" }
         if (session?.supportsFiles == true) offer(item, session)
         return id
     }
 
+    /** Copied files carry their batch, with the age measured from the copy every time they are offered (§12.7). */
     private fun offer(item: FileTransfer, session: MemberSession) = session.sendJson(buildJsonObject {
         put("t", "file_offer"); put("id", item.id); put("name", item.name); put("size", item.size); put("sha", item.sha)
+        if (item.batch != null && session.supportsFileClip) putJsonObject("clip") {
+            put("batch", item.batch); put("count", item.batchCount); put("total", item.batchTotal)
+            put("ageMs", (clock() - item.copiedAt).coerceAtLeast(0))
+        }
     })
 
     fun connected(session: MemberSession, group: String, canSend: Boolean) {
@@ -185,6 +223,18 @@ internal class FileTransfers(
         getSession(item.peer)?.takeIf { it.supportsFiles }?.let { status(it, id, updated.status) }
     }
 
+    /** Accepts every waiting file of a copied batch; the batch's later files follow automatically. */
+    fun acceptBatch(batch: String, group: String, getSession: (String) -> MemberSession?, permitted: (String) -> Boolean): List<Pair<String, Boolean>> =
+        items.values.filter { !it.outgoing && it.batch == batch && it.group == group && it.status == "offered" }
+            .map { it.id to accept(it.id, group, getSession, permitted) }
+
+    /** Declines (or cancels) every unfinished file of a copied batch; its later files are declined too. */
+    fun declineBatch(batch: String, group: String, getSession: (String) -> MemberSession?): Int {
+        val files = items.values.filter { !it.outgoing && it.batch == batch && it.group == group && !it.terminal }
+        files.forEach { cancel(it.id, group, getSession) }
+        return files.size
+    }
+
     fun retry(id: String, group: String, session: MemberSession?): Boolean {
         val old = items[id]?.takeIf { it.outgoing && it.group == group && it.status == "failed" } ?: return false
         if (!payloads.exists(old.storageId)) return false
@@ -214,6 +264,11 @@ internal class FileTransfers(
         deletePayload(item)
         return true
     }
+
+    /** Received files kept on this device, in every group (PROTOCOL §12.9). */
+    fun library(): List<FileTransfer> = items.values.filter { it.inLibrary }
+
+    fun deleteAllReceived(): Int = library().count { deleteReceived(it.id) }
 
     fun policyChanged(session: MemberSession, group: String, old: studio.ivlis.nearclip.core.model.SyncPolicy,
                       new: studio.ivlis.nearclip.core.model.SyncPolicy) {
@@ -262,6 +317,33 @@ internal class FileTransfers(
     private fun canStore(size: Long): Boolean =
         size + (size + Plain.CHUNK_SIZE - 1) / Plain.CHUNK_SIZE * 28 <= root.usableSpace
 
+    private fun batchInfo(obj: JsonObject?, size: Long): BatchInfo? {
+        obj ?: return null
+        val batch = normalizeId(obj.str("batch")) ?: return null
+        val count = obj.long("count")?.takeIf { it in 1..BATCH_FILES.toLong() }?.toInt() ?: return null
+        val total = obj.long("total")?.takeIf { it in size..BATCH_BYTES } ?: return null
+        val age = (obj.long("ageMs") ?: 0L).coerceIn(0L, 30 * 86_400_000L)
+        return BatchInfo(batch, count, total, clock() - age)
+    }
+
+    /** A file of a copied batch follows the batch: declined, accepted, or the automatic rule of §12.7. */
+    private fun batchStatus(info: BatchInfo, peer: String, group: String, size: Long): String {
+        val siblings = items.values.filter { !it.outgoing && it.batch == info.batch && it.peer == peer && it.group == group }
+        return when {
+            siblings.any { it.status == "declined" } -> "declined"
+            siblings.any { it.status == "active" || it.status == "completed" } -> if (canStore(size)) "active" else "offered"
+            takesBatch(receiveCopiedFiles, info.total, canStore(info.total)) -> "active"
+            else -> "offered"
+        }
+    }
+
+    private fun checkBatch(item: FileTransfer) {
+        val batch = item.batch ?: return
+        val files = items.values.filter { !it.outgoing && it.batch == batch && it.peer == item.peer && it.group == item.group && it.status == "completed" }
+        if (files.size < item.batchCount) return
+        onBatchComplete(batch, item.peer, files.sortedBy { it.created })
+    }
+
     fun message(obj: JsonObject, session: MemberSession, group: String, send: Boolean, receive: Boolean) {
         val id = normalizeId(obj.str("id")) ?: return
         val existing = items[id]
@@ -281,10 +363,19 @@ internal class FileTransfers(
                 } else if (!receive || !hasCapacity(group)) {
                     status(session, id, "declined")
                 } else {
-                    val automatic = size <= AUTO_LIMIT && canStore(size)
-                    val item = FileTransfer(id, session.peerId, group, safeName(name), size, sha, false, clock(),
-                        if (automatic) "active" else "offered")
-                    if (save(item) && automatic) pull(item, 0, session)
+                    val info = if (session.supportsFileClip) batchInfo(obj.obj("clip"), size) else null
+                    val state = when {
+                        info != null -> batchStatus(info, session.peerId, group, size)
+                        size <= AUTO_LIMIT && canStore(size) -> "active"
+                        else -> "offered"
+                    }
+                    if (state == "declined") {
+                        status(session, id, "declined")
+                        return
+                    }
+                    val item = FileTransfer(id, session.peerId, group, safeName(name), size, sha, false, clock(), state,
+                        batch = info?.batch, batchCount = info?.count ?: 0, batchTotal = info?.total ?: 0, copiedAt = info?.copiedAt ?: 0)
+                    if (save(item) && state == "active") pull(item, 0, session)
                 }
             }
             "file_pause" -> {
@@ -374,7 +465,11 @@ internal class FileTransfers(
                     return@verifyFinished
                 }
                 if (valid) {
-                    if (save(item.copy(status = "completed", bytes = item.size))) status(latest, item.id, "completed")
+                    val done = item.copy(status = "completed", bytes = item.size)
+                    if (save(done)) {
+                        status(latest, item.id, "completed")
+                        checkBatch(done)
+                    }
                 } else fail(item, latest)
             }
         }

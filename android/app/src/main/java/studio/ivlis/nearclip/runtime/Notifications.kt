@@ -196,7 +196,7 @@ object Notifications {
     /** The image is in: "Copied from MacBook Pro" (or "Image from …" when it was not copied) for a few seconds. It
      *  replaces the progress notification at once with a banner; the thumbnail comes in a quiet second call. */
     @SuppressLint("MissingPermission")
-    fun transferDone(context: Context, clipId: String, title: String, text: String, thumb: Bitmap?) {
+    fun transferDone(context: Context, clipId: String, title: String, text: String?, thumb: Bitmap?) {
         val nm = NotificationManagerCompat.from(context)
         if (!nm.areNotificationsEnabled()) return
         val update = transferDoneFor == clipId
@@ -255,10 +255,11 @@ object Notifications {
 
     /**
      * "Verification code from Junseo's iPhone · 482915 · Copy it?" with a Copy button, while Nearclip is not on screen.
-     * The lock screen shows only that a code arrived. Codes expire quickly, and so does the notification.
+     * The lock screen shows only that a code arrived. Codes expire quickly, and so does the notification. [hidden]: App
+     * lock is engaged, so only "New item from …" shows (DESIGN §7.3).
      */
     @SuppressLint("MissingPermission")
-    fun code(context: Context, clipId: String, name: String, code: String, expiresAt: Long) {
+    fun code(context: Context, clipId: String, name: String, code: String, expiresAt: Long, hidden: Boolean = false) {
         val nm = NotificationManagerCompat.from(context)
         if (!nm.areNotificationsEnabled()) return
         val copy = PendingIntent.getBroadcast(
@@ -276,8 +277,8 @@ object Notifications {
         val n = NotificationCompat.Builder(context, CHANNEL_CODES)
             .setSmallIcon(R.drawable.ic_stat_nearclip)
             .setColor(IRIS)
-            .setContentTitle(context.getString(R.string.code_arrived_title, name))
-            .setContentText(context.getString(R.string.code_arrived_text, code))
+            .setContentTitle(context.getString(if (hidden) R.string.app_lock_new_item else R.string.code_arrived_title, name))
+            .setContentText(if (hidden) null else context.getString(R.string.code_arrived_text, code))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
             .setCategory(NotificationCompat.CATEGORY_STATUS)

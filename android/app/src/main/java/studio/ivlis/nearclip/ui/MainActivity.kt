@@ -2,19 +2,27 @@ package studio.ivlis.nearclip.ui
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.runtime.Nearclip
 import studio.ivlis.nearclip.ui.theme.NearclipTheme
 
-/** The single activity: history, devices, pairing and settings; handles nearclip://pair links. */
-class MainActivity : ComponentActivity() {
+/**
+ * The single activity: history, devices, pairing and settings; handles nearclip://pair links. A FragmentActivity for
+ * App lock's BiometricPrompt.
+ */
+class MainActivity : FragmentActivity() {
     private val routeRequests = Channel<String>(Channel.BUFFERED)
     private var checkOnFocus = false
     private lateinit var runtime: Nearclip
@@ -25,6 +33,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         runtime = Nearclip.get(this)
         if (savedInstanceState == null) handleIntent(intent)
+        // With App lock on, the recent-apps preview does not show history either (Android 13+).
+        if (Build.VERSION.SDK_INT >= 33) lifecycleScope.launch {
+            runtime.settings.state.map { it.appLock }.distinctUntilChanged().collect { setRecentsScreenshotEnabled(!it) }
+        }
         setContent {
             NearclipTheme {
                 NearclipRoot(runtime, routeRequests.receiveAsFlow())

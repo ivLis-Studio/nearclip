@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import studio.ivlis.nearclip.R
+import studio.ivlis.nearclip.core.engine.Repair
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.tailnet.PeerRoute
@@ -77,6 +78,8 @@ fun DevicesScreen(
     onLeave: () -> Unit,
     suggestRemote: Boolean = false,
     onOpenSettings: () -> Unit = {},
+    /** A device that needs pairing again (PROTOCOL §12.8): opens Add device. */
+    onPairAgain: () -> Unit = {},
 ) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var renaming by rememberSaveable { mutableStateOf(false) }
@@ -123,7 +126,8 @@ fun DevicesScreen(
                 item("others") {
                     SettingsGroup {
                         for (m in others) {
-                            DeviceRow(m, m.id in snapshot.online, snapshot.routes[m.id], snapshot.lastSeen[m.id], now, onRemove = { removeId = m.id }, onPolicy = { policyId = m.id })
+                            DeviceRow(m, m.id in snapshot.online, snapshot.routes[m.id], snapshot.lastSeen[m.id], now, onRemove = { removeId = m.id }, onPolicy = { policyId = m.id },
+                                repair = snapshot.repair[m.id], onPairAgain = onPairAgain)
                         }
                     }
                 }
@@ -251,10 +255,14 @@ private fun ThisDeviceCard(name: String, onRename: () -> Unit) {
 }
 
 @Composable
-private fun DeviceRow(m: MemberRecord, online: Boolean, route: PeerRoute?, lastSeen: Long?, now: Long, onRemove: () -> Unit, onPolicy: () -> Unit) {
+private fun DeviceRow(
+    m: MemberRecord, online: Boolean, route: PeerRoute?, lastSeen: Long?, now: Long, onRemove: () -> Unit, onPolicy: () -> Unit,
+    repair: String? = null, onPairAgain: () -> Unit = {},
+) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val status = when {
+        repair != null -> stringResource(R.string.repair_needed)
         !online -> Format.lastSeen(context, lastSeen, now)
         route == PeerRoute.REMOTE -> stringResource(R.string.connected_remote)
         route == PeerRoute.LAN -> stringResource(R.string.connected_same_network)
@@ -281,24 +289,45 @@ private fun DeviceRow(m: MemberRecord, online: Boolean, route: PeerRoute?, lastS
             DeviceAvatar(m.platform, online = online, container = MaterialTheme.colorScheme.secondaryContainer)
         },
         subtitle = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${model} · ",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Text(
-                    status,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (online) Brand.OnlineText else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-                if (online && route == PeerRoute.REMOTE) {
-                    Spacer(Modifier.width(4.dp))
-                    Sym(R.drawable.ic_public, null, Modifier.size(14.dp), tint = Brand.OnlineText)
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${model} · ",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (repair != null) {
+                        Sym(R.drawable.ic_error, null, Modifier.size(14.dp), tint = Brand.Warning)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = when {
+                            repair != null -> Brand.Warning
+                            online -> Brand.OnlineText
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                    )
+                    if (online && route == PeerRoute.REMOTE) {
+                        Spacer(Modifier.width(4.dp))
+                        Sym(R.drawable.ic_public, null, Modifier.size(14.dp), tint = Brand.OnlineText)
+                    }
+                }
+                if (repair != null) {
+                    // It missed a key change or uses another key: it has to be paired again (DESIGN §7.2).
+                    Text(
+                        stringResource(if (repair == Repair.MISMATCH) R.string.repair_mismatch else R.string.repair_rekey),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = onPairAgain, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)) {
+                        Text(stringResource(R.string.repair_pair_again))
+                    }
                 }
             }
         },

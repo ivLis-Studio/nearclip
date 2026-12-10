@@ -162,4 +162,23 @@ welcome + member LWW merge before deciding on bye removed.
 - `dist/Nearclip-Android.apk`: signed release 1.0.2 (sha256 39e14649…), same signer; the 1.0.1 APK is in
   ~/.Trash/nearclip-apk-1.0.1.Nq8oXJ/.
 
+## Nearclip 1.4 (2026-12-11, PROTOCOL §12, DESIGN §7)
+
+- Core: SensitiveText (port of spec/sensitive.py, vectors through the `nearclip.sensitiveVectors` property), clear
+  markers, receipt2 refusals, pin1 and snippets, html/rtf, sensitive expiry with tombstones, fileclip1 batches,
+  repair state (rekeyedAt, lastSession; grace 30 s, 0 in tests and the CLI), storage usage, NFC file names (§6.8).
+  Tests: SensitiveTextTest, HistoryFeaturesTest (fake clocks where time matters).
+- Dependencies: androidx.biometric 1.1.0 (1.4.0 needs compileSdk 36.1); Tesseract4Android 4.9.0 standard flavor,
+  `cz.adaptech.tesseract4android:tesseract4android` as in its README, from JitPack limited to that group. No consumer
+  R8 rules ship with it, so proguard-rules.pro keeps its JNI classes. tessdata_fast eng/kor (commit 8741641) live in
+  assets/tessdata and are copied to filesDir/tesseract once per versionCode.
+- Phones never paste a received batch (`pastesCopiedFiles = false`); "Receive copied files automatically" is off by
+  default. App lock uses BIOMETRIC_WEAK | DEVICE_CREDENTIAL; MainActivity is a FragmentActivity.
+- Verified: :core:test 48/48; interop 1.4 scenarios swift+kotlin 28/28 and dotnet+kotlin 28/28; older scenarios with
+  all three 60/60; remote 9/9; lintDebug 0 errors (1 old DiscouragedApi warning). On AVD nearclip_14 (pixel_9,
+  android-36.1 google_apis arm64, port 5600, Shizuku installed, no screen lock): SensitiveClipTest, OcrTest and
+  InstantCaptureTest OK; Copy text also works in an R8 release signed with the debug key.
+- Size (release APK, compressed): Tesseract libs 3.17 MB arm64-v8a, 2.88 MB armeabi-v7a, 3.40 MB x86_64; tessdata
+  3.09 MB; dex +0.25 MB. Copy text writes 5.8 MB of models to app storage on first use.
+
 

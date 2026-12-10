@@ -57,7 +57,9 @@ class SendActivity : ComponentActivity() {
             }
             else -> {
                 val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-                run { if (text.isNullOrBlank()) SendOutcome.Empty else runtime.sendText(text) }
+                // Formatted text keeps its HTML (PROTOCOL §12.5).
+                val html = intent.getStringExtra(Intent.EXTRA_HTML_TEXT)?.takeIf { it.isNotBlank() }
+                run { if (text.isNullOrBlank()) SendOutcome.Empty else runtime.sendText(text, html = html) }
             }
         }
     }

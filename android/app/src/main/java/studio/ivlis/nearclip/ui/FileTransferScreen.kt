@@ -1,9 +1,12 @@
 package studio.ivlis.nearclip.ui
 
+import android.content.ClipData
 import android.provider.OpenableColumns
 import android.text.format.Formatter
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,7 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +47,8 @@ import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.engine.FileTransfer
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.model.MemberRecord
+import studio.ivlis.nearclip.runtime.ClipFileProvider
+import studio.ivlis.nearclip.ui.home.NearclipDrag
 import studio.ivlis.nearclip.ui.components.Sym
 
 @Composable
@@ -136,8 +143,26 @@ fun FileTransferScreen(snapshot: EngineSnapshot, engine: NearclipEngine, onBack:
             if (snapshot.fileTransfers.isEmpty()) item {
                 Text(stringResource(R.string.transfer_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val transfers = snapshot.fileTransfers.filterNot { it.hidden }
+            // A copied batch that waits for the user is one row, answered as a whole (PROTOCOL §12.7, DESIGN §7.3).
+            val waiting = snapshot.fileTransfers.filter { !it.outgoing && it.batch != null && it.status == "offered" }.groupBy { it.batch!! }
+            val transfers = snapshot.fileTransfers.filterNot { it.hidden || it.batch in waiting.keys && it.status == "offered" }
             val library = snapshot.fileTransfers.filter { it.inLibrary }
+            items(waiting.entries.toList(), key = { "batch:" + it.key }) { (batch, files) ->
+                val first = files.first()
+                val device = snapshot.members.firstOrNull { it.id == first.peer }?.name ?: stringResource(R.string.unknown_device)
+                BatchCard(
+                    count = maxOf(first.batchCount, files.size),
+                    device = device,
+                    size = Formatter.formatFileSize(context, maxOf(first.batchTotal, files.sumOf { it.size })),
+                    onReceive = {
+                        scope.launch {
+                            val accepted = withContext(Dispatchers.IO) { engine.acceptBatch(batch) }
+                            if (accepted.any { !it.second }) message = R.string.transfer_accept_failed
+                        }
+                    },
+                    onDecline = { scope.launch { withContext(Dispatchers.IO) { engine.declineBatch(batch) } } },
+                )
+            }
             if (transfers.isNotEmpty()) item {
                 Text(stringResource(R.string.file_transfers), style = MaterialTheme.typography.titleMedium)
             }
@@ -150,9 +175,17 @@ fun FileTransferScreen(snapshot: EngineSnapshot, engine: NearclipEngine, onBack:
                 Text(stringResource(R.string.transfer_library), style = MaterialTheme.typography.titleMedium)
             }
             items(library, key = { "received:" + it.id }) { item ->
-                TransferCard(item, snapshot, engine, library = true,
-                    onFailure = { message = it }, onDelete = { confirmingDelete = item },
-                    onSave = { exporting = item.id; save.launch(item.name) })
+                // Long press drags the file out into another app (DESIGN §7.1); it is decrypted while it is read.
+                Column(Modifier.dragAndDropSource { _ ->
+                    DragAndDropTransferData(
+                        ClipData.newUri(resolver, item.name, ClipFileProvider.receivedUri(context, item)), localState = NearclipDrag,
+                        flags = View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ,
+                    )
+                }) {
+                    TransferCard(item, snapshot, engine, library = true,
+                        onFailure = { message = it }, onDelete = { confirmingDelete = item },
+                        onSave = { exporting = item.id; save.launch(item.name) })
+                }
             }
         }
     }
@@ -175,6 +208,20 @@ fun FileTransferScreen(snapshot: EngineSnapshot, engine: NearclipEngine, onBack:
         target = member.id
         pick.launch(arrayOf("*/*"))
     })
+}
+
+/** "2 files copied on MacBook Pro · 4.5 MB" with Receive and Decline. */
+@Composable
+private fun BatchCard(count: Int, device: String, size: String, onReceive: () -> Unit, onDecline: () -> Unit) {
+    Card {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(pluralStringResource(R.plurals.copied_batch, count, count, device, size), style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onReceive) { Text(stringResource(R.string.batch_receive)) }
+                TextButton(onClick = onDecline) { Text(stringResource(R.string.decline)) }
+            }
+        }
+    }
 }
 
 @Composable

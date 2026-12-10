@@ -37,6 +37,7 @@ import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.engine.IncomingTransfer
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.engine.SendResult
+import studio.ivlis.nearclip.core.engine.StorageUsage
 import studio.ivlis.nearclip.core.engine.TicketInfo
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ContentKey
@@ -46,6 +47,7 @@ import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.store.FileStore
 import studio.ivlis.nearclip.core.tailnet.TailnetOptions
 import studio.ivlis.nearclip.service.SyncService
+import studio.ivlis.nearclip.widget.RecentWidget
 import java.io.File
 import kotlin.math.max
 
@@ -92,6 +94,8 @@ sealed interface PairingUi {
 class Nearclip private constructor(val app: Application) {
     val settings = SettingsStore(app)
     val clipboard = ClipboardBridge(app)
+    /** App lock (DESIGN §7.3). */
+    val lock = AppLock(app, settings)
     val engine: NearclipEngine
     private val discovery: Discovery
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -170,6 +174,9 @@ class Nearclip private constructor(val app: Application) {
                 retentionDays = s.retentionDays,
                 syncImages = s.syncImages,
                 liveRetryMs = 60_000,
+                // Phones take copied files only when the user asks, and keep them in the transfer list (PROTOCOL §12.7).
+                receiveCopiedFiles = s.receiveCopiedFiles,
+                pastesCopiedFiles = false,
                 // Remote connection: embedded Tailscale node; Android reports its interfaces (tailscale#17311).
                 tailnet = TailnetOptions(File(app.filesDir, "tailnet"), controlUrl = testControl, testMode = testControl != null,
                     logPath = if (BuildConfig.DEBUG) File(app.filesDir, "tailnet.log").path else null,
@@ -195,7 +202,14 @@ class Nearclip private constructor(val app: Application) {
         }
         scope.launch { settings.state.map { it.retentionDays }.distinctUntilChanged().collect { engine.setRetention(it) } }
         scope.launch { settings.state.map { it.syncImages }.distinctUntilChanged().collect { engine.setSyncImages(it) } }
+        scope.launch { settings.state.map { it.receiveCopiedFiles }.distinctUntilChanged().collect { engine.setReceiveCopiedFiles(it) } }
         scope.launch { settings.state.collect { updateCaptureWanted() } }
+        // The home-screen widget follows history and App lock (DESIGN §7.4).
+        scope.launch {
+            combine(engine.state, settings.state.map { it.appLock }.distinctUntilChanged(), pendingDeletes) { snap, locked, hidden ->
+                RecentWidget.content(app, snap, locked, hidden, System.currentTimeMillis())
+            }.distinctUntilChanged().collect { RecentWidget.update(app, it) }
+        }
         // Wi-Fi ↔ mobile data, new addresses: redial at once and let the embedded node re-bind (PROTOCOL §4.5, §10.4).
         NetInfo.watch(app) {
             scope.launch {
@@ -236,6 +250,7 @@ class Nearclip private constructor(val app: Application) {
     // ---------------------------------------------------------------- lifecycle
 
     private fun setProcessVisible(visible: Boolean) {
+        if (visible) lock.onForeground() else lock.onBackground()
         processVisible.value = visible
         engine.setInteractive(visible)
         updateRunning()
@@ -351,8 +366,9 @@ class Nearclip private constructor(val app: Application) {
         val code = clip.text ?: return
         if (!offeredCodes.add(clip.id) || holds(clip)) return
         val name = sourceName(clip)
-        if (uiVisible) _messages.tryEmit(UiMessage.CodeArrived(clip.id, name, code, clip.ts + CODE_OFFER_MS))
-        else Notifications.code(app, clip.id, name, code, clip.ts + CODE_OFFER_MS)
+        // While Nearclip is locked the code shows nowhere in the app; the notification hides it (DESIGN §7.3).
+        if (uiVisible && !lock.locked.value) _messages.tryEmit(UiMessage.CodeArrived(clip.id, name, code, clip.ts + CODE_OFFER_MS))
+        else Notifications.code(app, clip.id, name, code, clip.ts + CODE_OFFER_MS, hidden = lock.hidesContents())
     }
 
     /** "Copy" on a code offer: to this phone's clipboard only. */
@@ -366,6 +382,11 @@ class Nearclip private constructor(val app: Application) {
     /** Turns the progress notification into "Copied from …" right away; the thumbnail follows once it is decoded. */
     private fun notifyArrived(clip: Clip, copied: Boolean) {
         val name = sourceName(clip)
+        if (lock.hidesContents()) {
+            // No title of the clip, no thumbnail while locked (DESIGN §7.3).
+            Notifications.transferDone(app, clip.id, app.getString(R.string.app_lock_new_item, name), null, null)
+            return
+        }
         val title = app.getString(if (copied) R.string.copied_from else R.string.image_from, name)
         val text = if (copied) imageLine(clip) else app.getString(R.string.saved_to_history)
         Notifications.transferDone(app, clip.id, title, text, null)
@@ -386,7 +407,8 @@ class Nearclip private constructor(val app: Application) {
         if (!e.live && s.copyNewestOnOpen && System.currentTimeMillis() < openWindowUntil) {
             val snap = engine.state.value
             val clip = e.clip
-            if (clip.src == snap.deviceId || clip.localOnly) return false
+            // A snippet is never written to another device's clipboard (PROTOCOL §12.4).
+            if (clip.src == snap.deviceId || clip.localOnly || clip.snippet) return false
             if (System.currentTimeMillis() - clip.orderingTs > NEWEST_WINDOW_MS) return false
             if (clip.orderingTs <= maxOf(settings.lastAppliedTs, newestLocalTs(snap), openSentStamp)) return false
             return holds(clip) || applyToClipboard(clip, announce = true)
@@ -465,7 +487,8 @@ class Nearclip private constructor(val app: Application) {
     fun applyToClipboard(clip: Clip, announce: Boolean): Boolean {
         if (clip.isExpired(System.currentTimeMillis())) return false
         val ok = when {
-            clip.isText -> clip.text?.let { clipboard.writeText(it, clip.id, clip.isCode) } ?: false
+            // Codes and sensitive text are marked sensitive for Android's clipboard preview; HTML goes along (§12.5).
+            clip.isText -> clip.text?.let { clipboard.writeText(it, clip.id, clip.isCode || clip.isSensitive, clip.html) } ?: false
             clip.isImage -> clipboard.writeImage(engine.blobFile(clip), clip.id)
             else -> false
         }
@@ -516,7 +539,7 @@ class Nearclip private constructor(val app: Application) {
         val local = if (changed && s.sendOnOpen) clipboard.read() else null
         if (changed) settings.lastClipboardStamp = stamp
         val now = System.currentTimeMillis()
-        val remote = snap.history.firstOrNull { it.groupId == snap.groupId && !it.localOnly && it.src != snap.deviceId }
+        val remote = snap.history.firstOrNull { it.groupId == snap.groupId && !it.localOnly && it.src != snap.deviceId && !it.snippet }
             ?.takeIf { now - it.orderingTs <= NEWEST_WINDOW_MS && it.orderingTs > maxOf(settings.lastAppliedTs, newestLocalTs(snap)) }
         if (local != null && !local.ours && !local.sensitive && (remote == null || stamp >= remote.receivedAt)) {
             openSentStamp = maxOf(stamp, now)
@@ -548,7 +571,7 @@ class Nearclip private constructor(val app: Application) {
             val key = ContentKey.text(content.text)
             val again = key == clipKey
             remember(key, content.stamp)
-            if (again) SendOutcome.AlreadySynced else sendText(content.text, requestReceipt)
+            if (again) SendOutcome.AlreadySynced else sendText(content.text, requestReceipt, content.html)
         }
         is ClipboardBridge.Image -> sendImage(content.uri, clipboardStamp = content.stamp, requestReceipt = requestReceipt)
     }
@@ -576,7 +599,7 @@ class Nearclip private constructor(val app: Application) {
         when (change) {
             is InstantCapture.Change.Copied -> {
                 settings.lastClipboardStamp = change.stamp
-                send(ClipboardBridge.Text(change.text, change.stamp, ours = false, sensitive = false))
+                send(ClipboardBridge.Text(change.text, change.stamp, ours = false, sensitive = false, html = change.html))
             }
             is InstantCapture.Change.Skipped -> {
                 settings.lastClipboardStamp = change.stamp
@@ -611,7 +634,8 @@ class Nearclip private constructor(val app: Application) {
         codes.onShizukuPermission(granted)
     }
 
-    suspend fun sendText(text: String, requestReceipt: Boolean = false): SendOutcome = withContext(Dispatchers.IO) {
+    /** [html]: the same text as HTML from the clipboard or the share sheet (PROTOCOL §12.5). */
+    suspend fun sendText(text: String, requestReceipt: Boolean = false, html: String? = null): SendOutcome = withContext(Dispatchers.IO) {
         if (text.isBlank()) return@withContext SendOutcome.Empty
         if (settings.value.paused) return@withContext SendOutcome.Paused
         val snap = engine.state.value
@@ -624,7 +648,7 @@ class Nearclip private constructor(val app: Application) {
         }
         engine.start()
         awaitPeers()
-        outcome(engine.sendText(text, requestReceipt = requestReceipt))
+        outcome(engine.sendText(text, requestReceipt = requestReceipt, html = html, detectSensitive = settings.value.detectSensitive))
     }
 
     /**
@@ -698,7 +722,10 @@ class Nearclip private constructor(val app: Application) {
         val content = if (clip == null) clipboard.read() else null
         if (content?.sensitive == true || clip?.isCode == true) return@withContext SendOutcome.Sensitive
         val text = clip?.text ?: (content as? ClipboardBridge.Text)?.text
-        if (text != null) return@withContext outcome(engine.sendText(text, recipient = peer, requestReceipt = true))
+        if (text != null) {
+            val html = clip?.html ?: (content as? ClipboardBridge.Text)?.html
+            return@withContext outcome(engine.sendText(text, recipient = peer, requestReceipt = true, html = html, detectSensitive = settings.value.detectSensitive))
+        }
         if (clip?.isImage != true && content !is ClipboardBridge.Image) return@withContext SendOutcome.Empty
         if (!settings.value.syncImages || !engine.policyFor(peer).images) return@withContext SendOutcome.ImagesOff
         if (clip == null && content is ClipboardBridge.Image && imageSize(content.uri) > NearclipEngine.AUTOMATIC_TRANSFER_LIMIT) {
@@ -797,6 +824,61 @@ class Nearclip private constructor(val app: Application) {
             }
             _messages.tryEmit(UiMessage.ImageSaved(ok))
         }
+    }
+
+    // ---------------------------------------------------------------- 1.4 history (DESIGN §7.1)
+
+    /** Saves a snippet (PROTOCOL §12.4); editing one deletes it everywhere and saves the new text. */
+    suspend fun saveSnippet(text: String, editing: String? = null): Boolean = withContext(Dispatchers.IO) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return@withContext false
+        engine.start()
+        val result = if (editing != null) engine.editSnippet(editing, trimmed) else engine.saveSnippet(trimmed)
+        result.clip != null
+    }
+
+    /**
+     * "Copy text" on an image item: recognizes the text on this device and copies it here only. Returns the number of
+     * lines copied, 0 when there was no text, or null when the image could not be read.
+     */
+    suspend fun copyText(clip: Clip): Int? {
+        val file = withContext(Dispatchers.IO) { engine.blobFile(clip).takeIf { it.isFile } } ?: return null
+        val text = Ocr.recognize(app, file) ?: return null
+        val lines = Ocr.lines(text)
+        if (lines.isEmpty()) return 0
+        // Marked as Nearclip's own write: it is not sent to the other devices.
+        if (!clipboard.writeText(lines.joinToString("\n"), "ocr-" + clip.id)) return null
+        settings.lastClipboardStamp = clipboard.stamp() ?: settings.lastClipboardStamp
+        remember(null, clipboard.stamp())
+        return lines.size
+    }
+
+    /** A tap on a widget row (DESIGN §7.4): copies the item on this device only. */
+    fun copyFromWidget(id: String): Boolean {
+        if (settings.value.appLock) return false
+        val clip = engine.state.value.history.firstOrNull { it.id == id } ?: return false
+        if (clip.isSensitive || clip.isCode) return false
+        return holds(clip) || applyToClipboard(clip, announce = false)
+    }
+
+    fun widgetContent(): RecentWidget.Content =
+        RecentWidget.content(app, engine.state.value, settings.value.appLock, pendingDeletes.value, System.currentTimeMillis())
+
+    suspend fun storageUsage(): StorageUsage = withContext(Dispatchers.IO) { engine.storageUsage() }
+
+    suspend fun deleteAllReceivedFiles(): Int = withContext(Dispatchers.IO) { engine.deleteAllReceivedFiles() }
+
+    /** Files dropped on the history go to one device as file transfers (DESIGN §7.1); true when all were queued. */
+    suspend fun sendFiles(uris: List<Uri>, peer: String): Boolean = withContext(Dispatchers.IO) {
+        engine.start()
+        uris.count { uri ->
+            runCatching {
+                val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                } ?: "File"
+                checkNotNull(app.contentResolver.openInputStream(uri)).use { engine.queueFile(it, name, peer) }
+            }.isSuccess
+        } == uris.size
     }
 
     // ---------------------------------------------------------------- pairing

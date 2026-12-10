@@ -25,10 +25,12 @@ import studio.ivlis.nearclip.core.model.ClipKind
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.MemberRecord
+import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.SyncPolicy
 import studio.ivlis.nearclip.core.model.Tombstone
 import studio.ivlis.nearclip.core.model.newId
 import studio.ivlis.nearclip.core.pairing.PairingUri
+import studio.ivlis.nearclip.core.proto.Framing
 import studio.ivlis.nearclip.core.proto.HelloFrame
 import studio.ivlis.nearclip.core.proto.Hello
 import studio.ivlis.nearclip.core.proto.Plain
@@ -194,6 +196,8 @@ class NearclipEngine(
             Group.create(now).also { st.groupId = it.id; st.groupKey = it.key; st.joinedAt = now }
         }
         for (c in Persistence.loadHistory(store)) if (index.put(c.id, c) == null) history.add(c)
+        fileTransfers.receiveCopiedFiles = config.receiveCopiedFiles
+        fileTransfers.onBatchComplete = ::onBatchComplete
         ensureOwnRecord()
         persistDirty = true
         writeNow()
@@ -293,6 +297,88 @@ class NearclipEngine(
         fileTransfers.export(item, out)
     }
 
+    // ---- copied files (PROTOCOL §12.7) and storage (§12.9) ----
+
+    /**
+     * Offers files copied on this device as one batch to every connected fileclip1 member the send policy allows
+     * (PROTOCOL §12.7). The caller zips folders first. Staging runs on the caller's thread; a batch over 20 files or
+     * 200,000,000 bytes is not sent.
+     */
+    fun offerCopiedFiles(files: List<File>): CopiedBatch {
+        require(files.size in 1..FileTransfers.BATCH_FILES && files.all { it.isFile }) { "a copied batch holds 1 to 20 files" }
+        require(files.sumOf { it.length() } <= FileTransfers.BATCH_BYTES) { "copied files exceed 200,000,000 bytes" }
+        val batch = newId()
+        val (original, copiedAt, peers) = call {
+            // Copying files is a clipboard action here, like copying a text (PROTOCOL §6.1, §12.7).
+            val now = clock()
+            st.newestLocalTs = now
+            markPersist()
+            Triple(group.id, now, if (paused) emptyList() else online.values.filter(::copyTarget).map { it.peerId })
+        }
+        if (peers.isEmpty()) return CopiedBatch(batch, emptyList(), 0)
+        val staged = ArrayList<Pair<Triple<String, Long, String>, String>>()
+        try {
+            for (f in files) staged.add(f.inputStream().use { fileTransfers.stage(it) } to f.name)
+        } catch (e: Exception) {
+            staged.forEach { fileTransfers.discardStage(it.first.first) }
+            throw e
+        }
+        val total = staged.sumOf { it.first.second }
+        return call {
+            val used = HashSet<String>()
+            val ids = ArrayList<String>()
+            val reached = HashSet<String>()
+            if (group.id == original && total <= FileTransfers.BATCH_BYTES) {
+                val info = BatchInfo(batch, staged.size, total, copiedAt)
+                for (peer in peers) {
+                    val s = online[peer]?.takeIf(::copyTarget) ?: continue
+                    for ((meta, name) in staged) {
+                        val (payload, size, sha) = meta
+                        runCatching { fileTransfers.enqueue(newId(), size, sha, name, peer, group.id, s, payloadId = payload, batch = info) }
+                            .onSuccess { ids.add(it); used.add(payload); reached.add(peer) }
+                    }
+                }
+            }
+            staged.filter { it.first.first !in used }.forEach { fileTransfers.discardStage(it.first.first) }
+            CopiedBatch(batch, ids, reached.size)
+        }
+    }
+
+    private fun copyTarget(s: MemberSession) = s.supportsFileClip && filePeer(s) && filePolicy(s.peerId).send
+
+    /** Accepts a waiting copied batch as a whole; returns each file and whether it was accepted. */
+    fun acceptBatch(batch: String): List<Pair<String, Boolean>> = call {
+        val id = normalizeId(batch) ?: return@call emptyList()
+        fileTransfers.acceptBatch(id, group.id, online::get) { st.members[it]?.removed == false && filePolicy(it).receive }
+    }
+
+    /** Declines a copied batch as a whole. */
+    fun declineBatch(batch: String): Int = call { normalizeId(batch)?.let { fileTransfers.declineBatch(it, group.id, online::get) } ?: 0 }
+
+    /** "Receive copied files automatically" (PROTOCOL §12.7). */
+    fun setReceiveCopiedFiles(on: Boolean) = post { fileTransfers.receiveCopiedFiles = on }
+
+    private fun onBatchComplete(batch: String, peer: String, files: List<FileTransfer>) {
+        val copiedAt = files.minOf { it.copiedAt }
+        val apply = !paused && copiedAt >= minOf(st.newestLocalTs, clock())
+        // A computer puts the files on its clipboard, which counts as a clipboard action; a phone keeps them in its list.
+        if (apply && config.pastesCopiedFiles) {
+            st.newestLocalTs = copiedAt
+            markPersist()
+        }
+        emit(EngineEvent.FileBatchReceived(batch, peer, apply, files))
+    }
+
+    /** Received files and images in history on this device (PROTOCOL §12.9). */
+    fun storageUsage(): StorageUsage = call {
+        val files = fileTransfers.library()
+        val images = history.filter { it.isImage }
+        StorageUsage(files.size, files.sumOf { it.size }, images.size, images.sumOf { it.size ?: 0L })
+    }
+
+    /** Deletes every received file on this device only; returns how many. */
+    fun deleteAllReceivedFiles(): Int = call { fileTransfers.deleteAllReceived() }
+
     private fun filePeer(s: MemberSession): Boolean =
         !paused && s.supportsFiles && online[s.peerId] === s && st.members[s.peerId]?.removed == false
 
@@ -302,16 +388,25 @@ class NearclipEngine(
 
     fun blobFile(clip: Clip): File = store.file(Persistence.blobFileName(clip))
 
-    /** [otp]: a verification code found in a message (PROTOCOL §6.7). */
-    fun sendText(text: String, otp: Boolean = false, recipient: String? = null, requireOnline: Boolean = false, requestReceipt: Boolean = false): SendResult = call {
+    /**
+     * [otp]: a verification code found in a message (PROTOCOL §6.7). [html] and [rtf] (b64u): the same text with its
+     * formatting (§12.5). [detectSensitive]: the user's "Detect sensitive info" setting (§12.6).
+     */
+    fun sendText(
+        text: String, otp: Boolean = false, recipient: String? = null, requireOnline: Boolean = false, requestReceipt: Boolean = false,
+        html: String? = null, rtf: String? = null, detectSensitive: Boolean = false,
+    ): SendResult = call {
         if (text.isEmpty()) return@call SendResult(null, 0)
         if (paused) return@call SendResult(null, 0, paused = true)
         val tooLarge = text.toByteArray(Charsets.UTF_8).size > Clip.MAX_TEXT_BYTES
+        val code = otp && !tooLarge
         val now = clock()
         val c = Clip(
             id = newId(), ts = now, src = deviceId, kind = ClipKind.TEXT, text = text,
             groupId = group.id, receivedAt = now, sourceName = st.deviceName, sourcePlatform = config.platform,
-            localOnly = tooLarge, otp = otp && !tooLarge, recipients = recipient?.let { listOf(it) }, receipt = requestReceipt,
+            localOnly = tooLarge, otp = code, recipients = recipient?.let { listOf(it) }, receipt = requestReceipt,
+            html = if (code) null else Clip.validHtml(html), rtf = if (code) null else Clip.validRtf(rtf),
+            sensitive = if (detectSensitive && !code) SensitiveText.detect(text) else null,
         )
         if (recipient != null && (st.members[recipient]?.removed != false || !filePolicy(recipient).permits(c, true) ||
                 online[recipient]?.supportsPolicies == false ||
@@ -320,6 +415,31 @@ class NearclipEngine(
         }
         if (tooLarge) emit(EngineEvent.TooLarge(ClipKind.TEXT))
         produce(c)
+    }
+
+    /**
+     * Saves [text] as a snippet (PROTOCOL §12.4): created pinned, sent to the other devices as history, never put on
+     * another clipboard, never a clipboard action and never sensitive.
+     */
+    fun saveSnippet(text: String): SendResult = call { produceSnippet(text) }
+
+    /** Editing a snippet deletes it everywhere and saves a new one (PROTOCOL §12.4). */
+    fun editSnippet(id: String, text: String): SendResult = call {
+        val old = normalizeId(id)?.let { index[it] }?.takeIf { it.snippet }
+        if (text.isBlank()) return@call SendResult(null, 0)
+        if (old != null) applyDeletes(listOf(Tombstone(old.id, clock())), from = null)
+        produceSnippet(text)
+    }
+
+    private fun produceSnippet(text: String): SendResult {
+        if (text.isBlank()) return SendResult(null, 0)
+        val now = clock()
+        val c = Clip(
+            id = newId(), ts = now, src = deviceId, kind = ClipKind.TEXT, text = text, groupId = group.id, receivedAt = now,
+            sourceName = st.deviceName, sourcePlatform = config.platform, localOnly = text.toByteArray(Charsets.UTF_8).size > Clip.MAX_TEXT_BYTES,
+            pinned = true, pinTs = now, snippet = true,
+        )
+        return produce(c, live = false)
     }
 
     /** Adds an image clip from encoded PNG/JPEG bytes. Heavy work (hashing, writing the blob) runs on the caller's thread. */
@@ -398,20 +518,19 @@ class NearclipEngine(
         applyDeletes(ids.mapNotNull { normalizeId(it) }.distinct().map { Tombstone(it, now) }, from = null)
     }
 
-    /** Deletes every clip on all devices, pinned ones included (PROTOCOL §6.3: pins are local, clearing deletes every clip). */
-    fun clearHistory() = post {
-        val now = clock()
-        applyDeletes(history.map { Tombstone(it.id, now) }, from = null)
-    }
+    /**
+     * Clears every unpinned clip of the current group on all devices, including clips this device never received
+     * (PROTOCOL §12.2).
+     */
+    fun clearHistory() = post { applyClear(newId(), clock(), from = null) }
 
+    /** Pins or unpins a clip on every device (PROTOCOL §12.4). Codes and sensitive text cannot be pinned. */
     fun setPinned(id: String, pinned: Boolean) = post {
-        val c = index[id] ?: return@post
-        if (c.pinned == pinned) return@post
-        val updated = c.copy(pinned = pinned)
-        index[id] = updated
-        val i = history.indexOfFirst { it.id == id }
-        if (i >= 0) history[i] = updated
-        markHistory()
+        val c = normalizeId(id)?.let { index[it] } ?: return@post
+        if (c.pinned == pinned || !c.pinnable) return@post
+        val updated = c.copy(pinned = pinned, pinTs = max(clock(), c.pinTs + 1))
+        replaceClip(updated)
+        if (updated.groupId == group.id && !updated.localOnly) sendPins(listOf(updated), exclude = null)
     }
 
     fun rename(name: String) = post {
@@ -586,8 +705,9 @@ class NearclipEngine(
             tailnetExec.execute { if (netInfo != null) TailnetBridge.setNetwork(netInfo) else TailnetBridge.networkChanged() }
         }
         if (!running || paused) return@post
-        val now = clock()
-        for (s in online.values.toList()) if (now - s.lastReceived > 20_000) s.close()
+        // Session activity is wall-clock time (MemberSession), independent of the engine clock.
+        val wall = System.currentTimeMillis()
+        for (s in online.values.toList()) if (wall - s.lastReceived > 20_000) s.close()
         backoff.clear()
         for (s in online.values) s.sendJson(Msg.PING)
         tick()
@@ -713,7 +833,26 @@ class NearclipEngine(
         fileTransfers = fileTransfers.list(group.id) { item ->
             filePolicy(item.peer).let { if (item.outgoing) it.send else it.receive }
         },
+        repair = repairStates(clock()),
     )
+
+    /**
+     * Members that need pairing again (PROTOCOL §12.8), while they are not connected: they missed a key rotation this device
+     * installed (after a grace period), or DNS-SD shows them with another group tag.
+     */
+    private fun repairStates(now: Long): Map<String, String> {
+        val out = HashMap<String, String>()
+        for (m in st.members.values) {
+            if (m.id == deviceId || m.removed || online.containsKey(m.id)) continue
+            val rekeyed = st.rekeyedAt
+            val tag = discovered[m.id]?.groupTag
+            when {
+                !tag.isNullOrEmpty() && tag != group.tag -> out[m.id] = Repair.MISMATCH
+                rekeyed > 0 && (st.lastSession[m.id] ?: 0L) < rekeyed && now - rekeyed >= config.repairGraceMs -> out[m.id] = Repair.REKEY
+            }
+        }
+        return out
+    }
 
     // ---- persistence ----
 
@@ -774,9 +913,20 @@ class NearclipEngine(
         val c = index.remove(id) ?: return false
         history.removeAll { it.id == id }
         if (c.isImage) store.delete(Persistence.blobFileName(c))
-        if (c.isText) store.delete(Persistence.textFileName(c.id))
+        if (c.isText) {
+            store.delete(Persistence.textFileName(c.id))
+            store.delete(Persistence.htmlFileName(c.id))
+            store.delete(Persistence.rtfFileName(c.id))
+        }
         markHistory()
         return true
+    }
+
+    private fun replaceClip(updated: Clip) {
+        index[updated.id] = updated
+        val i = history.indexOfFirst { it.id == updated.id }
+        if (i >= 0) history[i] = updated
+        markHistory()
     }
 
     private fun prune() {
@@ -794,6 +944,13 @@ class NearclipEngine(
         for (id in drop) removeFromHistory(id)
         val tombCutoff = now - 30 * DAY
         if (st.tombstones.values.removeAll { it < tombCutoff }) markPersist()
+        st.clearMarker?.let { m ->
+            if (m.group != group.id || m.at < tombCutoff) {
+                st.clearMarker = null
+                markPersist()
+            }
+        }
+        if (st.pendingPins.values.removeAll { it.at < tombCutoff }) markPersist()
         if (drop.isNotEmpty()) emit(EngineEvent.ClipsDeleted(drop.toList()))
     }
 
@@ -1021,10 +1178,11 @@ class NearclipEngine(
         }
         expireTransfers(now)
         fileTransfers.tick(group.id) { session, peer -> filePeer(session) && filePolicy(peer).receive }
+        val wall = System.currentTimeMillis()
         for (s in sessions.toList()) {
             if (s.closed) continue
-            if (now - s.lastSent >= config.keepAliveMs) s.sendJson(Msg.PING)
-            if (now - s.lastReceived >= config.idleTimeoutMs) {
+            if (wall - s.lastSent >= config.keepAliveMs) s.sendJson(Msg.PING)
+            if (wall - s.lastReceived >= config.idleTimeoutMs) {
                 log("session ${s.shortPeer}: no traffic for ${config.idleTimeoutMs / 1000} s, closing")
                 s.close()
             }
@@ -1235,6 +1393,8 @@ class NearclipEngine(
                     "inv" -> { handleInventory(s, obj); null }
                     "want" -> { handleWant(s, obj); null }
                     "del" -> { applyDeletes(parseIdTs(obj, "items"), s); null }
+                    "clear" -> { handleClear(s, obj); null }
+                    "pin" -> { handlePin(s, obj); null }
                     "members" -> { mergeMembers(parseMembers(obj), s); null }
                     "file_offer", "file_pull", "file_status", "file_pause" -> {
                         if (filePeer(s)) {
@@ -1260,7 +1420,15 @@ class NearclipEngine(
                     dropTransfer(id, s, "cancelled")
                     return@call
                 }
-                if (!canReceive(asm.clip) || !inHistoryScope(asm.clip, s, asm.live)) { asm.file.delete(); dropTransfer(id, s, "cancelled"); return@call }
+                val cleared = clearMarker()?.let { asm.clip.orderingTs <= it.at && !asm.clip.pinned } == true
+                val refused = refusal(asm.clip)
+                if (!canReceive(asm.clip) || !inHistoryScope(asm.clip, s, asm.live) || cleared || refused != null) {
+                    asm.file.delete()
+                    dropTransfer(id, s, "cancelled")
+                    // The settings changed while it was on its way (PROTOCOL §12.3).
+                    if (refused != null) refuse(s, asm.clip, refused)
+                    return@call
+                }
                 store.writeFile(Persistence.blobFileName(asm.clip), asm.file.readBytes())
                 asm.file.delete()
                 acceptClip(asm.clip, asm.live, s)
@@ -1314,6 +1482,10 @@ class NearclipEngine(
         s.supportsFreshHistory = "freshhistory1" in features
         s.supportsClipReceipts = "clipreceipt1" in features
         s.supportsRekey = obj.arr("features")?.any { (it as? JsonPrimitive)?.content == "rekey1" } == true
+        s.supportsClear = "clear1" in features
+        s.supportsRefusals = "receipt2" in features
+        s.supportsPins = "pin1" in features
+        s.supportsFileClip = "fileclip1" in features
         s.welcomed = true
         val addrs = obj.arr("addrs")?.objects()?.mapNotNull { Endpoint.fromJson(it) }.orEmpty()
         val eps = ArrayList<Endpoint>()
@@ -1360,6 +1532,8 @@ class NearclipEngine(
                 s.registered = true
                 existing.registered = false
                 existing.bye("duplicate")
+                st.lastSession[s.peerId] = clock()
+                markPersist()
                 return true
             }
             s.bye("duplicate")
@@ -1368,6 +1542,7 @@ class NearclipEngine(
         online[s.peerId] = s
         s.registered = true
         st.lastSeen[s.peerId] = clock()
+        st.lastSession[s.peerId] = clock()
         markPersist()
         val rec = st.members[s.peerId]
         if (rec != null) emit(EngineEvent.PeerUp(rec, if (s.remote) PeerRoute.REMOTE else PeerRoute.LAN))
@@ -1391,6 +1566,9 @@ class NearclipEngine(
         val removed = members.filter { it.removed }.map { it.id }.toSet()
         // Persist before announcing the key. Never retain the old group key for offline recovery.
         st.groupKey = key
+        // Members without a session from now on missed the rotation (PROTOCOL §12.8).
+        st.rekeyedAt = clock()
+        for ((id, s) in online) if (id !in removed && (s === source || s.supportsRekey)) st.lastSession[id] = st.rekeyedAt
         markPersist(); writeNow()
         for ((id, s) in online) if (id !in removed && s !== source && s.supportsRekey) s.sendJson(obj)
         group = Group(group.id, key, group.createdAt)
@@ -1422,7 +1600,8 @@ class NearclipEngine(
         return c.historyFor?.contains(token) ?: (!s.supportsFreshHistory && live && c.src == s.peerId && c.ts in st.joinedAt..(clock() + 60_000))
     }
 
-    private fun produce(original: Clip): SendResult {
+    /** [live] false: a snippet, sent as history and not a clipboard action (PROTOCOL §12.4). */
+    private fun produce(original: Clip, live: Boolean = true): SendResult {
         val peers = st.members.values.filter { !it.removed && it.id != deviceId }
         val allowed = peers.filter { (st.policies[it.id] ?: studio.ivlis.nearclip.core.model.SyncPolicy()).permits(original, true) }.map { it.id }
         val scoped = original.copy(historyFor = peers.mapNotNull { it.historyToken } + listOfNotNull(ownRecord.historyToken))
@@ -1432,17 +1611,17 @@ class NearclipEngine(
             else -> scoped
         }
         val c = addressed.copy(receipt = addressed.receipt && !addressed.localOnly && addressed.recipients?.size == 1)
-        if (!c.isCode) st.newestLocalTs = clock()
+        if (!c.isCode && live) st.newestLocalTs = clock()
         markPersist()
         addToHistory(c)
         var sent = 0
         if (!c.localOnly) {
             for (s in online.values) {
-                if (sendClip(s, c, live = true)) sent++
+                if (sendClip(s, c, live)) sent++
             }
         }
-        emit(EngineEvent.ClipAdded(c, live = true, apply = false, local = true, sentTo = sent))
-        if (sent == 0 && !c.localOnly && !c.receipt && config.liveRetryMs > 0) pendingLive[c.id] = clock() + config.liveRetryMs
+        emit(EngineEvent.ClipAdded(c, live = live, apply = false, local = true, sentTo = sent))
+        if (live && sent == 0 && !c.localOnly && !c.receipt && config.liveRetryMs > 0) pendingLive[c.id] = clock() + config.liveRetryMs
         prune()
         return SendResult(index[c.id] ?: c, sent, tooLarge = c.localOnly)
     }
@@ -1450,13 +1629,20 @@ class NearclipEngine(
     private fun sendClip(s: MemberSession, c: Clip, live: Boolean): Boolean {
         if (s.closed || c.localOnly || !canSend(c, s)) return false
         val age = clock().let { now -> now - c.orderingTs.coerceIn(now - 30 * DAY, now) }
+        val pin = s.supportsPins
         if (c.isImage) {
             val f = blobFile(c)
             if (!f.isFile) return false
-            s.sendJson(Msg.clip(c, live, age))
+            s.sendJson(Msg.clip(c, live, age, pin))
             s.sendBlob(c.id, f, c.size ?: f.length())
         } else {
-            s.sendJson(Msg.clip(c, live, age))
+            var msg = Msg.clip(c, live, age, pin)
+            // Formats are dropped rather than the clip when the message would not fit a frame (PROTOCOL §3, §12.5).
+            val rough = (c.text?.length ?: 0) + (c.html?.length ?: 0) + (c.rtf?.length ?: 0)
+            if (rough > 2 * 1024 * 1024 && (c.html != null || c.rtf != null) && Wire.encode(msg).size + 64 > Framing.MAX_FRAME) {
+                msg = Msg.clip(c, live, age, pin, c.copy(html = null, rtf = null).wireJson())
+            }
+            s.sendJson(msg)
         }
         return true
     }
@@ -1466,18 +1652,25 @@ class NearclipEngine(
         val now = clock()
         val parsed = Clip.fromWire(obj.obj("clip"), group.id, now) ?: return null
         val order = obj.long("ageMs")?.let { now - it.coerceIn(0L, 30 * DAY) } ?: minOf(parsed.ts, now)
-        val c = parsed.copy(localOrder = order)
-        if (!canReceive(c) || !inHistoryScope(c, s, live) || st.tombstones.containsKey(c.id)) return null
-        index[c.id]?.let {
-            sendClipReceipt(s, it)
+        // The sender's pin state travels with the clip (PROTOCOL §12.4).
+        val pin = obj.obj("pin")?.let { p -> p.bool("pinned")?.let { pinned -> p.long("ts")?.let { ts -> pinned to ts } } }
+        val c = parsed.copy(localOrder = order, pinned = pin?.first ?: false, pinTs = pin?.second ?: 0)
+        if (st.tombstones.containsKey(c.id) || c.isExpired(now) || !c.isAddressedTo(deviceId) || !inHistoryScope(c, s, live)) return null
+        refusal(c)?.let { reason ->
+            if (!index.containsKey(c.id)) refuse(s, c, reason)
+            if (c.isImage) s.requested.add(c.id)
             return null
         }
+        index[c.id]?.let { known ->
+            sendClipReceipt(s, known)
+            if (pin != null) applyPin(known.id, pin.first, pin.second)?.let { sendPins(listOf(it), exclude = s) }
+            return null
+        }
+        // Cleared history stays cleared, unless the clip is pinned (PROTOCOL §12.2).
+        val marker = clearMarker()
+        if (marker != null && order <= marker.at && pin?.first != true) return null
         if (c.isText) {
             acceptClip(c, live, s)
-            return null
-        }
-        if (!syncImages) {
-            s.requested.add(c.id)
             return null
         }
         return try {
@@ -1492,18 +1685,32 @@ class NearclipEngine(
         if (!canReceive(c)) return
         transfers.remove(c.id)
         val src = st.members[c.src]
-        val stored = c.copy(
-            groupId = group.id, receivedAt = clock(), pinned = false,
+        var stored = c.copy(
+            groupId = group.id, receivedAt = clock(),
             sourceName = src?.name ?: c.sourceName, sourcePlatform = src?.platform ?: c.sourcePlatform, localOnly = false,
         )
+        if (!stored.pinnable) stored = stored.copy(pinned = false, pinTs = 0)
+        // A pin change that arrived before the clip (PROTOCOL §12.4).
+        val pending = st.pendingPins.remove(c.id)
+        var pendingWon = false
+        if (pending != null) {
+            markPersist()
+            if (stored.pinnable && pinWins(stored, pending.pinned, pending.ts)) {
+                stored = stored.copy(pinned = pending.pinned, pinTs = pending.ts)
+                pendingWon = true
+            }
+        }
         addToHistory(stored)
         if (stored.receipt && stored.src == from.peerId && from.supportsClipReceipts) {
             writeNow()
             sendClipReceipt(from, stored)
         }
         for (o in online.values) if (o !== from) sendClip(o, stored, live)
-        // A verification code is offered by the app, not written to the clipboard on its own (PROTOCOL §6.7).
-        val apply = live && c.src != deviceId && c.orderingTs >= minOf(st.newestLocalTs, clock()) && !c.isCode
+        // The remembered change is newer than what the sender knew: tell it too.
+        if (pendingWon && from.supportsPins && canSend(stored, from)) from.sendJson(Msg.pin(listOf(stored)))
+        // A verification code is offered by the app, not written to the clipboard on its own (PROTOCOL §6.7); a snippet is
+        // never written to another device's clipboard (§12.4).
+        val apply = live && c.src != deviceId && c.orderingTs >= minOf(st.newestLocalTs, clock()) && !c.isCode && !c.snippet
         if (apply) {
             st.newestLocalTs = c.orderingTs
             markPersist()
@@ -1517,12 +1724,18 @@ class NearclipEngine(
         markPersist()
     }
 
+    /** Ordering time of the last clipboard action on this device (PROTOCOL §6.1). */
+    internal fun clipboardOrder(): Long = call { st.newestLocalTs }
+
     fun retryClip(id: String): Boolean = call {
         val c = index[id] ?: return@call false
         val peer = c.recipients?.singleOrNull() ?: return@call false
         val session = online[peer] ?: return@call false
-        !paused && c.groupId == group.id && c.src == deviceId && c.receipt && !c.delivered &&
+        val sent = !paused && c.groupId == group.id && c.src == deviceId && c.receipt && !c.delivered &&
             session.supportsClipReceipts && sendClip(session, c, live = true)
+        // Retrying clears a refusal (PROTOCOL §12.3); the recipient answers again.
+        if (sent && c.refused != null) replaceClip(c.copy(refused = null))
+        sent
     }
 
     private fun sendClipReceipt(s: MemberSession, c: Clip) {
@@ -1531,16 +1744,31 @@ class NearclipEngine(
         }
     }
 
+    /** Why this device does not store [c] because of its own settings (PROTOCOL §12.3), or null. */
+    private fun refusal(c: Clip): String? = when {
+        c.isImage && !syncImages -> "images"
+        !filePolicy(c.src).permits(c, false) -> "policy"
+        else -> null
+    }
+
+    /** The named recipient does not store a manual clip because of its own settings (PROTOCOL §12.3). */
+    private fun refuse(s: MemberSession, c: Clip, reason: String) {
+        if (s.supportsRefusals && c.receipt && c.src == s.peerId && c.recipients?.singleOrNull() == deviceId) {
+            s.sendJson(Msg.clipRefused(c.id, reason))
+        }
+    }
+
     private fun handleClipReceipt(s: MemberSession, obj: JsonObject) {
-        if (!s.supportsClipReceipts || online[s.peerId] !== s) return
+        val refused = obj.str("refused")
+        if (!(s.supportsClipReceipts || refused != null && s.supportsRefusals) || online[s.peerId] !== s) return
         val id = normalizeId(obj.str("id")) ?: return
         val sent = index[id] ?: return
         if (!sent.receipt || sent.delivered || sent.groupId != group.id || sent.src != deviceId ||
             sent.recipients?.singleOrNull() != s.peerId) return
-        val updated = sent.copy(delivered = true)
-        history[history.indexOf(sent)] = updated
-        index[id] = updated
-        markHistory()
+        // A refusal is kept until a retry; a positive receipt replaces it.
+        val updated = if (refused != null) sent.copy(refused = refused.take(32)) else sent.copy(delivered = true, refused = null)
+        if (updated == sent) return
+        replaceClip(updated)
         publish()
     }
 
@@ -1605,25 +1833,57 @@ class NearclipEngine(
 
     private fun sendInventory(s: MemberSession) {
         val now = clock()
-        val clips = history.asSequence()
-            .filter { it.groupId == group.id && !it.localOnly && it.orderingTs >= now - 7 * DAY && canSend(it, s) }
-            .take(200)
-            .map { Tombstone(it.id, it.orderingTs) }
-            .toList()
+        val eligible = history.asSequence().filter { it.groupId == group.id && !it.localOnly && canSend(it, s) }
+        val regular = eligible.filter { it.orderingTs >= now - 7 * DAY }.take(200).toList()
+        // pin1: every pinned clip and every recent pin change beyond the regular entries (PROTOCOL §12.4).
+        val pinned = if (!s.supportsPins) emptyList() else {
+            val taken = regular.mapTo(HashSet()) { it.id }
+            eligible.filter { it.id !in taken && (it.pinned || it.pinTs > 0 && it.pinTs >= now - 30 * DAY) }
+                .sortedByDescending { it.pinTs }.take(500).toList()
+        }
+        val clips = (regular + pinned).map { c ->
+            buildJsonObject {
+                put("id", c.id)
+                put("ts", c.orderingTs)
+                if (s.supportsClear) put("ageMs", (now - c.orderingTs).coerceAtLeast(0))
+                if (s.supportsPins && c.pinTs > 0) {
+                    put("pinned", c.pinned)
+                    put("pinTs", c.pinTs)
+                }
+            }
+        }
         val dels = st.tombstones.filter { it.value >= now - 30 * DAY }.map { Tombstone(it.key, it.value) }
-        s.sendJson(Msg.inv(clips, dels))
+        val clear = clearMarker()?.takeIf { s.supportsClear }?.let { m ->
+            buildJsonObject { put("id", m.id); put("ageMs", (now - m.at).coerceAtLeast(0)) }
+        }
+        s.sendJson(Msg.inv(clips, dels, clear))
     }
 
+    private class InvEntry(val id: String, val ts: Long, val ageMs: Long?, val pinned: Boolean?, val pinTs: Long?)
+
     private fun handleInventory(s: MemberSession, obj: JsonObject) {
+        // The clear marker comes before deletions and clips (PROTOCOL §12.2).
+        obj.obj("clear")?.let { handleClear(s, it) }
         applyDeletes(parseIdTs(obj, "dels"), s)
+        val now = clock()
+        val entries = obj.arr("clips")?.objects().orEmpty().mapNotNull { o ->
+            val id = normalizeId(o.str("id")) ?: return@mapNotNull null
+            InvEntry(id, o.long("ts") ?: return@mapNotNull null, o.long("ageMs"), o.bool("pinned"), o.long("pinTs"))
+        }
+        // Pin state of the clips stored here (PROTOCOL §12.4).
+        val pins = entries.mapNotNull { e -> if (e.pinned != null && e.pinTs != null && index.containsKey(e.id)) applyPin(e.id, e.pinned, e.pinTs) else null }
+        if (pins.isNotEmpty()) sendPins(pins, exclude = s)
         if (ownRecord.historyToken != null && !s.supportsFreshHistory) return
-        val cutoff = if (retentionDays > 0) clock() - retentionDays * DAY else 0L
-        val advertised = parseIdTs(obj, "clips")
-        if (s.supportsClipReceipts) advertised.forEach { entry -> index[entry.id]?.let { sendClipReceipt(s, it) } }
-        val want = advertised
-            .filter { !index.containsKey(it.id) && !st.tombstones.containsKey(it.id) && it.ts >= cutoff && it.id !in s.requested }
-            .map { it.id }
-            .distinct()
+        val cutoff = if (retentionDays > 0) now - retentionDays * DAY else 0L
+        if (s.supportsClipReceipts) entries.forEach { entry -> index[entry.id]?.let { sendClipReceipt(s, it) } }
+        val marker = clearMarker()
+        val want = entries.filter { e ->
+            if (index.containsKey(e.id) || st.tombstones.containsKey(e.id) || e.id in s.requested) return@filter false
+            // Pinned clips are requested beyond retention and the clear marker (PROTOCOL §12.2, §12.4).
+            if (e.pinned == true) return@filter true
+            val order = e.ageMs?.let { now - it.coerceIn(0L, 30 * DAY) } ?: minOf(e.ts, now)
+            order >= cutoff && (marker == null || order > marker.at)
+        }.map { it.id }.distinct()
         if (want.isEmpty()) return
         s.requested.addAll(want)
         s.sendJson(Msg.want(want))
@@ -1644,6 +1904,7 @@ class NearclipEngine(
         for (it in items) {
             if (st.tombstones.containsKey(it.id) || fresh.any { f -> f.id == it.id }) continue
             st.tombstones[it.id] = it.ts
+            st.pendingPins.remove(it.id)
             removeFromHistory(it.id)
             pendingLive.remove(it.id)
             fresh.add(it)
@@ -1656,6 +1917,89 @@ class NearclipEngine(
 
     private fun parseIdTs(obj: JsonObject, key: String): List<Tombstone> =
         obj.arr(key)?.objects()?.mapNotNull { Tombstone.fromJson(it) }.orEmpty()
+
+    // ---- clearing history (PROTOCOL §12.2) ----
+
+    private fun clearMarker(): ClearMarker? = st.clearMarker?.takeIf { it.group == group.id }
+
+    /** A clear marker from another device, as a message or in its inventory. */
+    private fun handleClear(s: MemberSession, obj: JsonObject) {
+        val id = normalizeId(obj.str("id")) ?: return
+        val at = clock() - (obj.long("ageMs") ?: 0L).coerceIn(0L, 30 * DAY)
+        val current = clearMarker()
+        if (current != null && (current.id == id || at <= current.at)) return
+        applyClear(id, at, s)
+    }
+
+    /**
+     * Deletes every unpinned clip of the group ordered at or before [at] with fresh tombstones, keeps the marker, and passes
+     * it on: as a marker to clear1 sessions, as the tombstones to the others.
+     */
+    private fun applyClear(id: String, at: Long, from: MemberSession?) {
+        val now = clock()
+        val fresh = ArrayList<Tombstone>()
+        for (c in history.toList()) {
+            if (c.groupId != group.id || c.pinned || c.orderingTs > at) continue
+            st.tombstones[c.id] = now
+            removeFromHistory(c.id)
+            pendingLive.remove(c.id)
+            fresh.add(Tombstone(c.id, now))
+        }
+        st.clearMarker = ClearMarker(id, at, group.id)
+        markPersist()
+        for (o in online.values) {
+            if (o === from) continue
+            if (o.supportsClear) o.sendJson(Msg.clear(id, (now - at).coerceAtLeast(0)))
+            else if (fresh.isNotEmpty()) o.sendJson(Msg.del(fresh))
+        }
+        if (fresh.isNotEmpty()) emit(EngineEvent.ClipsDeleted(fresh.map { it.id }))
+    }
+
+    // ---- pins (PROTOCOL §12.4) ----
+
+    private fun pinWins(c: Clip, pinned: Boolean, ts: Long) = ts > c.pinTs || ts == c.pinTs && pinned && !c.pinned
+
+    private fun handlePin(s: MemberSession, obj: JsonObject) {
+        val changed = ArrayList<Clip>()
+        for (o in obj.arr("items")?.objects().orEmpty().take(MAX_PENDING_PINS)) {
+            val id = normalizeId(o.str("id")) ?: continue
+            val pinned = o.bool("pinned") ?: continue
+            val ts = o.long("ts") ?: continue
+            applyPin(id, pinned, ts)?.let { changed.add(it) }
+        }
+        if (changed.isNotEmpty()) sendPins(changed, exclude = s)
+    }
+
+    /** Applies a pin item; returns the clip when the item won. Items for clips that are not here yet are remembered. */
+    private fun applyPin(id: String, pinned: Boolean, ts: Long): Clip? {
+        val c = index[id]
+        if (c == null) {
+            if (!st.tombstones.containsKey(id)) rememberPin(id, pinned, ts)
+            return null
+        }
+        if (c.groupId != group.id || !c.pinnable || !pinWins(c, pinned, ts)) return null
+        val updated = c.copy(pinned = pinned, pinTs = ts)
+        replaceClip(updated)
+        return updated
+    }
+
+    private fun rememberPin(id: String, pinned: Boolean, ts: Long) {
+        val old = st.pendingPins[id]
+        if (old != null && !(ts > old.ts || ts == old.ts && pinned && !old.pinned)) return
+        st.pendingPins.remove(id)
+        st.pendingPins[id] = PendingPin(pinned, ts, clock())
+        while (st.pendingPins.size > MAX_PENDING_PINS) st.pendingPins.remove(st.pendingPins.keys.first())
+        markPersist()
+    }
+
+    /** Pin changes go to every pin1 session that may receive the clip (PROTOCOL §12.4). */
+    private fun sendPins(clips: List<Clip>, exclude: MemberSession?) {
+        for (s in online.values) {
+            if (s === exclude || !s.supportsPins || s.closed) continue
+            val items = clips.filter { !it.localOnly && canSend(it, s) }
+            if (items.isNotEmpty()) s.sendJson(Msg.pin(items))
+        }
+    }
 
     // ---- members ----
 
@@ -1671,6 +2015,8 @@ class NearclipEngine(
                 continue
             }
             val merged = MemberRecord.merge(st.members[r.id], r) ?: continue
+            // A member that joins (or rejoins) now uses the current key (PROTOCOL §12.8).
+            if (st.members[r.id]?.removed != false && !merged.removed) st.lastSession[r.id] = clock()
             st.members[r.id] = merged
             changed.add(merged)
         }
@@ -1692,6 +2038,11 @@ class NearclipEngine(
         st.groupId = g.id
         st.groupKey = g.key
         st.joinedAt = g.createdAt
+        // Clear markers, remembered pins and rotations belong to a group (PROTOCOL §12.2, §12.4, §12.8).
+        st.clearMarker = null
+        st.pendingPins.clear()
+        st.rekeyedAt = 0
+        st.lastSession.clear()
         ticket = null
     }
 
@@ -1868,6 +2219,7 @@ class NearclipEngine(
         val existing = st.members[pid]
         val r = rec.copy(id = pid, addedAt = now, updatedAt = max(now, (existing?.updatedAt ?: 0) + 1), removed = false)
         st.members[pid] = r
+        st.lastSession[pid] = now
         markPersist()
         for ((opid, o) in online) if (opid != pid && !o.supportsRekey) o.sendJson(Msg.members(listOf(r)))
         emit(EngineEvent.MembersChanged(memberList()))
@@ -2023,5 +2375,7 @@ class NearclipEngine(
         const val SESSION_READ_TIMEOUT_MS = 60_000
         /** A transfer that makes no progress for this long is reported as failed (PROTOCOL §6.6). */
         const val TRANSFER_TIMEOUT_MS = 60_000L
+        /** Pin changes remembered for clips that are not stored yet (PROTOCOL §12.4). */
+        private const val MAX_PENDING_PINS = 1000
     }
 }

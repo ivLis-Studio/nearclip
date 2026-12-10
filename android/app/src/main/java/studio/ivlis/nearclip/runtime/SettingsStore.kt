@@ -24,6 +24,13 @@ data class AppSettings(
     val forwardCodes: Boolean = true,
     /** Android hid a code from Nearclip and the permission that lets it see them is not there yet (Android 15+). */
     val codesHidden: Boolean = false,
+    /** "Detect sensitive info" (DESIGN §7.3, PROTOCOL §12.6). */
+    val detectSensitive: Boolean = true,
+    /** "App lock" and "Lock after" in minutes, 0 = immediately (DESIGN §7.3). */
+    val appLock: Boolean = false,
+    val lockAfterMinutes: Int = 5,
+    /** "Receive copied files automatically": off on phones and tablets (DESIGN §7.3, PROTOCOL §12.7). */
+    val receiveCopiedFiles: Boolean = false,
 )
 
 class SettingsStore(context: Context) {
@@ -45,6 +52,10 @@ class SettingsStore(context: Context) {
         instantCapture = prefs.getBoolean(INSTANT_CAPTURE, false),
         forwardCodes = prefs.getBoolean(FORWARD_CODES, true),
         codesHidden = prefs.getBoolean(CODES_HIDDEN, false),
+        detectSensitive = prefs.getBoolean(DETECT_SENSITIVE, true),
+        appLock = prefs.getBoolean(APP_LOCK, false),
+        lockAfterMinutes = prefs.getInt(LOCK_AFTER, 5),
+        receiveCopiedFiles = prefs.getBoolean(RECEIVE_COPIED_FILES, false),
     )
 
     @Synchronized
@@ -63,6 +74,10 @@ class SettingsStore(context: Context) {
             putBoolean(INSTANT_CAPTURE, next.instantCapture)
             putBoolean(FORWARD_CODES, next.forwardCodes)
             putBoolean(CODES_HIDDEN, next.codesHidden)
+            putBoolean(DETECT_SENSITIVE, next.detectSensitive)
+            putBoolean(APP_LOCK, next.appLock)
+            putInt(LOCK_AFTER, next.lockAfterMinutes)
+            putBoolean(RECEIVE_COPIED_FILES, next.receiveCopiedFiles)
         }
         _state.value = next
     }
@@ -96,6 +111,10 @@ class SettingsStore(context: Context) {
         const val FORWARD_CODES = "forwardCodes"
         const val CODES_HIDDEN = "codesHidden"
         const val CODES_HIDDEN_NOTIFIED = "codesHiddenNotified"
+        const val DETECT_SENSITIVE = "detectSensitive"
+        const val APP_LOCK = "appLock"
+        const val LOCK_AFTER = "lockAfterMinutes"
+        const val RECEIVE_COPIED_FILES = "receiveCopiedFiles"
         const val CLIPBOARD_STAMP = "clipboardStamp"
         const val APPLIED_TS = "clipboardOrderingTs"
     }

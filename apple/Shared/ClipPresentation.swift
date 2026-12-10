@@ -447,7 +447,11 @@ struct CopiedFilesToggles: View {
         #endif
         Toggle(isOn: Binding(get: { settings.receiveCopiedFiles }, set: { model.setReceiveCopiedFiles($0) })) {
             Text("Receive copied files automatically")
+            #if os(macOS)
             Text("Files copied on another computer arrive ready to paste, up to 30 MB.")
+            #else
+            Text("Files copied on a computer arrive here automatically, up to 30 MB.")
+            #endif
         }
         .accessibilityIdentifier("settings.receiveCopiedFiles")
     }

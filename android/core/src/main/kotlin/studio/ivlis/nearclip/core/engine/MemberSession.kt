@@ -89,6 +89,11 @@ internal class MemberSession(
     var supportsFreshHistory = false
     var supportsClipReceipts = false
     var supportsRekey = false
+    /** PROTOCOL §12.1: clear1, receipt2, pin1, fileclip1. */
+    var supportsClear = false
+    var supportsRefusals = false
+    var supportsPins = false
+    var supportsFileClip = false
     var registered = false
     val requested = HashSet<String>()
 

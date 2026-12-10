@@ -23,6 +23,12 @@ import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.Store
 
+/** The clear marker of PROTOCOL §12.2: clips of [group] ordered at or before [at] (local clock) were cleared. */
+internal data class ClearMarker(val id: String, val at: Long, val group: String)
+
+/** A pin change for a clip that is not stored yet (PROTOCOL §12.4), remembered since [at]. */
+internal data class PendingPin(val pinned: Boolean, val ts: Long, val at: Long)
+
 /** Everything the engine persists apart from the history (state.json). */
 internal class PersistedState(
     var deviceId: String,
@@ -36,6 +42,12 @@ internal class PersistedState(
     val tombstones: HashMap<String, Long> = HashMap(),
     var newestLocalTs: Long = 0,
     val policies: HashMap<String, studio.ivlis.nearclip.core.model.SyncPolicy> = HashMap(),
+    var clearMarker: ClearMarker? = null,
+    val pendingPins: LinkedHashMap<String, PendingPin> = LinkedHashMap(),
+    /** When this device installed a rotated group key (PROTOCOL §12.8); 0 = never in this group. */
+    var rekeyedAt: Long = 0,
+    /** When each member's latest session started (or when it became known), for §12.8. */
+    val lastSession: HashMap<String, Long> = HashMap(),
 )
 
 internal object Persistence {
@@ -66,6 +78,20 @@ internal object Persistence {
         o.obj("lastSeen")?.forEach { (pid, _) -> o.obj("lastSeen")?.long(pid)?.let { st.lastSeen[pid] = it } }
         o.obj("tombstones")?.let { t -> t.keys.forEach { cid -> t.long(cid)?.let { st.tombstones[cid] = it } } }
         o.obj("policies")?.forEach { (id, v) -> (v as? JsonObject)?.let { st.policies[id] = studio.ivlis.nearclip.core.model.SyncPolicy.from(it) } }
+        o.obj("clearMarker")?.let { m ->
+            val mid = normalizeId(m.str("id"))
+            val at = m.long("at")
+            val group = normalizeId(m.str("group"))
+            if (mid != null && at != null && group != null) st.clearMarker = ClearMarker(mid, at, group)
+        }
+        o.obj("pendingPins")?.forEach { (cid, v) ->
+            val p = v as? JsonObject ?: return@forEach
+            val pinned = p.bool("pinned") ?: return@forEach
+            val ts = p.long("ts") ?: return@forEach
+            normalizeId(cid)?.let { st.pendingPins[it] = PendingPin(pinned, ts, p.long("at") ?: 0) }
+        }
+        st.rekeyedAt = o.long("rekeyedAt") ?: 0
+        o.obj("lastSession")?.let { m -> m.keys.forEach { pid -> m.long(pid)?.let { st.lastSession[pid] = it } } }
         return st
     }
 
@@ -85,9 +111,19 @@ internal object Persistence {
         }
         putJsonObject("lastSeen") { st.lastSeen.forEach { (pid, ts) -> put(pid, ts) } }
         putJsonObject("tombstones") { st.tombstones.forEach { (cid, ts) -> put(cid, ts) } }
+        st.clearMarker?.let { m -> putJsonObject("clearMarker") { put("id", m.id); put("at", m.at); put("group", m.group) } }
+        putJsonObject("pendingPins") {
+            st.pendingPins.forEach { (cid, p) -> putJsonObject(cid) { put("pinned", p.pinned); put("ts", p.ts); put("at", p.at) } }
+        }
+        put("rekeyedAt", st.rekeyedAt)
+        putJsonObject("lastSession") { st.lastSession.forEach { (pid, ts) -> put(pid, ts) } }
     }.toString()
 
     fun textFileName(id: String) = "$id.txt"
+
+    fun htmlFileName(id: String) = "$id.html"
+
+    fun rtfFileName(id: String) = "$id.rtf"
 
     fun blobFileName(clip: Clip) = clip.id + if (clip.mime == "image/jpeg") ".jpg" else ".png"
 
@@ -102,6 +138,13 @@ internal object Persistence {
             if (kind == ClipKind.TEXT && c.bool("textFile") == true) {
                 body = try { store.readFile(textFileName(id)).toString(Charsets.UTF_8) } catch (_: Exception) { continue }
             }
+            // Formats are optional: a side file that cannot be read only loses the format (PROTOCOL §12.5).
+            val html = if (c.bool("htmlFile") == true) {
+                runCatching { store.readFile(htmlFileName(id)).toString(Charsets.UTF_8) }.getOrNull()
+            } else c.str("html")
+            val rtf = if (c.bool("rtfFile") == true) {
+                runCatching { store.readFile(rtfFileName(id)).toString(Charsets.UTF_8) }.getOrNull()
+            } else c.str("rtf")
             out.add(
                 Clip(
                     id = id,
@@ -126,6 +169,12 @@ internal object Persistence {
                     delivered = c.bool("delivered") == true,
                     localOrder = c.long("localOrder"),
                     recipients = c.arr("recipients")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content },
+                    pinTs = c.long("pinTs") ?: 0,
+                    html = html,
+                    rtf = rtf,
+                    sensitive = c.str("sensitive"),
+                    snippet = c.bool("snippet") == true,
+                    refused = c.str("refused"),
                 ),
             )
         }
@@ -133,15 +182,18 @@ internal object Persistence {
         return out
     }
 
-    /** Serializes the history; texts above [INLINE_TEXT_LIMIT] go to side files (written once). */
+    /** Serializes the history; texts and formats above [INLINE_TEXT_LIMIT] go to side files (written once). */
     fun historyJson(history: List<Clip>, store: Store): String {
         val clips = ArrayList<JsonObject>(history.size)
         for (c in history) {
-            val big = c.isText && (c.text?.length ?: 0) > INLINE_TEXT_LIMIT / 4 &&
-                (c.text ?: "").toByteArray(Charsets.UTF_8).size > INLINE_TEXT_LIMIT
+            val big = c.isText && isBig(c.text)
             if (big) {
                 if (!store.hasFile(textFileName(c.id))) store.writeFile(textFileName(c.id), (c.text ?: "").toByteArray(Charsets.UTF_8))
             }
+            val bigHtml = isBig(c.html)
+            if (bigHtml && !store.hasFile(htmlFileName(c.id))) store.writeFile(htmlFileName(c.id), (c.html ?: "").toByteArray(Charsets.UTF_8))
+            val bigRtf = isBig(c.rtf)
+            if (bigRtf && !store.hasFile(rtfFileName(c.id))) store.writeFile(rtfFileName(c.id), (c.rtf ?: "").toByteArray(Charsets.UTF_8))
             clips.add(
                 buildJsonObject {
                     put("id", c.id)
@@ -167,9 +219,18 @@ internal object Persistence {
                     if (c.delivered) put("delivered", true)
                     c.localOrder?.let { put("localOrder", it) }
                     c.recipients?.let { put("recipients", JsonArray(it.map { id -> kotlinx.serialization.json.JsonPrimitive(id) })) }
+                    if (c.pinTs > 0) put("pinTs", c.pinTs)
+                    if (bigHtml) put("htmlFile", true) else c.html?.let { put("html", it) }
+                    if (bigRtf) put("rtfFile", true) else c.rtf?.let { put("rtf", it) }
+                    c.sensitive?.let { put("sensitive", it) }
+                    if (c.snippet) put("snippet", true)
+                    c.refused?.let { put("refused", it) }
                 },
             )
         }
         return JsonObject(mapOf("v" to kotlinx.serialization.json.JsonPrimitive(1), "clips" to JsonArray(clips))).toString()
     }
+
+    private fun isBig(s: String?): Boolean =
+        s != null && s.length > INLINE_TEXT_LIMIT / 4 && s.toByteArray(Charsets.UTF_8).size > INLINE_TEXT_LIMIT
 }

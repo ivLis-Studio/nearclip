@@ -54,7 +54,7 @@ class ConnectedDeviceServiceTest {
             runtime.settings.update { it.copy(onboardingDone = true, paused = false, remoteEnabled = false,
                 instantCapture = false, forwardCodes = false, sendOnOpen = false) }
             ActivityScenario.launch<MainActivity>(MainActivity.routeIntent(context, "transfers")).use {
-                instrumentation.runOnMainSync { runtime.joinWithUri(peer) }
+                instrumentation.runOnMainSync { runtime.joinWithUri(peer, includeHistory = true) }
                 awaitState("external peer did not connect") { peer.inviterId in runtime.engine.state.value.online }
                 instrumentation.runOnMainSync { runtime.dismissPairing() }
                 awaitState("large file did not wait for approval") {
@@ -103,7 +103,7 @@ class ConnectedDeviceServiceTest {
                 }
                 if (testPairingClip) {
                     // The harness supplies a reachable host, but no service listens on this port.
-                    instrumentation.runOnMainSync { runtime.joinWithUri(invite.copy(port = 1)) }
+                    instrumentation.runOnMainSync { runtime.joinWithUri(invite.copy(port = 1), includeHistory = true) }
                     awaitState("unreachable endpoint did not offer retry") { (runtime.pairing.value as? PairingUi.Failed)?.canRetry == true }
                     instrumentation.runOnMainSync {
                         runtime.retryPairing()
@@ -111,7 +111,7 @@ class ConnectedDeviceServiceTest {
                     }
                     awaitState("retry did not finish") { runtime.pairing.value is PairingUi.Failed }
                 }
-                instrumentation.runOnMainSync { runtime.joinWithUri(invite) }
+                instrumentation.runOnMainSync { runtime.joinWithUri(invite, includeHistory = true) }
                 awaitState("external peer did not pair") { runtime.engine.state.value.otherMembers.any { it.id == invite.inviterId } }
                 if (testPairingClip) {
                     awaitState("pairing completed without a result") { runtime.pairing.value is PairingUi.Success }

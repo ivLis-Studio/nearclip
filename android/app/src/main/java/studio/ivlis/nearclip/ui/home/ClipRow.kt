@@ -13,6 +13,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -78,7 +82,8 @@ import studio.ivlis.nearclip.ui.theme.Brand
 import studio.ivlis.nearclip.ui.theme.LocalReduceMotion
 import java.io.File
 
-data class ClipReceiptRow(val label: String, val retry: String?, val id: String, val delivered: Boolean)
+/** A sent manual clip under its row: received, waiting or refused (PROTOCOL §12.3), with a retry. */
+data class ClipReceiptRow(val label: String, val retry: String?, val id: String, val delivered: Boolean, val refused: Boolean = false)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -98,8 +103,21 @@ fun ClipRow(
     onSendToDevice: (() -> Unit)? = null,
     receipts: List<ClipReceiptRow> = emptyList(),
     onRetryClip: (String) -> Unit = {},
+    /** A sensitive item shows its masked title until revealed (DESIGN §7.1). */
+    revealed: Boolean = false,
+    onToggleReveal: () -> Unit = {},
+    /** Snippets: "Edit". */
+    onEdit: (() -> Unit)? = null,
+    /** Image items: "Copy text". */
+    onCopyText: (() -> Unit)? = null,
+    /** Inline feedback in place of the caption ("Reading text…", "Copied 3 lines"). */
+    status: String? = null,
+    /** Long press, then move: drags the item out to another app; true when a drag started. */
+    onDragStart: (() -> Boolean)? = null,
 ) {
     val context = LocalContext.current
+    val masked = clip.isSensitive && !revealed
+    val maskedTitle = if (clip.isSensitive) sensitiveTitle(clip) else null
     val look = remember(clip.id, clip.text) { ClipLook.of(clip) }
     var copied by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -119,12 +137,19 @@ fun ClipRow(
     val openLabel = stringResource(R.string.action_open_link)
     val saveLabel = stringResource(R.string.action_save_image)
     val moreLabel = stringResource(R.string.more_actions)
-    val description = when (look) {
-        is ClipLook.Image -> stringResource(R.string.a11y_image_clip, sourceName, relative)
-        is ClipLook.Link -> stringResource(R.string.a11y_clip, look.host + look.rest, sourceName, relative)
-        is ClipLook.ColorCode -> stringResource(R.string.a11y_clip, look.code, sourceName, relative)
-        is ClipLook.Text -> stringResource(R.string.a11y_clip, look.preview.take(120), sourceName, relative)
-    } + (if (clip.pinned) ", " + stringResource(R.string.a11y_pinned) else "")
+    val revealLabel = stringResource(if (revealed) R.string.action_hide else R.string.action_show)
+    val editLabel = stringResource(R.string.action_edit)
+    val copyTextLabel = stringResource(R.string.action_copy_text)
+    val countdown = if (clip.isSensitive) sensitiveCountdown(clip, now) else null
+    val description = when {
+        masked -> stringResource(R.string.a11y_clip, maskedTitle ?: "", sourceName, relative)
+        look is ClipLook.Image -> stringResource(R.string.a11y_image_clip, sourceName, relative)
+        look is ClipLook.Link -> stringResource(R.string.a11y_clip, look.host + look.rest, sourceName, relative)
+        look is ClipLook.ColorCode -> stringResource(R.string.a11y_clip, look.code, sourceName, relative)
+        look is ClipLook.Text -> stringResource(R.string.a11y_clip, look.preview.take(120), sourceName, relative)
+        else -> ""
+    } + (if (clip.pinned) ", " + stringResource(R.string.a11y_pinned) else "") +
+        (countdown?.let { ", $it" } ?: "") + (if (clip.snippet) ", " + stringResource(R.string.snippet_tag) else "")
 
     fun copy() {
         if (onCopy()) {
@@ -173,26 +198,58 @@ fun ClipRow(
                             contentDescription = description
                             onClick(copyLabel) { copy(); true }
                             customActions = buildList {
-                                add(CustomAccessibilityAction(pinLabel) { onTogglePin(); true })
+                                if (clip.pinnable) add(CustomAccessibilityAction(pinLabel) { onTogglePin(); true })
+                                if (clip.isSensitive) add(CustomAccessibilityAction(revealLabel) { onToggleReveal(); true })
+                                if (onEdit != null) add(CustomAccessibilityAction(editLabel) { onEdit(); true })
+                                if (onCopyText != null) add(CustomAccessibilityAction(copyTextLabel) { onCopyText(); true })
                                 if (look is ClipLook.Link) add(CustomAccessibilityAction(openLabel) { onOpenLink(look.url); true })
                                 add(CustomAccessibilityAction(shareLabel) { onShare(); true })
                                 if (look is ClipLook.Image) add(CustomAccessibilityAction(saveLabel) { onSaveImage(); true })
                                 add(CustomAccessibilityAction(deleteLabel) { onDelete(); true })
                             }
                         }
+                        .then(
+                            if (onDragStart == null) Modifier else Modifier.pointerInput(clip.id) {
+                                // A long press opens the menu; moving the finger after it drags the item out instead.
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val long = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                                    while (true) {
+                                        val change = awaitPointerEvent().changes.firstOrNull { it.id == long.id } ?: break
+                                        if (!change.pressed) break
+                                        if ((change.position - long.position).getDistance() > viewConfiguration.touchSlop) {
+                                            change.consume()
+                                            if (onDragStart()) menuOpen = false
+                                            break
+                                        }
+                                    }
+                                }
+                            },
+                        )
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Leading(look, copied, imageFile)
+                    if (masked) Leading(ClipLook.Text(""), copied, null, R.drawable.ic_lock) else Leading(look, copied, imageFile)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Title(look, clip, imageFile)
+                        if (masked) {
+                            Text(maskedTitle ?: "", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            Title(look, clip, imageFile)
+                        }
+                        if (countdown != null) {
+                            Text(countdown, style = MaterialTheme.typography.labelMedium, color = Brand.Warning, maxLines = 1)
+                        }
                         Spacer(Modifier.height(4.dp))
-                        Caption(clip, copied, sourceName, sourcePlatform, relative)
+                        Caption(clip, copied, sourceName, sourcePlatform, relative, status)
                         for (receipt in receipts) {
                             Text(receipt.label, style = MaterialTheme.typography.labelSmall,
-                                color = if (receipt.delivered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = when {
+                                    receipt.delivered -> MaterialTheme.colorScheme.primary
+                                    receipt.refused -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (clip.pinned) {
@@ -206,10 +263,26 @@ fun ClipRow(
                         leadingIcon = { Sym(R.drawable.ic_content_copy, null) },
                         onClick = { menuOpen = false; copy() },
                     )
-                    DropdownMenuItem(
+                    if (clip.isSensitive) DropdownMenuItem(
+                        text = { Text(revealLabel) },
+                        leadingIcon = { Sym(R.drawable.ic_lock, null) },
+                        onClick = { menuOpen = false; onToggleReveal() },
+                    )
+                    // Codes and sensitive text cannot be pinned (PROTOCOL §12.4).
+                    if (clip.pinnable) DropdownMenuItem(
                         text = { Text(pinLabel) },
                         leadingIcon = { Sym(if (clip.pinned) R.drawable.ic_push_pin_filled else R.drawable.ic_push_pin, null) },
                         onClick = { menuOpen = false; onTogglePin() },
+                    )
+                    if (onEdit != null) DropdownMenuItem(
+                        text = { Text(editLabel) },
+                        leadingIcon = { Sym(R.drawable.ic_edit, null) },
+                        onClick = { menuOpen = false; onEdit() },
+                    )
+                    if (onCopyText != null) DropdownMenuItem(
+                        text = { Text(copyTextLabel) },
+                        leadingIcon = { Sym(R.drawable.ic_notes, null) },
+                        onClick = { menuOpen = false; onCopyText() },
                     )
                     if (look is ClipLook.Link) {
                         DropdownMenuItem(
@@ -251,7 +324,7 @@ fun ClipRow(
 }
 
 @Composable
-private fun Leading(look: ClipLook, copied: Boolean, imageFile: File?) {
+private fun Leading(look: ClipLook, copied: Boolean, imageFile: File?, glyph: Int? = null) {
     val shape = RoundedCornerShape(12.dp)
     val reduceMotion = LocalReduceMotion.current
     AnimatedContent(
@@ -273,7 +346,7 @@ private fun Leading(look: ClipLook, copied: Boolean, imageFile: File?) {
                 Sym(R.drawable.ic_check, null, tint = MaterialTheme.colorScheme.onPrimary)
             }
         } else {
-            when (look) {
+            if (glyph != null) GlyphTile(glyph) else when (look) {
                 is ClipLook.Image -> Thumbnail(imageFile, 48.dp, shape)
                 is ClipLook.ColorCode -> Box(
                     Modifier
@@ -364,7 +437,7 @@ private fun Title(look: ClipLook, clip: Clip, imageFile: File?) {
 }
 
 @Composable
-private fun Caption(clip: Clip, copied: Boolean, sourceName: String, sourcePlatform: String, relative: String) {
+private fun Caption(clip: Clip, copied: Boolean, sourceName: String, sourcePlatform: String, relative: String, status: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
         when {
@@ -374,6 +447,9 @@ private fun Caption(clip: Clip, copied: Boolean, sourceName: String, sourcePlatf
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
+            }
+            status != null -> {
+                Text(status, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1)
             }
             clip.localOnly -> {
                 Sym(R.drawable.ic_error, null, Modifier.size(14.dp), tint = Brand.Warning)
@@ -386,6 +462,20 @@ private fun Caption(clip: Clip, copied: Boolean, sourceName: String, sourcePlatf
                 )
             }
             else -> {
+                if (clip.snippet) {
+                    // "Snippet" tag (DESIGN §7.1).
+                    Text(
+                        stringResource(R.string.snippet_tag),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 Sym(platformIcon(sourcePlatform), null, Modifier.size(14.dp), tint = muted)
                 Spacer(Modifier.width(6.dp))
                 Text(

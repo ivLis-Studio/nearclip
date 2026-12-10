@@ -5,6 +5,7 @@ import androidx.core.net.toUri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,6 +52,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import studio.ivlis.nearclip.BuildConfig
 import studio.ivlis.nearclip.R
+import studio.ivlis.nearclip.core.engine.StorageUsage
 import studio.ivlis.nearclip.core.tailnet.TailnetStatus
 import studio.ivlis.nearclip.runtime.AppSettings
 import studio.ivlis.nearclip.runtime.CaptureSetup
@@ -81,6 +84,10 @@ class SettingsActions(
     val openCodeAccess: () -> Unit = {},
     val openAppInfo: () -> Unit = {},
     val copyCodesCommand: () -> Unit = {},
+    /** App lock (DESIGN §7.3). */
+    val setAppLock: (Boolean) -> Unit = {},
+    /** Storage (PROTOCOL §12.9): deletes every received file on this device. */
+    val deleteReceivedFiles: () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,6 +103,9 @@ fun SettingsScreen(
     codes: CodeStatus = CodeStatus(),
     codesRestricted: Boolean = false,
     codesCommand: String = "",
+    storage: StorageUsage? = null,
+    /** Biometrics or a screen lock is set up (checked again whenever Settings is shown). */
+    lockAvailable: () -> Boolean = { true },
 ) {
     val context = LocalContext.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -105,10 +115,14 @@ fun SettingsScreen(
     var codesOpen by rememberSaveable { mutableStateOf(false) }
     var batteryOk by rememberSaveable { mutableStateOf(true) }
     var notificationsOk by rememberSaveable { mutableStateOf(true) }
+    var lockAfterOpen by rememberSaveable { mutableStateOf(false) }
+    var deleteFilesOpen by rememberSaveable { mutableStateOf(false) }
+    var canLock by remember { mutableStateOf(true) }
     LifecycleResumeEffect(Unit) {
         val pm = context.getSystemService(PowerManager::class.java)
         batteryOk = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
         notificationsOk = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        canLock = lockAvailable()
         actions.refreshCapture() // Shizuku may have been installed or started meanwhile
         actions.refreshCodes() // notification access may have been allowed meanwhile
         onPauseOrDispose {}
@@ -149,6 +163,10 @@ fun SettingsScreen(
                         onSwitch = { on -> if (on) captureOpen = true else actions.setInstantCapture(false) },
                     )
                     toggle(R.string.sync_images, R.string.sync_images_summary, R.drawable.ic_image, settings.syncImages) { v -> actions.update { it.copy(syncImages = v) } }
+                    // Copied files from computers wait for the user on phones by default (PROTOCOL §12.7).
+                    toggle(R.string.receive_copied_files, R.string.receive_copied_files_summary, R.drawable.ic_folder_zip, settings.receiveCopiedFiles) { v ->
+                        actions.update { it.copy(receiveCopiedFiles = v) }
+                    }
                     CodeForwardingRow(
                         settings, codes,
                         onOpen = { codesOpen = true },
@@ -210,6 +228,10 @@ fun SettingsScreen(
                         summary = stringResource(R.string.local_only_summary),
                         icon = R.drawable.ic_lock,
                     )
+                    toggle(R.string.detect_sensitive, R.string.detect_sensitive_summary, R.drawable.ic_visibility_off, settings.detectSensitive) { v ->
+                        actions.update { it.copy(detectSensitive = v) }
+                    }
+                    AppLockRows(settings, canLock, onSwitch = actions.setAppLock, onLockAfter = { lockAfterOpen = true })
                 }
             }
             item("history") {
@@ -228,6 +250,26 @@ fun SettingsScreen(
                         titleColor = MaterialTheme.colorScheme.error,
                         iconTint = MaterialTheme.colorScheme.error,
                         onClick = { clearOpen = true },
+                    )
+                }
+            }
+            item("storage") {
+                SectionHeader(stringResource(R.string.section_storage))
+                SettingsGroup {
+                    val files = storage?.let {
+                        pluralStringResource(R.plurals.storage_files, it.files, it.files, Formatter.formatShortFileSize(context, it.fileBytes))
+                    }
+                    val images = storage?.let {
+                        stringResource(R.string.storage_images_value, it.images, Formatter.formatShortFileSize(context, it.imageBytes))
+                    }
+                    SettingsRow(title = stringResource(R.string.transfer_library), summary = files ?: " ", icon = R.drawable.ic_download)
+                    SettingsRow(title = stringResource(R.string.storage_images), summary = images ?: " ", icon = R.drawable.ic_image)
+                    SettingsRow(
+                        title = stringResource(R.string.storage_delete_files),
+                        icon = R.drawable.ic_delete,
+                        titleColor = MaterialTheme.colorScheme.error,
+                        iconTint = MaterialTheme.colorScheme.error,
+                        onClick = if ((storage?.files ?: 0) > 0) ({ deleteFilesOpen = true }) else null,
                     )
                 }
             }
@@ -296,6 +338,50 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { clearOpen = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
+    if (deleteFilesOpen) {
+        AlertDialog(
+            onDismissRequest = { deleteFilesOpen = false },
+            icon = { Sym(R.drawable.ic_delete, null) },
+            text = { Text(stringResource(R.string.storage_delete_body)) },
+            confirmButton = {
+                TextButton(onClick = { actions.deleteReceivedFiles(); deleteFilesOpen = false }) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleteFilesOpen = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    if (lockAfterOpen) {
+        var choice by rememberSaveable { mutableIntStateOf(settings.lockAfterMinutes) }
+        AlertDialog(
+            onDismissRequest = { lockAfterOpen = false },
+            title = { Text(stringResource(R.string.app_lock_after)) },
+            text = {
+                Column {
+                    for (minutes in LOCK_AFTER) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .selectable(selected = choice == minutes, onClick = { choice = minutes }, role = Role.RadioButton)
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = choice == minutes, onClick = null)
+                            Spacer(Modifier.padding(start = 12.dp))
+                            Text(stringResource(lockAfterLabel(minutes)), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    actions.update { it.copy(lockAfterMinutes = choice) }
+                    lockAfterOpen = false
+                }) { Text(stringResource(R.string.ok)) }
+            },
+            dismissButton = { TextButton(onClick = { lockAfterOpen = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     if (captureOpen) {
         InstantCaptureSheet(
             on = settings.instantCapture,
@@ -341,6 +427,40 @@ fun retentionLabel(days: Int): Int = when (days) {
     7 -> R.string.retention_7
     30 -> R.string.retention_30
     else -> R.string.retention_forever
+}
+
+/** "Lock after" choices in minutes (DESIGN §7.3). */
+private val LOCK_AFTER = listOf(0, 1, 5, 15, 60)
+
+private fun lockAfterLabel(minutes: Int): Int = when (minutes) {
+    0 -> R.string.lock_after_immediately
+    1 -> R.string.lock_after_1
+    15 -> R.string.lock_after_15
+    60 -> R.string.lock_after_60
+    else -> R.string.lock_after_5
+}
+
+/** "App lock" and, when it is on, "Lock after". Without biometrics or a screen lock the switch is off and says so. */
+@Composable
+private fun AppLockRows(settings: AppSettings, available: Boolean, onSwitch: (Boolean) -> Unit, onLockAfter: () -> Unit) {
+    val title = stringResource(R.string.app_lock)
+    val on = settings.appLock && available
+    SettingsRow(
+        title = title,
+        summary = stringResource(if (available) R.string.app_lock_summary else R.string.app_lock_unavailable),
+        icon = R.drawable.ic_lock,
+        onClick = if (available) ({ onSwitch(!settings.appLock) }) else null,
+        role = Role.Switch,
+        trailing = { Switch(checked = on, onCheckedChange = null, enabled = available, modifier = Modifier.semantics { contentDescription = title }) },
+    )
+    if (on) {
+        SettingsRow(
+            title = stringResource(R.string.app_lock_after),
+            summary = stringResource(lockAfterLabel(settings.lockAfterMinutes)),
+            icon = R.drawable.ic_schedule,
+            onClick = onLockAfter,
+        )
+    }
 }
 
 /**

@@ -23,6 +23,18 @@ data class DiscoveredService(
 /** Result of a local send. [peers] is the number of member sessions the clip was sent to right away. */
 data class SendResult(val clip: Clip?, val peers: Int, val tooLarge: Boolean = false, val paused: Boolean = false)
 
+/** Files offered as one copied batch (PROTOCOL §12.7): [ids] are the file transfers, one per file and member. */
+data class CopiedBatch(val batch: String, val ids: List<String>, val peers: Int)
+
+/** Local storage of received files and of images in history (PROTOCOL §12.9). */
+data class StorageUsage(val files: Int, val fileBytes: Long, val images: Int, val imageBytes: Long)
+
+/** PROTOCOL §12.8: why a member needs pairing again. */
+object Repair {
+    const val REKEY = "rekey"
+    const val MISMATCH = "mismatch"
+}
+
 /**
  * A live image arriving from another device (PROTOCOL §6.6), for progress UI. A transfer ends with the clip's
  * [EngineEvent.ClipAdded] or with [State.FAILED].
@@ -66,6 +78,11 @@ sealed class EngineEvent {
     /** Progress of a live image from another device (PROTOCOL §6.6). */
     data class Transfer(val transfer: IncomingTransfer) : EngineEvent()
     data class ClipsDeleted(val ids: List<String>) : EngineEvent()
+    /**
+     * Every file of a copied batch arrived (PROTOCOL §12.7). [apply]: it was copied after the last clipboard action here and
+     * syncing is on, so a computer puts the files on its clipboard.
+     */
+    data class FileBatchReceived(val batch: String, val from: String, val apply: Boolean, val files: List<FileTransfer>) : EngineEvent()
     data class MembersChanged(val members: List<MemberRecord>) : EngineEvent()
     data class Left(val reason: String) : EngineEvent()
     data class TooLarge(val kind: String) : EngineEvent()
@@ -101,6 +118,8 @@ data class EngineSnapshot(
     val tailnet: TailnetStatus = TailnetStatus.OFF,
     val fileTransfers: List<FileTransfer> = emptyList(),
     val clipReceiptPeers: Set<String> = emptySet(),
+    /** Members that need pairing again, with the reason (PROTOCOL §12.8: [Repair.REKEY] or [Repair.MISMATCH]). */
+    val repair: Map<String, String> = emptyMap(),
 ) {
     val me: MemberRecord? get() = members.firstOrNull { it.id == deviceId }
     val otherMembers: List<MemberRecord> get() = members.filter { it.id != deviceId && !it.removed }

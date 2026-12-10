@@ -60,16 +60,26 @@ private fun isHeading(p: String) = p.length < 80 && (p == p.uppercase() || Regex
 
 private val libraries = listOf(
     Library("Jetpack Compose, Material 3", "The Android Open Source Project"),
-    Library("AndroidX Core, Activity, Lifecycle, Navigation", "The Android Open Source Project"),
+    Library("AndroidX Core, Activity, Lifecycle, Navigation, Biometric", "The Android Open Source Project"),
     Library("CameraX", "The Android Open Source Project"),
     Library("Kotlin, kotlinx.coroutines, kotlinx.serialization", "JetBrains s.r.o."),
     Library("ZXing", "ZXing authors"),
     Library("Material Symbols", "Google"),
+    Library("Tesseract OCR", "Google Inc. and the Tesseract contributors"),
+    Library("Tesseract4Android", "Adaptech s.r.o., Robert Pösel; Google Inc.; Robert Theis"),
+    Library("tessdata_fast (Korean, English)", "Google Inc. and the Tesseract contributors"),
 )
 
 /** Used only by the opt-in "Bring copies into Nearclip instantly". */
 private val mitLibraries = listOf(
     Library("Shizuku API", "RikkaW"),
+)
+
+/** Native libraries inside Tesseract4Android, used only by "Copy text" on images. */
+private val ocrLibraries = listOf(
+    Library("Leptonica", "BSD 2-Clause · Leptonica"),
+    Library("libjpeg", "IJG license · Independent JPEG Group"),
+    Library("libpng", "PNG Reference Library License version 2 · The PNG Reference Library Authors"),
 )
 
 /** The main parts of the embedded Tailscale node; every module and its license text is in the notices file. */
@@ -103,12 +113,16 @@ fun LicensesScreen(onBack: () -> Unit) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var showText by rememberSaveable { mutableStateOf(false) }
     var showMit by rememberSaveable { mutableStateOf(false) }
+    var showOcr by rememberSaveable { mutableStateOf(false) }
     var showNotices by rememberSaveable { mutableStateOf(false) }
     val license = remember(resources) {
         reflow(resources.openRawResource(R.raw.apache_license_2_0).bufferedReader().use { it.readText() })
     }
     val mitLicense = remember(resources) {
         reflow(resources.openRawResource(R.raw.shizuku_api_license).bufferedReader().use { it.readText() })
+    }
+    val ocrNotices = remember(resources) {
+        reflow(resources.openRawResource(R.raw.ocr_notices).bufferedReader().use { it.readText() })
     }
     val notices = remember(resources, showNotices) {
         if (!showNotices) emptyList()
@@ -185,6 +199,38 @@ fun LicensesScreen(onBack: () -> Unit) {
                                     Text(p, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                                 } else {
                                     Text(p, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                SectionHeader(stringResource(R.string.license_ocr))
+                Text(
+                    stringResource(R.string.license_ocr_intro),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                )
+                SettingsGroup {
+                    for (lib in ocrLibraries) SettingsRow(title = lib.name, summary = lib.owner)
+                }
+                TextButton(onClick = { showOcr = !showOcr }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(stringResource(if (showOcr) R.string.hide_license_text else R.string.show_license_text))
+                }
+                AnimatedVisibility(showOcr) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    ) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ocrNotices.forEachIndexed { i, p ->
+                                when {
+                                    i == 0 -> Text(p, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                                    isHeading(p) -> Text(p, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                                    else -> Text(p, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }

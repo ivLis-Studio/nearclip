@@ -99,6 +99,10 @@ dependencies {
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 
+    // App lock (runtime/AppLock.kt) and Copy text on image clips (runtime/Ocr.kt, tessdata in assets/tessdata).
+    implementation(libs.androidx.biometric)
+    implementation(libs.tesseract4android)
+
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)

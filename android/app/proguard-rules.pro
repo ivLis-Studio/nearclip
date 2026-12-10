@@ -9,3 +9,7 @@
 
 # Shizuku starts this Binder class by name in its own shell/root process.
 -keep class studio.ivlis.nearclip.runtime.ClipboardUserService { public <init>(); }
+
+# Tesseract4Android ships no consumer rules; its JNI code looks up these classes, fields and callbacks by name.
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }

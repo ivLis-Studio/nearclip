@@ -1,9 +1,12 @@
 package studio.ivlis.nearclip.ui.home
 
+import android.content.ClipData
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,29 +51,40 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.engine.IncomingTransfer
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.runtime.AppSettings
+import studio.ivlis.nearclip.runtime.ImageTools
 import studio.ivlis.nearclip.runtime.Notifications
 import studio.ivlis.nearclip.ui.ClipLook
 import studio.ivlis.nearclip.ui.Format
@@ -90,6 +105,9 @@ enum class HistoryFilter(@StringRes val label: Int) {
 }
 
 private class HistorySection(val key: String, val title: String, val clips: List<Clip>)
+
+/** The snippet editor: a new snippet, or the snippet [id] with its [text]. */
+private class SnippetEdit(val id: String?, val text: String?)
 
 @Composable
 fun rememberNow(periodMs: Long = 30_000): Long {
@@ -130,12 +148,78 @@ fun HomeScreen(
     onSaveImage: (Clip) -> Unit,
     incoming: IncomingTransfer? = null,
     incomingName: String = "",
+    /** Save a snippet, or replace the snippet with the given id (PROTOCOL §12.4). */
+    onSaveSnippet: (text: String, editing: String?) -> Unit = { _, _ -> },
+    /** "Copy text" on an image: lines copied, 0 without text, null when unreadable. */
+    onCopyText: suspend (Clip) -> Int? = { null },
+    /** Text, images or files dropped on the history (DESIGN §7.1). */
+    onDrop: (Dropped) -> Unit = {},
+    /** App lock engaged: revealed sensitive items are hidden again. */
+    locked: Boolean = false,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(HistoryFilter.All) }
     val listState = rememberLazyListState()
-    val now = rememberNow()
+    // Fresh enough for the countdown of sensitive items (DESIGN §7.1).
+    val now = rememberNow(15_000)
+    var revealed by remember(locked) { mutableStateOf(emptySet<String>()) }
+    var editor by remember { mutableStateOf<SnippetEdit?>(null) }
+    var statuses by remember { mutableStateOf(emptyMap<String, String>()) }
+    var dropActive by remember { mutableStateOf(false) }
+    var dropOver by remember { mutableStateOf(false) }
+    val drop by rememberUpdatedState(onDrop)
+    val dropTarget = remember {
+        object : DragAndDropTarget {
+            override fun onStarted(event: DragAndDropEvent) { dropActive = true }
+            override fun onEntered(event: DragAndDropEvent) { dropOver = true }
+            override fun onExited(event: DragAndDropEvent) { dropOver = false }
+            override fun onEnded(event: DragAndDropEvent) {
+                dropActive = false
+                dropOver = false
+            }
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                dropActive = false
+                dropOver = false
+                val dropped = Dropped.of(context, event) ?: return false
+                drop(dropped)
+                return true
+            }
+        }
+    }
+    val readingText = stringResource(R.string.ocr_reading)
+    val noText = stringResource(R.string.ocr_no_text)
+    val resources = LocalResources.current
+    val appName = stringResource(R.string.app_name)
+
+    fun copyText(clip: Clip) {
+        if (statuses[clip.id] == readingText) return
+        statuses = statuses + (clip.id to readingText)
+        scope.launch {
+            val lines = onCopyText(clip)
+            val result = if (lines == null || lines == 0) noText else resources.getQuantityString(R.plurals.ocr_copied_lines, lines, lines)
+            statuses = statuses + (clip.id to result)
+            delay(2_500)
+            if (statuses[clip.id] == result) statuses = statuses - clip.id
+        }
+    }
+
+    /** Drags an item out to another app: text (with its HTML) or the image file through Nearclip's provider. */
+    fun dragOut(clip: Clip, label: String): Boolean {
+        val data = when {
+            clip.isImage -> {
+                val uri = runCatching { FileProvider.getUriForFile(context, context.packageName + ".files", blobFile(clip)) }.getOrNull()
+                    ?: return false
+                ClipData.newUri(context.contentResolver, appName, uri)
+            }
+            clip.html != null -> ClipData.newHtmlText(appName, clip.text.orEmpty(), clip.html)
+            else -> ClipData.newPlainText(appName, clip.text.orEmpty())
+        }
+        val thumb = if (clip.isImage) runCatching { ImageTools.thumbnail(blobFile(clip), 320) }.getOrNull() else null
+        return view.startClipDrag(data, label, thumb)
+    }
 
     // The same content copied more than once is one row.
     val groups = remember(snapshot.history, pendingDeletes, snapshot.groupId, snapshot.deviceId) {
@@ -151,7 +235,8 @@ fun HomeScreen(
                 HistoryFilter.Images -> c.isImage
                 HistoryFilter.Pinned -> c.pinned
             } &&
-                (q.isEmpty() || c.text?.contains(q, ignoreCase = true) == true || nameOf(c).contains(q, ignoreCase = true))
+                // Masked sensitive text is not searchable (DESIGN §7.1).
+                (q.isEmpty() || !c.isSensitive && c.text?.contains(q, ignoreCase = true) == true || nameOf(c).contains(q, ignoreCase = true))
         }
     }
     val day = Format.dayKey(now)
@@ -241,10 +326,18 @@ fun HomeScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHost) },
     ) { padding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                // Text, images and files dropped here are sent like a new copy (DESIGN §7.1); not Nearclip's own drags.
+                .dragAndDropTarget(shouldStartDragAndDrop = { it.toAndroidDragEvent().localState !== NearclipDrag }, target = dropTarget),
+        ) {
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 96.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (locked) Modifier.clearAndSetSemantics {} else Modifier),
         ) {
             if (settings.paused) item("paused") { PausedBanner(onResume, Modifier.animateItem()) }
             if (snapshot.otherMembers.isEmpty()) item("no-devices") { NoDevicesCard(onAddDevice, Modifier.animateItem()) }
@@ -256,6 +349,20 @@ fun HomeScreen(
                             .animateItem()
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                     )
+                }
+            }
+            if (filter == HistoryFilter.Pinned && query.isBlank()) {
+                item("new-snippet") {
+                    FilledTonalButton(
+                        onClick = { editor = SnippetEdit(null, null) },
+                        modifier = Modifier
+                            .animateItem()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Sym(R.drawable.ic_add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.new_snippet))
+                    }
                 }
             }
             if (sections.isEmpty()) {
@@ -270,9 +377,23 @@ fun HomeScreen(
             }
             for (section in sections) {
                 item(key = "h-" + section.key) {
-                    SectionHeader(section.title, Modifier.animateItem(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (section.key == "pinned") {
+                        // Pinned items and snippets (DESIGN §7.1): "New snippet" next to the section title.
+                        Row(Modifier.animateItem().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            SectionHeader(section.title, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { editor = SnippetEdit(null, null) }, modifier = Modifier.padding(top = 10.dp, end = 8.dp)) {
+                                Sym(R.drawable.ic_add, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.new_snippet))
+                            }
+                        }
+                    } else {
+                        SectionHeader(section.title, Modifier.animateItem(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 items(section.clips, key = { it.id }) { clip ->
+                    val isRevealed = clip.id in revealed
+                    val maskedLabel = if (clip.isSensitive && !isRevealed) sensitiveTitle(clip) else null
                     ClipRow(
                         clip = clip,
                         receipts = groups.receiptsOf(clip).mapNotNull { sent ->
@@ -280,13 +401,17 @@ fun HomeScreen(
                             val name = snapshot.members.firstOrNull { it.id == peer }?.name ?: stringResource(R.string.unknown_device)
                             val label = stringResource(when {
                                 sent.delivered -> R.string.clip_received_by
+                                // The recipient said why it did not take it (PROTOCOL §12.3).
+                                sent.refused == "policy" -> R.string.clip_refused_policy
+                                sent.refused == "images" -> R.string.clip_refused_images
+                                sent.refused != null -> R.string.clip_refused_other
                                 peer in snapshot.online && peer !in snapshot.clipReceiptPeers -> R.string.clip_receipt_unavailable
                                 else -> R.string.clip_waiting_for
                             }, name)
                             val retry = if (!sent.delivered && !settings.paused && peer in snapshot.clipReceiptPeers) {
                                 stringResource(R.string.clip_retry_to, name)
                             } else null
-                            ClipReceiptRow(label, retry, sent.id, sent.delivered)
+                            ClipReceiptRow(label, retry, sent.id, sent.delivered, refused = !sent.delivered && sent.refused != null)
                         },
                         onRetryClip = onRetryClip,
                         sourceName = nameOf(clip),
@@ -300,11 +425,47 @@ fun HomeScreen(
                         onSendToDevice = if (snapshot.otherMembers.isNotEmpty() && !clip.isCode) { { onSendToDevice(clip) } } else null,
                         onOpenLink = onOpenLink,
                         onSaveImage = { onSaveImage(clip) },
+                        revealed = isRevealed,
+                        onToggleReveal = { revealed = if (isRevealed) revealed - clip.id else revealed + clip.id },
+                        onEdit = if (clip.snippet && clip.isText) { { editor = SnippetEdit(clip.id, clip.text) } } else null,
+                        onCopyText = if (clip.isImage) { { copyText(clip) } } else null,
+                        status = statuses[clip.id],
+                        onDragStart = { dragOut(clip, maskedLabel ?: ClipLook.of(clip).let { if (it is ClipLook.Text) it.preview else clip.text.orEmpty() }) },
                         modifier = Modifier
                             .animateItem()
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
+            }
+        }
+        if (dropActive) DropOverlay(dropOver, Modifier.padding(top = padding.calculateTopPadding()))
+        }
+    }
+    editor?.let { edit ->
+        if (!locked) SnippetEditor(edit.text, onSave = { text -> editor = null; onSaveSnippet(text, edit.id) }, onDismiss = { editor = null })
+    }
+}
+
+/** "Drop to send to your devices" over the history while something is dragged over Nearclip. */
+@Composable
+private fun DropOverlay(over: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .padding(12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (over) 0.96f else 0.88f),
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            border = BorderStroke(if (over) 3.dp else 2.dp, MaterialTheme.colorScheme.primary),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Sym(R.drawable.ic_send, null, Modifier.size(40.dp))
+                Spacer(Modifier.height(16.dp))
+                Text(stringResource(R.string.drop_to_send), style = MaterialTheme.typography.titleMedium)
             }
         }
     }

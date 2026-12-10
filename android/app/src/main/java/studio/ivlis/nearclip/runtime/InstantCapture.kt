@@ -77,8 +77,8 @@ class InstantCapture(
     sealed interface Change {
         val stamp: Long
 
-        /** Text copied in another app. */
-        data class Copied(val text: String, override val stamp: Long) : Change
+        /** Text copied in another app, with its HTML when the app offered it (PROTOCOL §12.5). */
+        data class Copied(val text: String, override val stamp: Long, val html: String? = null) : Change
 
         /** Nearclip's own clip ([ours]), or one marked sensitive: not read. */
         data class Skipped(override val stamp: Long, val ours: Boolean) : Change
@@ -187,7 +187,9 @@ class InstantCapture(
                         actual.extras?.getString(ClipboardBridge.EXTRA_ORIGIN) != null -> Change.Skipped(actual.timestamp, ours = true)
                         actual.extras?.getBoolean(ClipboardBridge.EXTRA_IS_SENSITIVE, false) == true -> Change.Skipped(actual.timestamp, ours = false)
                         !ClipboardBridge.hasText(actual) -> Change.NotText(actual.timestamp)
-                        else -> ClipboardBridge.plainText(clip)?.let { Change.Copied(it, actual.timestamp) }
+                        else -> ClipboardBridge.plainText(clip)?.let {
+                            Change.Copied(it, actual.timestamp, clip.getItemAt(0).htmlText?.takeIf { html -> html.isNotBlank() })
+                        }
                     }
                 }
             }

@@ -145,6 +145,23 @@
             </intent-filter>
         </receiver>
 
+        <!-- Home-screen widget "Recent" (DESIGN 7.4) and the copy action of its rows -->
+        <receiver
+            android:name=".widget.RecentWidget"
+            android:exported="true"
+            android:label="@string/widget_recent">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_recent_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.WidgetCopyReceiver"
+            android:exported="false" />
+
         <provider
             android:name=".runtime.ClipFileProvider"
             android:authorities="${applicationId}.files"

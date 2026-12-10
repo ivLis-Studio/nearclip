@@ -14,6 +14,11 @@ splashscreen = "1.2.0"
 zxing = "3.5.4"
 # Optional instant capture uses Shizuku UserService (MIT).
 shizuku = "13.1.5"
+# App lock (BiometricPrompt: biometrics or the device screen lock). 1.4.0 needs compileSdk 36.1; 1.1.0 is the newest
+# stable release that compiles against SDK 36.
+biometric = "1.1.0"
+# Copy text on image clips: Tesseract OCR for Android (Apache-2.0), standard (single-threaded) flavor.
+tesseract4android = "4.9.0"
 junit = "6.1.3"
 androidxTestCore = "1.7.0"
 androidxTestRunner = "1.7.0"
@@ -50,6 +55,8 @@ zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
+androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+tesseract4android = { module = "cz.adaptech.tesseract4android:tesseract4android", version.ref = "tesseract4android" }
 
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }

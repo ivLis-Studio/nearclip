@@ -1,19 +1,23 @@
 package studio.ivlis.nearclip.cli
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import studio.ivlis.nearclip.core.engine.EngineConfig
 import studio.ivlis.nearclip.core.engine.EngineEvent
+import studio.ivlis.nearclip.core.engine.FileTransfer
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
+import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.proto.Wire
+import studio.ivlis.nearclip.core.proto.arr
 import studio.ivlis.nearclip.core.proto.bool
 import studio.ivlis.nearclip.core.proto.int
 import studio.ivlis.nearclip.core.proto.str
@@ -45,7 +49,8 @@ private fun emit(obj: JsonObject) {
 
 private fun log(s: String) = synchronized(err) { err.println(s) }
 
-private fun clipJson(c: Clip, live: Boolean?, ev: String?) = buildJsonObject {
+/** [history]: the extra fields of a history entry (PROTOCOL §9, §12). */
+private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = false) = buildJsonObject {
     if (ev != null) put("ev", ev)
     put("id", c.id)
     if (c.delivered) put("delivered", true)
@@ -58,11 +63,17 @@ private fun clipJson(c: Clip, live: Boolean?, ev: String?) = buildJsonObject {
     c.sha?.let { put("sha", it) }
     c.mime?.let { put("mime", it) }
     if (c.isCode) put("otp", true)
+    c.html?.let { put("html", it) }
+    c.rtf?.let { put("rtf", it) }
+    c.sensitive?.let { put("sensitive", it) }
+    if (c.snippet) put("snippet", true)
+    if (c.pinned) put("pinned", true)
+    if (history) c.refused?.let { put("refused", it) }
 }
 
-private fun membersJson(list: List<MemberRecord>) = buildJsonObject {
+private fun membersJson(list: List<MemberRecord>, repair: Map<String, String>) = buildJsonObject {
     put("ev", "members")
-    put("members", JsonArray(list.map { it.toJson() }))
+    put("members", JsonArray(list.map { m -> repair[m.id]?.let { JsonObject(m.toJson() + ("repair" to JsonPrimitive(it))) } ?: m.toJson() }))
 }
 
 private fun usage(): Nothing {
@@ -75,6 +86,18 @@ private fun tailnetJson(st: TailnetStatus) = buildJsonObject {
     put("state", st.state)
     put("ip", st.ip ?: "")
     put("peers", st.peers.size)
+}
+
+/** Decrypted copies of a copied batch for the harness (PROTOCOL §9 file_batch), written into the state directory. */
+private fun exportBatch(engine: NearclipEngine, dir: File, batch: String, files: List<FileTransfer>): JsonArray {
+    val target = File(File(dir, "batches"), batch).apply { mkdirs() }
+    return JsonArray(files.map { f ->
+        val name = f.name.takeUnless { n -> files.any { it !== f && it.name == n } } ?: "${f.id}-${f.name}"
+        val out = File(target, name)
+        val path = runCatching { out.outputStream().use { engine.exportReceivedFile(f.id, it) }; out.absolutePath }
+            .getOrElse { out.delete(); "" }
+        buildJsonObject { put("id", f.id); put("name", f.name); put("size", f.size); put("sha", f.sha); put("path", path) }
+    })
 }
 
 fun main(args: Array<String>) {
@@ -107,7 +130,7 @@ fun main(args: Array<String>) {
     }
     val engine = try {
         NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.1.0", port = port,
-            tailnet = tailnet))
+            tailnet = tailnet, repairGraceMs = 0))
     } catch (e: Exception) {
         log("init failed: ${e}")
         exitProcess(1)
@@ -138,7 +161,13 @@ fun main(args: Array<String>) {
                 t.reason?.let { put("reason", it) }
             })
             is EngineEvent.ClipsDeleted -> ev.ids.forEach { id -> emit(buildJsonObject { put("ev", "deleted"); put("id", id) }) }
-            is EngineEvent.MembersChanged -> emit(membersJson(ev.members))
+            is EngineEvent.MembersChanged -> emit(membersJson(ev.members, engine.snapshot().repair))
+            is EngineEvent.FileBatchReceived -> {
+                Thread {
+                    val files = exportBatch(engine, dir, ev.batch, ev.files)
+                    emit(buildJsonObject { put("ev", "file_batch"); put("batch", ev.batch); put("from", ev.from); put("apply", ev.apply); put("files", files) })
+                }.start()
+            }
             is EngineEvent.Left -> emit(buildJsonObject { put("ev", "left"); put("reason", ev.reason) })
             is EngineEvent.TooLarge -> emit(buildJsonObject { put("ev", "error"); put("msg", "too large: ${ev.kind}") })
             is EngineEvent.TailnetChanged -> {
@@ -204,7 +233,41 @@ fun main(args: Array<String>) {
                         o.bool("images") ?: true, o.bool("codes") ?: true))
                     emit(buildJsonObject { put("ev", "policy"); put("peer", id) })
                 }
-                "send_text" -> o.str("text")?.let { engine.sendText(it, otp = o.bool("otp") == true, recipient = o.str("peer"), requestReceipt = o.bool("receipt") == true) }
+                // The CLI always runs the sensitive-text detector (PROTOCOL §9, §12.6).
+                "send_text" -> o.str("text")?.let {
+                    engine.sendText(it, otp = o.bool("otp") == true, recipient = o.str("peer"), requestReceipt = o.bool("receipt") == true,
+                        html = o.str("html"), rtf = o.str("rtf"), detectSensitive = true)
+                }
+                "clear" -> engine.clearHistory()
+                "pin" -> {
+                    val id = o.str("id")
+                    val pinned = o.bool("pinned")
+                    if (id == null || pinned == null) emit(buildJsonObject { put("ev", "error"); put("msg", "pin needs id and pinned") })
+                    else engine.setPinned(id, pinned)
+                }
+                "snippet" -> o.str("text")?.let { text ->
+                    val clip = engine.saveSnippet(text).clip
+                    if (clip == null) emit(buildJsonObject { put("ev", "error"); put("msg", "cannot save the snippet") })
+                    else emit(buildJsonObject { put("ev", "snippet"); put("id", clip.id) })
+                }
+                "copy_files" -> {
+                    val paths = o.arr("paths")?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
+                    val batch = engine.offerCopiedFiles(paths.map(::File))
+                    emit(buildJsonObject { put("ev", "batch_queued"); put("batch", batch.batch); put("ids", JsonArray(batch.ids.map(::JsonPrimitive))) })
+                }
+                "accept_batch" -> o.str("batch")?.let { batch ->
+                    for ((id, accepted) in engine.acceptBatch(batch)) {
+                        emit(buildJsonObject { put("ev", "file_answered"); put("id", id); put("accepted", accepted) })
+                    }
+                }
+                "usage" -> {
+                    val u = engine.storageUsage()
+                    emit(buildJsonObject { put("ev", "usage"); put("files", u.files); put("fileBytes", u.fileBytes); put("images", u.images); put("imageBytes", u.imageBytes) })
+                }
+                "detect" -> {
+                    val kind = o.str("text")?.let(SensitiveText::detect)
+                    emit(buildJsonObject { put("ev", "detected"); put("kind", kind?.let(::JsonPrimitive) ?: JsonNull) })
+                }
                 "send_image" -> {
                     val path = o.str("path")
                     val bytes = path?.let { runCatching { File(it).readBytes() }.getOrNull() }
@@ -254,10 +317,10 @@ fun main(args: Array<String>) {
                 "rename" -> o.str("name")?.let { engine.rename(it) }
                 "list" -> {
                     val snap = engine.snapshot()
-                    val clips = snap.history.filter { it.groupId == snap.groupId }.map { clipJson(it, null, null) }
+                    val clips = snap.history.filter { it.groupId == snap.groupId }.map { clipJson(it, null, null, history = true) }
                     emit(buildJsonObject { put("ev", "history"); put("clips", JsonArray(clips)) })
                 }
-                "members" -> emit(membersJson(engine.snapshot().members))
+                "members" -> engine.snapshot().let { emit(membersJson(it.members, it.repair)) }
                 "tailnet" -> emit(tailnetJson(engine.snapshot().tailnet))
                 "quit" -> quit()
                 else -> emit(buildJsonObject { put("ev", "error"); put("msg", "unknown command ${cmd}") })

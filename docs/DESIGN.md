@@ -368,7 +368,8 @@ same keys. `{device}` is a device name, `{n}` a count, `{size}` a formatted size
   200MB까지 보내고, 30MB가 넘으면 받는 쪽에서 확인해요." (Windows: "File Explorer" · "파일 탐색기").
 * "Receive copied files automatically" · "복사한 파일 자동으로 받기" (computers default on, phones and tablets default off):
   "Files copied on another computer arrive ready to paste, up to 30 MB." · "다른 컴퓨터에서 복사한 파일을 바로 붙여넣을 수 있게
-  받아요. 30MB까지예요." When off, batches wait in the transfer list as "{n} files copied on {device} · {size}" ·
+  받아요. 30MB까지예요." (phones and tablets: "Files copied on a computer arrive here automatically, up to 30 MB." · "컴퓨터에서
+  복사한 파일을 자동으로 받아요. 30MB까지예요."). When off, batches wait in the transfer list as "{n} files copied on {device} · {size}" ·
   "{device}에서 복사한 파일 {n}개 · {size}" with "Receive" · "받기" and "Decline" · "거절".
 * "Storage" · "저장 공간": "Received files" · "받은 파일" "{n} files · {size}" · "{n}개 · {size}", "Images in history" ·
   "기록 속 이미지" "{n} · {size}" · "{n}개 · {size}", and "Delete received files…" · "받은 파일 모두 삭제…" with confirmation

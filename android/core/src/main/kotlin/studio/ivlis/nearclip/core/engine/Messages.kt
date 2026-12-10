@@ -1,6 +1,7 @@
 package studio.ivlis.nearclip.core.engine
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -22,9 +23,12 @@ internal object Msg {
     val PONG: JsonObject = buildJsonObject { put("t", "pong") }
     val PAIR_DECLINE: JsonObject = buildJsonObject { put("t", "pair_decline") }
 
+    /** welcome.features (PROTOCOL §6.8, §11, §12.1). */
+    val FEATURES = listOf("policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1")
+
     fun welcome(device: MemberRecord, members: List<MemberRecord>, addrs: List<Endpoint>, extended: Boolean = false) = buildJsonObject {
         put("t", "welcome")
-        if (extended) putJsonArray("features") { add(kotlinx.serialization.json.JsonPrimitive("policy1")); add(kotlinx.serialization.json.JsonPrimitive("rekey1")); add(kotlinx.serialization.json.JsonPrimitive("file1")); add(kotlinx.serialization.json.JsonPrimitive("filewindow1")); add(kotlinx.serialization.json.JsonPrimitive("freshhistory1")); add(kotlinx.serialization.json.JsonPrimitive("clipreceipt1")) }
+        if (extended) putJsonArray("features") { FEATURES.forEach { add(JsonPrimitive(it)) } }
         put("device", device.toJson())
         putJsonArray("members") { members.forEach { add(it.toJson()) } }
         putJsonArray("addrs") { addrs.forEach { add(it.toJson()) } }
@@ -35,11 +39,13 @@ internal object Msg {
         putJsonArray("members") { list.forEach { add(it.toJson()) } }
     }
 
-    fun clip(c: Clip, live: Boolean, ageMs: Long? = null) = buildJsonObject {
+    /** [pin]: the stored pin state for a pin1 peer (PROTOCOL §12.4); [wire] can leave out formats that do not fit a frame. */
+    fun clip(c: Clip, live: Boolean, ageMs: Long? = null, pin: Boolean = false, wire: JsonObject = c.wireJson()) = buildJsonObject {
         put("t", "clip")
         put("live", live)
         ageMs?.let { put("ageMs", it) }
-        put("clip", c.wireJson())
+        if (pin && c.pinTs > 0) putJsonObject("pin") { put("pinned", c.pinned); put("ts", c.pinTs) }
+        put("clip", wire)
     }
 
     fun clipReceipt(id: String) = buildJsonObject {
@@ -47,10 +53,33 @@ internal object Msg {
         put("id", id)
     }
 
-    fun inv(clips: List<Tombstone>, dels: List<Tombstone>) = buildJsonObject {
+    /** The recipient did not store a manual clip because of its own settings (PROTOCOL §12.3). */
+    fun clipRefused(id: String, reason: String) = buildJsonObject {
+        put("t", "clip_receipt")
+        put("id", id)
+        put("refused", reason)
+    }
+
+    fun inv(clips: List<JsonObject>, dels: List<Tombstone>, clear: JsonObject? = null) = buildJsonObject {
         put("t", "inv")
-        putJsonArray("clips") { clips.forEach { add(it.toJson()) } }
+        putJsonArray("clips") { clips.forEach { add(it) } }
         putJsonArray("dels") { dels.forEach { add(it.toJson()) } }
+        clear?.let { put("clear", it) }
+    }
+
+    /** Clear history on every device (PROTOCOL §12.2). */
+    fun clear(id: String, ageMs: Long) = buildJsonObject {
+        put("t", "clear")
+        put("id", id)
+        put("ageMs", ageMs)
+    }
+
+    /** Pin changes (PROTOCOL §12.4). */
+    fun pin(items: List<Clip>) = buildJsonObject {
+        put("t", "pin")
+        putJsonArray("items") {
+            items.forEach { c -> add(buildJsonObject { put("id", c.id); put("pinned", c.pinned); put("ts", c.pinTs) }) }
+        }
     }
 
     fun want(ids: List<String>) = buildJsonObject {

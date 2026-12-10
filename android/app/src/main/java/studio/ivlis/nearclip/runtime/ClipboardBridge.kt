@@ -14,6 +14,7 @@ import java.io.File
  * System clipboard access. Reading needs window focus on Android 10+ (MainActivity or SendActivity);
  * writing works from the background service. Our own writes carry a marker in the ClipDescription extras so
  * they are never sent back out (DESIGN §4.3 loop safety); clips flagged EXTRA_IS_SENSITIVE are never synced.
+ * Text travels with its HTML (PROTOCOL §12.5); Android has no RTF.
  */
 class ClipboardBridge(private val context: Context) {
     private val cm: ClipboardManager = context.getSystemService(ClipboardManager::class.java)
@@ -25,7 +26,9 @@ class ClipboardBridge(private val context: Context) {
         val sensitive: Boolean
     }
 
-    data class Text(val text: String, override val stamp: Long, override val ours: Boolean, override val sensitive: Boolean) : Content
+    data class Text(
+        val text: String, override val stamp: Long, override val ours: Boolean, override val sensitive: Boolean, val html: String? = null,
+    ) : Content
 
     data class Image(val uri: Uri, val mime: String, override val stamp: Long, override val ours: Boolean, override val sensitive: Boolean) : Content
 
@@ -48,10 +51,13 @@ class ClipboardBridge(private val context: Context) {
         }
         val text = try { item.coerceToText(context)?.toString() } catch (_: Exception) { null } ?: return null
         if (text.isEmpty()) return null
-        return Text(text, desc.timestamp, ours, sensitive)
+        val html = try { item.htmlText?.takeIf { it.isNotBlank() } } catch (_: Exception) { null }
+        return Text(text, desc.timestamp, ours, sensitive, html)
     }
 
-    fun writeText(text: String, clipId: String, sensitive: Boolean = false): Boolean = set(ClipData.newPlainText(LABEL, text), clipId, sensitive)
+    /** [html]: written next to the plain text (ClipData.newHtmlText), PROTOCOL §12.5. */
+    fun writeText(text: String, clipId: String, sensitive: Boolean = false, html: String? = null): Boolean =
+        set(if (html != null) ClipData.newHtmlText(LABEL, text, html) else ClipData.newPlainText(LABEL, text), clipId, sensitive)
 
     fun clearCode(id: String, text: String, written: Long?) {
         if (written == null || stamp() != written) return
