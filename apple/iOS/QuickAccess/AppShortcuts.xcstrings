@@ -1,0 +1,76 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Get latest item from ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName} 최근 항목 가져오기"
+          }
+        }
+      }
+    },
+    "Get the latest item from ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}에서 최근 항목 가져오기"
+          }
+        }
+      }
+    },
+    "Send clipboard with ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}으로 클립보드 보내기"
+          }
+        }
+      }
+    },
+    "Send my clipboard with ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}에서 클립보드 보내기"
+          }
+        }
+      }
+    },
+    "Send text to my devices with ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}으로 내 기기에 텍스트 보내기"
+          }
+        }
+      }
+    },
+    "Send text with ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}으로 텍스트 보내기"
+          }
+        }
+      }
+    },
+    "Send verification code with ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}으로 인증번호 보내기"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

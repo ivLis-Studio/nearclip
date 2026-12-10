@@ -1,0 +1,206 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Clipboard": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "클립보드"
+          }
+        }
+      }
+    },
+    "Get Latest Item": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 항목 가져오기"
+          }
+        }
+      }
+    },
+    "Gets the text of your newest item in Nearclip. Sensitive info and verification codes are skipped.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip 최근 항목의 텍스트를 가져와요. 민감한 정보와 인증번호는 건너뛰어요."
+          }
+        }
+      }
+    },
+    "Latest Item": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 항목"
+          }
+        }
+      }
+    },
+    "Nearclip is locked": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip이 잠겨 있어요"
+          }
+        }
+      }
+    },
+    "No items yet": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 항목이 없어요"
+          }
+        }
+      }
+    },
+    "No other devices yet": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 다른 기기가 없음"
+          }
+        }
+      }
+    },
+    "No recent text": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 텍스트가 없어요"
+          }
+        }
+      }
+    },
+    "Nothing to send": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보낼 항목이 없어요"
+          }
+        }
+      }
+    },
+    "Opens Nearclip and sends what you copied to your other devices.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip을 열고 복사한 내용을 내 다른 기기로 보내요."
+          }
+        }
+      }
+    },
+    "Send ${text} to my devices": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${text}을(를) 내 기기로 보내기"
+          }
+        }
+      }
+    },
+    "Send Clipboard": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "클립보드 보내기"
+          }
+        }
+      }
+    },
+    "Send Text": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "텍스트 보내기"
+          }
+        }
+      }
+    },
+    "Send Text to My Devices": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 기기로 텍스트 보내기"
+          }
+        }
+      }
+    },
+    "Send clipboard": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "클립보드 보내기"
+          }
+        }
+      }
+    },
+    "Sends the text to your other devices, as if you had copied it here.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "여기서 복사한 것처럼 텍스트를 내 다른 기기로 보내요."
+          }
+        }
+      }
+    },
+    "Syncing paused": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동기화 일시정지됨"
+          }
+        }
+      }
+    },
+    "Target": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대상"
+          }
+        }
+      }
+    },
+    "Text": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "텍스트"
+          }
+        }
+      }
+    },
+    "What do you want to send?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "무엇을 보낼까요?"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
