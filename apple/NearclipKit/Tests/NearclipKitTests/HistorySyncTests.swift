@@ -147,6 +147,73 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertNil(a.node.queue.sync { a.node.store.state.clear })
     }
 
+    func testAClearKeepsAClipPinnedElsewhereWhileTheClearingDeviceWasAway() throws {
+        let clock = FakeClock()
+        let a = try peer("Alpha", clock: clock), b = try peer("Bravo", clock: clock)
+        pair(a, b)
+        let note = try XCTUnwrap(a.node.sendText("pinned on Bravo while Alpha is away"))
+        let other = try XCTUnwrap(a.node.sendText("unpinned everywhere"))
+        _ = arrived(b, note.id)
+        _ = arrived(b, other.id)
+        a.goOffline(from: b)
+        clock.advance(1_000)
+        b.node.setPinned(true, id: note.id)
+        b.waitUntil("pinned on Bravo") { b.clip(note.id)?.pinned == true }
+        clock.advance(1_000)
+        a.node.clearHistory()
+        a.waitUntil("cleared on Alpha") { a.clip(note.id) == nil && a.clip(other.id) == nil }
+        XCTAssertEqual(a.node.queue.sync { a.node.store.state.clearTombstones?.contains(note.id) }, true)
+        a.comeBack(to: b)
+        b.waitUntil("Bravo applies the clear") { b.clip(other.id) == nil }
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(b.clip(note.id)?.pinned, true, "the clear tombstone stays out of the inventory for a clear1 peer")
+    }
+
+    func testInventoryDeletionsKeepPinsFromBeforeTheMarkerButADelMessageDoesNot() throws {
+        let clock = FakeClock()
+        let a = try peer("Alpha", clock: clock)
+        let pinned = try XCTUnwrap(a.node.sendText("pinned before the marker"))
+        a.node.setPinned(true, id: pinned.id)
+        a.waitUntil("pinned") { a.clip(pinned.id)?.pinned == true }
+        clock.advance(1_000)
+        a.node.clearHistory()
+        clock.advance(1_000)
+        let newer = try XCTUnwrap(a.node.sendText("copied after the marker"))
+        let pinnedNewer = try XCTUnwrap(a.node.sendText("pinned after the marker"))
+        a.node.setPinned(true, id: pinnedNewer.id)
+        a.waitUntil("pinned") { a.clip(pinnedNewer.id)?.pinned == true }
+        // An older version lists its clear tombstones to every peer (§12.2).
+        let now = clock.now
+        a.node.queue.sync {
+            a.node.applyDeletes([IdTs(id: pinned.id, ts: now), IdTs(id: newer.id, ts: now), IdTs(id: pinnedNewer.id, ts: now)],
+                                from: nil, fromInventory: true)
+        }
+        XCTAssertEqual(a.clip(pinned.id)?.pinned, true)
+        XCTAssertNil(a.node.queue.sync { a.node.store.state.tombstones[pinned.id] })
+        XCTAssertNil(a.clip(newer.id))
+        XCTAssertNil(a.clip(pinnedNewer.id), "a pin newer than the marker is not protected")
+        a.node.queue.sync { a.node.applyDeletes([IdTs(id: pinned.id, ts: now)], from: nil) }
+        XCTAssertNil(a.clip(pinned.id), "a del message still deletes a pinned clip")
+    }
+
+    func testPinsFrom13GetTheOldestPinTimeAndSync() throws {
+        let a = try peer("Alpha"), b = try peer("Bravo")
+        pair(a, b)
+        let old = try XCTUnwrap(a.node.sendText("pinned in 1.3"))
+        _ = arrived(b, old.id)
+        b.goOffline(from: a)
+        a.node.setPinned(true, id: old.id)
+        a.waitUntil("pinned") { a.clip(old.id)?.pinned == true }
+        // As 1.3 stored it: pinned, with no pin time, and never sent.
+        a.node.queue.sync { _ = a.node.store.update(old.id) { $0.pinTs = nil } }
+        try a.restart()
+        XCTAssertEqual(a.clip(old.id)?.pinTs, 1)
+        XCTAssertEqual(a.clip(old.id)?.pinned, true)
+        b.comeBack(to: a)
+        b.waitUntil("the 1.3 pin reaches Bravo") { b.clip(old.id)?.pinned == true }
+        XCTAssertEqual(b.clip(old.id)?.pinTs, 1)
+    }
+
     // MARK: §12.4 Pins and snippets
 
     func testPinsFollowTheNewestChangeAndCatchUpAfterBeingAway() throws {

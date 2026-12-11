@@ -43,6 +43,8 @@ internal class PersistedState(
     var newestLocalTs: Long = 0,
     val policies: HashMap<String, studio.ivlis.nearclip.core.model.SyncPolicy> = HashMap(),
     var clearMarker: ClearMarker? = null,
+    /** Ids of the tombstones made by applying a clear marker (PROTOCOL §12.2); each goes when its tombstone goes. */
+    val clearTombstones: HashSet<String> = HashSet(),
     val pendingPins: LinkedHashMap<String, PendingPin> = LinkedHashMap(),
     /** When this device installed a rotated group key (PROTOCOL §12.8); 0 = never in this group. */
     var rekeyedAt: Long = 0,
@@ -77,6 +79,9 @@ internal object Persistence {
         }
         o.obj("lastSeen")?.forEach { (pid, _) -> o.obj("lastSeen")?.long(pid)?.let { st.lastSeen[pid] = it } }
         o.obj("tombstones")?.let { t -> t.keys.forEach { cid -> t.long(cid)?.let { st.tombstones[cid] = it } } }
+        o.arr("clearTombstones")?.forEach { e ->
+            (e as? JsonPrimitive)?.contentOrNull?.takeIf { st.tombstones.containsKey(it) }?.let { st.clearTombstones.add(it) }
+        }
         o.obj("policies")?.forEach { (id, v) -> (v as? JsonObject)?.let { st.policies[id] = studio.ivlis.nearclip.core.model.SyncPolicy.from(it) } }
         o.obj("clearMarker")?.let { m ->
             val mid = normalizeId(m.str("id"))
@@ -111,6 +116,7 @@ internal object Persistence {
         }
         putJsonObject("lastSeen") { st.lastSeen.forEach { (pid, ts) -> put(pid, ts) } }
         putJsonObject("tombstones") { st.tombstones.forEach { (cid, ts) -> put(cid, ts) } }
+        put("clearTombstones", JsonArray(st.clearTombstones.map(::JsonPrimitive)))
         st.clearMarker?.let { m -> putJsonObject("clearMarker") { put("id", m.id); put("at", m.at); put("group", m.group) } }
         putJsonObject("pendingPins") {
             st.pendingPins.forEach { (cid, p) -> putJsonObject(cid) { put("pinned", p.pinned); put("ts", p.ts); put("at", p.at) } }
@@ -175,7 +181,11 @@ internal object Persistence {
                     sensitive = c.str("sensitive"),
                     snippet = c.bool("snippet") == true,
                     refused = c.str("refused"),
-                ),
+                ).let { clip ->
+                    // A pin from before pins synced (1.3) has no pinTs: it counts as the oldest possible pin change, so it is
+                    // advertised and a later change on another device still wins (PROTOCOL §12.4). The next save keeps it.
+                    if (clip.pinned && clip.pinnable && clip.pinTs == 0L) clip.copy(pinTs = 1) else clip
+                },
             )
         }
         out.sortByDescending { it.orderingTs }

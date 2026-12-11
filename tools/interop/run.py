@@ -702,6 +702,50 @@ def scenario_clear(x_impl, x_cmd, y_impl, y_cmd, tmp):
     finally:
         x.quit(); y.quit()
 
+def scenario_clear_pins(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """12.2 with 12.4: Y pins a clip while X is offline, then X clears its history before they meet again. X's clear
+    must not delete the clip Y pinned (its tombstone stays out of X's inventory for Y), while it still removes Y's
+    unpinned clips, and deleting a pinned clip on purpose still removes it on the other device."""
+    x = Peer(x_impl, x_cmd, f"{x_impl}-clearer", state=tempfile.mkdtemp(dir=tmp))
+    y = Peer(y_impl, y_cmd, f"{y_impl}-pinner", state=tempfile.mkdtemp(dir=tmp))
+    try:
+        pair_qr(x, y)
+        keep, drop = f"pinned offline {tag()}", f"cleared {tag()}"
+        for text in (keep, drop):
+            y.mark()
+            x.send(cmd="send_text", text=text)
+            y.expect("synced clip", is_clip(text=text))
+        keep_id = history_by_text(y)[keep]["id"]
+        y.mark()
+        x.quit()
+        y.expect("X offline", lambda e: e.get("ev") == "peer_down" and e.get("id") == x.id, timeout=30)
+        y.send(cmd="pin", id=keep_id, pinned=True)
+        wait_until("pinned on Y", lambda: entry_with(y, keep, "pinned"))
+        y.quit()
+        x.restart()
+        x.send(cmd="clear")
+        wait_until("X cleared both clips", lambda: not ({keep, drop} & set(history_by_text(x))))
+        y.restart()
+        x.mark()
+        y.send(cmd="connect", host="127.0.0.1", port=x.port)
+        x.expect("Y back", lambda e: e.get("ev") == "peer_up" and e.get("id") == y.id, timeout=30)
+        wait_until("Y applies the clear", lambda: drop not in history_by_text(y))
+        time.sleep(1.5)
+        held = history_by_text(y)
+        assert keep in held, f"X's clear deleted the clip Y pinned: {sorted(held)}"
+        assert held[keep].get("pinned"), "the clip Y pinned lost its pin"
+        deliberate = f"pinned then deleted {tag()}"
+        y.mark()
+        x.send(cmd="send_text", text=deliberate)
+        y.expect("clip", is_clip(text=deliberate))
+        did = history_by_text(x)[deliberate]["id"]
+        x.send(cmd="pin", id=did, pinned=True)
+        wait_until("pinned on Y", lambda: entry_with(y, deliberate, "pinned"))
+        x.send(cmd="delete", id=did)
+        wait_until("a deliberate delete removes the pinned clip on Y", lambda: deliberate not in history_by_text(y))
+    finally:
+        x.quit(); y.quit()
+
 def scenario_pins(x_impl, x_cmd, y_impl, y_cmd, tmp):
     """12.4: pins sync live and through catch-up; snippets arrive pinned and are not applied; codes are never pinned."""
     x = Peer(x_impl, x_cmd, f"{x_impl}-pins", state=tempfile.mkdtemp(dir=tmp))
@@ -900,7 +944,7 @@ def main():
     ap.add_argument("--impl", action="append", default=[], help="name=command")
     ap.add_argument("--only", default="")
     ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,mesh,readd,remote,"
-                                                    "clear,pins,refused,rich,sensitive,fileclip,repair")
+                                                    "clear,clear-pins,pins,refused,rich,sensitive,fileclip,repair")
     ap.add_argument("--keep", action="store_true", help="keep temp state dirs")
     args = ap.parse_args()
     impls = detect()
@@ -926,6 +970,7 @@ def main():
             cases.append((f"file recovery {xi:>6} sends   {yi:<6}", scenario_file_recovery, (xi, xc, yi, yc, tmp)))
         cases.append((f"remote        {xi:>6} meets   {yi:<6}", scenario_remote, (xi, xc, yi, yc, tmp)))
         cases.append((f"clear         {xi:>6} clears  {yi:<6}", scenario_clear, (xi, xc, yi, yc, tmp)))
+        cases.append((f"clear+pins    {xi:>6} clears  {yi:<6}", scenario_clear_pins, (xi, xc, yi, yc, tmp)))
         cases.append((f"pins          {xi:>6} pins    {yi:<6}", scenario_pins, (xi, xc, yi, yc, tmp)))
         cases.append((f"refused       {xi:>6} sends   {yi:<6}", scenario_refused, (xi, xc, yi, yc, tmp)))
         cases.append((f"rich text     {xi:>6} sends   {yi:<6}", scenario_rich, (xi, xc, yi, yc, tmp)))
@@ -945,7 +990,7 @@ def main():
     if args.scenarios:
         wanted = {"pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
                   "readd": scenario_readd, "remote": scenario_remote, "files": scenario_files, "file-recovery": scenario_file_recovery,
-                  "clip-receipts": scenario_clip_receipts, "clear": scenario_clear, "pins": scenario_pins,
+                  "clip-receipts": scenario_clip_receipts, "clear": scenario_clear, "clear-pins": scenario_clear_pins, "pins": scenario_pins,
                   "refused": scenario_refused, "rich": scenario_rich, "sensitive": scenario_sensitive,
                   "fileclip": scenario_fileclip, "repair": scenario_repair}
         keep = {wanted[s] for s in args.scenarios.split(",") if s in wanted}

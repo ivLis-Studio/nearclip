@@ -943,7 +943,11 @@ class NearclipEngine(
         if (unpinned.size > maxItems) for (c in unpinned.drop(maxItems)) drop.add(c.id)
         for (id in drop) removeFromHistory(id)
         val tombCutoff = now - 30 * DAY
-        if (st.tombstones.values.removeAll { it < tombCutoff }) markPersist()
+        if (st.tombstones.values.removeAll { it < tombCutoff }) {
+            // A clear tombstone goes with its tombstone (PROTOCOL §12.2).
+            st.clearTombstones.retainAll(st.tombstones.keys)
+            markPersist()
+        }
         st.clearMarker?.let { m ->
             if (m.group != group.id || m.at < tombCutoff) {
                 st.clearMarker = null
@@ -1852,7 +1856,9 @@ class NearclipEngine(
                 }
             }
         }
-        val dels = st.tombstones.filter { it.value >= now - 30 * DAY }.map { Tombstone(it.key, it.value) }
+        // Tombstones of a clear stay out for clear1 peers: the marker clears there and keeps their pins (PROTOCOL §12.2).
+        val dels = st.tombstones.filter { it.value >= now - 30 * DAY && !(s.supportsClear && it.key in st.clearTombstones) }
+            .map { Tombstone(it.key, it.value) }
         val clear = clearMarker()?.takeIf { s.supportsClear }?.let { m ->
             buildJsonObject { put("id", m.id); put("ageMs", (now - m.at).coerceAtLeast(0)) }
         }
@@ -1864,7 +1870,10 @@ class NearclipEngine(
     private fun handleInventory(s: MemberSession, obj: JsonObject) {
         // The clear marker comes before deletions and clips (PROTOCOL §12.2).
         obj.obj("clear")?.let { handleClear(s, it) }
-        applyDeletes(parseIdTs(obj, "dels"), s)
+        val marker = clearMarker()
+        // A pinned clip the marker covers stays: its deletion may come from a clear where it was not pinned (PROTOCOL §12.2).
+        // Live del messages still delete pinned clips (§12.4).
+        applyDeletes(parseIdTs(obj, "dels").filter { d -> marker == null || index[d.id]?.let { it.pinned && it.orderingTs <= marker.at } != true }, s)
         val now = clock()
         val entries = obj.arr("clips")?.objects().orEmpty().mapNotNull { o ->
             val id = normalizeId(o.str("id")) ?: return@mapNotNull null
@@ -1876,7 +1885,6 @@ class NearclipEngine(
         if (ownRecord.historyToken != null && !s.supportsFreshHistory) return
         val cutoff = if (retentionDays > 0) now - retentionDays * DAY else 0L
         if (s.supportsClipReceipts) entries.forEach { entry -> index[entry.id]?.let { sendClipReceipt(s, it) } }
-        val marker = clearMarker()
         val want = entries.filter { e ->
             if (index.containsKey(e.id) || st.tombstones.containsKey(e.id) || e.id in s.requested) return@filter false
             // Pinned clips are requested beyond retention and the clear marker (PROTOCOL §12.2, §12.4).
@@ -1933,7 +1941,8 @@ class NearclipEngine(
 
     /**
      * Deletes every unpinned clip of the group ordered at or before [at] with fresh tombstones, keeps the marker, and passes
-     * it on: as a marker to clear1 sessions, as the tombstones to the others.
+     * it on: as a marker to clear1 sessions, as the tombstones to the others. The tombstones are remembered as clear
+     * tombstones, which inventories for clear1 peers leave out.
      */
     private fun applyClear(id: String, at: Long, from: MemberSession?) {
         val now = clock()
@@ -1941,6 +1950,7 @@ class NearclipEngine(
         for (c in history.toList()) {
             if (c.groupId != group.id || c.pinned || c.orderingTs > at) continue
             st.tombstones[c.id] = now
+            st.clearTombstones.add(c.id)
             removeFromHistory(c.id)
             pendingLive.remove(c.id)
             fresh.add(Tombstone(c.id, now))

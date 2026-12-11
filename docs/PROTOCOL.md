@@ -675,10 +675,18 @@ device never received. Pinned clips (12.4) stay.
   the current group whose local ordering time (6.1) is ≤ `at`, records tombstones with `ts = now`, stores the marker, and
   sends `{"t":"clear","id":…,"ageMs":now - at}` to every other open `clear1` session and
   `{"t":"del","items":[the new tombstones]}` to every session without `clear1`.
+* The tombstones that applying a marker records are **clear tombstones**, persisted as such and dropped with the
+  tombstone. `inv` to a `clear1` peer leaves them out of `dels`: that peer applies the marker instead, which keeps the
+  clips pinned there. `inv` to a peer without `clear1` lists them like any tombstone. A clip pinned on a device the clearing
+  device had not heard from yet therefore stays there, while the clearing device keeps its tombstone and does not take
+  the clip back until that tombstone expires.
 * Receiving `clear`: ignore it when `id` equals the stored marker's id or `now - clamp(ageMs)` ≤ the stored `at`. Otherwise
   apply `{id, at: now - clamp(ageMs)}` (forwarding excludes the session it came from).
 * `inv` sent to a `clear1` peer carries the stored marker as `"clear":{"id":…,"ageMs":now - at}` and an `ageMs`
   (`now -` local ordering time) on every `clips` entry. A receiver processes `inv.clear` before `dels` and `clips`.
+* Applying `inv.dels`, a receiver keeps a clip that is pinned here and whose local ordering time is ≤ its marker's `at`
+  (no tombstone, no forward). Such a tombstone comes from a clear on a device that had not seen the pin yet (1.4.0 listed
+  clear tombstones to every peer). A deliberate deletion of a pinned clip still reaches online devices as `del` (6.3).
 * A device never requests (`want`) an inventory entry, and never stores a received `clip`, whose ordering time in its
   own clock (`now - ageMs`, or `min(ts, now)` without `ageMs`) is ≤ its marker's `at`, unless the entry or message says the
   clip is pinned (12.4). A live clip that was just copied is always newer than any marker.
@@ -705,6 +713,8 @@ Unknown `refused` values are shown as a generic refusal.
 ### 12.4 Synced pins and snippets (`pin1`)
 
 Every stored clip has `pinned` and `pinTs` (the time of the last pin change, 0 when never changed).
+A clip that was pinned before pins synced (1.3, no `pinTs`) loads with `pinTs = 1`, the oldest possible pin change: it
+reaches the other devices, and any later pin or unpin there still wins.
 
 ```json
 {"t":"pin","items":[{"id":"<uuid>","pinned":true,"ts":1792800000000}]}

@@ -34,6 +34,11 @@ public sealed partial class NearclipNode
     /// <summary>A clip with this local ordering time was cleared: it is not requested or stored again.</summary>
     bool IsCleared(long order) => CurrentMarker() is { } marker && order <= marker.At;
 
+    /// <summary>A del from an inventory leaves a clip that is pinned here and at or before the clear marker: such a
+    /// tombstone comes from a clear on a device that had not seen the pin (PROTOCOL.md §12.2). A live del still deletes it
+    /// (§6.3).</summary>
+    bool KeptByMarker(string id) => _store.Get(id) is { Pinned: true } sc && IsCleared(sc.OrderingTs);
+
     void HandleClear(JsonElement o, PeerSession s)
     {
         if (!s.SupportsClear || !Guid.TryParseExact(Str(o, "id"), "D", out var guid)) return;
@@ -44,7 +49,8 @@ public sealed partial class NearclipNode
     }
 
     /// <summary>Deletes every unpinned clip of the group up to the marker, stores the marker and passes it on: as
-    /// <c>clear</c> to <c>clear1</c> peers, as the new tombstones to the others.</summary>
+    /// <c>clear</c> to <c>clear1</c> peers, as the new tombstones to the others. The tombstones are clear tombstones,
+    /// which inventories for <c>clear1</c> peers leave out (§12.2).</summary>
     void ApplyMarker(ClearMarker marker, PeerSession? from)
     {
         var now = Now();
@@ -53,6 +59,7 @@ public sealed partial class NearclipNode
         foreach (var it in cleared)
         {
             _store.State.Tombstones[it.Id] = it.Ts;
+            _store.State.ClearTombstones.Add(it.Id);
             _store.Remove(it.Id);
             _store.State.PendingPins.Remove(it.Id);
         }
@@ -180,6 +187,7 @@ public sealed partial class NearclipNode
 
     internal string? ClearMarkerId => Q.Invoke(() => CurrentMarker()?.Id);
     internal bool IsTombstoned(string id) => Q.Invoke(() => _store.State.Tombstones.ContainsKey(Ids.Norm(id)));
+    internal bool IsClearTombstone(string id) => Q.Invoke(() => _store.State.ClearTombstones.Contains(Ids.Norm(id)));
     internal int PendingPinCount => Q.Invoke(() => _store.State.PendingPins.Count);
     internal long LastClipboardAction => Q.Invoke(() => _newestLocalTs);
 

@@ -208,8 +208,11 @@ Decisions / interpretations:
 - Clear history also drops unpinned clips of earlier groups on this device (no tombstones for them).
 - A refusal is only sent for a clip that would otherwise be accepted (not tombstoned, addressed here, not expired); a
   clip this device already has always gets a positive receipt. Unknown `refused` values are kept, cut to 32 characters.
-- Pins from 1.3 (`pinTs` 0) are not migrated: they stay pinned here and lose to any pin message. Pending pins are
-  persisted (at most 1000, 30 days).
+- Pins from 1.3 (`pinTs` 0) load with `pinTs = 1` (1.4.2, PROTOCOL.md §12.4): they now reach the other devices and still
+  lose to any later pin change. Pending pins are persisted (at most 1000, 30 days).
+- Tombstones made by a clear are kept as clear tombstones (`ClearTombstones`) and left out of `inv` for `clear1` peers;
+  `inv` dels for a pinned clip at or before the marker are ignored (PROTOCOL.md §12.2). Until 1.4.1 a clear on one device
+  could delete a clip pinned on another one that the clearing device did not know about.
 - Formats live in `blobs/<id>.fmt` (vault JSON) and are loaded with the history; a clip frame that would be too large
   goes without them.
 - Copied batches: `batch_queued.ids` lists every transfer (devices × files) and is empty when no device can take the

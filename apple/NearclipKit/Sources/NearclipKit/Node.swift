@@ -1492,7 +1492,11 @@ public final class NearclipNode: @unchecked Sendable {
             }
             clips += pins.sorted { ($0.pinTs ?? 0) > ($1.pinTs ?? 0) }.prefix(500).map(entry)
         }
-        let dels = store.state.tombstones.filter { $0.value >= now - 30 * 86_400_000 }.map { IdTs(id: $0.key, ts: $0.value) }
+        // A `clear1` peer learns a clear from the marker, which keeps its pinned clips; the tombstones the clear left
+        // here would delete those (§12.2).
+        let cleared = s.supportsClear ? (store.state.clearTombstones ?? []) : []
+        let dels = store.state.tombstones.filter { $0.value >= now - 30 * 86_400_000 && !cleared.contains($0.key) }
+            .map { IdTs(id: $0.key, ts: $0.value) }
         var msg = InvMsg(clips: clips, dels: dels)
         if s.supportsClear, let m = clearMarker { msg.clear = ClearRef(id: m.id, ageMs: max(0, now - m.at)) }
         s.sendJSON(msg)
@@ -1501,7 +1505,7 @@ public final class NearclipNode: @unchecked Sendable {
     private func handleInventory(_ m: InvMsg, from s: PeerSession) {
         // The clear marker first, then deletions, then clips (§12.2).
         if let clear = m.clear { receiveClear(id: clear.id, ageMs: clear.ageMs, from: s) }
-        applyDeletes(m.dels ?? [], from: s)
+        applyDeletes(m.dels ?? [], from: s, fromInventory: true)
         if ownRecord.historyToken != nil && !s.supportsFreshHistory { return }
         let now = currentMs()
         var want: [String] = []
@@ -1543,11 +1547,16 @@ public final class NearclipNode: @unchecked Sendable {
         }
     }
 
-    private func applyDeletes(_ items: [IdTs], from s: PeerSession?) {
+    /// `fromInventory`: a pinned clip from before the clear marker stays. Such a tombstone comes from a clear on a device
+    /// that had not seen the pin (an older version lists those tombstones to every peer); a deliberate deletion of a
+    /// pinned clip reaches the devices that are online as a `del` message (§6.3, §12.2).
+    func applyDeletes(_ items: [IdTs], from s: PeerSession?, fromInventory: Bool = false) {
+        let marker = fromInventory ? clearMarker : nil
         var fresh: [IdTs] = []
         for it in items {
             let id = it.id.lowercased()
             guard store.state.tombstones[id] == nil else { continue }
+            if let marker, let sc = store.clip(id), sc.pinned, sc.orderingTs <= marker.at { continue }
             store.state.tombstones[id] = it.ts
             store.state.pendingPins?[id] = nil
             store.remove(id)

@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -44,6 +45,8 @@ public sealed class HistoryTests : IDisposable
     }
 
     static StoredClip? Find(TestPeer p, string id) => p.Node.Snapshot().History.FirstOrDefault(c => c.Id == id);
+
+    static List<string> IdsIn(JsonElement message, string key) => WireJson.ReadIdTs(message, key).Select(x => x.Id).ToList();
 
     // ---------------------------------------------------------------- §12.2
 
@@ -109,6 +112,97 @@ public sealed class HistoryTests : IDisposable
         Assert.Null(a.Node.ClearMarkerId);
     }
 
+    /// <summary>The tombstones a clear leaves are clear tombstones: an inventory for a clear1 peer leaves them out (that peer
+    /// applies the marker, which keeps what is pinned there), an older peer still gets them, live and in its inventory.</summary>
+    [Fact]
+    public void ClearTombstones_StayOutOfInventoriesForClear1Peers_AndExpireWithTheirTombstones()
+    {
+        var clock = new FakeClock();
+        var a = Peer("Clear inv", clock);
+        var cleared = a.Node.SendText("cleared")!;
+        var pinned = a.Node.SendText("pinned")!;
+        a.Node.SetPinned(pinned.Id, true);
+        Until(() => Find(a, pinned.Id)?.Pinned == true, "pinned");
+        using (var older = new ScriptedMember(a, features: false))
+        using (var current = new ScriptedMember(a, features: true))
+        {
+            older.Next("inv");
+            current.Next("inv");
+            a.Node.ClearHistory();
+            // Online peers still hear of the clear as del (no clear1) or as clear.
+            Assert.Equal(new[] { cleared.Id }, IdsIn(older.Next("del"), "items"));
+            Assert.Equal(a.Node.ClearMarkerId, WireJson.Str(current.Next("clear"), "id"));
+            // An ordinary del for a clip that already has a clear tombstone changes nothing.
+            current.Send(WireJson.Delete([new IdTs(cleared.Id, clock.Now)]));
+            current.Sync();
+        }
+        var deleted = a.Node.SendText("deleted on purpose")!;
+        a.Node.Delete([deleted.Id]);
+        Until(() => a.Node.IsTombstoned(deleted.Id), "deleted");
+        Assert.True(a.Node.IsClearTombstone(cleared.Id));
+        Assert.False(a.Node.IsClearTombstone(deleted.Id));
+
+        using (var older = new ScriptedMember(a, features: false))
+        {
+            var inv = older.Next("inv");
+            Assert.Equal(new[] { cleared.Id, deleted.Id }.Order(), IdsIn(inv, "dels").Order());
+            Assert.Null(WireJson.Prop(inv, "clear"));
+        }
+        using (var current = new ScriptedMember(a, features: true))
+        {
+            var inv = current.Next("inv");
+            Assert.Equal(new[] { deleted.Id }, IdsIn(inv, "dels"));
+            Assert.Equal(a.Node.ClearMarkerId, WireJson.Str(WireJson.Prop(inv, "clear")!.Value, "id"));
+        }
+
+        // A clear tombstone goes with its tombstone after 30 days.
+        clock.Advance(TimeSpan.FromDays(31));
+        Until(() => !a.Node.IsTombstoned(cleared.Id), "tombstone expiry");
+        Assert.False(a.Node.IsClearTombstone(cleared.Id));
+    }
+
+    /// <summary>Applying an inventory's dels keeps a clip that is pinned here and at or before the clear marker (a clear
+    /// tombstone from a device that had not seen the pin): no tombstone, no forward. Unpinned clips and clips newer than
+    /// the marker are deleted, and a live del still deletes a pinned clip (§6.3).</summary>
+    [Fact]
+    public void InventoryDels_KeepPinnedClipsTheMarkerCovers_AndALiveDelStillDeletesThem()
+    {
+        var clock = new FakeClock();
+        var a = Peer("Inv dels", clock);
+        var pinnedOld = a.Node.SendText("pinned before the clear")!;
+        a.Node.SetPinned(pinnedOld.Id, true);
+        Until(() => Find(a, pinnedOld.Id)?.Pinned == true, "pinned");
+        clock.Advance(TimeSpan.FromMinutes(10));
+        var plainNew = a.Node.SendText("unpinned, after the clear")!;
+        var pinnedNew = a.Node.SendText("pinned, after the clear")!;
+        a.Node.SetPinned(pinnedNew.Id, true);
+        Until(() => Find(a, pinnedNew.Id)?.Pinned == true, "pinned too");
+        using var observer = new ScriptedMember(a, features: false);
+        using var peer = new ScriptedMember(a, features: true);
+        observer.Next("inv");
+        peer.Next("inv");
+
+        // A clear five minutes ago, and tombstones for all three clips.
+        var marker = Ids.New();
+        var now = clock.Now;
+        peer.Send(WireJson.Inventory([], [new IdTs(pinnedOld.Id, now), new IdTs(plainNew.Id, now), new IdTs(pinnedNew.Id, now)],
+            (marker, (long)TimeSpan.FromMinutes(5).TotalMilliseconds)));
+        peer.Sync();
+        Assert.Equal(marker, a.Node.ClearMarkerId);
+        Assert.True(Find(a, pinnedOld.Id)?.Pinned);
+        Assert.False(a.Node.IsTombstoned(pinnedOld.Id));
+        Assert.Null(Find(a, plainNew.Id));
+        Assert.Null(Find(a, pinnedNew.Id));
+        Assert.False(a.Node.IsClearTombstone(plainNew.Id));
+        Assert.Equal(new[] { plainNew.Id, pinnedNew.Id }.Order(), IdsIn(observer.Next("del"), "items").Order());
+
+        // A live del deletes a pinned clip whatever the marker covers.
+        a.Mark();
+        peer.Send(WireJson.Delete([new IdTs(pinnedOld.Id, clock.Now)]));
+        a.Wait<NodeEvent.ClipsDeleted>("live del", e => e.Ids.Contains(pinnedOld.Id));
+        Assert.True(a.Node.IsTombstoned(pinnedOld.Id));
+    }
+
     // ---------------------------------------------------------------- §12.4
 
     [Fact]
@@ -164,6 +258,35 @@ public sealed class HistoryTests : IDisposable
         Thread.Sleep(800);
         Assert.Null(Find(b, oldPlain.Id));
         Assert.NotNull(Find(b, oldPinned.Id));
+    }
+
+    /// <summary>A clip pinned before pins synced (1.3, pinTs 0) loads with pinTs 1, the oldest possible pin change: a pin1
+    /// peer learns about the pin from the inventory, and any later pin change still wins.</summary>
+    [Fact]
+    public void PinsFrom13_LoadAsTheOldestPinChange_AndAreAdvertised()
+    {
+        var a = Peer("Pinned in 1.3");
+        var gid = a.Node.Snapshot().GroupId;
+        a.Node.Dispose();
+        var pinned = new Clip(Ids.New(), Clock.NowMs(), a.Id, "text", Text: "pinned in 1.3");
+        var code = new Clip(Ids.New(), Clock.NowMs(), a.Id, "text", Text: "482915", Otp: true);
+        using (var queue = new SerialQueue("test-seed"))
+        using (var store = new NodeStore(a.Dir, a.Name, queue, new FileSecretStore(Path.Combine(a.Dir, "secrets"))))
+        {
+            store.Add(new StoredClip(pinned, gid, true, Clock.NowMs(), null, null), null);
+            store.Add(new StoredClip(code, gid, true, Clock.NowMs(), null, null), null);
+            store.SaveNow();
+        }
+        a.Restart();
+        Assert.Equal(1, Find(a, pinned.Id)!.PinTs);
+        Assert.Equal(0, Find(a, code.Id)!.PinTs); // codes cannot be pinned
+
+        using var peer = new ScriptedMember(a, features: true);
+        var entry = WireJson.Arr(peer.Next("inv"), "clips").Single(x => WireJson.Str(x, "id") == pinned.Id);
+        Assert.True(WireJson.Bool(entry, "pinned"));
+        Assert.Equal(1, WireJson.Long(entry, "pinTs"));
+        peer.Send(WireJson.Pin([(pinned.Id, false, 2L)]));
+        a.Wait<NodeEvent.ClipUpdated>("a later unpin wins", e => e.Clip.Id == pinned.Id && !e.Clip.Pinned);
     }
 
     [Fact]
@@ -489,5 +612,86 @@ public sealed class HistoryTests : IDisposable
             ["v"] = "1", ["id"] = c.Id, ["nm"] = "Repair C", ["pf"] = "cli", ["gt"] = "0123456789abcdef",
         }, [new Endpoint("127.0.0.1", 9)]));
         a.Wait<NodeEvent.MembersChanged>("mismatch", e => e.Repair?.GetValueOrDefault(c.Id) == "mismatch");
+    }
+
+    // ---------------------------------------------------------------- scripted member
+
+    /// <summary>A member session the test drives by hand (PROTOCOL.md §4): it has the group key, so the node takes it as a
+    /// member. Its welcome advertises no features at all (an older device: no clear1, no pin1) or every feature of this
+    /// build. It reads what the node sends and sends what the test gives it.</summary>
+    sealed class ScriptedMember : IDisposable
+    {
+        readonly TcpClient _tcp;
+        readonly NetworkStream _stream;
+        readonly FrameCipher _send;
+        readonly FrameCipher _recv;
+
+        public string Id { get; } = Ids.New();
+
+        public ScriptedMember(TestPeer node, bool features)
+        {
+            var key = node.Node.GroupKey;
+            _tcp = new TcpClient("127.0.0.1", node.Port) { NoDelay = true };
+            _stream = _tcp.GetStream();
+            using var eph = new EphemeralKey();
+            var hello = WireJson.HelloMember(Id, NcCrypto.GroupTag(key), eph.PublicX963, NcCrypto.Random(16));
+            _stream.Write(Framing.Encode(hello));
+            var reply = Read(10) ?? throw new XunitException("no hello from " + node.Name);
+            using var doc = JsonDocument.Parse(reply);
+            if (WireJson.Str(doc.RootElement, "t") != "hello") throw new XunitException("expected hello: " + Encoding.UTF8.GetString(reply));
+            var z = eph.SharedSecret(B64u.Decode(WireJson.Str(doc.RootElement, "e")) ?? []);
+            var okm = NcCrypto.Hkdf(z, NcCrypto.AuthKey(key), [.. Encoding.UTF8.GetBytes("nearclip-session"), .. NcCrypto.Sha256(hello, reply)], 64);
+            _send = new FrameCipher(okm[..32]);
+            _recv = new FrameCipher(okm[32..]);
+            var now = Clock.NowMs();
+            var me = new MemberRecord(Id, features ? "Current device" : "Older device", "cli", null, "test", now, now, false);
+            Send(WireJson.Welcome(me, [], [], extended: features));
+        }
+
+        byte[]? Read(double seconds)
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+            return Framing.ReadAsync(_stream, cts.Token).GetAwaiter().GetResult();
+        }
+
+        public void Send(byte[] json)
+        {
+            var plain = new byte[json.Length + 1];
+            plain[0] = Wire.TypeJson;
+            json.CopyTo(plain, 1);
+            _stream.Write(Framing.Encode(_send.Seal(plain)));
+        }
+
+        /// <summary>The next message of this type from the node; other messages are skipped.</summary>
+        public JsonElement Next(string type, double seconds = 15)
+        {
+            var end = DateTime.UtcNow.AddSeconds(seconds);
+            while (true)
+            {
+                var left = end - DateTime.UtcNow;
+                if (left <= TimeSpan.Zero) throw new XunitException("timed out waiting for " + type);
+                byte[] frame;
+                try { frame = Read(left.TotalSeconds) ?? throw new XunitException("the node closed the session before " + type); }
+                catch (OperationCanceledException) { throw new XunitException("timed out waiting for " + type); }
+                var plain = _recv.Open(frame);
+                if (plain.Length == 0 || plain[0] != Wire.TypeJson) continue;
+                using var doc = JsonDocument.Parse(plain.AsMemory(1));
+                if (WireJson.Str(doc.RootElement, "t") == type) return doc.RootElement.Clone();
+            }
+        }
+
+        /// <summary>Returns once the node has handled everything sent before (it answers a ping in order).</summary>
+        public void Sync()
+        {
+            Send(WireJson.Simple("ping"));
+            Next("pong");
+        }
+
+        public void Dispose()
+        {
+            _tcp.Dispose();
+            _send.Dispose();
+            _recv.Dispose();
+        }
     }
 }

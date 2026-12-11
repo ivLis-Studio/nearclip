@@ -19,6 +19,9 @@ Section 12 of PROTOCOL.md (1.4) adds, for every ordered pair:
 
 * **clear** — X clears history while Y holds a clip X never had; after they meet again it is gone on both, the pinned
   clip stays, X does not take the cleared clips back, and a later clip still syncs.
+* **clear-pins** — Y pins a clip while X is offline and X then clears: after they meet, Y keeps the clip pinned (X's clear
+  tombstones stay out of its inventory for Y) and loses its unpinned one, and deleting a pinned clip on purpose still
+  removes it on Y.
 * **pins** — pin and unpin live, a pin made while Y is offline arrives with catch-up, a snippet arrives pinned and not
   live, and verification codes cannot be pinned.
 * **refused** — Y turns off receiving from X: X's manual clip shows the refusal, a retry after turning it back on is

@@ -1,22 +1,51 @@
 package studio.ivlis.nearclip.core
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import studio.ivlis.nearclip.core.crypto.B64u
+import studio.ivlis.nearclip.core.crypto.Crypto
+import studio.ivlis.nearclip.core.crypto.P256
+import studio.ivlis.nearclip.core.crypto.concat
+import studio.ivlis.nearclip.core.crypto.utf8
+import studio.ivlis.nearclip.core.engine.Conn
 import studio.ivlis.nearclip.core.engine.DiscoveredService
 import studio.ivlis.nearclip.core.engine.EngineConfig
 import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.FileTransfers
+import studio.ivlis.nearclip.core.engine.Msg
 import studio.ivlis.nearclip.core.engine.NearclipEngine
+import studio.ivlis.nearclip.core.engine.Persistence
 import studio.ivlis.nearclip.core.engine.Repair
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.Group
+import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.SyncPolicy
+import studio.ivlis.nearclip.core.model.newId
 import studio.ivlis.nearclip.core.pairing.PairingUri
+import studio.ivlis.nearclip.core.proto.Hello
+import studio.ivlis.nearclip.core.proto.HelloFrame
+import studio.ivlis.nearclip.core.proto.Plain
+import studio.ivlis.nearclip.core.proto.SecureChannel
+import studio.ivlis.nearclip.core.proto.Wire
+import studio.ivlis.nearclip.core.proto.arr
+import studio.ivlis.nearclip.core.proto.bool
+import studio.ivlis.nearclip.core.proto.long
+import studio.ivlis.nearclip.core.proto.obj
+import studio.ivlis.nearclip.core.proto.objects
+import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.FileStore
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.Socket
 import java.nio.file.Files
 import java.text.Normalizer
 import java.util.concurrent.CopyOnWriteArrayList
@@ -36,6 +65,7 @@ import kotlin.test.fail
 class HistoryFeaturesTest {
     private val nodes = ArrayList<Node>()
     private val temps = ArrayList<File>()
+    private val raws = ArrayList<RawPeer>()
 
     inner class Node(
         val name: String,
@@ -117,6 +147,7 @@ class HistoryFeaturesTest {
 
     @AfterTest
     fun tearDown() {
+        raws.forEach { it.close() }
         for (n in nodes) runCatching { n.engine.shutdown() }
         for (n in nodes) n.dir.deleteRecursively()
         temps.forEach { it.deleteRecursively() }
@@ -129,6 +160,53 @@ class HistoryFeaturesTest {
         joiner.await<EngineEvent.PeerUp>("peer_up") { it is EngineEvent.PeerUp && it.record.id == inviter.id }
         inviter.await<EngineEvent.PeerUp>("peer_up") { it is EngineEvent.PeerUp && it.record.id == joiner.id }
     }
+
+    /**
+     * A member that speaks the protocol itself (PROTOCOL §4.1, §6) with the group key from [node]'s state, so a test sees
+     * exactly what the engine sends and can send what another implementation would. Its welcome advertises [features].
+     */
+    private inner class RawPeer(node: Node, features: List<String>) {
+        val id = newId()
+        private val conn = Conn(Socket("127.0.0.1", node.engine.port))
+        private val channel: SecureChannel
+
+        init {
+            raws.add(this)
+            val st = assertNotNull(Persistence.loadState(FileStore(node.dir, cleanTemps = false, migrateBlobs = false)))
+            val group = Group(st.groupId, assertNotNull(st.groupKey), st.joinedAt)
+            conn.setReadTimeout(15_000)
+            val eph = P256.generate()
+            val hello = Hello.member(id, group.tag, eph.publicX963, Crypto.random(16))
+            conn.write(hello)
+            val reply = HelloFrame(conn.read())
+            val z = P256.ecdh(eph.private, assertNotNull(reply.ephemeral))
+            channel = SecureChannel.fromOkm(Crypto.hkdf(z, group.authKey, concat("nearclip-session".utf8, Crypto.sha256(hello, reply.raw)), 64), isClient = true)
+            val now = System.currentTimeMillis()
+            send(buildJsonObject {
+                put("t", "welcome")
+                putJsonArray("features") { features.forEach { add(it) } }
+                put("device", MemberRecord(id, "Raw peer", Platform.CLI, addedAt = now, updatedAt = now).toJson())
+                putJsonArray("members") {}
+                putJsonArray("addrs") {}
+            })
+        }
+
+        fun send(obj: JsonObject) = conn.write(channel.seal(Plain.json(obj)))
+
+        /** The next message of type [t]; other messages are skipped. */
+        fun next(t: String): JsonObject {
+            val deadline = System.currentTimeMillis() + 15_000
+            while (System.currentTimeMillis() < deadline) {
+                val plain = channel.open(conn.read())
+                if (plain.isNotEmpty() && plain[0] == Plain.TYPE_JSON) Wire.parseObject(plain, 1).takeIf { it.str("t") == t }?.let { return it }
+            }
+            fail("raw peer: no '${t}' within 15 s")
+        }
+
+        fun close() = conn.close()
+    }
+
+    private fun ids(obj: JsonObject, key: String): List<String> = obj.arr(key)?.objects()?.mapNotNull { it.str("id") }.orEmpty()
 
     /** PROTOCOL §12.2: a peer that was away deletes what it alone had, the clearing side never asks for it, pins stay. */
     @Test
@@ -208,6 +286,110 @@ class HistoryFeaturesTest {
         d.engine.setRetention(1)
         pairQr(a, d)
         d.until("old pinned clip") { d.stored(clip.id)?.pinned == true }
+    }
+
+    /**
+     * PROTOCOL §12.2: the tombstones of a clear go only to devices without clear1, live and in inventories. A clear1 peer
+     * gets the marker instead, which keeps the clips pinned there. Other tombstones still go to everyone.
+     */
+    @Test
+    fun clearTombstonesStayOutOfInventoriesForClear1Peers() {
+        val a = Node("Clearing tablet")
+        val cleared = assertNotNull(a.engine.sendText("cleared later").clip)
+        val deleted = assertNotNull(a.engine.sendText("deleted by hand").clip)
+        a.engine.delete(listOf(deleted.id))
+        val older = RawPeer(a, Msg.FEATURES - "clear1")
+        older.next("inv")
+        a.engine.clearHistory()
+        assertEquals(listOf(cleared.id), ids(older.next("del"), "items"), "the live del to older peers stays")
+
+        val olderInv = RawPeer(a, Msg.FEATURES - "clear1").next("inv")
+        assertEquals(setOf(cleared.id, deleted.id), ids(olderInv, "dels").toSet())
+        assertNull(olderInv.obj("clear"))
+        val inv = RawPeer(a, Msg.FEATURES).next("inv")
+        assertEquals(listOf(deleted.id), ids(inv, "dels"))
+        assertNotNull(inv.obj("clear"))
+
+        // Which tombstones came from a clear is persisted.
+        a.restart()
+        assertEquals(listOf(deleted.id), ids(RawPeer(a, Msg.FEATURES).next("inv"), "dels"))
+    }
+
+    /**
+     * PROTOCOL §12.2: an inventory's deletions skip a clip pinned here that its marker covers (an older device lists the
+     * tombstones of its clear there), unpinned clips still go, and a live del still deletes a pinned clip (§12.4).
+     */
+    @Test
+    fun inventoryDeletionsKeepPinnedClipsTheMarkerCovers() {
+        var skew = 0L
+        val a = Node("Pinning phone", clock = { System.currentTimeMillis() + skew })
+        val pinned = assertNotNull(a.engine.sendText("pinned here").clip)
+        a.engine.setPinned(pinned.id, true)
+        // A minute later on this device's clock, so newer than the marker below.
+        skew = 60_000
+        val unpinned = assertNotNull(a.engine.sendText("unpinned and newer").clip)
+        assertTrue(a.stored(pinned.id)?.pinned == true)
+        val watcher = RawPeer(a, Msg.FEATURES)
+        watcher.next("inv")
+        val peer = RawPeer(a, Msg.FEATURES)
+        peer.next("inv")
+
+        a.mark()
+        val now = System.currentTimeMillis()
+        peer.send(buildJsonObject {
+            put("t", "inv")
+            putJsonArray("clips") {}
+            putJsonArray("dels") { for (c in listOf(pinned, unpinned)) addJsonObject { put("id", c.id); put("ts", now) } }
+            putJsonObject("clear") { put("id", newId()); put("ageMs", 30_000) }
+        })
+        a.await<EngineEvent.ClipsDeleted>("unpinned clip deleted") { it is EngineEvent.ClipsDeleted && unpinned.id in it.ids }
+        assertTrue(a.stored(pinned.id)?.pinned == true, "the pinned clip stays")
+        assertTrue(a.events.drop(a.cursor).none { it is EngineEvent.ClipsDeleted && pinned.id in it.ids })
+        assertEquals(listOf(unpinned.id), ids(watcher.next("del"), "items"), "only the deleted clip is passed on")
+
+        peer.send(buildJsonObject { put("t", "del"); putJsonArray("items") { addJsonObject { put("id", pinned.id); put("ts", now) } } })
+        a.await<EngineEvent.ClipsDeleted>("pinned clip deleted") { it is EngineEvent.ClipsDeleted && pinned.id in it.ids }
+        assertNull(a.stored(pinned.id))
+        assertEquals(listOf(pinned.id), ids(watcher.next("del"), "items"))
+    }
+
+    /** PROTOCOL §12.4: a pin from 1.3 has no pinTs; it loads as pinTs 1, the oldest pin change, and is advertised to pin1 peers. */
+    @Test
+    fun pinsWithoutPinTsLoadAsTheOldestPinChange() {
+        val a = Node("Updated Mac")
+        val missing = assertNotNull(a.engine.sendText("pinned in 1.3").clip)
+        val zero = assertNotNull(a.engine.sendText("pinned with pinTs 0").clip)
+        a.stop()
+        // The stored history as 1.3 left it: pinned, without pinTs (or with 0).
+        val store = FileStore(a.dir)
+        val doc = Wire.parseObject(assertNotNull(store.read(Persistence.HISTORY)))
+        val clips = assertNotNull(doc.arr("clips")).objects().map { c ->
+            when (c.str("id")) {
+                missing.id -> JsonObject(c + ("pinned" to JsonPrimitive(true)) - "pinTs")
+                zero.id -> JsonObject(c + ("pinned" to JsonPrimitive(true)) + ("pinTs" to JsonPrimitive(0)))
+                else -> c
+            }
+        }
+        store.write(Persistence.HISTORY, JsonObject(doc + ("clips" to JsonArray(clips))).toString())
+
+        a.start()
+        for (c in listOf(missing, zero)) {
+            val loaded = assertNotNull(a.stored(c.id))
+            assertTrue(loaded.pinned)
+            assertEquals(1L, loaded.pinTs)
+        }
+        val entries = assertNotNull(RawPeer(a, Msg.FEATURES).next("inv").arr("clips")).objects().associateBy { it.str("id") }
+        for (c in listOf(missing, zero)) {
+            val entry = assertNotNull(entries[c.id])
+            assertEquals(true, entry.bool("pinned"))
+            assertEquals(1L, entry.long("pinTs"))
+        }
+
+        // The next save keeps it.
+        a.engine.sendText("saved afterwards")
+        a.stop()
+        val saved = assertNotNull(Wire.parseObject(assertNotNull(FileStore(a.dir).read(Persistence.HISTORY))).arr("clips")).objects()
+        assertEquals(listOf(1L, 1L), saved.filter { it.str("id") == missing.id || it.str("id") == zero.id }.map { it.long("pinTs") })
     }
 
     /** PROTOCOL §12.4: snippets are pinned history, never put on a clipboard, never a clipboard action, never sensitive. */

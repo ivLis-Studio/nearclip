@@ -396,7 +396,10 @@ public sealed partial class NearclipNode
                 .Where(c => !listed.Contains(c.Id) && c.Clip.IsPinnable && (c.Pinned || (c.PinTs > 0 && c.PinTs >= now - 30 * Wire.DayMs)))
                 .OrderByDescending(c => c.PinTs).Take(500).Select(Entry));
         }
-        var dels = _store.State.Tombstones.Where(t => t.Value >= now - 30 * Wire.DayMs).Select(t => new IdTs(t.Key, t.Value)).ToList();
+        // clear1 peers get the marker instead of its tombstones, so the clips pinned there stay (§12.2).
+        var dels = _store.State.Tombstones
+            .Where(t => t.Value >= now - 30 * Wire.DayMs && !(s.SupportsClear && _store.State.ClearTombstones.Contains(t.Key)))
+            .Select(t => new IdTs(t.Key, t.Value)).ToList();
         var clear = s.SupportsClear && CurrentMarker() is { } marker ? (marker.Id, now - Math.Min(marker.At, now)) : ((string, long)?)null;
         s.SendJson(Inventory(clips, dels, clear));
     }
@@ -408,9 +411,9 @@ public sealed partial class NearclipNode
 
     void HandleInventory(JsonElement o, PeerSession s)
     {
-        // The clear marker first, then deletions, then clips (§12.2).
+        // The clear marker first, then deletions (except pinned clips the marker covers), then clips (§12.2).
         if (s.SupportsClear && Prop(o, "clear") is { ValueKind: JsonValueKind.Object } clear) HandleClear(clear, s);
-        ApplyDeletes(ReadIdTs(o, "dels"), s);
+        ApplyDeletes(ReadIdTs(o, "dels").Where(d => !KeptByMarker(d.Id)).ToList(), s);
         if (OwnRecord.HistoryToken is not null && !s.SupportsFreshHistory) return;
         var now = Now();
         var advertised = ReadInventory(o);

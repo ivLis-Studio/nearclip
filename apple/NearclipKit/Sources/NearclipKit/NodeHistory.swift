@@ -43,11 +43,14 @@ extension NearclipNode {
         let now = currentMs()
         let fresh = store.history.filter { $0.groupId == marker.group && !$0.pinned && $0.orderingTs <= marker.at }
             .map { IdTs(id: $0.id, ts: now) }
+        var cleared = store.state.clearTombstones ?? []
         for it in fresh {
             store.state.tombstones[it.id] = it.ts
+            cleared.insert(it.id)
             store.state.pendingPins?[it.id] = nil
             store.remove(it.id)
         }
+        if !fresh.isEmpty { store.state.clearTombstones = cleared }
         store.state.clear = marker
         store.saveSoon()
         for s in online.values where s !== source && s.isMember {

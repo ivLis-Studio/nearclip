@@ -108,6 +108,9 @@ struct PersistedState: Codable {
     var policies: [String: SyncPolicy]?
     var clear: ClearMarker?
     var pendingPins: [String: PendingPin]?
+    /// Tombstones made by applying a clear marker (§12.2). `inv` to `clear1` peers leaves them out: those peers apply
+    /// the marker instead, which keeps the clips they have pinned. Dropped together with the tombstone.
+    var clearTombstones: Set<String>?
     /// When this device installed a rotated group key (§12.8).
     var rekeyedAt: Int64?
     /// When each member last opened a session with this device (§12.8).
@@ -172,6 +175,9 @@ final class NodeStore {
                     c.clip.html = f.html
                     c.clip.rtf = f.rtf
                 }
+                // A pin from 1.3 never had a pin time and so never synced. As the oldest possible pin change it now
+                // reaches the other devices, and any later pin or unpin there still wins (§12.4).
+                if c.pinned && (c.pinTs ?? 0) == 0 && c.clip.isPinnable { c.pinTs = 1 }
                 loaded.append(c)
             }
             history = loaded.sorted { $0.orderingTs > $1.orderingTs }
@@ -256,6 +262,13 @@ final class NodeStore {
         let before = state.tombstones.count
         state.tombstones = state.tombstones.filter { $0.value >= tombCutoff }
         if before != state.tombstones.count { saveSoon() }
+        if let cleared = state.clearTombstones {
+            let kept = cleared.filter { state.tombstones[$0] != nil }
+            if kept.count != cleared.count {
+                state.clearTombstones = kept.isEmpty ? nil : kept
+                saveSoon()
+            }
+        }
         return Array(drop)
     }
 

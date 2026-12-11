@@ -23,6 +23,9 @@ internal sealed class NodeStore : IDisposable
         public Dictionary<string, List<Endpoint>> Endpoints { get; set; } = new();
         public Dictionary<string, long> LastSeen { get; set; } = new();
         public Dictionary<string, long> Tombstones { get; set; } = new();
+        /// <summary>Tombstones recorded by applying a clear marker (PROTOCOL.md §12.2), dropped with the tombstone. <c>inv</c>
+        /// leaves them out for <c>clear1</c> peers: they apply the marker, which keeps the clips pinned there.</summary>
+        public HashSet<string> ClearTombstones { get; set; } = new();
         public long ClipboardOrder { get; set; }
         public Dictionary<string, SyncPolicy> Policies { get; set; } = new();
         public ClearMarker? Clear { get; set; }
@@ -119,8 +122,11 @@ internal sealed class NodeStore : IDisposable
                     catch (IOException) { continue; }
                 }
                 clip = pc.FormatFile ? ReadFormats(clip) : clip with { Html = null, Rtf = null };
+                // A pin from before pins synced (1.3, no pinTs) is the oldest possible pin change: it is advertised, and a
+                // later pin or unpin on another device still wins (PROTOCOL.md §12.4). Saved with the next snapshot.
+                var pinTs = pc.Pinned && clip.IsPinnable && pc.PinTs <= 0 ? 1 : pc.PinTs;
                 var sc = new StoredClip(clip, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly, pc.LocalOrder, pc.Delivered,
-                    pc.PinTs, pc.Refused);
+                    pinTs, pc.Refused);
                 if (_byId.TryAdd(sc.Id, sc)) _history.Add(sc);
             }
             _history.Sort((a, b) => b.OrderingTs.CompareTo(a.OrderingTs));
@@ -239,7 +245,9 @@ internal sealed class NodeStore : IDisposable
         var tombCutoff = now - 30 * Wire.DayMs;
         var expired = State.Tombstones.Where(t => t.Value < tombCutoff).Select(t => t.Key).ToList();
         foreach (var id in expired) State.Tombstones.Remove(id);
-        if (expired.Count > 0) SaveSoon();
+        // Clear tombstones go with their tombstones (PROTOCOL.md §12.2).
+        var unmarked = State.ClearTombstones.RemoveWhere(id => !State.Tombstones.ContainsKey(id));
+        if (expired.Count > 0 || unmarked > 0) SaveSoon();
         return drop.ToList();
     }
 
