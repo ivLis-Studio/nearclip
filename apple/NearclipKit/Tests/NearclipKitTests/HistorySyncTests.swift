@@ -177,6 +177,7 @@ final class HistorySyncTests: XCTestCase {
         a.waitUntil("pinned") { a.clip(pinned.id)?.pinned == true }
         clock.advance(1_000)
         a.node.clearHistory()
+        a.node.queue.sync {}
         clock.advance(1_000)
         let newer = try XCTUnwrap(a.node.sendText("copied after the marker"))
         let pinnedNewer = try XCTUnwrap(a.node.sendText("pinned after the marker"))
