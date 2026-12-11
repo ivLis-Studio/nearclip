@@ -1,0 +1,9 @@
+• Fixierte Einträge und gespeicherte Textbausteine werden jetzt auf alle Geräte synchronisiert, und Formatierungen wie fetter Text und Links kommen mit.
+• Kopierte Kartennummern, API-Schlüssel und private Schlüssel werden verborgen und nach 10 Minuten von allen Geräten gelöscht.
+• App-Sperre mit Face ID, Touch ID oder deinem Code.
+• Kopiere den Text in einem Bild – erkannt direkt auf deinem Gerät.
+• Drag-and-drop im Verlauf.
+• iPhone und iPad: Widget „Zuletzt kopiert“, Steuerelement im Kontrollzentrum und Aktionen für Kurzbefehle.
+• Mac: Im Finder kopierte Dateien kommen auf deinen anderen Mac-Computern bereit zum Einsetzen an.
+• Beim Löschen des Verlaufs werden auch Einträge entfernt, die dieses Gerät nie empfangen hat; fixierte Einträge bleiben erhalten.
+• Jetzt auf Japanisch, Chinesisch, Spanisch und Deutsch.
