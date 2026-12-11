@@ -573,8 +573,7 @@ public sealed partial class FlyoutWindow : Window
             var deferral = request.GetDeferral();
             try
             {
-                var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Nearclip", "Drag", id);
-                Directory.CreateDirectory(dir);
+                var dir = AppModel.DragFolder(id);
                 var path = System.IO.Path.Combine(dir, "Nearclip " + DateTimeOffset.FromUnixTimeMilliseconds(item.Clip.OrderingTs).LocalDateTime.ToString("yyyy-MM-dd HH.mm.ss", System.Globalization.CultureInfo.InvariantCulture) + ext);
                 if (!File.Exists(path) && Model.Node.ReadBlob(id) is { } blob) await File.WriteAllBytesAsync(path, blob);
                 request.SetData(new IStorageItem[] { await StorageFile.GetFileFromPathAsync(path) });

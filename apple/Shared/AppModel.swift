@@ -122,6 +122,9 @@ final class AppModel {
     @ObservationIgnored var lastAppliedTs: Int64 = Int64(UserDefaults.standard.double(forKey: "clipboardOrderingTs")) {
         didSet { UserDefaults.standard.set(Double(lastAppliedTs), forKey: "clipboardOrderingTs") }
     }
+    /// When files last went to the other computers from here or came onto this clipboard from them (PROTOCOL.md §12.7).
+    /// Copied files are not history clips, so after them the newest clip is no longer what the clipboards hold.
+    @ObservationIgnored private var lastFilesAt: Int64 = 0
     @ObservationIgnored private var catchUpDeadline: Date?
     @ObservationIgnored private var catchUpCandidate: StoredClip?
     @ObservationIgnored private var catchUpTask: Task<Void, Never>?
@@ -414,9 +417,12 @@ final class AppModel {
     /// The same content as the newest clip in history, if that one is recent: it is on the other devices already, so
     /// copying it again here (or another sync app putting it back) is not a new clip (DESIGN.md §4.3).
     func isNewest(_ key: String) -> Bool {
-        guard let newest = history.first, nowMs() - newest.receivedAt < 600_000 else { return false }
+        guard let newest = history.first, nowMs() - newest.receivedAt < 600_000, lastFilesAt < newest.receivedAt else { return false }
         return ContentKey.of(newest.clip) == key
     }
+
+    /// A file batch was put on this device's clipboard: copying the newest clip again sends it again.
+    func noteFilesOnClipboard() { lastFilesAt = nowMs() }
 
     /// `isNewest` for an image file (hashed only when the newest clip is an image of the same size).
     func isNewest(image: Data) -> Bool {
@@ -703,7 +709,9 @@ final class AppModel {
                 return true
             }.value
             switch sent {
-            case true?: onActivity?()
+            case true?:
+                lastFilesAt = nowMs()
+                onActivity?()
             case nil: show(String(localized: "Too large to sync"), symbol: "exclamationmark.triangle.fill", tone: .warning)
             default: break
             }

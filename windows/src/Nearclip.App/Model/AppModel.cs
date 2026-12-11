@@ -95,6 +95,9 @@ internal sealed class AppModel
     readonly Dictionary<string, IncomingTransfer> _transfers = new();
     readonly List<string> _transferOrder = new();
     readonly HashSet<string> _visibleTransfers = new();
+    /// <summary>When copied files last went from this PC to the other computers, or a received batch onto this PC's
+    /// clipboard (PROTOCOL.md §12.7). Batches are not in history, but they replace the newest clip on clipboards.</summary>
+    long _filesAt;
 
     public AppModel(NearclipNode node, AppSettings settings, DispatcherQueue ui)
     {
@@ -120,7 +123,13 @@ internal sealed class AppModel
         _node.SetPaused(Settings.Paused);
         _node.SetRemoteEnabled(Settings.RemoteEnabled);
         _node.Start();
-        _ = Task.Run(CleanClipboardFolder);
+        // Plaintext copies from earlier runs: clipboard exports older than a day, and every drag-out copy (no drop is
+        // running before the app is).
+        _ = Task.Run(() =>
+        {
+            CleanClipboardFolder();
+            DeleteDragFolder();
+        });
     }
 
     public void Refresh()
@@ -313,11 +322,12 @@ internal sealed class AppModel
     }
 
     /// <summary>The same content as the newest clip in history, if that one is recent: it is on the other devices
-    /// already, so copying it again here (or another sync app putting it back) is not a new clip (DESIGN.md §4.3).</summary>
+    /// already, so copying it again here (or another sync app putting it back) is not a new clip (DESIGN.md §4.3). Copied
+    /// files this PC sent or put on its clipboard since then replaced it there (PROTOCOL.md §12.7): then it is new again.</summary>
     bool IsNewest(string key)
     {
         var newest = History.FirstOrDefault(c => !c.LocalOnly);
-        return newest is not null && Clock.NowMs() - newest.ReceivedAt < 10 * 60_000 && KeyOf(newest) == key;
+        return newest is not null && Clock.NowMs() - newest.ReceivedAt < 10 * 60_000 && _filesAt <= newest.ReceivedAt && KeyOf(newest) == key;
     }
 
     public bool SendTo(ClipItem item, string peer)
@@ -548,7 +558,11 @@ internal sealed class AppModel
                 try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch (Exception) { }
             }
         });
-        if (batch is { Ids.Count: > 0 }) OnActivity?.Invoke();
+        if (batch is { Ids.Count: > 0 })
+        {
+            _filesAt = Math.Max(_filesAt, copiedAt);
+            OnActivity?.Invoke();
+        }
         else if (batch is null) Log.Write("copied files: not sent (more than 20 files or 200 MB, or unreadable)");
     }
 
@@ -658,7 +672,7 @@ internal sealed class AppModel
             }
         });
         if (paths is null || Settings.Paused) return;
-        WriteFiles?.Invoke(b.Batch, paths);
+        if (WriteFiles?.Invoke(b.Batch, paths) == true) _filesAt = Math.Max(_filesAt, Clock.NowMs());
     }
 
     static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
@@ -674,6 +688,45 @@ internal sealed class AppModel
         var safe = new string(name.Select(c => c < ' ' || "<>:\"/\\|?*".IndexOf(c) >= 0 ? '_' : c).ToArray()).TrimEnd('.', ' ');
         if (safe.Length == 0) safe = "File";
         return ReservedNames.Contains(Path.GetFileNameWithoutExtension(safe).TrimEnd('.', ' ')) ? "_" + safe : safe;
+    }
+
+    // ------------------------------------------------------------------ drag-out copies (DESIGN.md §7.1)
+
+    /// <summary>Where an item dragged out of Nearclip is decrypted for the app it is dropped on, one folder per item.</summary>
+    static string DragRoot() => Path.Combine(Path.GetTempPath(), "Nearclip", "Drag");
+
+    /// <summary>The folder for a drag-out copy of <paramref name="id"/>. The others go once they have not been used for 10
+    /// minutes: the app an item was dropped on has its own copy by then.</summary>
+    internal static string DragFolder(string id)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(DragRoot(), id));
+        // A copy dragged out again counts from now.
+        try { dir.LastWriteTimeUtc = DateTime.UtcNow; } catch (Exception) { }
+        _ = Task.Run(() => CleanDragFolder(TimeSpan.FromMinutes(10), id));
+        return dir.FullName;
+    }
+
+    static void CleanDragFolder(TimeSpan age, string keep)
+    {
+        try
+        {
+            var root = new DirectoryInfo(DragRoot());
+            if (!root.Exists) return;
+            foreach (var dir in root.EnumerateDirectories())
+                if (dir.Name != keep && DateTime.UtcNow - dir.LastWriteTimeUtc > age)
+                    try { dir.Delete(true); } catch (Exception) { }
+        }
+        catch (Exception e) { Log.Write("drag folder cleanup: " + e.Message); }
+    }
+
+    static void DeleteDragFolder()
+    {
+        try
+        {
+            var root = DragRoot();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        catch (Exception e) { Log.Write("drag folder cleanup: " + e.Message); }
     }
 
     // ------------------------------------------------------------------ app lock (DESIGN.md §7.3)

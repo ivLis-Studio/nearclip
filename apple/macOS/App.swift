@@ -180,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return out
             }.value
             guard !urls.isEmpty, monitor.writeFiles(urls) else { return }
+            model.noteFilesOnClipboard()
             toast.files(batch)
         }
     }
