@@ -24,7 +24,8 @@ def main():
     name = data["shared"]["name"]
     if not name.strip() or len(name.encode("utf-16-le")) // 2 > 30:
         errors.append("shared.name: empty or longer than 30 UTF-16 units")
-    for locale in ("en-US", "ko"):
+    locales = [key for key in data if key not in ("_comment", "shared")]
+    for locale in locales:
         for field, limit in LIMITS.items():
             value = data[locale][field]
             count = len(value.encode("utf-16-le")) // 2
