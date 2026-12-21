@@ -1,6 +1,6 @@
 name: Release
 # Builds every edition of a tagged version, drafts the GitHub release and, when asked, uploads to the stores.
-#   git tag v1.4.0 && git push origin v1.4.0                     -> builds + draft GitHub release (no store upload)
+#   git tag v1.4.0 && git push origin v1.4.0                     -> builds + draft GitHub release, optional store drafts
 #   Actions > Release > Run workflow (version 1.4.0, stores ...)  -> builds + uploads to the chosen stores
 # Secrets and the one-time setup: docs/RELEASING.md.
 on:
@@ -22,7 +22,7 @@ on:
         type: boolean
         default: false
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -48,6 +48,11 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_STORES: ${{ inputs.stores }}
+          AUTO_UPLOAD: ${{ github.event_name == 'push' && vars.UPLOAD_ON_TAG == 'true' }}
+          ANDROID_READY: ${{ secrets.ANDROID_KEYSTORE_B64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+          PLAY_READY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+          APPLE_READY: ${{ secrets.ASC_KEY_P8 != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_ID != '' }}
+          MS_READY: ${{ secrets.MS_TENANT_ID != '' && secrets.MS_CLIENT_ID != '' && secrets.MS_CLIENT_SECRET != '' && secrets.MS_SELLER_ID != '' }}
         run: |
           version="${INPUT_VERSION:-$GITHUB_REF_NAME}"
           version="${version#v}"
@@ -56,7 +61,28 @@ jobs:
           grep -q "versionName = \"$version\"" android/app/build.gradle.kts || { echo "::error::android versionName is not $version"; exit 1; }
           grep -q "Version=\"$version.0\"" windows/packaging/Package.appxmanifest || { echo "::error::windows/packaging/Package.appxmanifest is not $version.0"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "stores=,${INPUT_STORES:-none}," | tr -d ' ' >> "$GITHUB_OUTPUT"
+          stores="${INPUT_STORES:-none}"
+          if [[ "$AUTO_UPLOAD" == true ]]; then
+            stores=google-play,app-store,microsoft-store
+          fi
+          stores="${stores// /}"
+          missing=()
+          [[ "$ANDROID_READY" == true ]] || missing+=("Android signing")
+          IFS=, read -ra targets <<< "$stores"
+          for target in "${targets[@]}"; do
+            case "$target" in
+              google-play) [[ "$PLAY_READY" == true ]] || missing+=("Play Console") ;;
+              app-store) [[ "$APPLE_READY" == true ]] || missing+=("App Store Connect") ;;
+              microsoft-store) [[ "$MS_READY" == true ]] || missing+=("Partner Center") ;;
+              none) [[ "$stores" == none ]] || exit 1 ;;
+              *) echo "::error::Unknown store selection"; exit 1 ;;
+            esac
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing credentials for ${missing[*]}. See docs/RELEASING.md."
+            exit 1
+          fi
+          echo "stores=,$stores," >> "$GITHUB_OUTPUT"
 
   android:
     needs: version
@@ -64,10 +90,6 @@ jobs:
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -78,16 +100,22 @@ jobs:
         with:
           go-version-file: tailnet/go.mod
           cache-dependency-path: tailnet/go.sum
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
       - run: sdkmanager "ndk;$ANDROID_NDK_VERSION"
       - name: Build the embedded Tailscale library (with symbol tables for Play)
         run: ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" tailnet/build.sh android
       - name: Build the bundle and the APK
-        run: android/gradlew -p android --no-daemon :app:bundleRelease :app:assembleRelease
+        run: android/gradlew -p android --no-daemon :core:test :app:bundleRelease :app:assembleRelease
       - name: Sign
         shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           [ -n "$KEYSTORE_B64" ] || { echo "::error::ANDROID_KEYSTORE_B64 is not set (docs/RELEASING.md)"; exit 1; }
+          umask 077
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
           mkdir -p dist
           cp android/app/build/outputs/bundle/release/app-release.aab "dist/Nearclip-$VERSION.aab"
@@ -110,13 +138,13 @@ jobs:
           if-no-files-found: warn
       - name: Upload to Google Play
         if: contains(needs.version.outputs.stores, ',google-play,')
-        uses: r0adkll/upload-google-play@v1
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: studio.ivlis.nearclip
           releaseFiles: dist/Nearclip-${{ needs.version.outputs.version }}.aab
           track: ${{ inputs.play_track || 'production' }}
-          status: ${{ inputs.submit && 'completed' || 'draft' }}
+          status: ${{ github.event_name == 'workflow_dispatch' && inputs.submit && 'completed' || 'draft' }}
           whatsNewDirectory: docs/releases/${{ needs.version.outputs.version }}/play
           mappingFile: android/app/build/outputs/mapping/release/mapping.txt
 
@@ -128,9 +156,6 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-      DEVELOPER_ID_P12_B64: ${{ secrets.DEVELOPER_ID_P12_B64 }}
-      DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
@@ -148,11 +173,14 @@ jobs:
       - run: xcodegen generate --spec apple/project.yml
       - name: App Store Connect key
         shell: bash
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           if [ -z "$ASC_KEY_P8" ]; then
             echo "::warning::ASC_KEY_P8 is not set (docs/RELEASING.md): building unsigned archives for the sideload IPA only"
             exit 0
           fi
+          umask 077
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
           echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
@@ -179,16 +207,20 @@ jobs:
               -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -5
           done
       - name: Submit to App Review
-        if: contains(needs.version.outputs.stores, ',app-store,') && inputs.submit
+        if: contains(needs.version.outputs.stores, ',app-store,') && github.event_name == 'workflow_dispatch' && inputs.submit
         shell: bash
         run: |
-          python3 -m pip install --quiet pyjwt cryptography
-          python3 tools/release/appstore_submit.py --version "$VERSION" --platform IOS --platform MAC_OS \
+          python3 -m venv "$RUNNER_TEMP/submit-env"
+          "$RUNNER_TEMP/submit-env/bin/python" -m pip install --quiet pyjwt cryptography
+          "$RUNNER_TEMP/submit-env/bin/python" tools/release/appstore_submit.py --version "$VERSION" --platform IOS --platform MAC_OS \
             --notes "docs/releases/$VERSION/app-store" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --app "$APP_STORE_APP_ID"
       - name: Sideload IPA (AltStore, SideStore)
         run: apple/scripts/build-ipa.sh "$RUNNER_TEMP/Nearclip-iOS.xcarchive"
       - name: Developer ID Mac app (direct download)
         shell: bash
+        env:
+          DEVELOPER_ID_P12_B64: ${{ secrets.DEVELOPER_ID_P12_B64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
         run: |
           if [ -n "$DEVELOPER_ID_P12_B64" ] && [ -n "$ASC_KEY_PATH" ]; then
             keychain="$RUNNER_TEMP/release.keychain-db"; pass="$(uuidgen)"
@@ -226,17 +258,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet run --project windows/tests/Nearclip.Core.Tests
-      - name: Get the native Tailscale bridge of the latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          foreach ($arch in @('x64', 'arm64')) {
-            gh release download --repo ${{ github.repository }} --pattern "Nearclip-Windows-$arch.zip" --dir "$env:RUNNER_TEMP/native"
-            Expand-Archive "$env:RUNNER_TEMP/native/Nearclip-Windows-$arch.zip" "$env:RUNNER_TEMP/native/unpacked-$arch"
-            New-Item -ItemType Directory -Force "windows/native/win-$arch" | Out-Null
-            Get-ChildItem "$env:RUNNER_TEMP/native/unpacked-$arch" -Recurse -Filter nctailnet.dll | Select-Object -First 1 | Copy-Item -Destination "windows/native/win-$arch/nctailnet.dll"
-          }
+      - uses: ./.github/actions/windows-tailnet
       - name: Direct-download builds
         shell: pwsh
         run: |
@@ -257,7 +279,7 @@ jobs:
             ${{ runner.temp }}/store/*.msixbundle
       - name: Set up the Microsoft Store CLI
         if: contains(needs.version.outputs.stores, ',microsoft-store,')
-        uses: microsoft/microsoft-store-apppublisher@v1.1
+        uses: microsoft/microsoft-store-apppublisher@15abd1c50fcc164b19cb240fb04ef3c49bf715a2 # v1.1
       - name: Upload to Partner Center
         if: contains(needs.version.outputs.stores, ',microsoft-store,')
         shell: pwsh
@@ -266,14 +288,20 @@ jobs:
           MS_SELLER_ID: ${{ secrets.MS_SELLER_ID }}
           MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
           MS_CLIENT_SECRET: ${{ secrets.MS_CLIENT_SECRET }}
-          SUBMIT: ${{ inputs.submit }}
+          SUBMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.submit }}
         run: |
           msstore reconfigure --tenantId $env:MS_TENANT_ID --sellerId $env:MS_SELLER_ID --clientId $env:MS_CLIENT_ID --clientSecret $env:MS_CLIENT_SECRET
-          $bundle = Get-ChildItem "$env:RUNNER_TEMP/store" -Filter *.msixbundle | Select-Object -First 1
+          if ($LASTEXITCODE) { throw "Partner Center configuration failed" }
+          $bundles = @(Get-ChildItem "$env:RUNNER_TEMP/store" -Filter *.msixbundle)
+          if ($bundles.Count -ne 1) { throw "Expected one Store bundle" }
+          $bundle = $bundles[0]
           if ($env:SUBMIT -eq 'true') { msstore publish $bundle.FullName -id $env:MICROSOFT_STORE_ID }
           else { msstore publish $bundle.FullName -id $env:MICROSOFT_STORE_ID --noCommit }
+          if ($LASTEXITCODE) { throw "Microsoft Store upload failed" }
 
   github-release:
+    permissions:
+      contents: write
     needs: [version, android, apple, windows]
     runs-on: ubuntu-latest
     env:
@@ -292,9 +320,10 @@ jobs:
           (cd upload && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
           notes="docs/releases/$VERSION.md"
           [ -f "$notes" ] || notes=/dev/null
-          if gh release view "v$VERSION" >/dev/null 2>&1; then
+          if draft=$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null); then
+            [[ "$draft" == true ]] || { echo "::error::This release is already public"; exit 1; }
             gh release upload "v$VERSION" upload/* --clobber
           else
-            gh release create "v$VERSION" upload/* --draft --title "Nearclip ${VERSION%.0}" --notes-file "$notes"
+            gh release create "v$VERSION" upload/* --target "$GITHUB_SHA" --draft --title "Nearclip ${VERSION%.0}" --notes-file "$notes"
           fi
 

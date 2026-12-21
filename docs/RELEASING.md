@@ -4,7 +4,7 @@ Releases are built by [.github/workflows/release.yml](../.github/workflows/relea
 
 | How | What happens |
 |---|---|
-| Push a tag: `git tag v1.4.0 && git push origin v1.4.0` | Once the repository variable `RELEASE_ON_TAG` is `true`: every edition is built and a **draft** GitHub release gets the APK, IPA, Mac zip, Windows zips and SHA256SUMS.txt. Nothing goes to a store. Without the variable a tag starts nothing, so releases made by hand stay quiet. |
+| Push a tag: `git tag v1.4.0 && git push origin v1.4.0` | Once the repository variable `RELEASE_ON_TAG` is `true`: every edition is built and a **draft** GitHub release gets the APK, IPA, Mac zip, Windows zips and SHA256SUMS.txt. With `UPLOAD_ON_TAG=true`, the same tag also uploads drafts to all three stores. Without `RELEASE_ON_TAG=true`, tags do nothing. |
 | Actions › Release › Run workflow with `version`, `stores` (`google-play,app-store,microsoft-store`), `play_track` and `submit` | The same builds, uploaded to the chosen stores. With `submit` off they stay drafts (Play draft release, App Store Connect build without submission, Partner Center submission not committed). With `submit` on they go to review. |
 
 Before running it, bump the version everywhere (the first job checks): `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`
@@ -34,6 +34,20 @@ Set them with `gh secret set NAME --repo ivLis-Studio/nearclip` (paste the value
 
 Store identifiers are in the workflow: App Store app 6826568136 (one record for iPhone, iPad and Mac), Google Play
 studio.ivlis.nearclip, Microsoft Store 9PNQ3Z9S83QS.
+
+## Automatic uploads
+
+Configure the signing and store credentials above in GitHub Actions secrets. Then set
+the repository variables `RELEASE_ON_TAG=true` and `UPLOAD_ON_TAG=true`. Push a new
+`vX.Y.Z` tag on the validated commit. Neither a normal push to main nor a dependency PR
+triggers a release. The version job checks the required secret names before any store
+upload. It cannot check account permissions or prevent a partial success if one store
+rejects a package. Retry only the failed jobs or select individual stores manually.
+
+A tag leaves Play in draft, uploads iOS and macOS builds without submitting to App Review,
+and sends the Windows MSIX bundle to Partner Center with `--noCommit`. Review the drafts
+in the consoles before submission. A manual run with `submit` enabled can submit a new
+build directly. Avoid uploading an already used build number.
 
 ## What each store step does
 
