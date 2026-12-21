@@ -18,11 +18,12 @@ if [[ -n "${ASC_DISTRIBUTION_P12_B64:-}" || -n "${ASC_INSTALLER_P12_B64:-}" ]]; 
   if [[ "$PLATFORM" == MAC_OS ]]; then
     : "${ASC_INSTALLER_P12_B64:?Mac Installer Distribution certificate required}"
   fi
-  umask 077
+  umask 022
   "$RUNNER_TEMP/submit-env/bin/python" tools/release/apple_profiles.py
   options="$RUNNER_TEMP/ManualExport.plist"
   # Build with the same profiles used for export. No development certificates are needed.
   archive_args=(DEVELOPMENT_TEAM="$APPLE_TEAM_ID")
+  umask 077
   dir=$(mktemp -d "$RUNNER_TEMP/nearclip-export.XXXXXXXX")
   kc="$dir/upload.keychain-db"
   unlock=$(uuidgen)
@@ -54,7 +55,16 @@ if [[ -n "${ASC_DISTRIBUTION_P12_B64:-}" || -n "${ASC_INSTALLER_P12_B64:-}" ]]; 
   unset ASC_DISTRIBUTION_P12_B64 ASC_INSTALLER_P12_B64 ASC_SIGNING_PASSWORD unlock
 fi
 
+# Installer payloads are owned by root on the destination Mac. Keep the private
+# keychain's permissions confined to signing material, never app resources.
+umask 022
 xcodebuild -project apple/Nearclip.xcodeproj -scheme "$scheme" -configuration Release -destination "$destination" \
   -archivePath "$archive" "${archive_args[@]}" archive | tail -30
+if [[ "$PLATFORM" == MAC_OS ]]; then
+  app="$archive/Products/Applications/Nearclip.app"
+  # Resources copied with their source mode must also be readable by all users.
+  chmod -R a+rX "$app"
+  codesign --verify --deep --strict "$app"
+fi
 xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
   -exportPath "$RUNNER_TEMP/export-$PLATFORM" "${auth[@]}" | tail -20
