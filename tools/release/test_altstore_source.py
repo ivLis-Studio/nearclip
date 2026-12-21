@@ -1,5 +1,6 @@
 import hashlib, io, plistlib, struct, unittest, zipfile
-from altstore_source import generate, entitlements, wait_for_latest
+from unittest.mock import patch
+from altstore_source import generate, entitlements, wait_for_latest, fetch_latest
 
 
 def executable(permissions):
@@ -25,6 +26,15 @@ def fixture(version='1.2.0',extension=True):
     return release,ipa
 
 class SourceTests(unittest.TestCase):
+    def test_only_authenticate_the_initial_release_lookup(self):
+        for token in ('', 'fixture'):
+            with patch.dict('os.environ', NEARCLIP_RELEASE_TOKEN=token), patch('urllib.request.urlopen') as get:
+                get.return_value.__enter__.return_value = io.BytesIO(b'{"tag_name":"v1.5.0"}')
+                self.assertEqual(fetch_latest()['tag_name'], 'v1.5.0')
+                request = get.call_args.args[0]
+                self.assertEqual(request.host, 'api.github.com')
+                self.assertEqual(request.get_header('Authorization'), 'Bearer fixture' if token else None)
+                self.assertNotIn('Authorization', request.headers)
     def test_reads_executable_entitlements(self):
         self.assertEqual(entitlements(executable({'keychain-access-groups':['x']})),{'keychain-access-groups':['x']})
     def test_source_uses_real_bundle_version_and_digest(self):

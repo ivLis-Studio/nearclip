@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Refresh sideload source from the latest released IPA
         env:
+          NEARCLIP_RELEASE_TOKEN: ${{ github.token }}
           # Right after "published", releases/latest can still name the previous release for a little while.
           EXPECT_TAG: ${{ github.event.action == 'published' && !github.event.release.prerelease && github.event.release.tag_name || '' }}
         run: python3 tools/release/altstore_source.py --expect-tag "$EXPECT_TAG"

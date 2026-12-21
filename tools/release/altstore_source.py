@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate a source from a public GitHub release, including the IPA's actual bundle metadata."""
-import argparse, hashlib, io, json, plistlib, struct, time, urllib.request, zipfile
+import argparse, hashlib, io, json, os, plistlib, struct, time, urllib.request, zipfile
 from pathlib import Path
 
 REPO = 'ivLis-Studio/nearclip'
@@ -63,7 +63,13 @@ def generate(release, ipa):
            'sha256':hashlib.sha256(ipa).hexdigest(),'minOSVersion':info.get('MinimumOSVersion','17.0')}]}], 'news':[]}
 
 def fetch_latest():
-    return json.load(urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{REPO}/releases/latest',headers={'Accept':'application/vnd.github+json','User-Agent':'Nearclip-release'})))
+    request = urllib.request.Request(f'https://api.github.com/repos/{REPO}/releases/latest',
+                                     headers={'Accept':'application/vnd.github+json','User-Agent':'Nearclip-release'})
+    token = os.environ.get('NEARCLIP_RELEASE_TOKEN')
+    if token:
+        request.add_unredirected_header('Authorization', 'Bearer ' + token)
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
 
 def wait_for_latest(expect_tag, fetch=fetch_latest, sleep=time.sleep, attempts=12, delay=10):
     """Right after a release is published, releases/latest can still name the previous one for a while (1.4.0 shipped
