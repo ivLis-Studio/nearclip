@@ -1,9 +1,17 @@
 #!/bin/bash
-# Run on an ephemeral macOS runner. Keep distribution identities available only during export.
+# Run on an ephemeral macOS runner. Keep distribution identities available only for archive and export.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${ASC_KEY_PATH:?App Store Connect key required}" "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}" "${RUNNER_TEMP:?}"
-case "$PLATFORM" in IOS|MAC_OS) ;; *) echo "Expected IOS or MAC_OS" >&2; exit 1 ;; esac
+case "$PLATFORM" in
+  IOS) scheme=NearclipiOS; destination=generic/platform=iOS ;;
+  MAC_OS) scheme=NearclipAppStore; destination=generic/platform=macOS ;;
+  *) echo "Expected IOS or MAC_OS" >&2; exit 1 ;;
+esac
+archive="$RUNNER_TEMP/Nearclip-$PLATFORM.xcarchive"
+options=tools/release/ExportOptions-AppStore.plist
+auth=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+archive_args=(DEVELOPMENT_TEAM="${APPLE_TEAM_ID:?}" "${auth[@]}")
 
 if [[ -n "${ASC_DISTRIBUTION_P12_B64:-}" || -n "${ASC_INSTALLER_P12_B64:-}" ]]; then
   : "${ASC_DISTRIBUTION_P12_B64:?Apple Distribution certificate required}" "${ASC_SIGNING_PASSWORD:?}"
@@ -11,6 +19,10 @@ if [[ -n "${ASC_DISTRIBUTION_P12_B64:-}" || -n "${ASC_INSTALLER_P12_B64:-}" ]]; 
     : "${ASC_INSTALLER_P12_B64:?Mac Installer Distribution certificate required}"
   fi
   umask 077
+  "$RUNNER_TEMP/submit-env/bin/python" tools/release/apple_profiles.py
+  options="$RUNNER_TEMP/ManualExport.plist"
+  # Build with the same profiles used for export. No development certificates are needed.
+  archive_args=(DEVELOPMENT_TEAM="$APPLE_TEAM_ID")
   dir=$(mktemp -d "$RUNNER_TEMP/nearclip-export.XXXXXXXX")
   kc="$dir/upload.keychain-db"
   unlock=$(uuidgen)
@@ -42,7 +54,7 @@ if [[ -n "${ASC_DISTRIBUTION_P12_B64:-}" || -n "${ASC_INSTALLER_P12_B64:-}" ]]; 
   unset ASC_DISTRIBUTION_P12_B64 ASC_INSTALLER_P12_B64 ASC_SIGNING_PASSWORD unlock
 fi
 
-xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Nearclip-$PLATFORM.xcarchive" \
-  -exportOptionsPlist tools/release/ExportOptions-AppStore.plist -exportPath "$RUNNER_TEMP/export-$PLATFORM" \
-  -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" \
-  -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -20
+xcodebuild -project apple/Nearclip.xcodeproj -scheme "$scheme" -configuration Release -destination "$destination" \
+  -archivePath "$archive" "${archive_args[@]}" archive | tail -30
+xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
+  -exportPath "$RUNNER_TEMP/export-$PLATFORM" "${auth[@]}" | tail -20
