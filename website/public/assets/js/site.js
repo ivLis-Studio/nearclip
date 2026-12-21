@@ -102,6 +102,13 @@
   var release = null, stars = null;
   function renderRelease() {
     if (!release) return;
+    var macTestBuild = release.assets.some(function (asset) {
+      return asset.name === "Nearclip-macOS.zip" && /not notarized/i.test(asset.label || "");
+    });
+    if (macTestBuild) {
+      $('#dl-mac [data-t="dl.direct"]').textContent = X("dl.mac.test");
+      $('#dl-mac [data-t="dl.mac.2"]').textContent = X("dl.mac.warning");
+    }
     var v = release.tag_name.replace(/^v/, "");
     var date = new Date(release.published_at);
     var when = isNaN(date) ? "" : date.toLocaleDateString(lang === "ko" ? "ko-KR" : "en-US", { year: "numeric", month: "long", day: "numeric" });

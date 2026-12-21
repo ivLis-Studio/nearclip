@@ -8,6 +8,8 @@ window.SITE_META = {
 window.SITE_X = {
   en: {
     "dl.mac": "Download on the Mac App Store", "dl.win": "Get it from Microsoft Store", "dl.android": "Get it on Google Play", "dl.ios": "Download on the App Store", "dl.other": "Download",
+    "dl.mac.test": "Download test ZIP",
+    "dl.mac.warning": "The direct ZIP is a test build without Apple notarization. macOS may block it.",
     "dl.version": "Version %@ · free and open source", "dl.latest": "Version %@ · released %@",
     "film.play": "Play the film with sound", "film.pause": "Pause", "film.resume": "Play",
     "toast.receiving": "Receiving an image from %@…", "toast.copied": "Copied from %@", "toast.image": "Image · %@ MB", "toast.preparing": "Preparing…",
@@ -17,6 +19,8 @@ window.SITE_X = {
   },
   ko: {
     "dl.mac": "Mac App Store에서 받기", "dl.win": "Microsoft Store에서 받기", "dl.android": "Google Play에서 받기", "dl.ios": "App Store에서 받기", "dl.other": "다운로드",
+    "dl.mac.test": "테스트용 ZIP 받기",
+    "dl.mac.warning": "직접 다운로드하는 ZIP은 Apple 공증을 받지 않은 테스트용 빌드라 macOS에서 실행이 차단될 수 있어요.",
     "dl.version": "버전 %@ · 무료 오픈 소스", "dl.latest": "버전 %@ · %@ 출시",
     "film.play": "소리와 함께 영상 재생", "film.pause": "일시정지", "film.resume": "재생",
     "toast.receiving": "%@에서 이미지 받는 중…", "toast.copied": "%@에서 복사됨", "toast.image": "이미지 · %@MB", "toast.preparing": "준비 중…",
