@@ -171,6 +171,11 @@
     <string name="pair_rescan">QR 다시 스캔</string>
     <string name="pair_failed_title">연결하지 못했습니다</string>
     <string name="pair_error_no_ticket">코드가 만료되었습니다. ‘%s’에서 새 코드를 표시하세요.</string>
+    <string name="pair_error_invite_here">기존 연결을 유지했어요. 새 기기에서 이 기기의 QR 코드를 스캔하거나 주변 기기 목록에서 이 기기를 선택해 주세요.</string>
+    <string name="pair_error_group_conflict">기존 그룹을 유지했어요. 모든 기기에서 Nearclip을 업데이트하고 서로 연결된 상태에서 다시 시도해 주세요.</string>
+    <string name="pair_merge_title">두 기기 그룹을 합칠까요?</string>
+    <string name="pair_merge_body">코드가 같으면 합쳐 주세요. 새로 복사한 항목부터 공유됩니다.</string>
+    <string name="pair_merge">합치기</string>
     <string name="pair_error_declined">‘%s’에서 거절했습니다.</string>
     <string name="pair_error_unreachable">‘%s’에 연결할 수 없습니다. 두 기기가 같은 Wi-Fi에 있는지 확인하세요.</string>
     <string name="pair_error_busy">‘%s’ 기기가 다른 기기와 연결 중입니다. 잠시 후 다시 시도하세요.</string>

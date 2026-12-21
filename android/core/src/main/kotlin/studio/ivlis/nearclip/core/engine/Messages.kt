@@ -24,7 +24,7 @@ internal object Msg {
     val PAIR_DECLINE: JsonObject = buildJsonObject { put("t", "pair_decline") }
 
     /** welcome.features (PROTOCOL §6.8, §11, §12.1). */
-    val FEATURES = listOf("policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1")
+    val FEATURES = listOf("policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1")
 
     fun welcome(device: MemberRecord, members: List<MemberRecord>, addrs: List<Endpoint>, extended: Boolean = false) = buildJsonObject {
         put("t", "welcome")
@@ -106,8 +106,11 @@ internal object Msg {
         put("cancel", true)
     }
 
-    fun pairRequest(device: MemberRecord) = buildJsonObject {
-        put("t", "pair_request")
+    val GROUP_CONFLICT = buildJsonObject { put("t", "error"); put("code", "group_conflict") }
+
+    fun pairRequest(device: MemberRecord, offer: Boolean = false, roster: List<MemberRecord> = emptyList()) = buildJsonObject {
+        if (roster.isNotEmpty()) putJsonArray("roster") { roster.forEach { add(it.toJson()) } }
+        put("t", if (offer) "pair_offer" else "pair_request")
         put("device", device.toJson())
     }
 

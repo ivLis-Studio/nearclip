@@ -636,6 +636,15 @@ public sealed partial class NearclipNode
         }
     }
 
+    internal bool ReserveQrMerge(PeerSession s)
+    {
+        if (s.PairSecret is null || CurrentTicketSecret() is not { } token ||
+            !CryptographicOperations.FixedTimeEquals(token, s.PairSecret) || !ReserveCodePairing(s)) return false;
+        _ticket = null;
+        Emit(new NodeEvent.TicketExpired());
+        return true;
+    }
+
     internal bool ReserveCodePairing(PeerSession s)
     {
         var now = DateTime.UtcNow;
@@ -647,6 +656,21 @@ public sealed partial class NearclipNode
         return true;
     }
 
+    // Offline members still belong to the group. Only a known peer may request a repair.
+    bool HasPeers => _store.Members.Values.Any(m => m.Id != DeviceId && !m.Removed);
+    internal bool NeedsInvite(string id) => HasPeers && _store.Members.GetValueOrDefault(id) is not { Removed: false };
+
+    public void ConfirmOffer(string code) => Q.Post(() =>
+    {
+        if (_joinSession is not { Phase: PeerSession.SessionPhase.ConfirmOffer, IsClosing: false } s ||
+            s.Sas != code || !_joining) return;
+        if (s.OfferedGroup != GroupId || !NeedsInvite(s.PeerId!) || !RosterMatches(s.LocalGroup) || (s.Merging && !ValidMerge(s))) { s.Fail(NearclipException.Remote("group_conflict")); return; }
+        s.OnPairResult = null;
+        _joining = false;
+        _joinSession = null;
+        InviterAccept(s);
+    });
+
     internal void InviterPrompt(PeerSession s)
     {
         if (_codeSession != s || s.PeerId is not { } pid)
@@ -654,10 +678,15 @@ public sealed partial class NearclipNode
             s.Close();
             return;
         }
+        if (s.ReceivedOffer && (_joining || (HasPeers && !ValidMerge(s))))
+        {
+            s.SendJson(Error("group_conflict"), thenClose: true);
+            return;
+        }
         var rec = s.PeerRecord;
         var name = !string.IsNullOrEmpty(rec?.Name) ? rec!.Name : s.PeerName ?? "";
         var pf = !string.IsNullOrEmpty(rec?.Platform) ? rec!.Platform : s.PeerPlatform ?? "";
-        Emit(new NodeEvent.PairPromptShown(new PairPrompt(pid, name, pf, s.Sas ?? "")));
+        Emit(new NodeEvent.PairPromptShown(new PairPrompt(pid, s.Merging ? MergeNames(s) : name, pf, s.Sas ?? "", s.Merging)));
     }
 
     internal void InviterAccept(PeerSession s)
@@ -670,10 +699,16 @@ public sealed partial class NearclipNode
         var now = Now();
         var existing = _store.Members.GetValueOrDefault(pid);
         rec = rec with { Id = pid, AddedAt = now, UpdatedAt = Math.Max(now, (existing?.UpdatedAt ?? 0) + 1), Removed = false };
-        _store.Members[pid] = rec;
-        _store.State.SessionAt[pid] = now;
+        var added = new List<MemberRecord> { rec };
+        if (s.Merging)
+            added.AddRange(s.OtherGroup.Where(m => m.Id != pid).Select(m => m with { AddedAt = now, UpdatedAt = Math.Max(m.UpdatedAt, now) }));
+        foreach (var m in added)
+        {
+            _store.Members[m.Id] = m;
+            _store.State.SessionAt[m.Id] = now;
+        }
         s.SendJson(PairAccept(GroupId, GroupKey, OwnRecord, MemberList()), thenClose: true);
-        if (s.Mode == PeerSession.SessionMode.PairQr)
+        if (s.Mode == PeerSession.SessionMode.PairQr && s.OfferedGroup == null)
         {
             _ticket = null;
             Emit(new NodeEvent.TicketExpired());
@@ -681,13 +716,15 @@ public sealed partial class NearclipNode
         if (_codeSession == s) _codeSession = null;
         _store.SaveSoon();
         foreach (var (opid, o) in _online.ToList())
-            if (opid != pid) o.SendJson(Members([rec]));
+            if (opid != pid) o.SendJson(Members(added));
         Emit(MembersEvent());
-        Emit(new NodeEvent.Paired(GroupId, pid, rec.Name, rec.Platform, false));
+        if (s.OfferedGroup != null && s.DialedEndpoint is { } ep) _store.State.Endpoints[pid] = [ep];
+        Emit(new NodeEvent.Paired(GroupId, pid, rec.Name, rec.Platform, s.OfferedGroup != null));
+        if (s.OfferedGroup != null) DialMember(pid, DialCandidates(pid));
     }
 
     internal void JoinerGotCode(PeerSession s) =>
-        Emit(new NodeEvent.PairCode(s.Sas ?? "", s.PeerName ?? "", s.PeerPlatform ?? ""));
+        Emit(new NodeEvent.PairCode(s.Sas ?? "", s.Merging ? MergeNames(s) : s.PeerName ?? "", s.PeerPlatform ?? "", s.Phase == PeerSession.SessionPhase.ConfirmOffer, s.Merging));
 
     void JoinInternal(PairingInvite invite, bool includeHistory)
     {
@@ -754,6 +791,7 @@ public sealed partial class NearclipNode
                 // No address answered → unreachable. After the hello exchange in pair-qr mode the inviter closes
                 // silently when it cannot decrypt our request: the ticket was wrong, used or expired → no_ticket.
                 if (!s.GotPeerHello) reason = "unreachable";
+                else if (s.OfferedGroup != null && s.PeerRecord == null) reason = "invite_here";
                 else if (mode == PeerSession.SessionMode.PairQr) reason = "no_ticket";
             }
             Emit(new NodeEvent.PairFailed(reason, s.PeerName ?? peerName));
@@ -768,6 +806,12 @@ public sealed partial class NearclipNode
         _joining = false;
         if (!Guid.TryParseExact(accept.GroupId, "D", out _)) { Emit(new NodeEvent.PairFailed("protocol", null)); s.Close(); return; }
         var inviter = accept.Device.Id;
+        if (NeedsInvite(inviter) || (accept.GroupId != GroupId && _store.Members.Values.Any(m =>
+                !m.Removed && m.Id != DeviceId && m.Id != inviter)))
+        {
+            Emit(new NodeEvent.PairFailed("group_conflict", accept.Device.Name));
+            return;
+        }
         foreach (var o in _sessions.Where(x => x.Mode == PeerSession.SessionMode.Member).ToList())
         {
             o.Detached = true;
@@ -798,7 +842,7 @@ public sealed partial class NearclipNode
         RefreshAdvertisement();
         Emit(MembersEvent());
         Emit(new NodeEvent.NearbyChanged(NearbyList()));
-        Emit(new NodeEvent.Paired(GroupId, inviter, accept.Device.Name, accept.Device.Platform, true));
+        Emit(new NodeEvent.Paired(GroupId, inviter, accept.Device.Name, accept.Device.Platform, !s.ReceivedOffer));
         DialMember(inviter, DialCandidates(inviter));
         foreach (var d2 in _discovered.Values.Where(x => x.Gt == GroupTag && x.Id != inviter).ToList()) ConsiderDial(d2);
     }

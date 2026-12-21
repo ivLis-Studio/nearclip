@@ -117,7 +117,7 @@ public sealed record CopiedBatch(string Batch, IReadOnlyList<string> Ids);
 
 public sealed record NearbyDevice(string Id, string Name, string Platform, bool PairingMode);
 
-public sealed record PairPrompt(string PeerId, string Name, string Platform, string Code);
+public sealed record PairPrompt(string PeerId, string Name, string Platform, string Code, bool Merge = false);
 
 /// <summary><c>nearclip://pair?…</c> (PROTOCOL.md §5.1).</summary>
 public sealed record PairingInvite(string InviterId, string Name, string Platform, IReadOnlyList<string> Hosts, int Port, byte[] Secret)
@@ -177,7 +177,7 @@ public abstract record NodeEvent
     public sealed record TicketCreated(PairingTicket Ticket) : NodeEvent;
     public sealed record TicketExpired : NodeEvent;
     /// <summary>Joiner side of code pairing: show this code and wait.</summary>
-    public sealed record PairCode(string Code, string PeerName, string PeerPlatform) : NodeEvent;
+    public sealed record PairCode(string Code, string PeerName, string PeerPlatform, bool ConfirmOffer = false, bool Merge = false) : NodeEvent;
     /// <summary>Inviter side of code pairing: ask the user.</summary>
     public sealed record PairPromptShown(PairPrompt Prompt) : NodeEvent;
     public sealed record PairPromptDismissed : NodeEvent;

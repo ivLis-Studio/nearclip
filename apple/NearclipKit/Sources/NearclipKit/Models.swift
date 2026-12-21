@@ -171,6 +171,7 @@ public struct PairPrompt: Hashable, Sendable {
     public var name: String
     public var platform: String
     public var code: String
+    public var merge = false
 }
 
 /// `nearclip://pair?…` (PROTOCOL.md §5.1).
@@ -283,7 +284,7 @@ public enum NodeEvent: Sendable {
     case ticket(PairingTicket)
     case ticketExpired
     /// Joiner side of code pairing: show this code and wait.
-    case pairCode(code: String, peerName: String)
+    case pairCode(code: String, peerName: String, confirmOffer: Bool, merge: Bool)
     /// Inviter side of code pairing: ask the user.
     case pairPrompt(PairPrompt)
     case pairPromptDismissed

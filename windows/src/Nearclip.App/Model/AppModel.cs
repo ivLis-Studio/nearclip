@@ -4,12 +4,12 @@ using Nearclip.Core;
 
 namespace Nearclip.App.Model;
 
-internal enum JoinPhase { Idle, Connecting, Confirm, Success, Failed }
+internal enum JoinPhase { Idle, Connecting, Confirm, ConfirmOffer, Success, Failed }
 
-internal sealed record JoinState(JoinPhase Phase, string Name = "", string Code = "", string Reason = "")
+internal sealed record JoinState(JoinPhase Phase, string Name = "", string Code = "", string Reason = "", bool Merge = false)
 {
     public static readonly JoinState Idle = new(JoinPhase.Idle);
-    public bool IsBusy => Phase is JoinPhase.Connecting or JoinPhase.Confirm;
+    public bool IsBusy => Phase is JoinPhase.Connecting or JoinPhase.Confirm or JoinPhase.ConfirmOffer;
 }
 
 internal enum NoticeTone { Info, Success, Warning }
@@ -903,6 +903,8 @@ internal sealed class AppModel
         _node.PairWithCode(host, port, includeHistory);
     }
 
+    public void ConfirmOffer(string code) => _node.ConfirmOffer(code);
+
     public void CancelJoin()
     {
         _node.CancelJoin();
@@ -931,6 +933,8 @@ internal sealed class AppModel
 
     public static string FailureText(string reason) => reason switch
     {
+        "invite_here" => Loc.S("Fail_InviteHere"),
+        "group_conflict" => Loc.S("Fail_GroupConflict"),
         "declined" => Loc.S("Fail_Declined"),
         "no_ticket" => Loc.S("Fail_Expired"),
         "unreachable" or "io" => Loc.S("Fail_Unreachable"),
@@ -1010,7 +1014,7 @@ internal sealed class AppModel
                 break;
             case NodeEvent.PairCode c:
                 if (!Join.IsBusy) break; // the user already cancelled this attempt
-                SetJoin(new JoinState(JoinPhase.Confirm, c.PeerName.Length > 0 ? c.PeerName : Join.Name, c.Code));
+                SetJoin(new JoinState(c.ConfirmOffer ? JoinPhase.ConfirmOffer : JoinPhase.Confirm, c.PeerName.Length > 0 ? c.PeerName : Join.Name, c.Code, Merge: c.Merge));
                 break;
             case NodeEvent.PairPromptShown p:
                 PairPrompt = p.Prompt;

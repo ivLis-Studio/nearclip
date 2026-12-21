@@ -34,6 +34,11 @@
   <data name="AnotherDevice" xml:space="preserve"><value>Otro dispositivo</value></data>
   <data name="Kind_Image" xml:space="preserve"><value>Imagen</value></data>
   <data name="TooLarge" xml:space="preserve"><value>Demasiado grande para sincronizar</value></data>
+  <data name="Fail_InviteHere" xml:space="preserve"><value>Se han conservado las conexiones. En el dispositivo nuevo, escanea el código QR de este dispositivo o selecciónalo en la lista de dispositivos cercanos.</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>Los grupos siguen separados. Actualiza Nearclip en todos los dispositivos, conéctalos e inténtalo de nuevo.</value></data>
+  <data name="Pair_MergeTitle" xml:space="preserve"><value>¿Unir los grupos de dispositivos?</value></data>
+  <data name="Pair_MergeBody" xml:space="preserve"><value>Comprueba el código. Solo se sincronizará lo que copies a partir de ahora.</value></data>
+  <data name="Pair_Merge" xml:space="preserve"><value>Unir</value></data>
   <data name="Fail_Declined" xml:space="preserve"><value>El otro dispositivo rechazó la solicitud.</value></data>
   <data name="Fail_Expired" xml:space="preserve"><value>El código ya no es válido. Muestra uno nuevo en el otro dispositivo.</value></data>
   <data name="Fail_Unreachable" xml:space="preserve"><value>No se pudo contactar con el dispositivo. Comprueba que ambos estén en la misma red Wi-Fi o activa la conexión remota en los dos.</value></data>

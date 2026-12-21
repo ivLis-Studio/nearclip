@@ -2,7 +2,7 @@ name: Native validation
 on:
   push:
     branches: [main]
-    paths: ['apple/**', 'android/**', 'windows/**', 'spec/**', 'tools/interop/**', 'tools/acceptance/**', '.github/workflows/validate.yml']
+    paths: ['tailnet/**', '.github/actions/windows-tailnet/**', 'apple/**', 'android/**', 'windows/**', 'spec/**', 'tools/interop/**', 'tools/acceptance/**', '.github/workflows/validate.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -11,6 +11,18 @@ concurrency:
   group: native-validation-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
 jobs:
+  tailnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tailnet/go.mod
+          cache-dependency-path: tailnet/go.sum
+      - working-directory: tailnet
+        run: |
+          go mod verify
+          go test -mod=readonly ./bridge/...
   apple:
     runs-on: xcode-27
     timeout-minutes: 45
@@ -95,24 +107,14 @@ jobs:
             /tmp/nearclip-share-debug.log
   windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - run: dotnet run --project windows/tests/Nearclip.Core.Tests
-      - name: Get the unchanged native Tailscale bridge
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          foreach ($arch in @('x64', 'arm64')) {
-            gh release download --repo ivLis-Studio/nearclip --pattern "Nearclip-Windows-$arch.zip" --dir "$env:RUNNER_TEMP/native"
-            Expand-Archive "$env:RUNNER_TEMP/native/Nearclip-Windows-$arch.zip" "$env:RUNNER_TEMP/native/unpacked-$arch"
-            New-Item -ItemType Directory -Force "windows/native/win-$arch"
-            Get-ChildItem "$env:RUNNER_TEMP/native/unpacked-$arch" -Recurse -Filter nctailnet.dll | Select-Object -First 1 | Copy-Item -Destination "windows/native/win-$arch/nctailnet.dll"
-          }
+      - uses: ./.github/actions/windows-tailnet
       - run: dotnet build windows/src/Nearclip.App/Nearclip.App.csproj -c Release -p:Platform=x64
       - name: Validate both Microsoft Store packages after the unpackaged build
         shell: pwsh

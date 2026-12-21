@@ -24,7 +24,7 @@ public sealed partial class PairPromptWindow : Window
         _prompt = prompt;
         _preview = preview;
         InitializeComponent();
-        Title = Loc.Plain(Loc.F("Prompt_Title", prompt.Name)) + " — Nearclip";
+        Title = Loc.Plain(PairingDialogs.PromptTitle(prompt.Name, prompt.Merge)) + " — Nearclip";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
         var presenter = OverlappedPresenter.CreateForDialog();
@@ -35,30 +35,30 @@ public sealed partial class PairPromptWindow : Window
         Body.Children.Add(PairingDialogs.DeviceBadge(prompt.Platform));
         Body.Children.Add(new TextBlock
         {
-            Text = Loc.F("Prompt_Title", prompt.Name), FontSize = 20, FontWeight = FontWeights.SemiBold,
+            Text = PairingDialogs.PromptTitle(prompt.Name, prompt.Merge), FontSize = 20, FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords,
         });
         Body.Children.Add(new TextBlock
         {
-            Text = Loc.F("Prompt_Body", prompt.Name), FontSize = 14, Style = Themed.Style("TextSecondary"),
+            Text = PairingDialogs.PromptBody(prompt.Name, prompt.Merge), FontSize = 14, Style = Themed.Style("TextSecondary"),
             HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords,
         });
         Body.Children.Add(PairingDialogs.CodeDigits(prompt.Code));
         DeclineButton.Content = Loc.S("Decline");
-        AddButton.Content = Loc.S("Add");
+        AddButton.Content = Loc.S(prompt.Merge ? "Pair_Merge" : "Add");
         AppHost.Current.Model.OnPaired += OnPaired;
         Closed += (_, _) =>
         {
             AppHost.Current.Model.OnPaired -= OnPaired;
             if (!_answered && !_preview) AppHost.Current.Model.AnswerPrompt(false);
         };
-        // Enter = Add (the accent button), Esc = Decline. The window's initial focus would otherwise land on the first
-        // tab stop (Decline), so redirect it.
+        // Merging two groups requires a deliberate click.
         Root.GettingFocus += (_, e) =>
         {
             if (_focused) return;
             _focused = true;
-            if (!ReferenceEquals(e.NewFocusedElement, AddButton)) e.TrySetNewFocusedElement(AddButton);
+            var initial = prompt.Merge ? DeclineButton : AddButton;
+            if (!ReferenceEquals(e.NewFocusedElement, initial)) e.TrySetNewFocusedElement(initial);
         };
         Root.KeyDown += (_, e) =>
         {
@@ -70,15 +70,18 @@ public sealed partial class PairPromptWindow : Window
 
     public void Present()
     {
-        WindowHelper.CenterOnScreen(this, 380, 392);
+        WindowHelper.CenterOnScreen(this, _prompt.Merge ? 460 : 380, _prompt.Merge ? 490 : 392);
         WindowHelper.BringToFront(this);
-        AddButton.Focus(FocusState.Keyboard);
+        (_prompt.Merge ? DeclineButton : AddButton).Focus(FocusState.Keyboard);
     }
 
     /// <summary>The joiner gave up or the request timed out.</summary>
     public void Dismissed()
     {
-        if (!_answered) { _answered = true; Close(); }
+        if (!_answered) { _answered = true; Close(); return; }
+        // The remote device can cancel after our approval. Wait for the current
+        // Paired event to finish before dismissing a still-pending window.
+        DispatcherQueue.TryEnqueue(() => { if (Buttons.Visibility == Visibility.Visible) Close(); });
     }
 
     void OnPaired(string name, bool joined)

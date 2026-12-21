@@ -171,6 +171,11 @@
     <string name="pair_rescan">重新掃描 QR 碼</string>
     <string name="pair_failed_title">無法配對</string>
     <string name="pair_error_no_ticket">這個代碼已過期。請在「%s」上顯示新的代碼。</string>
+    <string name="pair_error_invite_here">已保留現有連線。請在新裝置上掃描此裝置的 QR 碼，或在附近裝置列表中選取此裝置。</string>
+    <string name="pair_error_group_conflict">兩個群組維持不變。請更新所有裝置上的 Nearclip，連線後再試一次。</string>
+    <string name="pair_merge_title">合併裝置群組？</string>
+    <string name="pair_merge_body">請核對驗證碼。只會同步新複製的內容。</string>
+    <string name="pair_merge">合併</string>
     <string name="pair_error_declined">「%s」拒絕了配對。</string>
     <string name="pair_error_unreachable">無法連上「%s」。請確認兩台裝置連上同一個 Wi-Fi。</string>
     <string name="pair_error_busy">「%s」正在與其他裝置配對，請稍後再試。</string>

@@ -88,15 +88,15 @@ fun InviterPromptDialog(prompt: PairPromptInfo, onDecline: () -> Unit, onAdd: ()
     AlertDialog(
         onDismissRequest = {},
         icon = { DeviceAvatar(prompt.platform, size = 48.dp) },
-        title = { Text(stringResource(R.string.pair_inviter_title, prompt.name), textAlign = TextAlign.Center) },
+        title = { Text(if (prompt.merge) stringResource(R.string.pair_merge_title) else stringResource(R.string.pair_inviter_title, prompt.name), textAlign = TextAlign.Center) },
         text = {
             Column {
-                Text(stringResource(R.string.pair_inviter_body, prompt.name), style = MaterialTheme.typography.bodyMedium)
+                Text(if (prompt.merge) prompt.name + "\n" + stringResource(R.string.pair_merge_body) else stringResource(R.string.pair_inviter_body, prompt.name), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(16.dp))
                 PairingCode(prompt.sas)
             }
         },
-        confirmButton = { TextButton(onClick = onAdd) { Text(stringResource(R.string.add)) } },
+        confirmButton = { TextButton(onClick = onAdd) { Text(stringResource(if (prompt.merge) R.string.pair_merge else R.string.add)) } },
         dismissButton = { TextButton(onClick = onDecline) { Text(stringResource(R.string.decline)) } },
     )
 }
@@ -105,6 +105,7 @@ fun InviterPromptDialog(prompt: PairPromptInfo, onDecline: () -> Unit, onAdd: ()
 fun PairingFlowDialogs(
     state: PairingUi,
     onJoinLink: (Boolean) -> Unit,
+    onConfirmOffer: (String) -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
     onSendTest: suspend (String) -> Boolean,
@@ -152,17 +153,21 @@ fun PairingFlowDialogs(
             val name = state.peerName.ifBlank { fallback }
             AlertDialog(
                 onDismissRequest = {},
-                title = { Text(stringResource(R.string.pair_joiner_title, name), textAlign = TextAlign.Center) },
+                title = { Text(if (state.merge) stringResource(R.string.pair_merge_title) else stringResource(if (state.confirmOffer) R.string.pair_inviter_title else R.string.pair_joiner_title, name), textAlign = TextAlign.Center) },
                 text = {
                     Column {
-                        Text(stringResource(R.string.pair_joiner_body, name), style = MaterialTheme.typography.bodyMedium)
+                        Text(if (state.merge) name + "\n" + stringResource(R.string.pair_merge_body) else stringResource(if (state.confirmOffer) R.string.pair_inviter_body else R.string.pair_joiner_body, name), style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(16.dp))
                         PairingCode(state.sas)
-                        Spacer(Modifier.height(16.dp))
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (!state.confirmOffer) {
+                            Spacer(Modifier.height(16.dp))
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
                     }
                 },
-                confirmButton = {},
+                confirmButton = {
+                    if (state.confirmOffer) TextButton(onClick = { onConfirmOffer(state.sas) }) { Text(stringResource(if (state.merge) R.string.pair_merge else R.string.add)) }
+                },
                 dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } },
             )
         }
@@ -214,6 +219,8 @@ fun PairingFlowDialogs(
             val name = state.peerName.ifBlank { fallback }
             val message = when (state.reason) {
                 "no_ticket" -> stringResource(R.string.pair_error_no_ticket, name)
+                "invite_here" -> stringResource(R.string.pair_error_invite_here)
+                "group_conflict" -> stringResource(R.string.pair_error_group_conflict)
                 "declined" -> stringResource(R.string.pair_error_declined, name)
                 "unreachable", "io" -> stringResource(R.string.pair_error_unreachable, name)
                 "busy" -> stringResource(R.string.pair_error_busy, name)

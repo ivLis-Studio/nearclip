@@ -188,8 +188,8 @@ If a session with peer P completes while another session with P is open, keep th
 
 ## 5. Pairing
 
-Pairing gives a new device (the **joiner**, always the TCP client) the group credentials of an
-existing member (the **inviter**, the TCP server). Pairing connections are separate from member
+In ordinary pairing the new device (the **joiner**, the TCP client) gets the group credentials of an
+existing member (the **inviter**, the TCP server). Section 5.3 covers the reverse direction. Pairing connections are separate from member
 sessions and are closed once the result is delivered; the joiner then opens a normal member session.
 
 ### 5.1 QR pairing
@@ -244,7 +244,37 @@ enters `host:port`.
 The commitment prevents an active attacker from choosing keys that make the numbers match (success
 probability 10⁻⁶ per attempt). Inviters SHOULD handle one code request at a time and at most 10 per minute.
 
-### 5.3 After pairing
+### 5.3 Keeping an existing group and merging two groups
+
+An initiator with any non-removed peer, including an offline one, sends an encrypted
+`pair_offer` instead of `pair_request` to an unfamiliar device. It includes the initiating
+device and the active `roster`. It does not include the group key. Older versions that do
+not understand this message cannot cause an automatic switch to another group. In that
+case start pairing from the new device. A known member can still repair its connection.
+
+* For code pairing with a solo device, the recipient compares the code and accepts.
+  The recipient sends a `pair_request` with a fresh history token on the same channel.
+  Only after confirmation on the initiator does it send `pair_accept`. The initiator
+  keeps its group and dials the new member at the address that answered the request.
+  For a solo QR target, show the QR code on the existing member instead.
+* When both sides have groups, both prompts display the combined list. For QR pairing
+  each side displays the same comparison code computed from the QR transcript hash.
+  A scanned QR alone never authorizes a merge. The accepting side includes its roster
+  with a new history token for each member in the encrypted `pair_request`.
+* The initiating group keeps its ID and key. The moving group must be disjoint and its
+  other active members must be directly connected with `merge1` in `welcome.features`.
+  Recheck membership before committing. If a member is offline or incompatible,
+  reconnect or update and retry. Do not automatically remove it.
+* After both approvals, the initiator adds the incoming records and gossips the changes.
+  The accepting device checks that the final roster and tokens match the approved set.
+  It persists its new group and sends `group_merge` over the registered sessions of
+  its prior group. This uses the fields of `rekey` with the prior group tag in
+  `previous` and the destination ID in `groupId`. Receivers check the source session,
+  old tag, new group ID and continued membership, then reconnect with the new credentials.
+  History from the previous group remains local. The handoff is not a distributed
+  transaction. An interrupted device can require pairing again.
+
+### 5.4 After pairing
 
 The joiner stores the new group, adopts the received `members`, remembers the inviter's endpoints and
 dials a member session. It keeps its local history, but clips that belong to its previous group are
@@ -516,7 +546,7 @@ object per line on **stdin** (commands). stderr is free-form logging.
 |---|---|
 | `ready` | `id`, `port`, `group`, `gt` |
 | `ticket` | `uri` |
-| `pair_sas` | `sas` (joiner side, 6 digits, no space) |
+| `pair_sas` | `sas` (initiator side, 6 digits, no space), `confirmOffer: true` when the initiator must approve adding the peer or merging groups |
 | `pair_prompt` | `peer`, `name`, `sas` (inviter side) |
 | `paired` | `group`, `peer` (the other side's id) — emitted by both sides |
 | `pair_failed` | `reason`: `declined`, `no_ticket` (QR ticket expired/used/wrong — the inviter closed after the hellos), `busy`, `commit`, `timeout`, `unreachable` (no address answered), `io` (other connection errors) |
@@ -537,6 +567,8 @@ object per line on **stdin** (commands). stderr is free-form logging.
 | `ticket` | | create a QR ticket, emit `ticket` |
 | `pair_qr` | `uri`, optional `includeHistory` (default `true`) | join via a QR URI (dial `h` / `p`) |
 | `pair_code` | `host`, `port`, optional `includeHistory` (default `true`) | join via code pairing: emit `pair_sas`, then `paired` or `pair_failed` |
+| `confirm_offer` | `sas`, the code shown on the initiator after the other side approves |
+| `cancel_join` / `leave` | cancel a pending connection / explicitly leave the current group |
 | `accept` / `decline` | `peer` | answer a `pair_prompt` |
 | `connect` | `host`, `port` | dial a member session |
 | `send_text` | `text`, optional `peer`, `receipt`, and `otp` (6.7) | new live text clip from this device |

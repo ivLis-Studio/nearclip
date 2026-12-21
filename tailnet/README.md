@@ -5,7 +5,11 @@ user's devices reach each other across networks — no Tailscale app needed, no 
 This directory is the Go side: `bridge/` (the node + loopback bridge), `capi/` (C ABI + JNI),
 `cmd/nctestcontrol` (throwaway control server for tests) and `build.sh`.
 
-Built on `tailscale.com/tsnet` v1.104.2 (BSD-3-Clause), default feature set.
+Built on `tailscale.com/tsnet` (BSD-3-Clause), pinned in [go.mod](go.mod).
+Dependabot checks the direct dependency weekly. Review the change, run the bridge and
+interop tests, and regenerate the notices with `tailnet/build.sh notices` before release.
+The native libraries ship inside each Nearclip update. A separately installed Tailscale
+app has no effect on the embedded version.
 
 ## Build
 

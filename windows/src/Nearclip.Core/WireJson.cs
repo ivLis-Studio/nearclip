@@ -85,7 +85,7 @@ public static class WireJson
 
     /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1).</summary>
     public static readonly string[] Features =
-        ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1"];
+        ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1"];
 
     /// <param name="clear">The stored clear marker for a <c>clear1</c> peer: its id and its age (PROTOCOL.md §12.2).</param>
     public static byte[] Inventory(IEnumerable<InvEntry> clips, IEnumerable<IdTs> dels, (string Id, long AgeMs)? clear = null) => Object(w =>
@@ -189,9 +189,10 @@ public static class WireJson
         w.WritePropertyName("members"); WriteMembers(w, members);
     });
 
-    public static byte[] PairRequest(MemberRecord device) => Object(w =>
+    public static byte[] PairRequest(MemberRecord device, bool offer = false, List<MemberRecord>? roster = null) => Object(w =>
     {
-        w.WriteString("t", "pair_request");
+        w.WriteString("t", offer ? "pair_offer" : "pair_request");
+        if (roster != null) { w.WritePropertyName("roster"); WriteMembers(w, roster); }
         w.WritePropertyName("device"); WriteMember(w, device);
     });
 

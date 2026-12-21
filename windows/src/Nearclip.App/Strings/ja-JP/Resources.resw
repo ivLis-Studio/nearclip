@@ -34,6 +34,11 @@
   <data name="AnotherDevice" xml:space="preserve"><value>別のデバイス</value></data>
   <data name="Kind_Image" xml:space="preserve"><value>画像</value></data>
   <data name="TooLarge" xml:space="preserve"><value>サイズが大きすぎて同期できません</value></data>
+  <data name="Fail_InviteHere" xml:space="preserve"><value>既存の接続は維持されています。新しいデバイスでこのデバイスのQRコードを読み取るか、近くのデバイスから選択してください。</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>グループは変更されていません。すべてのデバイスでNearclipを更新し、接続してからやり直してください。</value></data>
+  <data name="Pair_MergeTitle" xml:space="preserve"><value>デバイスグループを統合しますか？</value></data>
+  <data name="Pair_MergeBody" xml:space="preserve"><value>コードを確認してください。新しくコピーした項目だけが同期されます。</value></data>
+  <data name="Pair_Merge" xml:space="preserve"><value>統合</value></data>
   <data name="Fail_Declined" xml:space="preserve"><value>相手のデバイスで拒否されました。</value></data>
   <data name="Fail_Expired" xml:space="preserve"><value>コードの有効期限が切れました。相手のデバイスで新しいコードを表示してください。</value></data>
   <data name="Fail_Unreachable" xml:space="preserve"><value>デバイスに接続できませんでした。両方のデバイスが同じWi-Fiにあるか確認するか、両方でリモート接続をオンにしてください。</value></data>

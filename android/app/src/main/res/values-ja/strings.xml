@@ -171,6 +171,11 @@
     <string name="pair_rescan">QRコードを再スキャン</string>
     <string name="pair_failed_title">ペアリングできませんでした</string>
     <string name="pair_error_no_ticket">コードの有効期限が切れました。「%s」で新しいコードを表示してください。</string>
+    <string name="pair_error_invite_here">既存の接続は維持されています。新しいデバイスでこのデバイスのQRコードを読み取るか、近くのデバイスから選択してください。</string>
+    <string name="pair_error_group_conflict">グループは変更されていません。すべてのデバイスでNearclipを更新し、接続してからやり直してください。</string>
+    <string name="pair_merge_title">デバイスグループを統合しますか？</string>
+    <string name="pair_merge_body">コードを確認してください。新しくコピーした項目だけが同期されます。</string>
+    <string name="pair_merge">統合</string>
     <string name="pair_error_declined">「%s」で拒否されました。</string>
     <string name="pair_error_unreachable">「%s」に接続できませんでした。両方のデバイスが同じWi-Fiにあることを確認してください。</string>
     <string name="pair_error_busy">「%s」は別のデバイスとペアリング中です。しばらくしてからもう一度お試しください。</string>

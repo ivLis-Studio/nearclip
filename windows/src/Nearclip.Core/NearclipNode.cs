@@ -92,7 +92,7 @@ public sealed partial class NearclipNode : IDisposable
     internal byte[] GroupKey { get; private set; } = [];
     internal string GroupTag { get; private set; } = "";
     internal byte[] AuthKey { get; private set; } = [];
-    string GroupId => _store.State.GroupId;
+    internal string GroupId => _store.State.GroupId;
 
     /// <summary>Raised on the event thread, in order.</summary>
     public event Action<NodeEvent>? Event;
@@ -407,7 +407,18 @@ public sealed partial class NearclipNode : IDisposable
     {
         if (_codeSession is not { Phase: PeerSession.SessionPhase.AwaitDecision } s) return;
         if (peerId is not null && s.PeerId != Ids.Norm(peerId)) return;
-        if (accept)
+        if (accept && s.ReceivedOffer)
+        {
+            if ((HasPeers && !ValidMerge(s)) || _joining) { s.SendJson(Error("group_conflict"), thenClose: true); return; }
+            s.OnPairResult = outcome =>
+            {
+                if (outcome.Accept is not { } a || _joining) return;
+                if (s.Merging && ValidMerge(s)) AcceptMerge(s, a);
+                else if (!HasPeers && !s.Merging) CompleteJoin(a, s);
+            };
+            s.AcceptOffer();
+        }
+        else if (accept)
         {
             InviterAccept(s);
         }
@@ -1028,6 +1039,9 @@ public sealed partial class NearclipNode : IDisposable
         if (s.Retired) return;
         switch (type)
         {
+            case "group_merge":
+                ReceiveMerge(s, o);
+                break;
             case "rekey":
                 ApplyRekey(o, s);
                 break;

@@ -34,6 +34,11 @@
   <data name="AnotherDevice" xml:space="preserve"><value>另一台设备</value></data>
   <data name="Kind_Image" xml:space="preserve"><value>图片</value></data>
   <data name="TooLarge" xml:space="preserve"><value>太大，无法同步</value></data>
+  <data name="Fail_InviteHere" xml:space="preserve"><value>已保留现有连接。请在新设备上扫描此设备的二维码，或在附近设备列表中选择此设备。</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>两个群组保持不变。请更新所有设备上的 Nearclip，连接所有设备后重试。</value></data>
+  <data name="Pair_MergeTitle" xml:space="preserve"><value>合并设备组？</value></data>
+  <data name="Pair_MergeBody" xml:space="preserve"><value>请核对验证码。仅同步新复制的内容。</value></data>
+  <data name="Pair_Merge" xml:space="preserve"><value>合并</value></data>
   <data name="Fail_Declined" xml:space="preserve"><value>另一台设备已拒绝。</value></data>
   <data name="Fail_Expired" xml:space="preserve"><value>该二维码或链接已过期。请在另一台设备上显示新的二维码。</value></data>
   <data name="Fail_Unreachable" xml:space="preserve"><value>无法连接到设备。请确认两台设备连接的是同一 Wi-Fi，或在两台设备上都打开“远程连接”。</value></data>

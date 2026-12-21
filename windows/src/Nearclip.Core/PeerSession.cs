@@ -28,7 +28,7 @@ internal sealed class PeerSession
 {
     public enum SessionRole { Client, Server }
     public enum SessionMode { None, Member, PairQr, PairCode }
-    public enum SessionPhase { Connecting, AwaitHello, AwaitNonce, AwaitPairRequest, AwaitDecision, AwaitPairResult, Established, Closed }
+    public enum SessionPhase { Connecting, AwaitHello, AwaitNonce, AwaitPairRequest, AwaitDecision, AwaitOfferReply, ConfirmOffer, AwaitPairResult, Established, Closed }
 
     sealed record OutFrame(byte[] Bytes, bool CloseAfter);
 
@@ -61,6 +61,10 @@ internal sealed class PeerSession
     public bool SupportsClipReceipts { get; private set; }
     public bool SupportsFiles { get; set; }
     public bool SupportsFileWindow { get; set; }
+    public bool SupportsMerge { get; private set; }
+    public List<MemberRecord> LocalGroup { get; set; } = [];
+    public List<MemberRecord> OtherGroup { get; private set; } = [];
+    public bool Merging => LocalGroup.Count > 1 && OtherGroup.Count > 1;
     public bool SupportsRekey { get; set; }
     /// <summary>PROTOCOL.md §12.1: clear markers, refused receipts, synced pins, copied files.</summary>
     public bool SupportsClear { get; private set; }
@@ -80,7 +84,18 @@ internal sealed class PeerSession
     public bool ReceivedWelcome { get; private set; }
     public bool GotPeerHello { get; private set; }
     public byte[]? PairSecret { get; set; }
-    public string? HistoryToken { get; init; }
+    public string? HistoryToken { get; set; }
+    public string? OfferedGroup { get; private set; }
+    public bool ReceivedOffer { get; private set; }
+
+    public void AcceptOffer()
+    {
+        if (Merging) LocalGroup = LocalGroup.Select(m => m with { HistoryToken = Ids.New() }).ToList();
+        HistoryToken = Merging ? LocalGroup.Single(m => m.Id == _node.DeviceId).HistoryToken : Ids.New();
+        Phase = SessionPhase.AwaitPairResult;
+        SendJson(PairRequest(_node.OwnRecord with { HistoryToken = HistoryToken, Removed = false },
+            roster: Merging ? LocalGroup : null));
+    }
     public string? Sas { get; private set; }
     public string? RemoteHost { get; private set; }
     public Action<PairOutcome>? OnPairResult { get; set; }
@@ -421,8 +436,8 @@ internal sealed class PeerSession
                 var th = NcCrypto.Sha256(_myHello, frame);
                 var z = _eph.SharedSecret(h.E);
                 InstallKeys(NcCrypto.Hkdf(z, secret, Cat(Utf8.Bytes("nearclip-pair-qr"), th), 64));
-                Phase = SessionPhase.AwaitPairResult;
-                SendJson(PairRequest(_node.OwnRecord with { HistoryToken = HistoryToken, Removed = false }));
+                Sas = NcCrypto.Sas(th);
+                SendPairRequest();
                 break;
             }
             default:
@@ -450,9 +465,17 @@ internal sealed class PeerSession
         var z = _eph.SharedSecret(_peerEph);
         Sas = NcCrypto.Sas(th);
         InstallKeys(NcCrypto.Hkdf(z, Utf8.Bytes("nearclip-pair-code"), th, 64));
-        Phase = SessionPhase.AwaitPairResult;
-        _node.JoinerGotCode(this);
-        SendJson(PairRequest(_node.OwnRecord with { HistoryToken = HistoryToken, Removed = false }));
+        SendPairRequest();
+    }
+
+    void SendPairRequest()
+    {
+        OfferedGroup = _node.NeedsInvite(PeerId!) ? _node.GroupId : null;
+        if (OfferedGroup != null) LocalGroup = _node.Roster();
+        Phase = OfferedGroup != null ? SessionPhase.AwaitOfferReply : SessionPhase.AwaitPairResult;
+        if (Mode == SessionMode.PairCode || OfferedGroup != null) _node.JoinerGotCode(this);
+        SendJson(PairRequest(_node.OwnRecord with { HistoryToken = OfferedGroup == null ? HistoryToken : null, Removed = false },
+            offer: OfferedGroup != null, roster: OfferedGroup != null ? LocalGroup : null));
     }
 
     void ServerHello(JsonElement o, byte[] frame)
@@ -507,6 +530,7 @@ internal sealed class PeerSession
                 var th = NcCrypto.Sha256(frame, _myHello);
                 var z = _eph.SharedSecret(h.E);
                 InstallKeys(NcCrypto.Hkdf(z, secret, Cat(Utf8.Bytes("nearclip-pair-qr"), th), 64));
+                Sas = NcCrypto.Sas(th);
                 Phase = SessionPhase.AwaitPairRequest;
                 break;
             }
@@ -579,10 +603,17 @@ internal sealed class PeerSession
         {
             case SessionPhase.AwaitPairRequest:
             {
-                if (t != "pair_request" || ReadMember(Prop(o, "device") ?? default) is not { } rec)
+                ReceivedOffer = t == "pair_offer";
+                if (ReceivedOffer) { OtherGroup = ReadMembers(o, "roster"); LocalGroup = _node.Roster(); }
+                if ((!ReceivedOffer && t != "pair_request") || ReadMember(Prop(o, "device") ?? default) is not { } rec)
                     throw NearclipException.Protocol("expected pair_request");
                 PeerRecord = rec with { Id = PeerId ?? rec.Id };
-                if (Mode == SessionMode.PairQr)
+                if (Mode == SessionMode.PairQr && ReceivedOffer)
+                {
+                    if (!Merging) { SendJson(Error("invite_here"), thenClose: true); return; }
+                    if (!_node.ReserveQrMerge(this)) { SendJson(Error("busy"), thenClose: true); return; }
+                }
+                if (Mode == SessionMode.PairQr && !ReceivedOffer)
                 {
                     _node.InviterAccept(this);
                 }
@@ -593,10 +624,20 @@ internal sealed class PeerSession
                 }
                 break;
             }
+            case SessionPhase.AwaitOfferReply:
             case SessionPhase.AwaitPairResult:
                 switch (t)
                 {
-                    case "pair_accept":
+                    case "pair_request" when Phase == SessionPhase.AwaitOfferReply:
+                        if (ReadMember(Prop(o, "device") ?? default) is not { HistoryToken: not null } joiner)
+                            throw NearclipException.Protocol("expected fresh joiner");
+                        OtherGroup = ReadMembers(o, "roster");
+                        if (OtherGroup.Count != 0 && (!Merging || !_node.ValidMerge(this))) throw NearclipException.Remote("group_conflict");
+                        PeerRecord = joiner with { Id = PeerId! };
+                        Phase = SessionPhase.ConfirmOffer;
+                        _node.JoinerGotCode(this);
+                        break;
+                    case "pair_accept" when Phase == SessionPhase.AwaitPairResult:
                     {
                         var g = Prop(o, "group") ?? default;
                         var gid = Ids.Norm(Str(g, "id"));
@@ -641,6 +682,7 @@ internal sealed class PeerSession
                     SupportsClipReceipts = HasFeature(o, "clipreceipt1");
                     SupportsFileWindow = HasFeature(o, "filewindow1");
                     SupportsFiles = HasFeature(o, "file1");
+                    SupportsMerge = HasFeature(o, "merge1");
                     SupportsRekey = HasFeature(o, "rekey1");
                     SupportsClear = HasFeature(o, "clear1");
                     SupportsReceipt2 = HasFeature(o, "receipt2");

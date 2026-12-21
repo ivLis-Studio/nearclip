@@ -34,6 +34,11 @@
   <data name="AnotherDevice" xml:space="preserve"><value>다른 기기</value></data>
   <data name="Kind_Image" xml:space="preserve"><value>이미지</value></data>
   <data name="TooLarge" xml:space="preserve"><value>너무 커서 동기화할 수 없음</value></data>
+  <data name="Fail_InviteHere" xml:space="preserve"><value>기존 연결을 유지했어요. 새 기기에서 이 기기의 QR 코드를 스캔하거나 주변 기기 목록에서 이 기기를 선택해 주세요.</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>기존 그룹을 유지했어요. 모든 기기에서 Nearclip을 업데이트하고 서로 연결된 상태에서 다시 시도해 주세요.</value></data>
+  <data name="Pair_MergeTitle" xml:space="preserve"><value>두 기기 그룹을 합칠까요?</value></data>
+  <data name="Pair_MergeBody" xml:space="preserve"><value>코드가 같으면 합쳐 주세요. 새로 복사한 항목부터 공유됩니다.</value></data>
+  <data name="Pair_Merge" xml:space="preserve"><value>합치기</value></data>
   <data name="Fail_Declined" xml:space="preserve"><value>상대 기기에서 거절했습니다.</value></data>
   <data name="Fail_Expired" xml:space="preserve"><value>코드가 만료되었습니다. 다른 기기에서 새 코드를 표시하세요.</value></data>
   <data name="Fail_Unreachable" xml:space="preserve"><value>기기에 연결할 수 없습니다. 두 기기가 같은 Wi-Fi에 있는지 확인하거나, 두 기기 모두 원격 연결을 켜세요.</value></data>

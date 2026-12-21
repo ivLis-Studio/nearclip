@@ -35,7 +35,7 @@ enum Wire {
 struct IdTs: Codable, Hashable { var id: String; var ts: Int64 }
 struct GroupWire: Codable { var id: String; var key: String }
 
-struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1"] }
+struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1"] }
 struct ByeMsg: Codable { var t = "bye"; var reason: String? }
 struct ErrorMsg: Codable { var t = "error"; var code: String?; var msg: String? }
 /// Pin state of a clip (§12.4).
@@ -56,7 +56,7 @@ struct DelMsg: Codable { var t = "del"; var items: [IdTs]? }
 struct MembersMsg: Codable { var t = "members"; var members: [MemberRecord]? }
 /// A live image is on its way (PROTOCOL.md §6.6); `cancel`: it will not be sent after all.
 struct IncomingMsg: Codable { var t = "incoming"; var id: String; var kind: String? = nil; var cancel: Bool? = nil }
-struct PairRequestMsg: Codable { var t = "pair_request"; var device: MemberRecord }
+struct PairRequestMsg: Codable { var t = "pair_request"; var device: MemberRecord; var roster: [MemberRecord]? }
 struct PairAcceptMsg: Codable { var t = "pair_accept"; var group: GroupWire; var device: MemberRecord; var members: [MemberRecord]? }
 struct RekeyMsg: Codable { var t = "rekey"; var previous: String; var groupId: String; var key: String; var members: [MemberRecord] }
 struct SimpleMsg: Codable { var t: String }

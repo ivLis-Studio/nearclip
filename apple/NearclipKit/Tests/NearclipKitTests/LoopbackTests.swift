@@ -108,7 +108,7 @@ final class LoopbackTests: XCTestCase {
         // Code pairing: Charlie joins Alpha by number comparison.
         c.node.pairWithCode(host: "127.0.0.1", port: aPort)
         let prompt = a.wait("pair prompt") { if case .pairPrompt(let p) = $0 { return p } else { return nil } }
-        let code = c.wait("pair code") { if case .pairCode(let code, _) = $0 { return code } else { return nil } }
+        let code = c.wait("pair code") { if case .pairCode(let code, _, _, _) = $0 { return code } else { return nil } }
         XCTAssertEqual(prompt?.code, code)
         XCTAssertEqual(prompt?.name, "Charlie")
         a.node.answerPairPrompt(accept: true)

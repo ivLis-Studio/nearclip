@@ -34,6 +34,11 @@
   <data name="AnotherDevice" xml:space="preserve"><value>另一台裝置</value></data>
   <data name="Kind_Image" xml:space="preserve"><value>圖片</value></data>
   <data name="TooLarge" xml:space="preserve"><value>太大，無法同步</value></data>
+  <data name="Fail_InviteHere" xml:space="preserve"><value>已保留現有連線。請在新裝置上掃描此裝置的 QR 碼，或在附近裝置列表中選取此裝置。</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>兩個群組維持不變。請更新所有裝置上的 Nearclip，連線後再試一次。</value></data>
+  <data name="Pair_MergeTitle" xml:space="preserve"><value>合併裝置群組？</value></data>
+  <data name="Pair_MergeBody" xml:space="preserve"><value>請核對驗證碼。只會同步新複製的內容。</value></data>
+  <data name="Pair_Merge" xml:space="preserve"><value>合併</value></data>
   <data name="Fail_Declined" xml:space="preserve"><value>對方裝置拒絕了。</value></data>
   <data name="Fail_Expired" xml:space="preserve"><value>這個代碼已過期。請在另一台裝置上顯示新的代碼。</value></data>
   <data name="Fail_Unreachable" xml:space="preserve"><value>無法連上裝置。請確認兩台裝置連上同一個 Wi-Fi，或在兩台裝置上都開啟「遠端連線」。</value></data>

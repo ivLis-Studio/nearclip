@@ -449,6 +449,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     PairingFlowDialogs(
         state = if (locked) PairingUi.Idle else pairing,
         onJoinLink = { includeHistory -> (pairing as? PairingUi.ConfirmLink)?.let { runtime.joinWithUri(it.uri, includeHistory) } },
+        onConfirmOffer = { runtime.engine.confirmOffer(it) },
         onCancel = { runtime.cancelPairing() },
         onDismiss = { runtime.dismissPairing() },
         onSendTest = runtime::sendPairingTest,

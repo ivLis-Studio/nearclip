@@ -481,9 +481,17 @@ public final class NearclipNode: @unchecked Sendable {
 
     /// Inviter: answer the pending code-pairing prompt.
     public func answerPairPrompt(accept: Bool) {
-        queue.async {
+        queue.async { [self] in
             guard let s = self.codeSession, s.phase == .awaitDecision else { return }
-            if accept {
+            if accept && s.receivedOffer {
+                guard !self.joining, !self.hasPeers || self.validMerge(s) else { s.sendJSON(ErrorMsg(code: "group_conflict"), thenClose: true); return }
+                s.onPairResult = { [weak self, weak s] result in
+                    guard let self, let s, case .success(let accept) = result, !self.joining else { return }
+                    if s.merging && self.validMerge(s) { self.acceptMerge(s, accept) }
+                    else if !s.merging && !self.hasPeers { self.completeJoin(accept, via: s) }
+                }
+                s.acceptOffer()
+            } else if accept {
                 self.inviterAccept(s)
             } else {
                 s.sendJSON(SimpleMsg(t: "pair_decline"), thenClose: true)
@@ -1050,6 +1058,7 @@ public final class NearclipNode: @unchecked Sendable {
         s.supportsPolicies = msg.features?.contains("policy1") == true
         s.supportsFreshHistory = msg.features?.contains("freshhistory1") == true
         s.supportsClipReceipts = msg.features?.contains("clipreceipt1") == true
+        s.supportsMerge = msg.features?.contains("merge1") == true
         s.supportsRekey = msg.features?.contains("rekey1") == true
         s.supportsClear = msg.features?.contains("clear1") == true
         s.supportsReceipt2 = msg.features?.contains("receipt2") == true
@@ -1096,6 +1105,11 @@ public final class NearclipNode: @unchecked Sendable {
         switch type {
         case "file_offer", "file_pull", "file_status", "file_pause":
             if let m = try? dec.decode(FileMessage.self, from: json) { receiveFileMessage(m, from: s) }
+        case "group_merge":
+            if s.supportsMerge, let id = s.peerId, online[id] === s,
+               let m = try? dec.decode(RekeyMsg.self, from: json), m.previous == groupTag {
+                installMerge(m, distribute: false)
+            }
         case "rekey":
             if let m = try? dec.decode(RekeyMsg.self, from: json) { applyRekey(m, from: s) }
         case "clip_receipt":
@@ -1672,6 +1686,12 @@ public final class NearclipNode: @unchecked Sendable {
         ticket = t.failures >= 10 ? nil : t
     }
 
+    func reserveQrMerge(_ s: PeerSession) -> Bool {
+        guard let secret = currentTicketSecret(), secret == s.pairSecret, reserveCodePairing(s) else { return false }
+        ticket = nil
+        return true
+    }
+
     func reserveCodePairing(_ s: PeerSession) -> Bool {
         let now = Date()
         codeAttempts = codeAttempts.filter { now.timeIntervalSince($0) < 60 }
@@ -1682,12 +1702,88 @@ public final class NearclipNode: @unchecked Sendable {
         return true
     }
 
+    // Offline members still belong to the group. Only a known peer may request a repair.
+    private var hasPeers: Bool { store.members.values.contains { !$0.removed && $0.id != deviceId } }
+
+    func roster() -> [MemberRecord] { memberList().filter { !$0.removed } }
+
+    private func rosterMatches(_ local: [MemberRecord]) -> Bool {
+        local.count == roster().count && local.allSatisfy {
+            store.members[$0.id]?.removed == false && store.members[$0.id]?.name == $0.name
+        }
+    }
+
+    func validMerge(_ s: PeerSession) -> Bool {
+        guard s.merging, rosterMatches(s.localGroup), s.otherGroup.contains(where: { $0.id == s.peerId }),
+              Set(s.otherGroup.map(\.id)).count == s.otherGroup.count,
+              s.otherGroup.allSatisfy({ !$0.removed && store.members[$0.id] == nil &&
+                  (s.receivedOffer || $0.historyToken?.isEmpty == false) }) else { return false }
+        return !s.receivedOffer || roster().allSatisfy {
+            $0.id == deviceId || (online[$0.id]?.supportsMerge == true && online[$0.id]?.conn.isClosed == false)
+        }
+    }
+
+    private func acceptMerge(_ s: PeerSession, _ accept: PairAcceptMsg) {
+        guard let next = accept.members,
+              Set(next.filter { !$0.removed }.map(\.id)) == Set((s.localGroup + s.otherGroup).map(\.id)),
+              s.localGroup.allSatisfy({ m in next.contains { $0.id == m.id && $0.historyToken == m.historyToken } }) else { return }
+        let old = store.state.groupId
+        installMerge(RekeyMsg(t: "group_merge", previous: groupTag, groupId: accept.group.id,
+                              key: accept.group.key, members: next), distribute: true)
+        if store.state.groupId != old {
+            emit(.paired(groupId: store.state.groupId, peerId: accept.device.id, peerName: accept.device.name, joined: false))
+        }
+    }
+
+    private func installMerge(_ m: RekeyMsg, distribute: Bool) {
+        let old = roster()
+        guard m.groupId != store.state.groupId, UUID(uuidString: m.groupId) != nil,
+              let key = Base64URL.decode(m.key), key.count == 32,
+              Set(m.members.map(\.id)).count == m.members.count,
+              m.members.filter({ !$0.removed }).count > old.count,
+              old.allSatisfy({ r in m.members.contains { $0.id == r.id && !$0.removed && $0.historyToken != nil } }) else { return }
+        switchGroup(id: m.groupId, key: key)
+        store.members = Dictionary(uniqueKeysWithValues: m.members.map { ($0.id, $0) })
+        store.saveNow()
+        if distribute {
+            for r in old where r.id != deviceId { online[r.id]?.sendJSON(m) }
+        }
+        for s in sessions where s.isMember { s.retired = true; s.bye("rekey") }
+        dialing = [:]
+        backoff = [:]
+        refreshAdvertisement()
+        emit(.membersChanged(memberList()))
+        emit(.nearbyChanged(nearbyList()))
+    }
+
+    func needsInvite(_ id: String) -> Bool { hasPeers && store.members[id]?.removed != false }
+
+    public func confirmOffer(code: String) {
+        queue.async {
+            guard self.joining, let s = self.joinSession, s.phase == .confirmOffer, s.sas == code,
+                  !s.conn.isClosed, let id = s.peerId else { return }
+            guard s.offeredGroup == self.store.state.groupId, self.needsInvite(id),
+                  self.rosterMatches(s.localGroup), !s.merging || self.validMerge(s) else {
+                s.fail(.remote("group_conflict"))
+                return
+            }
+            s.onPairResult = nil
+            self.joining = false
+            self.joinSession = nil
+            self.inviterAccept(s)
+        }
+    }
+
     func inviterPrompt(_ s: PeerSession) {
         guard codeSession === s, let pid = s.peerId else { s.close(); return }
+        if s.receivedOffer && ((hasPeers && !validMerge(s)) || joining) {
+            s.sendJSON(ErrorMsg(code: "group_conflict"), thenClose: true)
+            return
+        }
         let rec = s.peerRecord
         let name = (rec?.name).flatMap { $0.isEmpty ? nil : $0 } ?? s.peerName ?? ""
         let pf = (rec?.platform).flatMap { $0.isEmpty ? nil : $0 } ?? s.peerPlatform ?? ""
-        emit(.pairPrompt(PairPrompt(peerId: pid, name: name, platform: pf, code: s.sas ?? "")))
+        emit(.pairPrompt(PairPrompt(peerId: pid, name: s.merging ? s.mergeNames : name, platform: pf, code: s.sas ?? "", merge: s.merging)))
     }
 
     func inviterAccept(_ s: PeerSession) {
@@ -1697,20 +1793,30 @@ public final class NearclipNode: @unchecked Sendable {
         rec.addedAt = now
         rec.updatedAt = max(now, (store.members[pid]?.updatedAt ?? 0) + 1)
         rec.removed = false
-        store.members[pid] = rec
+        var added = [rec]
+        if s.merging {
+            for var m in s.otherGroup where m.id != pid {
+                m.addedAt = now
+                m.updatedAt = max(m.updatedAt, now)
+                added.append(m)
+            }
+        }
+        for m in added { store.members[m.id] = m }
         let accept = PairAcceptMsg(group: GroupWire(id: store.state.groupId, key: Base64URL.encode(groupKey)),
                                    device: ownRecord, members: memberList())
         s.sendJSON(accept, thenClose: true)
-        if s.mode == .pairQR { ticket = nil }
+        if s.mode == .pairQR && s.offeredGroup == nil { ticket = nil }
         if codeSession === s { codeSession = nil }
         store.saveSoon()
-        for (opid, o) in online where opid != pid { o.sendJSON(MembersMsg(members: [rec])) }
+        for (opid, o) in online where opid != pid { o.sendJSON(MembersMsg(members: added)) }
         emit(.membersChanged(memberList()))
-        emit(.paired(groupId: store.state.groupId, peerId: pid, peerName: rec.name, joined: false))
+        if s.offeredGroup != nil, let ep = s.dialedEndpoint { store.state.endpoints[pid] = [ep] }
+        emit(.paired(groupId: store.state.groupId, peerId: pid, peerName: rec.name, joined: s.offeredGroup != nil))
+        if s.offeredGroup != nil { dialMember(peerId: pid, candidates: dialCandidates(for: pid)) }
     }
 
     func joinerGotCode(_ s: PeerSession) {
-        emit(.pairCode(code: s.sas ?? "", peerName: s.peerName ?? ""))
+        emit(.pairCode(code: s.sas ?? "", peerName: s.merging ? s.mergeNames : s.peerName ?? "", confirmOffer: s.phase == .confirmOffer, merge: s.merging))
     }
 
     private func joinInternal(_ invite: PairingInvite, includeHistory: Bool) {
@@ -1757,9 +1863,11 @@ public final class NearclipNode: @unchecked Sendable {
                     reason = "timeout"
                 } else if !reachedInviter && error.code == "io" {
                     reason = "unreachable"
-                } else if mode == .pairQR && error.code == "io" {
+                } else if mode == .pairQR && s?.offeredGroup == nil && error.code == "io" {
                     // A QR inviter silently closes on an expired, used or wrong ticket.
                     reason = "no_ticket"
+                } else if s?.offeredGroup != nil && s?.peerRecord == nil && error.code == "io" {
+                    reason = "invite_here"
                 } else {
                     reason = error.code
                 }
@@ -1779,6 +1887,11 @@ public final class NearclipNode: @unchecked Sendable {
             return
         }
         let inviter = accept.device.id.lowercased()
+        if needsInvite(inviter) || (accept.group.id.lowercased() != store.state.groupId &&
+            store.members.values.contains { !$0.removed && $0.id != deviceId && $0.id != inviter }) {
+            emit(.pairFailed(reason: "group_conflict"))
+            return
+        }
         for o in sessions where o.isMember { o.bye("leaving") }
         online = [:]
         dialing = [:]
@@ -1806,7 +1919,7 @@ public final class NearclipNode: @unchecked Sendable {
         refreshAdvertisement()
         emit(.membersChanged(memberList()))
         emit(.nearbyChanged(nearbyList()))
-        emit(.paired(groupId: store.state.groupId, peerId: inviter, peerName: accept.device.name, joined: true))
+        emit(.paired(groupId: store.state.groupId, peerId: inviter, peerName: accept.device.name, joined: s?.receivedOffer != true))
         dialMember(peerId: inviter, candidates: dialCandidates(for: inviter))
         for d in discovered.values where d.gt == groupTag && d.id != inviter { considerDial(d) }
     }

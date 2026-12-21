@@ -18,7 +18,7 @@ final class PeerSession: Hashable {
 
     enum Role { case client, server }
     enum Mode: String { case member, pairQR = "pair-qr", pairCode = "pair-code" }
-    enum Phase { case connecting, awaitHello, awaitNonce, awaitPairRequest, awaitDecision, awaitPairResult, established, closed }
+    enum Phase { case connecting, awaitHello, awaitNonce, awaitPairRequest, awaitDecision, awaitOfferReply, confirmOffer, awaitPairResult, established, closed }
 
     let role: Role
     private(set) var mode: Mode?
@@ -34,6 +34,11 @@ final class PeerSession: Hashable {
     var supportsPolicies = false
     var supportsFreshHistory = false
     var supportsClipReceipts = false
+    var supportsMerge = false
+    var localGroup = [MemberRecord]()
+    var otherGroup = [MemberRecord]()
+    var merging: Bool { localGroup.count > 1 && otherGroup.count > 1 }
+    var mergeNames: String { (localGroup + otherGroup).map { $0.name }.joined(separator: ", ") }
     var supportsRekey = false
     /// PROTOCOL.md §12: `clear1`, `receipt2`, `pin1`, `fileclip1`.
     var supportsClear = false
@@ -52,6 +57,18 @@ final class PeerSession: Hashable {
     var gotPeerHello = false
     var pairSecret: Data?
     var historyToken: String?
+    private(set) var offeredGroup: String?
+    private(set) var receivedOffer = false
+
+    func acceptOffer() {
+        guard let node else { return }
+        if merging {
+            for i in localGroup.indices { localGroup[i].historyToken = newNearclipId() }
+        }
+        historyToken = merging ? localGroup.first { $0.id == node.deviceId }?.historyToken : newNearclipId()
+        phase = .awaitPairResult
+        sendJSON(PairRequestMsg(device: node.joinerRecord(historyToken: historyToken), roster: merging ? localGroup : nil))
+    }
     var sas: String?
     var onPairResult: ((Result<PairAcceptMsg, NearclipError>) -> Void)?
     var pendingBlobs: [String: PendingBlob] = [:]
@@ -259,8 +276,8 @@ final class PeerSession: Hashable {
             guard let secret = pairSecret else { throw NearclipError.protocolViolation("no ticket secret") }
             let th = NCCrypto.sha256(myHello + frame)
             installKeys(NCCrypto.hkdf(ikm: z, salt: secret, info: Data("nearclip-pair-qr".utf8) + th, count: 64))
-            phase = .awaitPairResult
-            sendJSON(PairRequestMsg(device: node.joinerRecord(historyToken: historyToken)))
+            sas = NCCrypto.sas(th)
+            sendPairRequest(node)
         case .pairCode:
             guard let cStr = obj["c"] as? String, let c = Base64URL.decode(cStr), c.count == 32 else {
                 throw NearclipError.protocolViolation("missing commitment")
@@ -282,9 +299,18 @@ final class PeerSession: Hashable {
         let z = try eph.sharedSecret(withX963: peerEph)
         sas = NCCrypto.sas(th)
         installKeys(NCCrypto.hkdf(ikm: z, salt: Data("nearclip-pair-code".utf8), info: th, count: 64))
-        phase = .awaitPairResult
-        node.joinerGotCode(self)
-        sendJSON(PairRequestMsg(device: node.joinerRecord(historyToken: historyToken)))
+        sendPairRequest(node)
+    }
+
+    private func sendPairRequest(_ node: NearclipNode) {
+        if let id = peerId, node.needsInvite(id) {
+            offeredGroup = node.store.state.groupId
+            localGroup = node.roster()
+        }
+        phase = offeredGroup == nil ? .awaitPairResult : .awaitOfferReply
+        if mode == .pairCode || offeredGroup != nil { node.joinerGotCode(self) }
+        let record = node.joinerRecord(historyToken: offeredGroup == nil ? historyToken : nil)
+        sendJSON(PairRequestMsg(t: offeredGroup == nil ? "pair_request" : "pair_offer", device: record, roster: offeredGroup == nil ? nil : localGroup))
     }
 
     private func serverHello(_ obj: [String: Any], _ frame: Data) throws {
@@ -325,6 +351,7 @@ final class PeerSession: Hashable {
             sendPlain(myHello)
             let th = NCCrypto.sha256(frame + myHello)
             installKeys(NCCrypto.hkdf(ikm: z, salt: secret, info: Data("nearclip-pair-qr".utf8) + th, count: 64))
+            sas = NCCrypto.sas(th)
             phase = .awaitPairRequest
         case "pair-code":
             mode = .pairCode
@@ -387,22 +414,39 @@ final class PeerSession: Hashable {
         let dec = Wire.decoder
         switch phase {
         case .awaitPairRequest:
-            guard t == "pair_request", let msg = try? dec.decode(PairRequestMsg.self, from: json) else {
+            receivedOffer = t == "pair_offer"
+            guard receivedOffer || t == "pair_request", let msg = try? dec.decode(PairRequestMsg.self, from: json) else {
                 throw NearclipError.protocolViolation("expected pair_request")
             }
+            if receivedOffer { localGroup = node?.roster() ?? []; otherGroup = msg.roster ?? [] }
             var rec = msg.device
             rec.id = peerId ?? rec.id
             peerRecord = rec
-            if mode == .pairQR {
+            if mode == .pairQR && receivedOffer {
+                guard merging else { sendJSON(ErrorMsg(code: "invite_here"), thenClose: true); return }
+                guard node?.reserveQrMerge(self) == true else { sendJSON(ErrorMsg(code: "busy"), thenClose: true); return }
+            }
+            if mode == .pairQR && !receivedOffer {
                 node?.inviterAccept(self)
             } else {
                 phase = .awaitDecision
                 node?.inviterPrompt(self)
             }
-        case .awaitPairResult:
+        case .awaitOfferReply, .awaitPairResult:
             switch t {
-            case "pair_accept":
+            case "pair_request" where phase == .awaitOfferReply:
+                guard let msg = try? dec.decode(PairRequestMsg.self, from: json), msg.device.historyToken != nil else {
+                    throw NearclipError.protocolViolation("expected fresh joiner")
+                }
+                otherGroup = msg.roster ?? []
+                if !otherGroup.isEmpty && node?.validMerge(self) != true { throw NearclipError.remote("group_conflict") }
+                peerRecord = msg.device
+                peerRecord?.id = peerId ?? msg.device.id
+                phase = .confirmOffer
+                node?.joinerGotCode(self)
+            case "pair_accept" where phase == .awaitPairResult:
                 guard let msg = try? dec.decode(PairAcceptMsg.self, from: json) else { throw NearclipError.protocolViolation("bad pair_accept") }
+                guard msg.device.id.lowercased() == peerId else { throw NearclipError.remote("wrong_device") }
                 let cb = onPairResult
                 onPairResult = nil
                 cb?(.success(msg))

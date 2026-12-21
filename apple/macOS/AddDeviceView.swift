@@ -211,6 +211,12 @@ struct JoinProgressView: View {
                 Text("Connecting to ‘\(name)’…").font(.headline)
                 Button("Cancel") { model.cancelJoin() }
                     .keyboardShortcut(.cancelAction)
+            case .confirmOffer(let code, let peer, let merge):
+                (merge ? Text("Merge device groups?") : Text("Add ‘\(peer)’?")).font(.title3.weight(.semibold))
+                (merge ? Text(peer + "\n" + String(localized: "Check the code. Only new copies will sync.")) : Text("Make sure ‘\(peer)’ shows this code.")).foregroundStyle(.secondary)
+                CodeDigits(code: code)
+                Button(merge ? String(localized: "Merge") : String(localized: "Add")) { model.confirmOffer(code) }.buttonStyle(.borderedProminent)
+                Button("Cancel") { model.cancelJoin() }
             case .confirm(let code, let peer):
                 Text("Confirm on ‘\(peer)’")
                     .font(.title3.weight(.semibold))
@@ -271,9 +277,9 @@ struct PairPromptView: View {
                 .foregroundStyle(Brand.iris)
                 .frame(width: 58, height: 58)
                 .background(Circle().fill(Brand.iris.opacity(0.12)))
-            Text("Add ‘\(prompt.name)’?")
+            (prompt.merge ? Text("Merge device groups?") : Text("Add ‘\(prompt.name)’?"))
                 .font(.title3.weight(.semibold))
-            Text("Make sure ‘\(prompt.name)’ shows this code.")
+            (prompt.merge ? Text(prompt.name + "\n" + String(localized: "Check the code. Only new copies will sync.")) : Text("Make sure ‘\(prompt.name)’ shows this code."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -288,11 +294,11 @@ struct PairPromptView: View {
                 Button {
                     model.answerPrompt(true)
                 } label: {
-                    Text("Add").frame(maxWidth: .infinity)
+                    (prompt.merge ? Text("Merge") : Text("Add")).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Brand.iris)
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(prompt.merge ? nil : .defaultAction)
             }
             .controlSize(.large)
             .padding(.top, 4)

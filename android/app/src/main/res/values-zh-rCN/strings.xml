@@ -171,6 +171,11 @@
     <string name="pair_rescan">重新扫描二维码</string>
     <string name="pair_failed_title">无法配对</string>
     <string name="pair_error_no_ticket">该二维码已过期。请在“%s”上显示新的二维码。</string>
+    <string name="pair_error_invite_here">已保留现有连接。请在新设备上扫描此设备的二维码，或在附近设备列表中选择此设备。</string>
+    <string name="pair_error_group_conflict">两个群组保持不变。请更新所有设备上的 Nearclip，连接所有设备后重试。</string>
+    <string name="pair_merge_title">合并设备组？</string>
+    <string name="pair_merge_body">请核对验证码。仅同步新复制的内容。</string>
+    <string name="pair_merge">合并</string>
     <string name="pair_error_declined">“%s”已拒绝。</string>
     <string name="pair_error_unreachable">无法连接到“%s”。请确认两台设备连接的是同一 Wi-Fi。</string>
     <string name="pair_error_busy">“%s”正在与其他设备配对。请稍后重试。</string>

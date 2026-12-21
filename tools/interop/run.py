@@ -327,6 +327,135 @@ def scenario_readd(impls, tmp):
     finally:
         a.quit(); b.quit(); c.quit()
 
+def scenario_merge(impls, tmp, qr=False):
+    """Merge two pairs, keeping both sides' pre-merge history private."""
+    x, a, b, y = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp))
+                          for (impl, cmd), name in zip(impls, ("Windows", "A", "B", "Mac"))]
+
+    def members(p):
+        return {m["id"] for m in query(p, "members", "members")["members"] if not m.get("removed")}
+
+    def deliver(src, dst):
+        dst.mark()
+        text = str(uuid.uuid4())
+        src.send(cmd="send_text", text=text)
+        dst.expect("delivery across the merged group", is_clip(text=text), timeout=15)
+        return text
+
+    try:
+        pair_qr(x, a)
+        pair_qr(y, b)
+        left = deliver(x, a)
+        right = deliver(y, b)
+        if not qr:
+            # Never split a group by moving its online members without the others.
+            b.mark()
+            y.quit()
+            b.expect("Y offline", lambda e: e["ev"] == "peer_down" and e["id"] == y.id)
+            a.mark()
+            a.send(cmd="pair_code", host="127.0.0.1", port=b.port)
+            a.expect("blocked incomplete group", lambda e: e["ev"] == "pair_failed" and e["reason"] == "group_conflict", timeout=6)
+            assert members(a) == {x.id, a.id} and members(b) == {y.id, b.id}
+            y.restart()
+            y.send(cmd="connect", host="127.0.0.1", port=b.port)
+            b.expect("Y connected again", lambda e: e["ev"] == "peer_up" and e["id"] == y.id, timeout=10)
+        pair_code(b, a, accept=False)
+        assert members(a) == {x.id, a.id} and members(b) == {y.id, b.id}
+        a.mark(); b.mark()
+        if qr:
+            b.send(cmd="ticket")
+            uri = b.expect("merge ticket", lambda e: e["ev"] == "ticket")["uri"]
+            a.send(cmd="pair_qr", uri=local_uri(uri), includeHistory=True)
+        else:
+            a.send(cmd="pair_code", host="127.0.0.1", port=b.port, includeHistory=False)
+        prompt = b.expect("merge prompt", lambda e: e["ev"] == "pair_prompt", timeout=5)
+        assert all(p.name in prompt["name"] for p in peers), prompt
+        sas = prompt["sas"]
+        assert a.expect("matching codes", lambda e: e.get("ev") == "pair_sas")["sas"] == sas
+        b.send(cmd="accept", peer=a.id)
+        a.expect("local merge confirmation", lambda e: e.get("confirmOffer") and e["sas"] == sas, timeout=5)
+        assert members(a) == {x.id, a.id} and members(b) == {y.id, b.id}
+        amark, bmark = len(a.events), len(b.events)
+        a.send(cmd="confirm_offer", sas=sas)
+        b.expect("merge completed on B", lambda e: e["ev"] == "paired" and e["peer"] == a.id, timeout=10)
+        wait_until("four members", lambda: all(members(p) == {q.id for q in peers} for p in peers), timeout=10)
+        # The membership queries above advance each event cursor. Restore the
+        # boundary after the initial sessions, before the merge.
+        a.cursor = amark
+        b.cursor = bmark
+        a.expect("merged A-B", lambda e: e["ev"] == "peer_up" and e["id"] == b.id, timeout=16)
+        b.expect("merged B-Y", lambda e: e["ev"] == "peer_up" and e["id"] == y.id, timeout=16)
+        deliver(x, y)
+        deliver(y, x)
+        for p, private in ((a,right), (x,right), (b,left), (y,left)):
+            assert private not in {item.get("text") for item in history_ids(p)}, "pre-merge content escaped"
+        for p in peers: p.quit()
+        for p in peers: p.restart()
+        for p in peers: assert members(p) == {q.id for q in peers}
+        x.send(cmd="connect", host="127.0.0.1", port=y.port)
+        x.expect("outer peers reconnect directly", lambda e: e["ev"] == "peer_up" and e["id"] == y.id)
+        deliver(x, y)
+        deliver(y, x)
+    finally:
+        for p in peers: p.quit()
+
+
+def scenario_add_device(impls, tmp):
+    """A and B are paired. B initiates adding C without moving into C's group."""
+    a, b, c = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp))
+                       for (impl, cmd), name in zip(impls, ("Mac", "Windows", "Phone"))]
+
+    def members(peer):
+        return {m["id"] for m in query(peer, "members", "members")["members"] if not m.get("removed")}
+
+    def deliver(src, dst):
+        dst.mark()
+        text = str(uuid.uuid4())
+        src.send(cmd="send_text", text=text)
+        dst.expect("live delivery", is_clip(text=text, live=True), timeout=10)
+        return text
+
+    try:
+        pair_qr(a, b, include_history=False)
+        gid = b.expect("group", lambda e: e.get("ev") == "paired")["group"]
+        old = deliver(a, b)
+        # A scanned link from a new peer must not move an existing member or consume the ticket.
+        c.send(cmd="ticket")
+        uri = c.expect("ticket", lambda e: e.get("ev") == "ticket")["uri"]
+        b.mark()
+        b.send(cmd="pair_qr", uri=local_uri(uri))
+        b.expect("keep group", lambda e: e.get("ev") == "pair_failed" and e["reason"] == "invite_here", timeout=5)
+        assert members(b) == {a.id, b.id} and members(c) == {c.id}
+        pair_code(c, b, accept=False)
+        deliver(b, a)
+        mark = len(b.events)
+        c.mark()
+        b.send(cmd="pair_code", host="127.0.0.1", port=c.port, includeHistory=True)
+        prompt = c.expect("incoming offer", lambda e: e.get("ev") == "pair_prompt")
+        sas = prompt["sas"]
+        c.send(cmd="accept", peer=b.id)
+        b.expect("local confirmation", lambda e: e.get("confirmOffer") and e["sas"] == sas, timeout=5)
+        b.send(cmd="confirm_offer", sas="invalid")
+        assert members(b) == {a.id, b.id} and members(c) == {c.id}
+        b.send(cmd="confirm_offer", sas=sas)
+        for p in (b, c):
+            assert p.expect("group unchanged", lambda e: e.get("ev") == "paired", timeout=6)["group"] == gid
+        b.expect("B connected to C", lambda e: e.get("ev") == "peer_up" and e["id"] == c.id, timeout=12)
+        wait_until("membership converges", lambda: all(members(p) == {a.id, b.id, c.id} for p in peers), timeout=8)
+        for src, dst in ((a, b), (b, a), (c, a), (a, c)):
+            deliver(src, dst)
+        assert old not in {x.get("text") for x in history_ids(c)}
+        assert not any(e["ev"] == "peer_down" and e["id"] == a.id for e in b.events[mark:])
+        b.restart()
+        assert members(b) == {a.id, b.id, c.id}
+        for p in (a, c):
+            b.send(cmd="connect", host="127.0.0.1", port=p.port)
+            b.expect("reconnected", lambda e: e.get("ev") == "peer_up" and e["id"] == p.id, timeout=12)
+        deliver(a, c)
+    finally:
+        for p in peers: p.quit()
+
+
 def scenario_mesh(impls, tmp):
     """A (impl0) <-QR- B (impl1) <-code- C (impl2). A and C have no direct link: clips must be forwarded by B."""
     (ia, ca), (ib, cb), (ic, cc) = impls
@@ -605,6 +734,8 @@ def scenario_file_recovery(x_impl, x_cmd, y_impl, y_cmd, tmp):
             y.send(cmd="hide_file", id=cid)
             wait_item(y, cid, lambda f: f["hidden"] and f["inLibrary"])
             z = Peer(x_impl, x_cmd, "new group", state=os.path.join(root, "new-group"))
+            y.send(cmd="leave")
+            y.expect("leave current group", lambda e: e.get("ev") == "left")
             pair_qr(z, y)
             wait_item(y, cid, lambda f: f["hidden"] and f["inLibrary"])
             y.quit()
@@ -943,7 +1074,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--impl", action="append", default=[], help="name=command")
     ap.add_argument("--only", default="")
-    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,mesh,readd,remote,"
+    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,merge,add-device,mesh,readd,remote,"
                                                     "clear,clear-pins,pins,refused,rich,sensitive,fileclip,repair")
     ap.add_argument("--keep", action="store_true", help="keep temp state dirs")
     args = ap.parse_args()
@@ -987,8 +1118,14 @@ def main():
     else:
         cases.append(("mesh forward  " + names[0][0] + " x3", scenario_mesh, ([names[0]] * 3, tmp)))
         cases.append(("re-add        " + names[0][0] + " x3", scenario_readd, ([names[0]] * 3, tmp)))
+    for perm in (itertools.permutations(names, 3) if len(names) >= 3 else itertools.product(names, repeat=3)):
+        group = (*perm, perm[0])
+        for qr in (False, True):
+            title = "merge qr      " if qr else "merge code    "
+            cases.append((title + " / ".join(p[0] for p in group), scenario_merge, (group, tmp, qr)))
+        cases.append(("add device    " + " / ".join(p[0] for p in perm), scenario_add_device, (list(perm), tmp)))
     if args.scenarios:
-        wanted = {"pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
+        wanted = {"merge": scenario_merge, "add-device": scenario_add_device, "pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
                   "readd": scenario_readd, "remote": scenario_remote, "files": scenario_files, "file-recovery": scenario_file_recovery,
                   "clip-receipts": scenario_clip_receipts, "clear": scenario_clear, "clear-pins": scenario_clear_pins, "pins": scenario_pins,
                   "refused": scenario_refused, "rich": scenario_rich, "sensitive": scenario_sensitive,

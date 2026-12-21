@@ -172,6 +172,11 @@
     <string name="pair_rescan">Scan QR again</string>
     <string name="pair_failed_title">Couldn’t pair</string>
     <string name="pair_error_no_ticket">That code expired. Show a new one on ‘%s’.</string>
+    <string name="pair_error_invite_here">Your devices are still connected. On the new device, scan this device’s QR code or select it in Nearby.</string>
+    <string name="pair_error_group_conflict">The groups were kept separate. Connect all devices, update Nearclip on each, and try again.</string>
+    <string name="pair_merge_title">Merge device groups?</string>
+    <string name="pair_merge_body">Check the code. Only new copies will sync.</string>
+    <string name="pair_merge">Merge</string>
     <string name="pair_error_declined">‘%s’ declined.</string>
     <string name="pair_error_unreachable">Couldn’t reach ‘%s’. Make sure both devices are on the same Wi-Fi.</string>
     <string name="pair_error_busy">‘%s’ is pairing with another device. Try again in a moment.</string>

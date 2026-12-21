@@ -171,6 +171,11 @@
     <string name="pair_rescan">Volver a escanear el QR</string>
     <string name="pair_failed_title">No se pudo vincular</string>
     <string name="pair_error_no_ticket">El código ya no es válido. Muestra uno nuevo en “%s”.</string>
+    <string name="pair_error_invite_here">Se han conservado las conexiones. En el dispositivo nuevo, escanea el código QR de este dispositivo o selecciónalo en la lista de dispositivos cercanos.</string>
+    <string name="pair_error_group_conflict">Los grupos siguen separados. Actualiza Nearclip en todos los dispositivos, conéctalos e inténtalo de nuevo.</string>
+    <string name="pair_merge_title">¿Unir los grupos de dispositivos?</string>
+    <string name="pair_merge_body">Comprueba el código. Solo se sincronizará lo que copies a partir de ahora.</string>
+    <string name="pair_merge">Unir</string>
     <string name="pair_error_declined">“%s” rechazó la solicitud.</string>
     <string name="pair_error_unreachable">No se pudo contactar con “%s”. Comprueba que ambos dispositivos estén en la misma red Wi-Fi.</string>
     <string name="pair_error_busy">“%s” se está vinculando con otro dispositivo. Vuelve a intentarlo en un momento.</string>

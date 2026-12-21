@@ -63,6 +63,9 @@ internal sealed class PairingDialogs
         HorizontalAlignment = HorizontalAlignment.Center,
     };
 
+    public static string PromptTitle(string name, bool merge) => merge ? Loc.S("Pair_MergeTitle") : Loc.F("Prompt_Title", name);
+    public static string PromptBody(string name, bool merge) => merge ? name + "\n" + Loc.S("Pair_MergeBody") : Loc.F("Prompt_Body", name);
+
     public static FrameworkElement DeviceBadge(string platform)
     {
         var g = new Grid { Width = 60, Height = 60, HorizontalAlignment = HorizontalAlignment.Center };
@@ -104,6 +107,11 @@ internal sealed class PairingDialogs
                     Heading(Loc.F("Join_Connecting", state.Name)));
                 d.CloseButtonText = Loc.S("Cancel");
                 break;
+            case JoinPhase.ConfirmOffer:
+                d.Content = Centered(Heading(PromptTitle(state.Name, state.Merge)), Body(PromptBody(state.Name, state.Merge)), CodeDigits(state.Code));
+                d.PrimaryButtonText = Loc.S(state.Merge ? "Pair_Merge" : "Add");
+                d.CloseButtonText = Loc.S("Cancel");
+                break;
             case JoinPhase.Confirm:
                 var waiting = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
                 waiting.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
@@ -126,6 +134,12 @@ internal sealed class PairingDialogs
         _joinShown = state.Phase;
         if (fresh)
         {
+            d.PrimaryButtonClick += (_, args) =>
+            {
+                if (Model.Join.Phase != JoinPhase.ConfirmOffer) return;
+                args.Cancel = true; // Keep this dialog open for the result.
+                Model.ConfirmOffer(Model.Join.Code);
+            };
             d.Closed += (_, _) =>
             {
                 if (_join != d) return;
@@ -147,10 +161,10 @@ internal sealed class PairingDialogs
         _promptShown = p;
         var d = NewDialog();
         _prompt = d;
-        d.Content = Centered(DeviceBadge(p.Platform), Heading(Loc.F("Prompt_Title", p.Name)), Body(Loc.F("Prompt_Body", p.Name)), CodeDigits(p.Code));
-        d.PrimaryButtonText = Loc.S("Add");
+        d.Content = Centered(DeviceBadge(p.Platform), Heading(PromptTitle(p.Name, p.Merge)), Body(PromptBody(p.Name, p.Merge)), CodeDigits(p.Code));
+        d.PrimaryButtonText = Loc.S(p.Merge ? "Pair_Merge" : "Add");
         d.CloseButtonText = Loc.S("Decline");
-        d.DefaultButton = ContentDialogButton.Primary;
+        d.DefaultButton = p.Merge ? ContentDialogButton.None : ContentDialogButton.Primary;
         d.PrimaryButtonClick += (_, _) => Model.AnswerPrompt(true);
         d.CloseButtonClick += (_, _) => Model.AnswerPrompt(false);
         d.Closed += (_, _) =>

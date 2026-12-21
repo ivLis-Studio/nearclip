@@ -160,7 +160,7 @@ node.Event += ev =>
             Emit(w => { w.WriteString("ev", "ticket"); w.WriteString("uri", t.Ticket.Uri); });
             break;
         case NodeEvent.PairCode c:
-            Emit(w => { w.WriteString("ev", "pair_sas"); w.WriteString("sas", c.Code); });
+            Emit(w => { w.WriteString("ev", "pair_sas"); w.WriteString("sas", c.Code); w.WriteBoolean("confirmOffer", c.ConfirmOffer); });
             break;
         case NodeEvent.PairPromptShown p:
             Emit(w => { w.WriteString("ev", "pair_prompt"); w.WriteString("peer", p.Prompt.PeerId); w.WriteString("name", p.Prompt.Name); w.WriteString("sas", p.Prompt.Code); });
@@ -274,6 +274,11 @@ void Handle(string cmd, JsonElement o)
             if (WireJson.Str(o, "host") is { } host && WireJson.Long(o, "port") is { } pc) node.PairWithCode(host, (int)pc, WireJson.Bool(o, "includeHistory") ?? true);
             else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "pair_code needs host and port"); });
             break;
+        case "confirm_offer":
+            if (WireJson.Str(o, "sas") is { } code) node.ConfirmOffer(code);
+            break;
+        case "cancel_join": node.CancelJoin(); break;
+        case "leave": node.LeaveGroup(); break;
         case "accept":
             node.AnswerPairPrompt(true, WireJson.Str(o, "peer"));
             break;

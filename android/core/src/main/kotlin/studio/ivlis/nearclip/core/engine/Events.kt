@@ -8,7 +8,7 @@ import studio.ivlis.nearclip.core.tailnet.TailnetStatus
 
 data class TicketInfo(val uri: String, val expiresAt: Long, val hosts: List<String>, val port: Int)
 
-data class PairPromptInfo(val peerId: String, val name: String, val platform: String, val sas: String)
+data class PairPromptInfo(val peerId: String, val name: String, val platform: String, val sas: String, val merge: Boolean = false)
 
 /** A device found with DNS-SD (fed in by the platform layer; the engine itself does not browse). */
 data class DiscoveredService(
@@ -62,7 +62,7 @@ sealed class EngineEvent {
     data class TicketCreated(val ticket: TicketInfo) : EngineEvent()
     data object TicketExpired : EngineEvent()
     /** Joiner side of code pairing: show this code and wait. */
-    data class PairSas(val sas: String, val peerName: String, val peerPlatform: String) : EngineEvent()
+    data class PairSas(val sas: String, val peerName: String, val peerPlatform: String, val confirmOffer: Boolean = false, val merge: Boolean = false) : EngineEvent()
     /** Inviter side of code pairing: ask the user. */
     data class PairPrompt(val prompt: PairPromptInfo) : EngineEvent()
     data object PairPromptDismissed : EngineEvent()

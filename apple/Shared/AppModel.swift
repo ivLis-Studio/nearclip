@@ -12,12 +12,13 @@ enum JoinState: Equatable {
     case reviewLink(link: String, name: String)
     case connecting(String)
     case confirm(code: String, peer: String)
+    case confirmOffer(code: String, peer: String, merge: Bool)
     case success(name: String, peerID: String)
     case failed(String)
 
     var isBusy: Bool {
         switch self {
-        case .connecting, .confirm: return true
+        case .connecting, .confirm, .confirmOffer: return true
         default: return false
         }
     }
@@ -922,6 +923,8 @@ final class AppModel {
 
     func connect(host: String, port: UInt16) { node.connect(host: host, port: port) }
 
+    func confirmOffer(_ code: String) { node.confirmOffer(code: code) }
+
     func cancelJoin() {
         node.cancelJoin()
         dismissPairing()
@@ -976,6 +979,8 @@ final class AppModel {
 
     static func failureText(_ reason: String) -> String {
         switch reason {
+        case "invite_here": return String(localized: "Your devices are still connected. On the new device, scan this device’s QR code or select it in Nearby.")
+        case "group_conflict": return String(localized: "The groups were kept separate. Connect all devices, update Nearclip on each, and try again.")
         case "declined": return String(localized: "The other device declined.")
         case "no_ticket": return String(localized: "That code expired. Show a new one on the other device.")
         case "unreachable", "io":
@@ -1019,8 +1024,11 @@ final class AppModel {
         case .ticketExpired:
             ticket = nil
             if ticketDemand > 0 { requestTicket() }
-        case .pairCode(let code, let peer):
-            if case .connecting(let name) = joinState {
+        case .pairCode(let code, let peer, let offer, let merge):
+            guard joinState.isBusy else { return }
+            if offer {
+                joinState = .confirmOffer(code: code, peer: peer, merge: merge)
+            } else if case .connecting(let name) = joinState {
                 joinState = .confirm(code: code, peer: peer.isEmpty ? name : peer)
             } else {
                 joinState = .confirm(code: code, peer: peer)

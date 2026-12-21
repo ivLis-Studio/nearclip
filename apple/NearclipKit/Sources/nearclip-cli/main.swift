@@ -135,8 +135,8 @@ node.onEvent = { ev in
         emit(["ev": "ready", "id": node.deviceId, "port": Int(p), "group": g, "gt": gt])
     case .ticket(let t):
         emit(["ev": "ticket", "uri": t.uri])
-    case .pairCode(let code, _):
-        emit(["ev": "pair_sas", "sas": code])
+    case .pairCode(let code, _, let confirm, let merge):
+        emit(["ev": "pair_sas", "sas": code, "confirmOffer": confirm, "merge": merge])
     case .pairPrompt(let p):
         emit(["ev": "pair_prompt", "peer": p.peerId, "name": p.name, "sas": p.code])
     case .paired(let g, let peer, _, _):
@@ -209,6 +209,10 @@ func handle(_ cmd: String, _ o: [String: Any]) {
             return
         }
         node.pairWithCode(host: host, port: p16, includeHistory: o["includeHistory"] as? Bool ?? true)
+    case "confirm_offer":
+        if let code = o["sas"] as? String { node.confirmOffer(code: code) }
+    case "cancel_join": node.cancelJoin()
+    case "leave": node.leaveGroup()
     case "accept":
         node.answerPairPrompt(accept: true)
     case "decline":

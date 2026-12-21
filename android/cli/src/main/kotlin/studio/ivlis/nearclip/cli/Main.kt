@@ -143,7 +143,7 @@ fun main(args: Array<String>) {
                 put("ev", "ready"); put("id", engine.deviceId); put("port", ev.port); put("group", ev.groupId); put("gt", ev.groupTag)
             })
             is EngineEvent.TicketCreated -> emit(buildJsonObject { put("ev", "ticket"); put("uri", ev.ticket.uri) })
-            is EngineEvent.PairSas -> emit(buildJsonObject { put("ev", "pair_sas"); put("sas", ev.sas) })
+            is EngineEvent.PairSas -> emit(buildJsonObject { put("ev", "pair_sas"); put("sas", ev.sas); put("confirmOffer", ev.confirmOffer) })
             is EngineEvent.PairPrompt -> emit(buildJsonObject {
                 put("ev", "pair_prompt"); put("peer", ev.prompt.peerId); put("name", ev.prompt.name); put("sas", ev.prompt.sas)
             })
@@ -220,6 +220,9 @@ fun main(args: Array<String>) {
                         engine.pairWithCode(listOf(Endpoint(host, p)), includeHistory = o.bool("includeHistory") ?: true)
                     }
                 }
+                "confirm_offer" -> o.str("sas")?.let { engine.confirmOffer(it) }
+                "cancel_join" -> engine.cancelJoin()
+                "leave" -> engine.leaveGroup()
                 "accept" -> engine.answerPairPrompt(true)
                 "decline" -> engine.answerPairPrompt(false)
                 "connect" -> {

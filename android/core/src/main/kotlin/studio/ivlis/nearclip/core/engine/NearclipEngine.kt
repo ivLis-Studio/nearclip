@@ -97,6 +97,8 @@ class NearclipEngine(
         @Volatile var conn: Conn? = null
         @Volatile var reachedInviter = false
         @Volatile var sas: String? = null
+        var approval: CompletableFuture<Boolean>? = null
+        var endpoint: Endpoint? = null
     }
 
     data class JoinState(val kind: String, val peerName: String?, val sas: String?)
@@ -632,9 +634,17 @@ class NearclipEngine(
         io.execute { runJoin(op, candidates) { conn -> codeHandshake(op, conn, me) } }
     }
 
+    private fun hasPeers() = st.members.values.any { !it.removed && it.id != deviceId }
+    private fun needsInvite(id: String) = hasPeers() && st.members[id]?.removed != false
+
+    fun confirmOffer(code: String) = post {
+        join?.takeIf { it.sas == code }?.approval?.complete(true)
+    }
+
     fun cancelJoin() = post {
         val op = join ?: return@post
         op.cancelled = true
+        op.approval?.complete(false)
         join = null
         op.conn?.close()
     }
@@ -973,6 +983,7 @@ class NearclipEngine(
         for (s in sessions.toList()) s.bye(reason)
         join?.let { op ->
             op.cancelled = true
+            op.approval?.complete(false)
             op.conn?.close()
             join = null
             emit(EngineEvent.PairFailed("cancelled", op.peerName))
@@ -1391,6 +1402,13 @@ class NearclipEngine(
                 null
             } else {
                 when (t) {
+                    "group_merge" -> {
+                        val id = normalizeId(obj.str("groupId"))
+                        val key = B64u.decodeOrNull(obj.str("key"))
+                        if (id != null && key != null && s.supportsMerge && online[s.peerId] === s && obj.str("previous") == group.tag)
+                            installMerge(id, key, parseMembers(obj), false)
+                        null
+                    }
                     "rekey" -> { applyRekey(obj, s); null }
                     "clip" -> handleClip(s, obj)
                     "clip_receipt" -> { handleClipReceipt(s, obj); null }
@@ -1485,6 +1503,7 @@ class NearclipEngine(
         val features = obj.arr("features")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
         s.supportsFreshHistory = "freshhistory1" in features
         s.supportsClipReceipts = "clipreceipt1" in features
+        s.supportsMerge = "merge1" in features
         s.supportsRekey = obj.arr("features")?.any { (it as? JsonPrimitive)?.content == "rekey1" } == true
         s.supportsClear = "clear1" in features
         s.supportsRefusals = "receipt2" in features
@@ -1561,6 +1580,45 @@ class NearclipEngine(
         }
         applyRekey(message, null)
     }
+    private fun roster() = memberList().filterNot { it.removed }
+
+    private fun validMerge(pid: String, local: List<MemberRecord>, other: List<MemberRecord>, moving: Boolean): Boolean =
+        local.size > 1 && other.size > 1 && other.any { it.id == pid } &&
+            other.distinctBy { it.id }.size == other.size &&
+            other.all { !it.removed && it.id !in st.members && (moving || !it.historyToken.isNullOrBlank()) } &&
+            local.size == roster().size && local.all {
+                st.members[it.id]?.name == it.name && st.members[it.id]?.removed == false &&
+                    (!moving || it.id == deviceId || online[it.id]?.supportsMerge == true)
+            }
+
+    private fun installMerge(id: String, key: ByteArray, members: List<MemberRecord>, distribute: Boolean) {
+        val old = roster()
+        val next = members.associateBy { it.id }
+        if (id == group.id || next.size != members.size || key.size != 32 || members.count { !it.removed } <= old.size ||
+            old.any { next[it.id]?.removed != false || next[it.id]?.historyToken == null }) return
+        val previous = group.tag
+        switchGroup(Group(id, key, clock()))
+        st.members.clear()
+        st.members.putAll(next)
+        markPersist()
+        writeNow()
+        if (distribute) {
+            val message = buildJsonObject {
+                put("t", "group_merge")
+                put("previous", previous)
+                put("groupId", id)
+                put("key", B64u.encode(key))
+                putJsonArray("members") { members.forEach { add(it.toJson()) } }
+            }
+            for (m in old) if (m.id != deviceId) online[m.id]?.sendJson(message)
+        }
+        for (s in sessions.toList()) { s.retired = true; s.bye("rekey") }
+        dialing.clear()
+        backoff.clear()
+        emit(EngineEvent.MembersChanged(memberList()))
+        publish()
+    }
+
     private fun applyRekey(obj: JsonObject, source: MemberSession?) {
         if (obj.str("previous") != group.tag || obj.str("groupId") != group.id) return
         if (source != null && online[source.peerId] !== source) return
@@ -2130,6 +2188,19 @@ class NearclipEngine(
             conn.close()
             return
         }
+        if (plain.isNotEmpty() && plain[0] == Plain.TYPE_JSON && Wire.parseObject(plain, 1).str("t") == "pair_offer") {
+            if (!call { hasPeers() }) {
+                conn.write(ch.seal(Plain.json(buildJsonObject { put("t", "error"); put("code", "invite_here") })))
+                lingerClose(conn)
+                return
+            }
+            val ci = call {
+                if (currentTicketSecret()?.contentEquals(secret) != true) return@call null
+                reserveCodePairing(conn)?.also { ticket = null }
+            } ?: run { conn.close(); return }
+            servePairDecision(conn, hello, pid, ci, ch, Sas.compute(th), plain)
+            return
+        }
         val req = parsePairRequest(plain, pid) ?: run { conn.close(); return }
         val accept = call { inviterAccept(pid, req, secret) } ?: run { conn.close(); return }
         conn.write(ch.seal(Plain.json(accept)))
@@ -2149,8 +2220,6 @@ class NearclipEngine(
     private fun servePairCode(conn: Conn, hello: HelloFrame, pid: String, e: ByteArray) {
         val ci = call { if (running && !paused) reserveCodePairing(conn) else null }
         if (ci == null) { reject(conn, "busy"); return }
-        var timedOut = false
-        var promptName: String? = hello.name
         try {
             val me = call { ownRecord }
             val eph = P256.generate()
@@ -2167,11 +2236,34 @@ class NearclipEngine(
             val sas = Sas.compute(th)
             val ch = SecureChannel.fromOkm(Crypto.hkdf(z, "nearclip-pair-code".utf8, th, 64), isClient = false)
             val plain = ch.open(conn.read())
-            val req = parsePairRequest(plain, pid) ?: throw HandshakeError("protocol")
+            servePairDecision(conn, hello, pid, ci, ch, sas, plain)
+        } catch (ex: Exception) {
+            post { if (codeInvite === ci) codeInvite = null }
+            conn.close()
+            throw ex
+        }
+    }
+
+    private fun servePairDecision(conn: Conn, hello: HelloFrame, pid: String, ci: CodeInvite, ch: SecureChannel, sas: String, plain: ByteArray) {
+        var timedOut = false
+        var promptName: String? = hello.name
+        try {
+            if (plain.isEmpty() || plain[0] != Plain.TYPE_JSON) throw HandshakeError("protocol")
+            val request = Wire.parseObject(plain, 1)
+            val offer = request.str("t") == "pair_offer"
+            if (!offer && request.str("t") != "pair_request") throw HandshakeError("protocol")
+            val local = call { roster() }
+            val other = request.arr("roster")?.mapNotNull { MemberRecord.fromJson(it as? JsonObject) }.orEmpty()
+            val merging = offer && local.size > 1
+            if (offer && call { join != null || (merging && !validMerge(pid, local, other, true)) }) {
+                conn.write(ch.seal(Plain.json(Msg.GROUP_CONFLICT)))
+                return
+            }
+            val req = MemberRecord.fromJson(request.obj("device"))?.copy(id = pid) ?: throw HandshakeError("protocol")
             val name = req.name.ifBlank { hello.name ?: "" }
             val platform = req.platform.ifBlank { hello.platform ?: "" }
             promptName = name
-            val prompt = PairPromptInfo(pid, name, platform, sas)
+            val prompt = PairPromptInfo(pid, if (merging) (local + other).joinToString { it.name } else name, platform, sas, merging)
             val ours = call {
                 if (codeInvite === ci) {
                     ci.prompt = prompt
@@ -2182,10 +2274,12 @@ class NearclipEngine(
                 }
             }
             if (!ours) return
-            // Watch for the joiner giving up while the user decides.
+            // Read once while the user decides. For an offer this same read receives
+            // the final pair_accept, so a cancellation watcher cannot steal that frame.
             conn.setReadTimeout(0)
+            val reply = CompletableFuture<ByteArray>()
             io.execute {
-                try { conn.read() } catch (_: Exception) {}
+                try { reply.complete(conn.read()) } catch (e: Exception) { reply.completeExceptionally(e) }
                 ci.decision.completeExceptionally(IOException("joiner left"))
             }
             val accepted: Boolean? = try {
@@ -2197,7 +2291,38 @@ class NearclipEngine(
                 null
             }
             when (accepted) {
-                true -> {
+                true -> if (offer) {
+                    val incoming = if (merging) local.map { it.copy(historyToken = newId()) } else emptyList()
+                    val op = JoinOp("offer", name, incoming.firstOrNull { it.id == deviceId }?.historyToken ?: newId())
+                    val record = call {
+                        if (join != null || !running || paused ||
+                            (if (merging) !validMerge(pid, local, other, true) else hasPeers())) return@call null
+                        op.conn = conn
+                        join = op
+                        ownRecord.copy(removed = false, historyToken = op.historyToken)
+                    }
+                    if (record == null) {
+                        conn.write(ch.seal(Plain.json(Msg.GROUP_CONFLICT)))
+                        return
+                    }
+                    try {
+                        conn.write(ch.seal(Plain.json(Msg.pairRequest(record, roster = incoming))))
+                        val acceptedGroup = parsePairResult(reply.get(config.pairingDecisionMs, TimeUnit.MILLISECONDS), ch)
+                        call {
+                            if (acceptedGroup.device.id != pid || join !== op) return@call
+                            if (!merging && !hasPeers()) completeJoin(op, acceptedGroup, null)
+                            else if (merging && validMerge(pid, local, other, true) &&
+                                acceptedGroup.members.filterNot { it.removed }.map { it.id }.toSet() == (local + other).map { it.id }.toSet() &&
+                                incoming.all { r -> acceptedGroup.members.any { it.id == r.id && it.historyToken == r.historyToken } }) {
+                                val old = group.id
+                                installMerge(acceptedGroup.groupId, acceptedGroup.key, acceptedGroup.members, true)
+                                if (group.id != old) emit(EngineEvent.Paired(group.id, pid, req.name, req.platform, joined = false))
+                            }
+                        }
+                    } finally {
+                        post { if (join === op) join = null }
+                    }
+                } else {
                     val accept = call { inviterAccept(pid, req, null) } ?: throw HandshakeError("io")
                     conn.write(ch.seal(Plain.json(accept)))
                 }
@@ -2219,7 +2344,7 @@ class NearclipEngine(
         }
     }
 
-    private fun inviterAccept(pid: String, rec: MemberRecord, ticketSecret: ByteArray?): JsonObject? {
+    private fun inviterAccept(pid: String, rec: MemberRecord, ticketSecret: ByteArray?, initiated: Boolean = false, incoming: List<MemberRecord> = emptyList()): JsonObject? {
         if (ticketSecret != null) {
             val t = ticket
             if (t == null || !t.secret.contentEquals(ticketSecret) || t.expiresAt <= clock()) return null
@@ -2228,12 +2353,15 @@ class NearclipEngine(
         val now = clock()
         val existing = st.members[pid]
         val r = rec.copy(id = pid, addedAt = now, updatedAt = max(now, (existing?.updatedAt ?: 0) + 1), removed = false)
-        st.members[pid] = r
-        st.lastSession[pid] = now
+        val added = listOf(r) + incoming.filter { it.id != pid }.map { it.copy(addedAt = now, updatedAt = max(it.updatedAt, now)) }
+        for (m in added) {
+            st.members[m.id] = m
+            st.lastSession[m.id] = now
+        }
         markPersist()
-        for ((opid, o) in online) if (opid != pid && !o.supportsRekey) o.sendJson(Msg.members(listOf(r)))
+        for ((opid, o) in online) if (opid != pid) o.sendJson(Msg.members(added))
         emit(EngineEvent.MembersChanged(memberList()))
-        emit(EngineEvent.Paired(group.id, pid, r.name, r.platform, joined = false))
+        emit(EngineEvent.Paired(group.id, pid, r.name, r.platform, joined = initiated))
         return Msg.pairAccept(group.id, group.key, ownRecord, memberList())
     }
 
@@ -2241,7 +2369,7 @@ class NearclipEngine(
     // Pairing — joiner
     // =====================================================================================
 
-    private fun runJoin(op: JoinOp, targets: List<DialCandidate>, handshake: (Conn) -> PairAccept) {
+    private fun runJoin(op: JoinOp, targets: List<DialCandidate>, handshake: (Conn) -> PairAccept?) {
         var conn: Conn? = null
         try {
             val (sock, cand) = try {
@@ -2251,9 +2379,10 @@ class NearclipEngine(
             }
             conn = Conn(sock)
             op.conn = conn
+            op.endpoint = cand.address
             if (op.cancelled) throw PairError("cancelled")
             val accept = handshake(conn)
-            post { completeJoin(op, accept, cand.address) }
+            if (accept != null) post { completeJoin(op, accept, cand.address) }
         } catch (e: PairError) {
             post { finishJoin(op, e.reason) }
         } catch (e: SocketTimeoutException) {
@@ -2271,8 +2400,8 @@ class NearclipEngine(
         emit(EngineEvent.PairFailed(reason, op.peerName))
     }
 
-    private fun readPairResult(conn: Conn, ch: SecureChannel): PairAccept {
-        val plain = try { ch.open(conn.read()) } catch (e: IOException) { throw e } catch (e: Exception) { throw PairError("protocol") }
+    private fun parsePairResult(frame: ByteArray, ch: SecureChannel): PairAccept {
+        val plain = try { ch.open(frame) } catch (e: IOException) { throw e } catch (e: Exception) { throw PairError("protocol") }
         if (plain.isEmpty() || plain[0] != Plain.TYPE_JSON) throw PairError("protocol")
         val obj = try { Wire.parseObject(plain, 1) } catch (_: Exception) { throw PairError("protocol") }
         when (obj.str("t")) {
@@ -2289,7 +2418,7 @@ class NearclipEngine(
         }
     }
 
-    private fun qrHandshake(op: JoinOp, conn: Conn, uri: PairingUri, me: MemberRecord): PairAccept {
+    private fun qrHandshake(op: JoinOp, conn: Conn, uri: PairingUri, me: MemberRecord): PairAccept? {
         conn.setReadTimeout(config.handshakeTimeoutMs)
         val eph = P256.generate()
         val nc = Crypto.random(16)
@@ -2306,12 +2435,10 @@ class NearclipEngine(
         val z = try { P256.ecdh(eph.private, e) } catch (_: Exception) { throw PairError("protocol") }
         val th = Crypto.sha256(helloC, resp.raw)
         val ch = SecureChannel.fromOkm(Crypto.hkdf(z, uri.ticket, concat("nearclip-pair-qr".utf8, th), 64), isClient = true)
-        conn.write(ch.seal(Plain.json(Msg.pairRequest(me))))
-        conn.setReadTimeout(30_000)
-        return readPairResult(conn, ch)
+        return sendPairRequest(op, conn, ch, pid, Sas.compute(th), me, uri.name, "")
     }
 
-    private fun codeHandshake(op: JoinOp, conn: Conn, me: MemberRecord): PairAccept {
+    private fun codeHandshake(op: JoinOp, conn: Conn, me: MemberRecord): PairAccept? {
         conn.setReadTimeout(config.handshakeTimeoutMs)
         val eph = P256.generate()
         val nc = Crypto.random(16)
@@ -2337,21 +2464,74 @@ class NearclipEngine(
         val z = try { P256.ecdh(eph.private, e) } catch (_: Exception) { throw PairError("protocol") }
         val th = Crypto.sha256(helloC, resp.raw, nc, ns)
         val sas = Sas.compute(th)
-        op.sas = sas
-        post { if (join === op) emit(EngineEvent.PairSas(sas, resp.name ?: "", resp.platform ?: "")) }
         val ch = SecureChannel.fromOkm(Crypto.hkdf(z, "nearclip-pair-code".utf8, th, 64), isClient = true)
-        conn.write(ch.seal(Plain.json(Msg.pairRequest(me))))
-        conn.setReadTimeout((config.pairingDecisionMs + 10_000).toInt())
-        return readPairResult(conn, ch)
+        return sendPairRequest(op, conn, ch, pid, sas, me, resp.name ?: "", resp.platform ?: "")
     }
 
-    private fun completeJoin(op: JoinOp, accept: PairAccept, ep: Endpoint) {
+    private fun sendPairRequest(op: JoinOp, conn: Conn, ch: SecureChannel, pid: String, sas: String,
+                                me: MemberRecord, peerName: String, platform: String): PairAccept? {
+        val (offer, local) = call {
+            if (join !== op) throw PairError("cancelled")
+            val offer = if (needsInvite(pid)) group.id else null
+            if (op.kind == "code" || offer != null) {
+                op.sas = sas
+                emit(EngineEvent.PairSas(sas, peerName, platform))
+            }
+            offer to roster()
+        }
+        val request = if (offer == null) Msg.pairRequest(me) else Msg.pairRequest(me.copy(historyToken = null), offer = true, roster = local)
+        conn.write(ch.seal(Plain.json(request)))
+        conn.setReadTimeout((config.pairingDecisionMs + 10_000).toInt())
+        if (offer == null) {
+            if (op.kind == "qr") conn.setReadTimeout(30_000)
+            return parsePairResult(conn.read(), ch).also { if (it.device.id != pid) throw PairError("wrong_device") }
+        }
+        val frame = try { conn.read() } catch (e: SocketTimeoutException) { throw e }
+            catch (_: IOException) { throw PairError("invite_here") }
+        val plain = ch.open(frame)
+        if (plain.isEmpty() || plain[0] != Plain.TYPE_JSON) throw PairError("protocol")
+        val reply = Wire.parseObject(plain, 1)
+        when (reply.str("t")) {
+            "pair_decline" -> throw PairError("declined")
+            "error" -> throw PairError(reply.str("code") ?: "error")
+        }
+        val peer = parsePairRequest(plain, pid)?.takeIf { it.historyToken != null } ?: throw PairError("protocol")
+        val other = reply.arr("roster")?.mapNotNull { MemberRecord.fromJson(it as? JsonObject) }.orEmpty()
+        val merging = other.isNotEmpty()
+        val approval = CompletableFuture<Boolean>()
+        call {
+            if (join !== op) throw PairError("cancelled")
+            op.approval = approval
+            if (merging && !validMerge(pid, local, other, false)) throw PairError("group_conflict")
+            val name = if (merging) (local + other).joinToString { it.name } else peer.name
+            emit(EngineEvent.PairSas(sas, name, peer.platform, confirmOffer = true, merge = merging))
+        }
+        val confirmed = try { approval.get(config.pairingDecisionMs, TimeUnit.MILLISECONDS) }
+            catch (_: TimeoutException) { throw PairError("timeout") }
+        val accept = call {
+            if (!confirmed || join !== op || op.cancelled) throw PairError("cancelled")
+            if (group.id != offer || !needsInvite(pid) || (merging && !validMerge(pid, local, other, false))) throw PairError("group_conflict")
+            join = null
+            op.endpoint?.let { st.endpoints[pid] = mutableListOf(it) }
+            inviterAccept(pid, peer, null, initiated = true, incoming = other)
+        } ?: throw PairError("io")
+        conn.write(ch.seal(Plain.json(accept)))
+        post { if (group.id == offer) dialMember(pid, dialCandidates(pid)) }
+        return null
+    }
+
+    private fun completeJoin(op: JoinOp, accept: PairAccept, ep: Endpoint?) {
         if (join !== op) return
         join = null
         val now = clock()
         val inviter = accept.device.id
-        // Tell the old group we are gone, so it does not keep showing this device.
-        if (st.members.values.any { it.id != deviceId && !it.removed }) {
+        if (needsInvite(inviter) || (accept.groupId != group.id &&
+                st.members.values.any { !it.removed && it.id != deviceId && it.id != inviter })) {
+            emit(EngineEvent.PairFailed("group_conflict", accept.device.name))
+            return
+        }
+        // A same-group repair must not broadcast a removal to current members.
+        if (group.id != accept.groupId && st.members.values.any { it.id != deviceId && !it.removed }) {
             val gone = ownRecord.copy(removed = true, updatedAt = max(now, ownRecord.updatedAt + 1))
             for (o in online.values) o.sendJson(Msg.members(listOf(gone)))
         }
@@ -2369,7 +2549,7 @@ class NearclipEngine(
         )
         st.endpoints.clear()
         st.lastSeen.clear()
-        st.endpoints[inviter] = mutableListOf(ep)
+        if (ep != null) st.endpoints[inviter] = mutableListOf(ep)
         persistDirty = true
         writeNow()
         emit(EngineEvent.MembersChanged(memberList()))

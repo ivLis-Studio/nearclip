@@ -1,0 +1,29 @@
+name: Build the Windows Tailscale bridge
+description: Compile the pinned Go module for x64 and ARM64 from this checkout
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: tailnet/go.mod
+        cache-dependency-path: tailnet/go.sum
+    - name: Build both architectures with LLVM-MinGW
+      shell: pwsh
+      run: |
+        $name = "llvm-mingw-20261020-ucrt-x86_64"
+        $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+        Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/$name.zip" -OutFile $zip
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "fd5462b7f5d93b2ff981fcd3f9c7e427e47f3203c64ea91c27bcc444eebd74cd") {
+          throw "LLVM-MinGW archive checksum mismatch"
+        }
+        Expand-Archive $zip $env:RUNNER_TEMP
+        $env:LLVM_MINGW = (Join-Path $env:RUNNER_TEMP $name).Replace('\','/')
+        & "C:\Program Files\Git\bin\bash.exe" tailnet/build.sh windows
+        if ($LASTEXITCODE) { throw "Bridge build failed" }
+        foreach ($arch in @("x64","arm64")) {
+          $metadata = go version -m "windows/native/win-$arch/nctailnet.dll"
+          $pin = (Select-String -Path tailnet/go.mod -Pattern '^require tailscale\.com (\S+)').Matches[0].Groups[1].Value
+          if (-not ($metadata -match ("tailscale\.com\s+" + [regex]::Escape($pin) + "\s"))) {
+            throw "Unexpected Tailscale version on $arch"
+          }
+        }

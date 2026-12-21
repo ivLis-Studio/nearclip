@@ -6,6 +6,10 @@ every ordered pair of implementations:
 * **pair-qr+sync** — QR pairing, live text both ways (Korean + emoji), a 2.6 MB image (3 chunks),
   delete propagation, catch-up after the joiner restarts with the same state, removal → `left`.
 * **pair-code** — numeric comparison: one decline, then accept; catch-up of an earlier clip; rename gossip.
+* **add-device** — initiate from an existing member, verify decline and a wrong code leave the group intact,
+  then add a third member and test forwarding and restart.
+* **merge** — join two pairs by code and QR, test the offline guard, both confirmations, history isolation,
+  four-way membership and direct communication between the original outer peers after restart.
 * **mesh forward** — A ⇄ B ⇄ C where A and C never connect directly: clips and deletes must be
   forwarded by B (every permutation of three implementations).
 * **readd** — A removes C and adds it again while B is offline; when C later meets B, which still holds C's old

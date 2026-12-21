@@ -88,6 +88,7 @@ internal class MemberSession(
     var supportsPolicies = false
     var supportsFreshHistory = false
     var supportsClipReceipts = false
+    var supportsMerge = false
     var supportsRekey = false
     /** PROTOCOL §12.1: clear1, receipt2, pin1, fileclip1. */
     var supportsClear = false

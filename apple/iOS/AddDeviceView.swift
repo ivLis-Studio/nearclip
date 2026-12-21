@@ -203,6 +203,12 @@ struct JoinProgressSheet: View {
                 ProgressView().controlSize(.large)
                 Text("Connecting to ‘\(name)’…").font(.headline)
                 Button("Cancel") { model.cancelJoin() }
+            case .confirmOffer(let code, let peer, let merge):
+                (merge ? Text("Merge device groups?") : Text("Add ‘\(peer)’?")).font(.title3.weight(.semibold))
+                (merge ? Text(peer + "\n" + String(localized: "Check the code. Only new copies will sync.")) : Text("Make sure ‘\(peer)’ shows this code.")).foregroundStyle(.secondary)
+                CodeDigitsView(code: code)
+                Button(merge ? String(localized: "Merge") : String(localized: "Add")) { model.confirmOffer(code) }.buttonStyle(.borderedProminent)
+                Button("Cancel") { model.cancelJoin() }
             case .confirm(let code, let peer):
                 Text("Confirm on ‘\(peer)’").font(.title3.weight(.semibold))
                 Text("Make sure ‘\(peer)’ shows the same code, then choose Add there.")
@@ -324,8 +330,8 @@ struct PairPromptSheet: View {
                 .foregroundStyle(Brand.iris)
                 .frame(width: 64, height: 64)
                 .background(Circle().fill(Brand.iris.opacity(0.12)))
-            Text("Add ‘\(prompt.name)’?").font(.title2.weight(.bold))
-            Text("Make sure ‘\(prompt.name)’ shows this code.")
+            (prompt.merge ? Text("Merge device groups?") : Text("Add ‘\(prompt.name)’?")).font(.title2.weight(.bold))
+            (prompt.merge ? Text(prompt.name + "\n" + String(localized: "Check the code. Only new copies will sync.")) : Text("Make sure ‘\(prompt.name)’ shows this code."))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             CodeDigitsView(code: prompt.code)
@@ -339,7 +345,7 @@ struct PairPromptSheet: View {
                 Button {
                     model.answerPrompt(true)
                 } label: {
-                    Text("Add").frame(maxWidth: .infinity)
+                    (prompt.merge ? Text("Merge") : Text("Add")).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
             }

@@ -11887,6 +11887,206 @@
         }
       }
     },
+    "Your devices are still connected. On the new device, scan this device’s QR code or select it in Nearby.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기존 연결을 유지했어요. 새 기기에서 이 기기의 QR 코드를 스캔하거나 주변 기기 목록에서 이 기기를 선택해 주세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既存の接続は維持されています。新しいデバイスでこのデバイスのQRコードを読み取るか、近くのデバイスから選択してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保留现有连接。请在新设备上扫描此设备的二维码，或在附近设备列表中选择此设备。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保留現有連線。請在新裝置上掃描此裝置的 QR 碼，或在附近裝置列表中選取此裝置。"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die bestehenden Verbindungen bleiben erhalten. Scanne auf dem neuen Gerät den QR-Code dieses Geräts oder wähle es unter „In der Nähe“ aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se han conservado las conexiones. En el dispositivo nuevo, escanea el código QR de este dispositivo o selecciónalo en la lista de dispositivos cercanos."
+          }
+        }
+      }
+    },
+    "The groups were kept separate. Connect all devices, update Nearclip on each, and try again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기존 그룹을 유지했어요. 모든 기기에서 Nearclip을 업데이트하고 서로 연결된 상태에서 다시 시도해 주세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グループは変更されていません。すべてのデバイスでNearclipを更新し、接続してからやり直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "两个群组保持不变。请更新所有设备上的 Nearclip，连接所有设备后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "兩個群組維持不變。請更新所有裝置上的 Nearclip，連線後再試一次。"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Gruppen bleiben getrennt. Aktualisiere Nearclip auf allen Geräten, verbinde sie und versuche es erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los grupos siguen separados. Actualiza Nearclip en todos los dispositivos, conéctalos e inténtalo de nuevo."
+          }
+        }
+      }
+    },
+    "Merge device groups?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "두 기기 그룹을 합칠까요?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デバイスグループを統合しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并设备组？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併裝置群組？"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gerätegruppen zusammenführen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Unir los grupos de dispositivos?"
+          }
+        }
+      }
+    },
+    "Check the code. Only new copies will sync.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "코드가 같으면 합쳐 주세요. 새로 복사한 항목부터 공유됩니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コードを確認してください。新しくコピーした項目だけが同期されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请核对验证码。仅同步新复制的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請核對驗證碼。只會同步新複製的內容。"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüfe den Code. Nur neu kopierte Inhalte werden synchronisiert."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comprueba el código. Solo se sincronizará lo que copies a partir de ahora."
+          }
+        }
+      }
+    },
+    "Merge": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "합치기"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zusammenführen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unir"
+          }
+        }
+      }
+    },
     "The other device declined.": {
       "localizations": {
         "ko": {

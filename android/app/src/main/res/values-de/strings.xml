@@ -171,6 +171,11 @@
     <string name="pair_rescan">QR-Code erneut scannen</string>
     <string name="pair_failed_title">Koppeln fehlgeschlagen</string>
     <string name="pair_error_no_ticket">Dieser Code ist abgelaufen. Lass auf „%s“ einen neuen anzeigen.</string>
+    <string name="pair_error_invite_here">Die bestehenden Verbindungen bleiben erhalten. Scanne auf dem neuen Gerät den QR-Code dieses Geräts oder wähle es unter „In der Nähe“ aus.</string>
+    <string name="pair_error_group_conflict">Die Gruppen bleiben getrennt. Aktualisiere Nearclip auf allen Geräten, verbinde sie und versuche es erneut.</string>
+    <string name="pair_merge_title">Gerätegruppen zusammenführen?</string>
+    <string name="pair_merge_body">Prüfe den Code. Nur neu kopierte Inhalte werden synchronisiert.</string>
+    <string name="pair_merge">Zusammenführen</string>
     <string name="pair_error_declined">„%s“ hat abgelehnt.</string>
     <string name="pair_error_unreachable">„%s“ ist nicht erreichbar. Stelle sicher, dass beide Geräte im selben Wi-Fi sind.</string>
     <string name="pair_error_busy">„%s“ koppelt gerade mit einem anderen Gerät. Versuche es gleich noch einmal.</string>

@@ -34,6 +34,11 @@
   <data name="AnotherDevice" xml:space="preserve"><value>Another device</value></data>
   <data name="Kind_Image" xml:space="preserve"><value>Image</value></data>
   <data name="TooLarge" xml:space="preserve"><value>Too large to sync</value></data>
+  <data name="Fail_InviteHere" xml:space="preserve"><value>Your devices are still connected. On the new device, scan this device’s QR code or select it in Nearby.</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>The groups were kept separate. Connect all devices, update Nearclip on each, and try again.</value></data>
+  <data name="Pair_MergeTitle" xml:space="preserve"><value>Merge device groups?</value></data>
+  <data name="Pair_MergeBody" xml:space="preserve"><value>Check the code. Only new copies will sync.</value></data>
+  <data name="Pair_Merge" xml:space="preserve"><value>Merge</value></data>
   <data name="Fail_Declined" xml:space="preserve"><value>The other device declined.</value></data>
   <data name="Fail_Expired" xml:space="preserve"><value>That code expired. Show a new one on the other device.</value></data>
   <data name="Fail_Unreachable" xml:space="preserve"><value>Couldn't reach the device. Make sure both devices are on the same Wi-Fi, or turn on Remote connection on both.</value></data>

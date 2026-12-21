@@ -13,8 +13,8 @@ android {
         applicationId = "studio.ivlis.nearclip"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.4.1"
+        versionCode = 10
+        versionName = "1.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // CameraX also ships x86 libraries, but the embedded Tailscale JNI supports these three ABIs.

@@ -82,7 +82,7 @@ sealed interface PairingUi {
     data class ConfirmLink(val uri: PairingUri) : PairingUi
     data class Joining(val peerName: String, val byCode: Boolean) : PairingUi
     /** Joiner side of code pairing: show the code and wait for the other device. */
-    data class CodeConfirm(val peerName: String, val sas: String) : PairingUi
+    data class CodeConfirm(val peerName: String, val sas: String, val confirmOffer: Boolean = false, val merge: Boolean = false) : PairingUi
     data class Success(val peerId: String, val peerName: String, val peerPlatform: String) : PairingUi
     data class Failed(val reason: String, val peerName: String, val canRetry: Boolean, val canScan: Boolean, val offerAddress: Boolean) : PairingUi
 }
@@ -316,7 +316,7 @@ class Nearclip private constructor(val app: Application) {
             is EngineEvent.PairPromptDismissed -> Notifications.cancelPairPrompt(app)
             is EngineEvent.PairSas -> {
                 val name = e.peerName.ifBlank { (pairing.value as? PairingUi.Joining)?.peerName ?: "" }
-                _pairing.value = PairingUi.CodeConfirm(name, e.sas)
+                _pairing.value = PairingUi.CodeConfirm(name, e.sas, e.confirmOffer, e.merge)
             }
             is EngineEvent.Paired -> {
                 Notifications.cancelPairPrompt(app)
