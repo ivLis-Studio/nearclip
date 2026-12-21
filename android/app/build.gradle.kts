@@ -7,7 +7,7 @@ android {
     namespace = "studio.ivlis.nearclip"
     compileSdk = 36
     // Strips the native libraries for the APKs and extracts their symbol tables for the bundle (see release below).
-    ndkVersion = "30.0.14904198"
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "studio.ivlis.nearclip"
