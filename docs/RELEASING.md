@@ -42,7 +42,7 @@ the repository variables `RELEASE_ON_TAG=true` and `UPLOAD_ON_TAG=true`. Push a 
 `vX.Y.Z` tag on the validated commit. Neither a normal push to main nor a dependency PR
 triggers a release. The version job checks the required secret names before any store
 upload. It cannot check account permissions or prevent a partial success if one store
-rejects a package. Retry only the failed jobs or select individual stores manually.
+rejects a package. Retry only the failed jobs. For a fresh run after a fix, set `selected_only=true` and list only the failed stores. This skips the other platforms and the GitHub draft. Download the artifacts from each successful job to assemble the release.
 
 A tag leaves Play in draft, uploads iOS and macOS builds without submitting to App Review,
 and sends the Windows MSIX bundle to Partner Center with `--noCommit`. Review the drafts

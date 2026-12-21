@@ -14,6 +14,10 @@ on:
       stores:
         description: 'Stores to upload to: comma-separated google-play, app-store, microsoft-store, or none'
         default: none
+      selected_only:
+        description: Build only the selected stores on a retry, without drafting another GitHub release
+        type: boolean
+        default: false
       play_track:
         description: Google Play track
         default: production
@@ -23,9 +27,6 @@ on:
         default: false
 permissions:
   contents: read
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
 env:
   APPLE_TEAM_ID: 7NT8ZLSW2P
   APP_STORE_APP_ID: '6826568136'
@@ -48,6 +49,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_STORES: ${{ inputs.stores }}
+          SELECTED_ONLY: ${{ inputs.selected_only }}
           AUTO_UPLOAD: ${{ github.event_name == 'push' && vars.UPLOAD_ON_TAG == 'true' }}
           ANDROID_READY: ${{ secrets.ANDROID_KEYSTORE_B64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
           PLAY_READY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
@@ -67,7 +69,12 @@ jobs:
           fi
           stores="${stores// /}"
           missing=()
-          [[ "$ANDROID_READY" == true ]] || missing+=("Android signing")
+          if [[ "$SELECTED_ONLY" == true && "$stores" == none ]]; then
+            echo "::error::A selected-only retry needs at least one store"; exit 1
+          fi
+          if [[ "$SELECTED_ONLY" != true || ",$stores," == *,google-play,* ]]; then
+            [[ "$ANDROID_READY" == true ]] || missing+=("Android signing")
+          fi
           IFS=, read -ra targets <<< "$stores"
           for target in "${targets[@]}"; do
             case "$target" in
@@ -86,6 +93,10 @@ jobs:
 
   android:
     needs: version
+    if: ${{ !inputs.selected_only || contains(needs.version.outputs.stores, ',google-play,') }}
+    concurrency:
+      group: release-google-play-${{ needs.version.outputs.version }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -100,8 +111,15 @@ jobs:
         with:
           go-version-file: tailnet/go.mod
           cache-dependency-path: tailnet/go.sum
-      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
-      - run: sdkmanager "ndk;$ANDROID_NDK_VERSION"
+      - name: Install the pinned Android NDK using the runner SDK
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [[ ! -d "$sdk/ndk/$ANDROID_NDK_VERSION" ]]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" "ndk;$ANDROID_NDK_VERSION"
+          fi
+          test -d "$sdk/ndk/$ANDROID_NDK_VERSION/toolchains/llvm"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
       - name: Build the embedded Tailscale library (with symbol tables for Play)
         run: ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" tailnet/build.sh android
       - name: Build the bundle and the APK
@@ -150,6 +168,10 @@ jobs:
 
   apple:
     needs: version
+    if: ${{ !inputs.selected_only || contains(needs.version.outputs.stores, ',app-store,') }}
+    concurrency:
+      group: release-app-store-${{ needs.version.outputs.version }}
+      cancel-in-progress: false
     runs-on: xcode-27
     timeout-minutes: 120
     env:
@@ -248,6 +270,10 @@ jobs:
 
   windows:
     needs: version
+    if: ${{ !inputs.selected_only || contains(needs.version.outputs.stores, ',microsoft-store,') }}
+    concurrency:
+      group: release-microsoft-store-${{ needs.version.outputs.version }}
+      cancel-in-progress: false
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -300,6 +326,7 @@ jobs:
           if ($LASTEXITCODE) { throw "Microsoft Store upload failed" }
 
   github-release:
+    if: ${{ !inputs.selected_only }}
     permissions:
       contents: write
     needs: [version, android, apple, windows]
