@@ -27,13 +27,16 @@ Set them with `gh secret set NAME --repo ivLis-Studio/nearclip` (paste the value
 | `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` | the keystore and key passwords (macOS Keychain item "Nearclip Android release key") |
 | `ANDROID_KEY_ALIAS` | `nearclip` |
 | `PLAY_SERVICE_ACCOUNT_JSON` | JSON key of a Google Cloud service account invited in Play Console › Users and permissions with release rights for Nearclip |
-| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | an App Store Connect team API key (Users and Access › Integrations): role App Manager with access to cloud-managed distribution certificates, or Admin. The workflow signs with Xcode's cloud signing and also notarizes the Mac zip with it. |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | an App Store Connect team API key (Users and Access › Integrations): App Manager with appropriate signing access. Export can use the distribution identities below or Xcode cloud signing. The same API key authenticates notarization for the direct Mac zip when configured. |
+| `ASC_DISTRIBUTION_P12_B64`, `ASC_INSTALLER_P12_B64`, `ASC_SIGNING_PASSWORD` | For accounts without cloud signing, use base64-encoded Apple Distribution and Mac Installer Distribution PKCS#12 identities with a shared export password. The installer is imported only on the Mac job. The temporary keychain is removed immediately after export. The API key still handles App Store Connect. |
 | `DEVELOPER_ID_P12_B64`, `DEVELOPER_ID_P12_PASSWORD` | optional: the "Developer ID Application" certificate exported as .p12, base64. Without it the direct-download Mac app is signed ad hoc, as with apple/scripts/build-release.sh on a Mac without the certificate. |
 | `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | a Microsoft Entra application added in Partner Center › Account settings › User management › Microsoft Entra applications with the Manager role |
 | `MS_SELLER_ID` | Partner Center › Account settings › Legal info › Developer › Seller ID |
 
 Store identifiers are in the workflow: App Store app 6826568136 (one record for iPhone, iPad and Mac), Google Play
 studio.ivlis.nearclip, Microsoft Store 9PNQ3Z9S83QS.
+
+Before the first iOS upload with widgets, register `group.studio.ivlis.nearclip` in Apple Developer and assign it to the app, share extension and widget bundle identifiers. Enable automatic provisioning for updated profiles. A successful unsigned simulator build does not verify distribution signing.
 
 ## Automatic uploads
 

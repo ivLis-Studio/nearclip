@@ -166,7 +166,7 @@ jobs:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: studio.ivlis.nearclip
           releaseFiles: dist/Nearclip-${{ needs.version.outputs.version }}.aab
-          track: ${{ inputs.play_track || 'production' }}
+          tracks: ${{ inputs.play_track || 'production' }}
           status: ${{ github.event_name == 'workflow_dispatch' && inputs.submit && 'completed' || 'draft' }}
           whatsNewDirectory: docs/releases/${{ needs.version.outputs.version }}/play
           mappingFile: android/app/build/outputs/mapping/release/mapping.txt
@@ -218,8 +218,10 @@ jobs:
           echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
       - name: Archive for the App Store
         shell: bash
+        env:
+          UPLOAD_APPLE: ${{ contains(needs.version.outputs.stores, ',app-store,') }}
         run: |
-          if [[ ",${{ needs.version.outputs.stores }}," == *,app-store,* && -n "$ASC_KEY_PATH" ]]; then
+          if [[ "$UPLOAD_APPLE" == true && -n "$ASC_KEY_PATH" ]]; then
             auth=(DEVELOPMENT_TEAM="$APPLE_TEAM_ID" -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
           else
             auth=(CODE_SIGNING_ALLOWED=NO)
@@ -236,11 +238,11 @@ jobs:
       - name: Upload to App Store Connect
         if: contains(needs.version.outputs.stores, ',app-store,')
         shell: bash
-        run: |
-          [ -n "$ASC_KEY_PATH" ] || { echo "::error::uploading to the App Store needs ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8"; exit 1; }
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Nearclip-$PLATFORM.xcarchive" -exportOptionsPlist tools/release/ExportOptions-AppStore.plist \
-            -exportPath "$RUNNER_TEMP/export-$PLATFORM" -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -20
+        env:
+          ASC_DISTRIBUTION_P12_B64: ${{ secrets.ASC_DISTRIBUTION_P12_B64 }}
+          ASC_INSTALLER_P12_B64: ${{ matrix.platform == 'MAC_OS' && secrets.ASC_INSTALLER_P12_B64 || '' }}
+          ASC_SIGNING_PASSWORD: ${{ secrets.ASC_SIGNING_PASSWORD }}
+        run: tools/release/export-apple.sh
       - name: Submit to App Review
         if: contains(needs.version.outputs.stores, ',app-store,') && github.event_name == 'workflow_dispatch' && inputs.submit
         shell: bash
