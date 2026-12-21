@@ -18,6 +18,11 @@ on:
         description: Build only the selected stores on a retry, without drafting another GitHub release
         type: boolean
         default: false
+      apple_platform:
+        description: Apple platform to retry when selected_only is enabled
+        type: choice
+        options: [both, IOS, MAC_OS]
+        default: both
       play_track:
         description: Google Play track
         default: production
@@ -169,13 +174,18 @@ jobs:
   apple:
     needs: version
     if: ${{ !inputs.selected_only || contains(needs.version.outputs.stores, ',app-store,') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.selected_only && inputs.apple_platform == 'IOS' && '["IOS"]' || inputs.selected_only && inputs.apple_platform == 'MAC_OS' && '["MAC_OS"]' || '["IOS","MAC_OS"]') }}
     concurrency:
-      group: release-app-store-${{ needs.version.outputs.version }}
+      group: release-app-store-${{ matrix.platform }}-${{ needs.version.outputs.version }}
       cancel-in-progress: false
     runs-on: xcode-27
     timeout-minutes: 120
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
     steps:
@@ -206,39 +216,44 @@ jobs:
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
           echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
-      - name: Archive for the App Store (iPhone and iPad, Mac)
+      - name: Archive for the App Store
         shell: bash
         run: |
-          if [ -n "$ASC_KEY_PATH" ]; then
+          if [[ ",${{ needs.version.outputs.stores }}," == *,app-store,* && -n "$ASC_KEY_PATH" ]]; then
             auth=(DEVELOPMENT_TEAM="$APPLE_TEAM_ID" -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
           else
             auth=(CODE_SIGNING_ALLOWED=NO)
           fi
-          xcodebuild -project apple/Nearclip.xcodeproj -scheme NearclipiOS -configuration Release -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/Nearclip-iOS.xcarchive" "${auth[@]}" archive | tail -5
-          xcodebuild -project apple/Nearclip.xcodeproj -scheme NearclipAppStore -configuration Release -destination 'generic/platform=macOS' \
-            -archivePath "$RUNNER_TEMP/Nearclip-Mac.xcarchive" "${auth[@]}" archive | tail -5
+          if [[ "$PLATFORM" == IOS ]]; then
+            scheme=NearclipiOS
+            destination=generic/platform=iOS
+          else
+            scheme=NearclipAppStore
+            destination=generic/platform=macOS
+          fi
+          xcodebuild -project apple/Nearclip.xcodeproj -scheme "$scheme" -configuration Release -destination "$destination" \
+            -archivePath "$RUNNER_TEMP/Nearclip-$PLATFORM.xcarchive" "${auth[@]}" archive | tail -30
       - name: Upload to App Store Connect
         if: contains(needs.version.outputs.stores, ',app-store,')
         shell: bash
         run: |
           [ -n "$ASC_KEY_PATH" ] || { echo "::error::uploading to the App Store needs ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8"; exit 1; }
-          for archive in Nearclip-iOS Nearclip-Mac; do
-            xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/$archive.xcarchive" -exportOptionsPlist tools/release/ExportOptions-AppStore.plist \
-              -exportPath "$RUNNER_TEMP/export-$archive" -allowProvisioningUpdates \
-              -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -5
-          done
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Nearclip-$PLATFORM.xcarchive" -exportOptionsPlist tools/release/ExportOptions-AppStore.plist \
+            -exportPath "$RUNNER_TEMP/export-$PLATFORM" -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -20
       - name: Submit to App Review
         if: contains(needs.version.outputs.stores, ',app-store,') && github.event_name == 'workflow_dispatch' && inputs.submit
         shell: bash
         run: |
           python3 -m venv "$RUNNER_TEMP/submit-env"
           "$RUNNER_TEMP/submit-env/bin/python" -m pip install --quiet pyjwt cryptography
-          "$RUNNER_TEMP/submit-env/bin/python" tools/release/appstore_submit.py --version "$VERSION" --platform IOS --platform MAC_OS \
+          "$RUNNER_TEMP/submit-env/bin/python" tools/release/appstore_submit.py --version "$VERSION" --platform "$PLATFORM" \
             --notes "docs/releases/$VERSION/app-store" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --app "$APP_STORE_APP_ID"
       - name: Sideload IPA (AltStore, SideStore)
-        run: apple/scripts/build-ipa.sh "$RUNNER_TEMP/Nearclip-iOS.xcarchive"
+        if: ${{ !cancelled() && matrix.platform == 'IOS' }}
+        run: apple/scripts/build-ipa.sh "$RUNNER_TEMP/Nearclip-$PLATFORM.xcarchive"
       - name: Developer ID Mac app (direct download)
+        if: ${{ !cancelled() && matrix.platform == 'MAC_OS' }}
         shell: bash
         env:
           DEVELOPER_ID_P12_B64: ${{ secrets.DEVELOPER_ID_P12_B64 }}
@@ -262,11 +277,11 @@ jobs:
             apple/scripts/build-release.sh
           fi
       - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
         with:
-          name: apple
-          path: |
-            dist/Nearclip-iOS.ipa
-            dist/Nearclip-macOS.zip
+          name: apple-${{ matrix.platform }}
+          if-no-files-found: error
+          path: ${{ matrix.platform == 'IOS' && 'dist/Nearclip-iOS.ipa' || 'dist/Nearclip-macOS.zip' }}
 
   windows:
     needs: version
