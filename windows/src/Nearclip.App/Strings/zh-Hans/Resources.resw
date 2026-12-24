@@ -223,7 +223,6 @@
   <data name="Hist_7Days" xml:space="preserve"><value>7 天</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30 天</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>永久</value></data>
-  <data name="Hist_Keep" xml:space="preserve"><value>历史记录保留时长</value></data>
   <data name="Hist_KeepBody" xml:space="preserve"><value>已固定的内容会一直保留，直到你取消固定。历史记录最多保留 1,000 条内容。</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>剪贴内容</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>管理</value></data>
@@ -558,4 +557,7 @@
   <data name="ShareSent" xml:space="preserve"><value>已发送</value></data>
   <data name="SettingClearSensitive" xml:space="preserve"><value>同时从剪贴板清除</value></data>
   <data name="SettingClearSensitiveInfo" xml:space="preserve"><value>复制 3 分钟后清除；如果期间复制了其他内容则保留。</value></data>
+  <data name="FolderOpenA11y" xml:space="preserve"><value>文件夹“{0}”，{1} 项，已展开</value></data>
+  <data name="FolderClosedA11y" xml:space="preserve"><value>文件夹“{0}”，{1} 项，已折叠</value></data>
+  <data name="ShareSend" xml:space="preserve"><value>发送</value></data>
 </root>

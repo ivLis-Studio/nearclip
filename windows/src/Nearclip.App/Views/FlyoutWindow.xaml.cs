@@ -25,14 +25,18 @@ namespace Nearclip.App.Views;
 
 /// <summary>The Win+V-style history flyout (DESIGN.md §5 Windows): 360 × 520, Mica, above the tray, closes on deactivate.
 /// Items can be dragged out; text, pictures and files dropped on it are sent (DESIGN.md §7.1). With App lock on, nothing
-/// of the history shows until Windows Hello unlocks it (§7.3). Several items can be selected and copied together (§8.2).</summary>
+/// of the history shows until Windows Hello unlocks it (§7.3). Several items can be selected and copied together (§8.2) or put into a
+/// list for pasting in order (§9.1). Pinned items can be in folders, whose rows open and close them (§9.5).</summary>
 public sealed partial class FlyoutWindow : Window
 {
     public const double LogicalWidth = 360, LogicalHeight = 520;
 
     readonly CollectionViewSource _cvs = new() { IsSourceGrouped = true };
     HistoryFilter _filter = HistoryFilter.All;
+    HistoryScope _scope = HistoryScope.All;
     string _query = "";
+    /// <summary>All rows, those of folders included.</summary>
+    List<object> _rows = [];
     List<ClipItem> _flat = [];
     IntPtr _previousForeground;
     bool _openedByShortcut;
@@ -64,10 +68,12 @@ public sealed partial class FlyoutWindow : Window
         AppWindow.Closing += (_, e) => { e.Cancel = true; Hide(); };
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState != WindowActivationState.Deactivated || !AppWindow.IsVisible || _keepOpen ||
+            if (e.WindowActivationState != WindowActivationState.Deactivated || !IsOpen || _keepOpen ||
                 DateTime.UtcNow - _shownAt <= TimeSpan.FromMilliseconds(300)) return;
             // A press outside may start dragging something onto the flyout: wait for the button to come up.
-            if (MouseButtonDown()) _ = WatchForDropAsync();
+            if (Native.MouseButtonDown()) _ = WatchForDropAsync();
+            // The large view of an item belongs to it.
+            else if (Host.IsViewing) DispatcherQueue.TryEnqueue(HideUnlessViewing);
             else Hide();
         };
         AutomationProperties.SetName(MoreButton, Loc.S("More"));
@@ -78,9 +84,18 @@ public sealed partial class FlyoutWindow : Window
         ToolTipService.SetToolTip(PickDelete, Loc.S("DeleteEverywhere"));
         AutomationProperties.SetName(PickCancel, Loc.S("Cancel"));
         ToolTipService.SetToolTip(PickCancel, Loc.S("Cancel"));
+        AutomationProperties.SetName(PickFolder, Loc.S("FolderMove"));
+        ToolTipService.SetToolTip(PickFolder, Loc.S("FolderMove"));
+        AutomationProperties.SetName(FilterButton, Loc.S("FilterButton"));
+        ToolTipService.SetToolTip(FilterButton, Loc.S("FilterButton"));
+        PickQueue.SetWrappingText(Loc.S("QueueTitle"));
+        PickCopy.SetWrappingText(Loc.S("CopyTogether"));
         ResumeButton.SetWrappingText(Loc.S("Resume"));
-        AutomationProperties.SetAcceleratorKey(UndoButton, "Ctrl+Z");
-        ToolTipService.SetToolTip(UndoButton, "Ctrl+Z");
+        foreach (var undo in new[] { UndoButton, TakeBackButton })
+        {
+            AutomationProperties.SetAcceleratorKey(undo, "Ctrl+Z");
+            ToolTipService.SetToolTip(undo, "Ctrl+Z");
+        }
         foreach (var choice in PauseChoices()) MenuPause.Items.Add(choice);
         foreach (var choice in PauseChoices()) _pauseMenu.Items.Add(choice);
         List.AddHandler(UIElement.TappedEvent, new TappedEventHandler(List_Tapped), handledEventsToo: true);
@@ -90,7 +105,8 @@ public sealed partial class FlyoutWindow : Window
         Refresh();
     }
 
-    public bool IsOpen => AppWindow.IsVisible;
+    /// <summary>When Nearclip quits, this window can be closed for good while the large view still has to do with it.</summary>
+    public bool IsOpen => AppWindow is { IsVisible: true };
 
     void Files_Click(object sender, RoutedEventArgs e)
     {
@@ -103,11 +119,17 @@ public sealed partial class FlyoutWindow : Window
         if (change == ModelChange.ImageText)
         {
             // One image after the other is being read: the list is only built again when a search finds something else.
-            if (_query.Trim().Length > 0 && !_flat.ToHashSet().SetEquals(Model.Filtered(_filter, _query))) Refresh();
+            if (_query.Trim().Length > 0 && !_flat.ToHashSet().SetEquals(Model.Filtered(_filter, _query, _scope))) Refresh();
             return;
         }
-        if (change.HasFlag(ModelChange.History) || change.HasFlag(ModelChange.Members) || change.HasFlag(ModelChange.Online) || change == ModelChange.All) Refresh();
-        else UpdateChrome();
+        var devices = (change & (ModelChange.Members | ModelChange.Online)) != 0;
+        if (change.HasFlag(ModelChange.History) || (devices && _rows.Count == 0)) Refresh();
+        else
+        {
+            // The rows stay when a device comes or goes, as an open menu belongs to one of them.
+            if (devices) foreach (var row in BuiltRows) row.ShowDevices();
+            UpdateChrome();
+        }
         if (change.HasFlag(ModelChange.Settings)) ApplyLock();
     }
 
@@ -119,13 +141,14 @@ public sealed partial class FlyoutWindow : Window
         if (AppWindow.IsVisible) { Hide(); return; }
         _openedByShortcut = false;
         _previousForeground = IntPtr.Zero;
-        var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
-        var growth = WindowHelper.Growth;
-        int w = (int)(LogicalWidth * growth * scale), h = (int)(LogicalHeight * growth * scale), gap = (int)(12 * scale);
         Native.POINT anchor;
         if (icon is { } r) anchor = new Native.POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
         else Native.GetCursorPos(out anchor);
         var area = Native.MonitorInfoFor(anchor).rcWork;
+        WindowHelper.MoveToScreen(this, area);
+        var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
+        var growth = WindowHelper.Growth;
+        int w = (int)(LogicalWidth * growth * scale), h = (int)(LogicalHeight * growth * scale), gap = (int)(12 * scale);
         w = Math.Min(w, area.Width - 2 * gap);
         h = Math.Min(h, area.Height - 2 * gap);
         var abd = new Native.APPBARDATA { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.APPBARDATA>() };
@@ -160,6 +183,7 @@ public sealed partial class FlyoutWindow : Window
         _openedByShortcut = true;
         _previousForeground = Native.GetForegroundWindow();
         var area = WindowHelper.WorkAreaAtCursor();
+        WindowHelper.MoveToScreen(this, area);
         var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
         var growth = WindowHelper.Growth;
         var gap = (int)(24 * scale);
@@ -171,9 +195,9 @@ public sealed partial class FlyoutWindow : Window
     {
         Search.Text = "";
         _query = "";
-        Model.HistoryShown();
+        Model.HistoryShown(this);
         ApplyLock();
-        Refresh();
+        Refresh(startOver: true);
         AppWindow.MoveAndResize(rect);
         _shownAt = DateTime.UtcNow;
         AppWindow.Show();
@@ -182,11 +206,7 @@ public sealed partial class FlyoutWindow : Window
         Host.HistoryMoved();
         Animate(fromBelow);
         if (Model.IsLocked) UnlockButton.Focus(FocusState.Programmatic);
-        else
-        {
-            Search.Focus(FocusState.Programmatic);
-            SelectFirst();
-        }
+        else Search.Focus(FocusState.Programmatic);
     }
 
     void Animate(bool fromBelow)
@@ -214,12 +234,21 @@ public sealed partial class FlyoutWindow : Window
 
     public void Hide()
     {
-        if (!AppWindow.IsVisible) return;
+        if (!IsOpen) return;
         AppWindow.Hide();
         Host.HistoryMoved();
         DropOverlay.Visibility = Visibility.Collapsed;
         EndPicking();
-        Model.HistoryHidden();
+        // The filters by device and date are for this once.
+        SetScope(HistoryScope.All);
+        Model.HistoryHidden(this);
+    }
+
+    /// <summary>The flyout or the large view lost the focus: to the other one, or to another app.</summary>
+    internal void HideUnlessViewing()
+    {
+        if (_keepOpen || Host.ShowsHistory(Native.GetForegroundWindow())) return;
+        Hide();
     }
 
     // ------------------------------------------------------------------ app lock (DESIGN.md §7.3)
@@ -228,7 +257,7 @@ public sealed partial class FlyoutWindow : Window
     {
         var locked = Model.IsLocked;
         LockPanel.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var part in new FrameworkElement[] { Search, Filters, Banners, ListArea })
+        foreach (var part in new FrameworkElement[] { SearchArea, Filters, Banners, ListArea })
             part.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
         if (locked) EndPicking();
     }
@@ -244,50 +273,133 @@ public sealed partial class FlyoutWindow : Window
         }
         finally { _keepOpen = false; }
         ApplyLock();
-        Refresh();
+        Refresh(startOver: true);
         Activate();
         Search.Focus(FocusState.Programmatic);
-        SelectFirst();
     }
 
     // ------------------------------------------------------------------ content
 
-    void Refresh()
+    /// <param name="startOver">From the top with the first item selected, when the history opens or other items are to show. Otherwise the
+    /// list keeps its place, its selection and the focus.</param>
+    void Refresh(bool startOver = false)
     {
-        var selectedId = (List.SelectedItem as ClipItem)?.Id;
-        var items = Model.Filtered(_filter, _query);
+        var before = _rows;
+        var selected = startOver ? null : List.SelectedItem;
+        var place = startOver || !IsOpen ? null : Place();
+        // A row that takes the focus brings the history to the front, so this is only for when it is there. The large view may be instead.
+        var isInFront = IsOpen && Native.GetForegroundWindow() == WindowHelper.Hwnd(this);
+        var focus = startOver || !isInFront ? FocusState.Unfocused : (FocusManager.GetFocusedElement(Content.XamlRoot) as ListViewItem)?.FocusState ?? FocusState.Unfocused;
+        var items = Model.Filtered(_filter, _query, _scope);
         var groups = new List<ClipGroup>();
         if (_filter != HistoryFilter.Pinned)
         {
             var pinned = items.Where(i => i.Pinned).ToList();
-            if (pinned.Count > 0) groups.Add(new ClipGroup(Loc.S("Section_Pinned"), pinned, pinned: true));
+            if (pinned.Count > 0) groups.Add(new ClipGroup(Loc.S("Section_Pinned"), WithFolders(pinned), pinned: true));
             foreach (var day in items.Where(i => !i.Pinned).GroupBy(i => Format.DaySection(i.Clip.OrderingTs)))
                 groups.Add(new ClipGroup(day.Key, day));
         }
         else if (items.Count > 0)
         {
-            groups.Add(new ClipGroup(Loc.S("Section_Pinned"), items, pinned: true));
+            groups.Add(new ClipGroup(Loc.S("Section_Pinned"), WithFolders(items), pinned: true));
         }
-        _flat = groups.SelectMany(g => g).ToList();
+        _rows = groups.SelectMany(g => g).ToList();
+        _flat = _rows.OfType<ClipItem>().ToList();
         for (var i = 0; i < _flat.Count; i++) _flat[i].Index = i;
         _cvs.Source = groups;
         List.ItemsSource = _cvs.View;
-        var keep = _flat.FirstOrDefault(i => i.Id == selectedId) ?? _flat.FirstOrDefault();
-        if (keep is not null) List.SelectedItem = keep;
-        // A new list starts at the top, which would lose the place of someone who is selecting.
-        if (keep is not null && Picking) List.ScrollIntoView(keep);
+        List.SelectedItem = Again(selected) ?? FirstRow;
+        // A row that is gone leaves its place to the next one.
+        if (place is { } at && before.Skip(at.Row).Select(Again).FirstOrDefault(r => r is not null) is { } first) PutBack(first, at.Y);
 
-        var filtered = _query.Trim().Length > 0 || _filter != HistoryFilter.All;
-        EmptyState.Visibility = _flat.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        List.Visibility = _flat.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var scoped = _scope != HistoryScope.All;
+        var filtered = _query.Trim().Length > 0 || _filter != HistoryFilter.All || scoped;
+        EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        List.Visibility = _rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyGlyph.Glyph = filtered ? "\uE721" : "\uE77F";
         EmptyTitle.Text = Loc.S(filtered ? "Empty_NoMatches" : "Empty_Title");
         EmptyBody.Text = Loc.S(filtered ? "Empty_TryDifferent" : "Empty_Body");
         EmptyAdd.Visibility = !filtered && !Model.OtherMembers.Any() ? Visibility.Visible : Visibility.Collapsed;
-        EmptySnippet.Visibility = _filter == HistoryFilter.Pinned && _query.Trim().Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptySnippet.Visibility = _filter == HistoryFilter.Pinned && _query.Trim().Length == 0 && !scoped ? Visibility.Visible : Visibility.Collapsed;
+        EmptyClear.Visibility = scoped ? Visibility.Visible : Visibility.Collapsed;
         UpdateChrome();
         UpdatePicks();
+        if (focus != FocusState.Unfocused) FocusSelected(focus);
+
+        // What a row of the list before is now.
+        object? Again(object? row) => row switch
+        {
+            ClipItem item => _flat.Find(i => i.Id == item.Id),
+            FolderRow folder => RowOf(folder.Name),
+            _ => null,
+        };
     }
+
+    object? FirstRow => _flat.FirstOrDefault() ?? _rows.FirstOrDefault();
+
+    FolderRow? RowOf(string folder) => _rows.OfType<FolderRow>().FirstOrDefault(f => f.Name == folder);
+
+    /// <summary>The rows of items that are built: those in view and some around them.</summary>
+    IEnumerable<ClipRowView> BuiltRows
+    {
+        get
+        {
+            if (List.ItemsPanelRoot is not ItemsStackPanel panel) yield break;
+            for (var i = Math.Max(0, panel.FirstCacheIndex); i <= panel.LastCacheIndex; i++)
+                if (List.ContainerFromIndex(i) is ListViewItem { ContentTemplateRoot: ClipRowView row }) yield return row;
+        }
+    }
+
+    /// <summary>The part of the list that scrolls. Null until the list has been shown.</summary>
+    ScrollViewer? Scroller
+    {
+        get
+        {
+            DependencyObject? node = List.ItemsPanelRoot;
+            while (node is not (null or ScrollViewer)) node = VisualTreeHelper.GetParent(node);
+            return node as ScrollViewer;
+        }
+    }
+
+    /// <summary>The number of the first row that shows, and where it begins. Null at the top of the list.</summary>
+    (int Row, double Y)? Place() =>
+        Scroller is { VerticalOffset: > 0 } scroller && List.ItemsPanelRoot is ItemsStackPanel { FirstVisibleIndex: >= 0 and var row } &&
+        List.ContainerFromIndex(row) is ListViewItem container ? (row, Top(container, scroller)) : null;
+
+    static double Top(UIElement row, ScrollViewer scroller) => row.TransformToVisual(scroller).TransformPoint(default).Y;
+
+    /// <summary>A new list starts at the top. This has a row begin where it did before.</summary>
+    void PutBack(object row, double y)
+    {
+        List.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+        List.UpdateLayout();
+        if (Scroller is { } scroller && List.ContainerFromItem(row) is ListViewItem container)
+            scroller.ChangeView(null, scroller.VerticalOffset + Top(container, scroller) - y, null, disableAnimation: true);
+    }
+
+    /// <summary>The row that had the focus is a new one now, or gone.</summary>
+    void FocusSelected(FocusState state)
+    {
+        List.UpdateLayout();
+        if (List.SelectedItem is { } row && List.ContainerFromItem(row) is ListViewItem container) container.Focus(state);
+        else Search.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>What is in no folder first, then the folders by name. A search shows every match, also in a folder that is closed.</summary>
+    IEnumerable<object> WithFolders(List<ClipItem> pinned)
+    {
+        foreach (var item in pinned.Where(i => i.Folder.Length == 0)) yield return item;
+        foreach (var name in Model.Folders)
+        {
+            var inside = pinned.Where(i => i.Folder == name).ToList();
+            if (inside.Count == 0) continue;
+            var open = Searching || Model.IsFolderOpen(name);
+            yield return new FolderRow(name, inside.Count, open);
+            foreach (var item in open ? inside : []) yield return item;
+        }
+    }
+
+    bool Searching => _query.Trim().Length > 0;
 
     void UpdateChrome()
     {
@@ -314,7 +426,19 @@ public sealed partial class FlyoutWindow : Window
         }
         NoticeCard.Visibility = Model.Notice is null ? Visibility.Collapsed : Visibility.Visible;
         NoticeBar.IsOpen = Model.Notice is not null;
+        if (Model.DeletedText is { } deleted && deleted != DeletedText.Text) Narration.Say(DeletedText, deleted + " " + Loc.S("ClipboardUndo") + ": Ctrl+Z");
+        DeletedText.Text = Model.DeletedText ?? "";
+        ShowBar();
         BuildDeviceStack();
+    }
+
+    /// <summary>The footer, or what takes its place.</summary>
+    void ShowBar()
+    {
+        var deleted = !Picking && Model.DeletedText is not null && !Model.IsLocked;
+        PickBar.Visibility = Picking ? Visibility.Visible : Visibility.Collapsed;
+        DeletedBar.Visibility = deleted ? Visibility.Visible : Visibility.Collapsed;
+        Footer.Visibility = Picking || deleted ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>A bar that is only closed still takes up its margin.</summary>
@@ -365,18 +489,30 @@ public sealed partial class FlyoutWindow : Window
         ToolTipService.SetToolTip(DevicesButton, Model.StatusLine);
     }
 
-    void SelectFirst()
-    {
-        if (_flat.Count > 0) List.SelectedItem = _flat[0];
-    }
-
     void Move(int delta)
     {
-        if (_flat.Count == 0) return;
-        var i = List.SelectedItem is ClipItem cur ? _flat.IndexOf(cur) : -1;
-        i = Math.Clamp(i + delta, 0, _flat.Count - 1);
-        List.SelectedItem = _flat[i];
-        List.ScrollIntoView(_flat[i]);
+        if (_rows.Count == 0) return;
+        var i = List.SelectedItem is { } current ? _rows.IndexOf(current) : -1;
+        GoTo(_rows[Math.Clamp(i + delta, 0, _rows.Count - 1)]);
+    }
+
+    void SelectRow(object row)
+    {
+        List.SelectedItem = row;
+        List.ScrollIntoView(row);
+    }
+
+    void GoTo(object row)
+    {
+        SelectRow(row);
+        SayRow(row);
+    }
+
+    /// <summary>The focus stays in the search box while the keys move the selection, so screen readers would not hear which row it is.</summary>
+    void SayRow(object row)
+    {
+        List.UpdateLayout();
+        if (List.ContainerFromItem(row) is ListViewItem { ContentTemplateRoot: { } view }) Narration.Say(List, AutomationProperties.GetName(view));
     }
 
     // ------------------------------------------------------------------ actions
@@ -408,10 +544,13 @@ public sealed partial class FlyoutWindow : Window
         if (paste != IntPtr.Zero) await Host.PasteIntoAsync(paste);
     }
 
-    bool PastesAfterChoosing => _openedByShortcut && Model.Settings.PasteAfterChoosing;
+    /// <summary>While a list for pasting in order is open, what is chosen goes to its end, and Ctrl+V would paste something else.</summary>
+    bool PastesAfterChoosing => _openedByShortcut && Model.Settings.PasteAfterChoosing && !Host.InOrder.IsCollecting;
 
     void List_ItemClick(object sender, ItemClickEventArgs e)
     {
+        // Once the list is through with the click, as it is built anew.
+        if (e.ClickedItem is FolderRow folder) DispatcherQueue.TryEnqueue(() => Toggle(folder));
         if (e.ClickedItem is not ClipItem item) return;
         if (ClickSelects) ClickToPick(item, tapped: false);
         else CopyItem(item);
@@ -423,8 +562,8 @@ public sealed partial class FlyoutWindow : Window
     {
         var ctrl = Down(VirtualKey.Control);
         var focused = FocusManager.GetFocusedElement(Content.XamlRoot);
-        // An open menu has keys of its own, which come by here first.
-        if (focused is MenuFlyoutItemBase or MenuFlyoutPresenter) return;
+        // An open menu or the calendar has keys of its own, which come by here first.
+        if (focused is MenuFlyoutItemBase or MenuFlyoutPresenter || (focused is DependencyObject element && !IsInside(element))) return;
         var inSearch = focused is TextBox;
         if (Model.IsLocked)
         {
@@ -441,6 +580,9 @@ public sealed partial class FlyoutWindow : Window
         if (focused is TextBox search && (ctrl || e.Key is VirtualKey.Enter or VirtualKey.Down or VirtualKey.Up or VirtualKey.Delete || (Picking && e.Key == VirtualKey.Space)))
             Find(search.Text);
         var selected = List.SelectedItem as ClipItem;
+        var folder = List.SelectedItem as FolderRow;
+        // In an empty search box the keys that move or write nothing are for the list.
+        var forList = inSearch ? _query.Length == 0 : focused is ListViewItem;
         switch (e.Key)
         {
             case VirtualKey.Escape when Picking:
@@ -459,15 +601,37 @@ public sealed partial class FlyoutWindow : Window
             case VirtualKey.Enter when Picking:
                 CopyPicked();
                 break;
+            case VirtualKey.Enter when folder is not null:
+                Toggle(folder);
+                break;
             case VirtualKey.Enter:
                 var target = selected ?? _flat.FirstOrDefault();
                 if (target is not null) CopyItem(target, Down(VirtualKey.Shift) ? () => Model.CopyPlainAsync(target) : null);
                 break;
+            case VirtualKey.Space when folder is not null && forList:
+                Toggle(folder);
+                break;
+            case VirtualKey.Left or VirtualKey.Right when folder is not null && forList:
+                if (folder.IsOpen != (e.Key == VirtualKey.Right)) Toggle(folder);
+                break;
+            // To the folder an item is in, as in a tree.
+            case VirtualKey.Left when selected is { Folder.Length: > 0 } && forList && RowOf(selected.Folder) is { } parent:
+                GoTo(parent);
+                break;
+            case VirtualKey.F2 when folder is not null:
+                RenameFolder(folder.Name);
+                break;
             case VirtualKey.Space when ctrl || (Picking && (!inSearch || _query.Length == 0)):
                 if (selected is not null) Pick(selected);
                 break;
+            case VirtualKey.Space when selected is not null && forList:
+                ViewLarge(selected);
+                break;
             case VirtualKey.A when ctrl && Picking && (!inSearch || _query.Length == 0):
                 PickAll();
+                break;
+            // What was just deleted comes first, also before the text in the search box.
+            case VirtualKey.Z when ctrl && Model.UndoDeletion():
                 break;
             case VirtualKey.Z when ctrl && _query.Length == 0 && Model.Replaced is not null:
                 Undo();
@@ -483,10 +647,8 @@ public sealed partial class FlyoutWindow : Window
                 DeletePicked();
                 break;
             case VirtualKey.Delete or VirtualKey.Back when ctrl:
-                if (selected is not null) Model.Delete(selected);
-                break;
             case VirtualKey.Delete when !inSearch || _query.Length == 0:
-                if (selected is not null) Model.Delete(selected);
+                DeleteRow();
                 break;
             case >= VirtualKey.Number1 and <= VirtualKey.Number9 when ctrl:
                 CopyIndex(e.Key - VirtualKey.Number1);
@@ -502,10 +664,27 @@ public sealed partial class FlyoutWindow : Window
         e.Handled = true;
     }
 
-    /// <summary>Letters, digits and punctuation keys.</summary>
+    /// <summary>Letters, digits and punctuation keys, and VK_PACKET, which the touch keyboard sends for every character.</summary>
     static bool IsCharacter(VirtualKey key) =>
         key is >= VirtualKey.Number0 and <= VirtualKey.Number9 or >= VirtualKey.A and <= VirtualKey.Z or >= VirtualKey.NumberPad0 and <= VirtualKey.Divide ||
-        (int)key is >= 0xBA and <= 0xE2;
+        (int)key is >= 0xBA and <= 0xE2 or 0xE7;
+
+    bool IsInside(DependencyObject element)
+    {
+        for (var node = element; node is not null; node = VisualTreeHelper.GetParent(node))
+            if (ReferenceEquals(node, Root)) return true;
+        return false;
+    }
+
+    /// <summary>Deletes the current item or folder. The selection goes on to the next row, so that several can be deleted one by one.</summary>
+    void DeleteRow()
+    {
+        if (List.SelectedItem is not { } row) return;
+        var at = _rows.IndexOf(row);
+        if (row is ClipItem item) Model.Delete(item);
+        else if (row is FolderRow folder) Model.RemoveFolder(folder.Name);
+        if (_rows.Count > 0) SelectRow(_rows[Math.Clamp(at, 0, _rows.Count - 1)]);
+    }
 
     void CopyIndex(int i)
     {
@@ -519,8 +698,7 @@ public sealed partial class FlyoutWindow : Window
     {
         if (query == _query) return;
         _query = query;
-        Refresh();
-        SelectFirst();
+        Refresh(startOver: true);
     }
 
     void Filters_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -528,8 +706,7 @@ public sealed partial class FlyoutWindow : Window
         var s = sender.SelectedItem;
         _filter = s == FilterText ? HistoryFilter.Text : s == FilterLinks ? HistoryFilter.Links : s == FilterImages ? HistoryFilter.Images :
             s == FilterPinned ? HistoryFilter.Pinned : HistoryFilter.All;
-        Refresh();
-        SelectFirst();
+        Refresh(startOver: true);
     }
 
     void AddDevice_Click(object sender, RoutedEventArgs e)
@@ -558,15 +735,228 @@ public sealed partial class FlyoutWindow : Window
         else _pauseMenu.ShowAt(FooterPause);
     }
 
-    void Resume_Click(object sender, RoutedEventArgs e) => Model.SetPaused(false);
+    void Resume_Click(object sender, RoutedEventArgs e)
+    {
+        Model.SetPaused(false);
+        // The button is gone with that.
+        Search.Focus(FocusState.Programmatic);
+    }
 
     // ------------------------------------------------------------------ putting back what was overwritten (DESIGN.md §8.3)
 
-    void Undo_Click(object sender, RoutedEventArgs e) => Undo();
+    void Undo_Click(object sender, RoutedEventArgs e)
+    {
+        Undo();
+        Search.Focus(FocusState.Programmatic);
+    }
 
     async void Undo()
     {
         if (await Model.UndoReplacedAsync()) Model.Show(Loc.S("ClipboardRestored"), NoticeTone.Success);
+    }
+
+    void TakeBack_Click(object sender, RoutedEventArgs e)
+    {
+        Model.UndoDeletion();
+        Search.Focus(FocusState.Programmatic);
+    }
+
+    // ------------------------------------------------------------------ filters by device and date (DESIGN.md §9.4)
+
+    void SetScope(HistoryScope scope)
+    {
+        if (scope == _scope) return;
+        _scope = scope;
+        Chips.Children.Clear();
+        if (scope.Device is { } id)
+            Chips.Children.Add(Chip(Model.HistoryDevices.Find(d => d.Id == id).Name ?? Model.DeviceNameOf(id), () => SetScope(_scope with { Device = null })));
+        if (scope.Days != HistoryDays.Any)
+            Chips.Children.Add(Chip(scope.Days == HistoryDays.Day ? Format.Date(scope.Day) : DaysText(scope.Days), () => SetScope(_scope with { Days = HistoryDays.Any })));
+        Chips.Visibility = Chips.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FilterButton.Style = (Style)Application.Current.Resources[Chips.Children.Count > 0 ? "AccentButtonStyle" : "SubtleIconButton"];
+        Refresh(startOver: true);
+    }
+
+    static string DaysText(HistoryDays days) => Loc.S(days switch
+    {
+        HistoryDays.Today => "Section_Today",
+        HistoryDays.Yesterday => "Section_Yesterday",
+        HistoryDays.Week => "FilterWeek",
+        HistoryDays.Day => "FilterDay",
+        _ => "FilterAnyTime",
+    });
+
+    /// <summary>A filter that is on. A click takes it away.</summary>
+    Button Chip(string text, Action remove)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        // Two of them fit next to each other, also when text is larger.
+        content.Children.Add(new TextBlock { Text = text, FontSize = 12, MaxWidth = 116 * WindowHelper.Growth, TextTrimming = TextTrimming.CharacterEllipsis });
+        content.Children.Add(new FontIcon { Glyph = "\uE711", FontSize = 9, FontFamily = (FontFamily)Application.Current.Resources["Icons"], Style = Themed.Style("IconSecondary") });
+        var chip = new Button { Content = content, Padding = new Thickness(10, 2, 8, 3), CornerRadius = new CornerRadius(12) };
+        var label = Loc.F("FilterRemove", text);
+        AutomationProperties.SetName(chip, Loc.Plain(label));
+        ToolTipService.SetToolTip(chip, label);
+        chip.Click += (_, _) =>
+        {
+            remove();
+            Search.Focus(FocusState.Programmatic);
+        };
+        return chip;
+    }
+
+    void Filter_Click(object sender, RoutedEventArgs e)
+    {
+        var device = new MenuFlyoutSubItem { Text = Loc.S("FilterDevice"), Icon = new FontIcon { Glyph = "\uE772" } };
+        device.Items.Add(Choice("device", Loc.S("FilterAllDevices"), _scope.Device is null, () => SetScope(_scope with { Device = null })));
+        foreach (var (id, name) in Model.HistoryDevices)
+            device.Items.Add(Choice("device", name, _scope.Device == id, () => SetScope(_scope with { Device = id })));
+        var date = new MenuFlyoutSubItem { Text = Loc.S("FilterDate"), Icon = new FontIcon { Glyph = "\uE787" } };
+        foreach (var days in Enum.GetValues<HistoryDays>())
+            date.Items.Add(Choice("date", DaysText(days), _scope.Days == days, days == HistoryDays.Day
+                ? () => DispatcherQueue.TryEnqueue(ChooseDay) // once this menu is closed
+                : () => SetScope(_scope with { Days = days })));
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight, Items = { device, date } };
+        // After a choice the keys are for the list again.
+        var before = _scope;
+        menu.Closed += (_, _) => { if (_scope != before) Search.Focus(FocusState.Programmatic); };
+        menu.ShowAt(FilterButton);
+
+        static RadioMenuFlyoutItem Choice(string group, string text, bool on, Action choose)
+        {
+            var choice = new RadioMenuFlyoutItem { Text = text, GroupName = group, IsChecked = on };
+            choice.Click += (_, _) => choose();
+            return choice;
+        }
+    }
+
+    /// <summary>A calendar in which only the days of the history can be chosen.</summary>
+    void ChooseDay()
+    {
+        var days = Model.HistoryDates;
+        if (days.Count == 0) return;
+        static DateTimeOffset At(DateOnly day) => new(day.ToDateTime(new TimeOnly(12, 0)));
+        static DateOnly DayOf(DateTimeOffset at) => DateOnly.FromDateTime(at.LocalDateTime);
+        // Whole months, because a calendar leaves out the days beyond its range.
+        var (first, last) = (days.Min(), days.Max());
+        var calendar = new CalendarView
+        {
+            MinDate = At(new DateOnly(first.Year, first.Month, 1)), MaxDate = At(new DateOnly(last.Year, last.Month, 1).AddMonths(1).AddDays(-1)),
+            SelectionMode = CalendarViewSelectionMode.Single, Style = Themed.Style("CalendarOfSomeDays"),
+        };
+        calendar.CalendarViewDayItemChanging += (_, e) => { if (!e.InRecycleQueue) e.Item.IsBlackout = !days.Contains(DayOf(e.Item.Date)); };
+        AutomationProperties.SetName(calendar, Loc.S("FilterDate"));
+        var flyout = new Flyout { Content = calendar, Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+        if (_scope.Days == HistoryDays.Day && days.Contains(_scope.Day))
+        {
+            calendar.SelectedDates.Add(At(_scope.Day));
+            calendar.SetDisplayDate(At(_scope.Day));
+        }
+        calendar.SelectedDatesChanged += (_, e) =>
+        {
+            flyout.Hide();
+            // A click on the day that is chosen already takes its mark away, and leaves the filter as it is.
+            if (e.AddedDates.Count > 0) SetScope(_scope with { Days = HistoryDays.Day, Day = DayOf(e.AddedDates[0]) });
+        };
+        flyout.Closed += (_, _) => Search.Focus(FocusState.Programmatic);
+        flyout.ShowAt(FilterButton);
+    }
+
+    void ClearFilters_Click(object sender, RoutedEventArgs e)
+    {
+        SetScope(HistoryScope.All);
+        Filters.SelectedItem = FilterAll;
+        Search.Focus(FocusState.Programmatic);
+    }
+
+    // ------------------------------------------------------------------ folders for pinned items (DESIGN.md §9.5)
+
+    void Toggle(FolderRow folder)
+    {
+        // While searching every folder is open.
+        if (Searching) return;
+        Model.SetFolderOpen(folder.Name, !folder.IsOpen);
+        if (RowOf(folder.Name) is { } row) GoTo(row);
+    }
+
+    public async void NewFolder(IReadOnlyList<ClipItem> items)
+    {
+        if (await AskFolderNameAsync("") is not { } name) return;
+        Model.MoveTo(items, name);
+        EndPicking();
+    }
+
+    public async void RenameFolder(string folder)
+    {
+        if (await AskFolderNameAsync(folder) is { } name) Model.RenameFolder(folder, name);
+    }
+
+    async Task<string?> AskFolderNameAsync(string current)
+    {
+        var box = new TextBox { Text = current, MaxLength = 40, SelectionStart = 0, SelectionLength = current.Length };
+        AutomationProperties.SetName(box, Loc.S("FolderName"));
+        var dialog = NewDialog(Loc.S("FolderName"), box, Loc.S("Save"));
+        dialog.IsPrimaryButtonEnabled = current.Length > 0;
+        box.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = GroupRules.FolderName(box.Text).Length > 0;
+        dialog.Opened += (_, _) => box.Focus(FocusState.Programmatic);
+        return await AskAsync(dialog) ? GroupRules.FolderName(box.Text) : null;
+    }
+
+    ContentDialog NewDialog(string title, object content, string primary) => new()
+    {
+        XamlRoot = Content.XamlRoot,
+        RequestedTheme = ((FrameworkElement)Content).ActualTheme,
+        Title = title,
+        Content = content,
+        PrimaryButtonText = primary,
+        CloseButtonText = Loc.S("Cancel"),
+        DefaultButton = ContentDialogButton.Primary,
+    };
+
+    /// <summary>Shows a dialog, which keeps the history open. True: the user agreed.</summary>
+    async Task<bool> AskAsync(ContentDialog dialog)
+    {
+        if (_keepOpen || Model.IsLocked) return false;
+        _keepOpen = true;
+        try { return await dialog.ShowAsync() == ContentDialogResult.Primary; }
+        finally { _keepOpen = false; }
+    }
+
+    // ------------------------------------------------------------------ shortcuts for pinned items (DESIGN.md §9.2)
+
+    public async void SetShortcut(ClipItem item)
+    {
+        var recorder = new ShortcutRecorder(item);
+        var dialog = NewDialog(Loc.S("ShortcutTitle"), recorder.Content, Loc.S("Save"));
+        recorder.Attach(dialog);
+        if (await AskAsync(dialog) && recorder.Keys is { } keys && !Host.Shortcuts.Set(item, keys)) Model.Show(Loc.S("ShortcutTaken"), NoticeTone.Warning);
+        Refresh();
+    }
+
+    public void RemoveShortcut(ClipItem item)
+    {
+        Host.Shortcuts.Remove(item);
+        Refresh();
+    }
+
+    // ------------------------------------------------------------------ large view (DESIGN.md §9.3)
+
+    public void ViewLarge(ClipItem item)
+    {
+        if (Model.IsLocked) return;
+        List.SelectedItem = item;
+        Host.ShowViewer(item, _flat.Select(i => i.Id).ToList());
+    }
+
+    /// <summary>The large view went on to another item, or closes.</summary>
+    internal void ViewedItem(string id, bool closed)
+    {
+        if (!IsOpen) return;
+        if (_flat.Find(i => i.Ids.Contains(id)) is { } item) SelectRow(item);
+        if (!closed) return;
+        Activate();
+        Native.SetForegroundWindow(WindowHelper.Hwnd(this));
+        Search.Focus(FocusState.Programmatic);
     }
 
     void Settings_Click(object sender, RoutedEventArgs e)
@@ -592,7 +982,8 @@ public sealed partial class FlyoutWindow : Window
 
     public bool Picking => _picks is not null;
 
-    public bool IsPicked(ClipItem item) => _picks is { } picks && item.Ids.Any(picks.Contains);
+    /// <summary>1 for the item that was selected first; 0: it is not selected.</summary>
+    public int PickNumber(ClipItem item) => (_picks?.FindIndex(item.Ids.Contains) ?? -1) + 1;
 
     /// <summary>Clicks select with Ctrl or Shift, and all of them once something is being selected.</summary>
     bool ClickSelects => Picking || Down(VirtualKey.Control) || Down(VirtualKey.Shift);
@@ -654,7 +1045,7 @@ public sealed partial class FlyoutWindow : Window
 
     void AddPick(ClipItem item)
     {
-        if (!Model.CanSelect(item) || IsPicked(item)) return;
+        if (!Model.CanSelect(item) || PickNumber(item) > 0) return;
         (_picks ??= []).Add(item.Id);
     }
 
@@ -674,11 +1065,10 @@ public sealed partial class FlyoutWindow : Window
         return (_picks ?? []).Select(items.GetValueOrDefault).OfType<ClipItem>().Distinct().Where(Model.CanSelect).ToList();
     }
 
-    /// <summary>The bar in place of the footer, and the check marks of the rows that are built.</summary>
+    /// <summary>The bar in place of the footer, and the marks of the rows that are built.</summary>
     void UpdatePicks()
     {
-        Footer.Visibility = Picking ? Visibility.Collapsed : Visibility.Visible;
-        PickBar.Visibility = Picking ? Visibility.Visible : Visibility.Collapsed;
+        ShowBar();
         if (Picking)
         {
             var items = Picked();
@@ -690,28 +1080,26 @@ public sealed partial class FlyoutWindow : Window
             }
             PickCopy.IsEnabled = items.Any(i => i.Clip.Clip.IsText);
             PickDelete.IsEnabled = items.Count > 0;
-            LayOutPickBar();
+            PickFolder.IsEnabled = items.Any(i => i.Pinned || i.CanPin);
+            PickQueue.IsEnabled = items.Count is > 0 and <= PasteQueue.MaxItems;
         }
-        if (List.ItemsPanelRoot is not ItemsStackPanel panel) return;
-        for (var i = Math.Max(0, panel.FirstCacheIndex); i <= panel.LastCacheIndex; i++)
-            if (List.ContainerFromIndex(i) is ListViewItem { ContentTemplateRoot: ClipRowView row }) row.ShowPick();
+        foreach (var row in BuiltRows) row.ShowPick();
     }
 
-    /// <summary>"Copy together" gets a line of its own when it does not fit beside the rest (large text, long words).</summary>
-    void LayOutPickBar()
+    /// <summary>The selected items are pasted one after another, in the order they were chosen (DESIGN.md §9.1).</summary>
+    void PickQueue_Click(object sender, RoutedEventArgs e)
     {
-        Place(ownLine: false);
-        PickBar.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        if (Root.ActualWidth > 0 && PickBar.DesiredSize.Width > Root.ActualWidth) Place(ownLine: true);
-        PickBar.InvalidateMeasure();
+        var items = Picked();
+        if (_busy || Model.IsLocked || items.Count == 0) return;
+        Host.InOrder.Start(items);
+        Hide();
+    }
 
-        void Place(bool ownLine)
-        {
-            Grid.SetRow(PickCopy, ownLine ? 1 : 0);
-            Grid.SetColumn(PickCopy, ownLine ? 0 : 1);
-            Grid.SetColumnSpan(PickCopy, ownLine ? 4 : 1);
-            PickCopy.Margin = new Thickness(0, 0, ownLine ? 8 : 0, ownLine ? 4 : 0);
-        }
+    void PickFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
+        foreach (var choice in ClipMenu.Folders(Picked())) menu.Items.Add(choice);
+        menu.ShowAt(PickFolder);
     }
 
     void PickCopy_Click(object sender, RoutedEventArgs e) => CopyPicked();
@@ -733,27 +1121,14 @@ public sealed partial class FlyoutWindow : Window
 
     void PickDelete_Click(object sender, RoutedEventArgs e) => DeletePicked();
 
-    async void DeletePicked()
+    /// <summary>Without a question: it can be taken back (DESIGN.md §9.9).</summary>
+    void DeletePicked()
     {
         var items = Picked();
-        if (items.Count == 0 || _keepOpen) return;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = Content.XamlRoot,
-            RequestedTheme = ((FrameworkElement)Content).ActualTheme,
-            // A plain text as the title ends after two lines.
-            Title = new TextBlock { Text = Loc.F("DeleteSelectedTitle", items.Count), TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = Loc.S("Delete"),
-            CloseButtonText = Loc.S("Cancel"),
-            DefaultButton = ContentDialogButton.Close,
-        };
-        _keepOpen = true;
-        ContentDialogResult result;
-        try { result = await dialog.ShowAsync(); }
-        finally { _keepOpen = false; }
-        if (result != ContentDialogResult.Primary || Model.IsLocked) return;
-        Model.Delete(items);
+        if (items.Count == 0 || Model.IsLocked) return;
         EndPicking();
+        Model.Delete(items);
+        Search.Focus(FocusState.Programmatic);
     }
 
     void PickCancel_Click(object sender, RoutedEventArgs e)
@@ -767,9 +1142,11 @@ public sealed partial class FlyoutWindow : Window
     {
         var node = e.OriginalSource as DependencyObject;
         while (node is not (null or ListViewItem)) node = VisualTreeHelper.GetParent(node);
-        if (node is not ListViewItem { Content: ClipItem item } row) return;
-        if (e.TryGetPosition(row, out var pointer)) ClipMenu.For(item).ShowAt(row, pointer);
-        else ClipMenu.For(item).ShowAt(row);
+        if (node is not ListViewItem row) return;
+        var menu = row.Content switch { ClipItem item => ClipMenu.For(item), FolderRow folder => ClipMenu.For(folder), _ => null };
+        if (menu is null) return;
+        if (e.TryGetPosition(row, out var pointer)) menu.ShowAt(row, pointer);
+        else menu.ShowAt(row);
         e.Handled = true;
     }
 
@@ -789,31 +1166,45 @@ public sealed partial class FlyoutWindow : Window
         };
         ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
         AutomationProperties.SetName(box, Loc.S("NewSnippet"));
+        var (folder, chosen) = FolderPicker(item?.Folder ?? "");
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(box);
         content.Children.Add(new TextBlock { Text = Loc.S("InsertLabel"), FontSize = 12, Style = Themed.Style("TextSecondary"), TextWrapping = TextWrapping.Wrap });
         content.Children.Add(PlaceholderButtons(box));
-        var dialog = new ContentDialog
-        {
-            XamlRoot = Content.XamlRoot,
-            RequestedTheme = ((FrameworkElement)Content).ActualTheme,
-            Title = Loc.S(item is null ? "NewSnippet" : "Edit"),
-            Content = content,
-            PrimaryButtonText = Loc.S("Save"),
-            CloseButtonText = Loc.S("Cancel"),
-            DefaultButton = ContentDialogButton.Primary,
-            IsPrimaryButtonEnabled = box.Text.Trim().Length > 0,
-        };
+        content.Children.Add(folder);
+        // On a small screen or with large text the editor is higher than the history.
+        var dialog = NewDialog(Loc.S(item is null ? "NewSnippet" : "Edit"), new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, Loc.S("Save"));
+        dialog.IsPrimaryButtonEnabled = box.Text.Trim().Length > 0;
         box.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = box.Text.Trim().Length > 0;
         dialog.Opened += (_, _) => box.Focus(FocusState.Programmatic);
-        _keepOpen = true;
-        ContentDialogResult result;
-        try { result = await dialog.ShowAsync(); }
-        finally { _keepOpen = false; }
-        if (result != ContentDialogResult.Primary) return;
+        if (!await AskAsync(dialog)) return;
         var text = box.Text.Replace("\r\n", "\n").Replace('\r', '\n');
-        var saved = item is null ? Model.SaveSnippet(text) : Model.EditSnippet(item, text);
+        var saved = item is null ? Model.SaveSnippet(text, chosen()) : Model.EditSnippet(item, text, chosen());
         if (!saved) Model.Show(Loc.S("TooLarge"), NoticeTone.Warning);
+    }
+
+    /// <summary>"Folder" in the editor: none, one of the folders, or a new one with a box for its name (DESIGN.md §9.5).</summary>
+    static (FrameworkElement Row, Func<string> Chosen) FolderPicker(string current)
+    {
+        var folders = Model.Folders;
+        if (current.Length > 0 && !folders.Contains(current)) folders.Add(current);
+        var choice = new ComboBox { Header = Loc.S("FolderLabel"), HorizontalAlignment = HorizontalAlignment.Stretch };
+        choice.Items.Add(Loc.S("FolderNone"));
+        foreach (var folder in folders) choice.Items.Add(folder);
+        choice.Items.Add(Loc.S("FolderNew"));
+        choice.SelectedIndex = folders.IndexOf(current) + 1;
+        var name = new TextBox { PlaceholderText = Loc.S("FolderName"), MaxLength = 40, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(name, Loc.S("FolderName"));
+        bool IsNew() => choice.SelectedIndex > folders.Count;
+        choice.SelectionChanged += (_, _) =>
+        {
+            name.Visibility = IsNew() ? Visibility.Visible : Visibility.Collapsed;
+            if (IsNew()) name.Focus(FocusState.Programmatic);
+        };
+        var row = new StackPanel { Spacing = 6 };
+        row.Children.Add(choice);
+        row.Children.Add(name);
+        return (row, () => IsNew() ? name.Text : choice.SelectedIndex > 0 ? folders[choice.SelectedIndex - 1] : "");
     }
 
     /// <summary>"Fill in when copying" (DESIGN.md §8.5): each button puts its placeholder where the cursor is.</summary>
@@ -850,9 +1241,6 @@ public sealed partial class FlyoutWindow : Window
 
     // ------------------------------------------------------------------ drag and drop (DESIGN.md §7.1)
 
-    static bool MouseButtonDown() =>
-        Native.GetAsyncKeyState(Native.VK_LBUTTON) < 0 || Native.GetAsyncKeyState(Native.VK_RBUTTON) < 0;
-
     /// <summary>The flyout lost focus while a mouse button was down: it stays until the button comes up, so something
     /// dragged from another window can be dropped on it, then closes unless it was used.</summary>
     async Task WatchForDropAsync()
@@ -862,7 +1250,7 @@ public sealed partial class FlyoutWindow : Window
         _dropped = false;
         try
         {
-            while (MouseButtonDown() && AppWindow.IsVisible) await Task.Delay(80);
+            while (Native.MouseButtonDown() && AppWindow.IsVisible) await Task.Delay(80);
             await Task.Delay(150);
         }
         finally { _watchingDrag = false; }
@@ -873,7 +1261,7 @@ public sealed partial class FlyoutWindow : Window
             Activate();
             Native.SetForegroundWindow(WindowHelper.Hwnd(this));
         }
-        else if (!_keepOpen) Hide();
+        else HideUnlessViewing();
     }
 
     void List_DragItemsStarting(object sender, DragItemsStartingEventArgs e)

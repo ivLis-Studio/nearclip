@@ -42,7 +42,7 @@ public sealed partial class SettingsCard : ContentControl
     void Sync()
     {
         if (_icon is not null) _icon.Visibility = string.IsNullOrEmpty(Glyph) ? Visibility.Collapsed : Visibility.Visible;
-        if (_icon is FontIcon fi && GlyphStyle is { } s) fi.Style = s;
+        if (_icon is FontIcon fi) fi.Style = GlyphStyle;
         if (_description is not null) _description.Visibility = string.IsNullOrEmpty(Description) ? Visibility.Collapsed : Visibility.Visible;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, Header);
     }

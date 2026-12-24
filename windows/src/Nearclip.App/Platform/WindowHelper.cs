@@ -73,10 +73,19 @@ internal static class WindowHelper
         return mi.rcWork;
     }
 
+    /// <summary>Brings a window to the screen it is about to show on. Every screen has its own scaling, which a window takes over when it
+    /// gets there, so its size in pixels can only be worked out after that.</summary>
+    public static void MoveToScreen(Window w, Native.RECT area)
+    {
+        var now = WorkAreaFor(w);
+        if (now.Left != area.Left || now.Top != area.Top) w.AppWindow.Move(new PointInt32(area.Left, area.Top));
+    }
+
     /// <summary>Centers a window of the given logical size on the work area of the cursor's monitor, clamped to fit.</summary>
     public static void CenterOnScreen(Window w, double width, double height)
     {
         var area = WorkAreaAtCursor();
+        MoveToScreen(w, area);
         var scale = Native.Dpi(Hwnd(w)) / 96.0;
         var pw = (int)Math.Min(width * scale, area.Width * 0.96);
         var ph = (int)Math.Min(height * scale, area.Height * 0.96);
@@ -96,6 +105,7 @@ internal static class WindowHelper
     public static void FitToContent(Window w, double width)
     {
         if (w.Content is not FrameworkElement content) return;
+        MoveToScreen(w, WorkAreaAtCursor());
         var frame = Frame(w);
         width = Math.Min(width, WorkAreaAtCursor().Width * 0.96 / Scale(w) - frame.Width);
         content.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));

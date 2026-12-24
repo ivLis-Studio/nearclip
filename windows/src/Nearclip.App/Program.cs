@@ -22,6 +22,7 @@ public static class Program
     internal static string[] Args { get; private set; } = [];
     internal static AppSettings Settings { get; private set; } = null!;
     internal static string DataDirectory { get; private set; } = "";
+    internal static string SettingsPath => Path.Combine(DataDirectory, "settings.json");
     /// <summary>Instance key: names the mutex and the title of the hidden message window.</summary>
     internal static string InstanceKey { get; private set; } = "";
 
@@ -30,7 +31,6 @@ public static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        Args = args;
         WinRT.ComWrappersSupport.InitializeComWrappers();
         DataDirectory = Environment.GetEnvironmentVariable("NEARCLIP_DATA") is { Length: > 0 } d
             ? d
@@ -39,6 +39,9 @@ public static class Program
         Log.Init(Path.Combine(DataDirectory, "logs"));
 
         InstanceKey = MakeInstanceKey();
+        if (!args.Contains("--share") && ShareTarget.Run(InstanceKey)) return 0;
+        // A backup to open: the running instance has another working directory.
+        Args = args = args.Select(a => a.EndsWith(Views.BackupDialog.Extension, StringComparison.OrdinalIgnoreCase) && File.Exists(a) ? Path.GetFullPath(a) : a).ToArray();
         // Restarting after a language change: wait for the previous instance to finish quitting.
         if (!TryBecomePrimary(args.Contains("--relaunch") ? TimeSpan.FromSeconds(10) : TimeSpan.Zero))
         {
@@ -46,7 +49,7 @@ public static class Program
             return 0;
         }
 
-        Settings = AppSettings.Load(Path.Combine(DataDirectory, "settings.json"));
+        Settings = AppSettings.Load(SettingsPath);
         var lang = LanguageArgument(args);
         if (lang is not null)
         {
@@ -85,7 +88,7 @@ public static class Program
         catch (AbandonedMutexException) { return true; } // the previous instance ended without releasing it
     }
 
-    static void ApplyLanguage(string language)
+    internal static void ApplyLanguage(string language)
     {
         if (string.IsNullOrEmpty(language)) return;
         try

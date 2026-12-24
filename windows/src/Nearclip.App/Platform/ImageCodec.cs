@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Nearclip.Core;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -69,15 +70,64 @@ internal static class ImageCodec
         return await ReadAll(stream);
     }
 
-    public static async Task<(byte[] Bgra, int W, int H)> DecodeAsync(byte[] data)
+    /// <param name="maxPixels">Larger pictures are scaled down to this width or height.</param>
+    public static async Task<(byte[] Bgra, int W, int H)> DecodeAsync(byte[] data, uint maxPixels = uint.MaxValue)
     {
         using var stream = new InMemoryRandomAccessStream();
         await stream.WriteAsync(data.AsBuffer());
         stream.Seek(0);
         var decoder = await BitmapDecoder.CreateAsync(stream);
-        var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, new BitmapTransform(),
+        var scale = Math.Min(1, (double)maxPixels / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
+        uint Scaled(uint side) => scale < 1 ? (uint)Math.Max(1, Math.Floor(side * scale)) : side;
+        var transform = new BitmapTransform();
+        if (scale < 1)
+        {
+            transform.ScaledWidth = Scaled(decoder.PixelWidth);
+            transform.ScaledHeight = Scaled(decoder.PixelHeight);
+            transform.InterpolationMode = BitmapInterpolationMode.Fant;
+        }
+        var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, transform,
             ExifOrientationMode.RespectExifOrientation, ColorManagementMode.DoNotColorManage);
-        return (pixels.DetachPixelData(), (int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight);
+        return (pixels.DetachPixelData(), (int)Scaled(decoder.OrientedPixelWidth), (int)Scaled(decoder.OrientedPixelHeight));
+    }
+
+    static async Task<BitmapDecoder> OpenAsync(byte[] data, InMemoryRandomAccessStream stream)
+    {
+        await stream.WriteAsync(data.AsBuffer());
+        stream.Seek(0);
+        return await BitmapDecoder.CreateAsync(stream);
+    }
+
+    /// <summary>The size of a picture the way it is held.</summary>
+    public static async Task<(int W, int H)> SizeAsync(byte[] data)
+    {
+        using var stream = new InMemoryRandomAccessStream();
+        var decoder = await OpenAsync(data, stream);
+        return ((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight);
+    }
+
+    /// <summary>The largest bitmap that is drawn: what graphics cards take, and not more than 256 MB.</summary>
+    const double MaxSide = 16384, MaxArea = 64e6;
+
+    /// <summary>A picture to show, scaled down to this width in pixels.</summary>
+    public static async Task<SoftwareBitmapSource> DrawAsync(byte[] data, int width)
+    {
+        using var stream = new InMemoryRandomAccessStream();
+        var decoder = await OpenAsync(data, stream);
+        double w = decoder.OrientedPixelWidth, h = decoder.OrientedPixelHeight;
+        var scale = Math.Min(Math.Min(1, width / w), Math.Min(MaxSide / Math.Max(w, h), Math.Sqrt(MaxArea / (w * h))));
+        var transform = new BitmapTransform();
+        if (scale < 1)
+        {
+            transform.ScaledWidth = (uint)Math.Max(1, Math.Round(decoder.PixelWidth * scale));
+            transform.ScaledHeight = (uint)Math.Max(1, Math.Round(decoder.PixelHeight * scale));
+            transform.InterpolationMode = BitmapInterpolationMode.Fant;
+        }
+        using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform,
+            ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        var source = new SoftwareBitmapSource();
+        await source.SetBitmapAsync(bitmap);
+        return source;
     }
 
     static async Task<byte[]> ReadAll(IRandomAccessStream stream)

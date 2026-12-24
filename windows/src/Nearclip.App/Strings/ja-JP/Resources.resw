@@ -223,7 +223,6 @@
   <data name="Hist_7Days" xml:space="preserve"><value>7日</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30日</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>無期限</value></data>
-  <data name="Hist_Keep" xml:space="preserve"><value>履歴の保存期間</value></data>
   <data name="Hist_KeepBody" xml:space="preserve"><value>ピン留めしたクリップは、解除するまで保存されます。履歴には最大1,000件のクリップが保存されます。</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>クリップ</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>管理</value></data>
@@ -558,4 +557,7 @@
   <data name="ShareSent" xml:space="preserve"><value>送信しました</value></data>
   <data name="SettingClearSensitive" xml:space="preserve"><value>クリップボードからも消去</value></data>
   <data name="SettingClearSensitiveInfo" xml:space="preserve"><value>コピーから3分後に消去します。その間に別のものをコピーした場合はそのままです。</value></data>
+  <data name="FolderOpenA11y" xml:space="preserve"><value>フォルダ「{0}」、項目 {1}件、開いています</value></data>
+  <data name="FolderClosedA11y" xml:space="preserve"><value>フォルダ「{0}」、項目 {1}件、閉じています</value></data>
+  <data name="ShareSend" xml:space="preserve"><value>送信</value></data>
 </root>

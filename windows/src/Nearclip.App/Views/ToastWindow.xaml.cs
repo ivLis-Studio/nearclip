@@ -21,7 +21,7 @@ namespace Nearclip.App.Views;
 /// it back (DESIGN.md §8.3) and the toast stays 5 s.</summary>
 public sealed partial class ToastWindow : Window
 {
-    enum Kind { None, Copied, Received, Transfer, Failed, Code, Restored, Opened }
+    enum Kind { None, Copied, Received, Transfer, Failed, Code, Said, Opened }
 
     readonly DispatcherTimerLike _timer;
     Kind _kind;
@@ -215,17 +215,25 @@ public sealed partial class ToastWindow : Window
             Dismiss();
             return;
         }
+        ShowCopied(Loc.S("ClipboardRestored"));
+    }
+
+    /// <summary>One sentence about something the user did: an earlier copy is back, or an item was copied that Nearclip cannot paste itself
+    /// (DESIGN.md §9.2).</summary>
+    internal void ShowCopied(string text)
+    {
         if (CodeWaiting) return;
         SetCodeLayout(false);
         SetIcon("\uE73E", warning: false);
-        TitleText.Text = Loc.S("ClipboardRestored");
+        TitleText.Text = text;
         AllowTwoLines();
         PreviewText.Visibility = Visibility.Collapsed;
         ProgressRow.Visibility = Visibility.Collapsed;
         ThumbBorder.Visibility = Visibility.Collapsed;
-        _kind = Kind.Restored;
-        Present(TitleText.Text, TimeSpan.FromSeconds(2.5));
-        Narration.Say(TitleText, TitleText.Text);
+        _kind = Kind.Said;
+        _transferId = null;
+        Present(text, TimeSpan.FromSeconds(2.5));
+        Narration.Say(TitleText, text);
     }
 
     /// <summary>A link that another device sent opened here (DESIGN.md §8.1).</summary>
@@ -339,17 +347,18 @@ public sealed partial class ToastWindow : Window
         if (hideAfter is { } d) _timer.Restart(d); else _timer.Stop();
     }
 
-    /// <summary>In the corner above the taskbar, or above the history when that is open there.</summary>
+    /// <summary>In the corner above the taskbar, or above what is open there: the history, and the card for pasting in order.</summary>
     void Place()
     {
-        var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
         var area = WindowHelper.WorkAreaAtCursor();
+        WindowHelper.MoveToScreen(this, area);
+        var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
         int w = (int)(_width * scale), h = (int)(_height * scale), gap = (int)(12 * scale);
         int x = area.Right - w - gap, y = area.Bottom - h - gap;
-        if (AppHost.Current.Flyout is { IsOpen: true, AppWindow: { } history })
+        foreach (var (at, size) in AppHost.Current.InTheCorner.Select(o => (o.AppWindow.Position, o.AppWindow.Size)).OrderByDescending(o => o.Position.Y))
         {
-            var above = history.Position.Y - gap - h;
-            var covers = x < history.Position.X + history.Size.Width && x + w > history.Position.X && y < history.Position.Y + history.Size.Height;
+            var above = at.Y - gap - h;
+            var covers = x < at.X + size.Width && x + w > at.X && y < at.Y + size.Height && y + h > at.Y;
             if (covers && above >= area.Top) y = above;
         }
         AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
@@ -361,6 +370,11 @@ public sealed partial class ToastWindow : Window
         if (!AppWindow.IsVisible) return;
         if (AppHost.Current.Flyout is { IsOpen: true } && _kind is not (Kind.Code or Kind.Transfer)) Dismiss();
         else Place();
+    }
+
+    internal void QueueMoved()
+    {
+        if (AppWindow.IsVisible) Place();
     }
 
     async Task LoadThumb(StoredClip sc)

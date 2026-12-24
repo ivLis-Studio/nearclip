@@ -2,6 +2,7 @@
     x:Class="Nearclip.App.Views.ClipRowView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Nearclip.App.Controls"
     xmlns:m="using:Nearclip.App.Model">
     <Grid x:Name="Root"
           Padding="0,7,0,7"
@@ -38,6 +39,13 @@
                        MaxLines="2"
                        TextTrimming="CharacterEllipsis"
                        TextWrapping="Wrap"><Run x:Name="TitleMain" /><Run x:Name="TitleExtra" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></TextBlock>
+            <!--  The address under the title of a link (DESIGN.md §9.7)  -->
+            <TextBlock x:Name="AddressText"
+                       FontSize="12"
+                       MaxLines="1"
+                       Style="{StaticResource TextSecondary}"
+                       TextTrimming="CharacterEllipsis"
+                       Visibility="Collapsed" />
             <!--  Sensitive text: when it goes (PROTOCOL.md §12.6)  -->
             <TextBlock x:Name="Countdown"
                        FontSize="11.5"
@@ -46,6 +54,10 @@
                        TextTrimming="CharacterEllipsis"
                        Visibility="Collapsed" />
             <Grid ColumnSpacing="5">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -57,12 +69,11 @@
                           FontFamily="{StaticResource Icons}"
                           FontSize="10.5"
                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock x:Name="Caption"
-                           Grid.Column="1"
-                           FontSize="11.5"
-                           MaxLines="1"
-                           Style="{StaticResource TextSecondary}"
-                           TextTrimming="CharacterEllipsis" />
+                <c:CaptionPanel Grid.Column="1">
+                    <TextBlock x:Name="CaptionDevice" FontSize="11.5" MaxLines="1" Style="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="CaptionApp" FontSize="11.5" MaxLines="1" Style="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="CaptionTime" FontSize="11.5" MaxLines="1" Style="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" />
+                </c:CaptionPanel>
                 <Border x:Name="SnippetTag"
                         Grid.Column="2"
                         Padding="5,0,5,1"
@@ -88,26 +99,24 @@
                        Margin="0,0,4,0"
                        FontSize="11"
                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-            <StackPanel x:Name="HoverActions" Orientation="Horizontal" Visibility="Collapsed">
-                <Button x:Name="RevealButton" Click="RevealButton_Click" Style="{StaticResource SubtleIconButton}" Visibility="Collapsed">
+            <!--  For the mouse. The focus stays where it is, as the row is built anew.  -->
+            <StackPanel x:Name="HoverActions" HighContrastAdjustment="Auto" Orientation="Horizontal" Visibility="Collapsed">
+                <Button x:Name="RevealButton" Click="RevealButton_Click" IsTabStop="False" Style="{StaticResource SubtleIconButton}" Visibility="Collapsed">
                     <FontIcon x:Name="RevealGlyph" FontFamily="{StaticResource Icons}" FontSize="12" Glyph="&#xE890;" />
                 </Button>
-                <Button x:Name="PinButton" Click="PinButton_Click" Style="{StaticResource SubtleIconButton}">
+                <Button x:Name="PinButton" Click="PinButton_Click" IsTabStop="False" Style="{StaticResource SubtleIconButton}">
                     <FontIcon x:Name="PinButtonGlyph" FontFamily="{StaticResource Icons}" FontSize="12" Glyph="&#xE718;" />
                 </Button>
-                <Button x:Name="DeleteButton" Click="DeleteButton_Click" Style="{StaticResource SubtleIconButton}">
+                <Button x:Name="DeleteButton" Click="DeleteButton_Click" IsTabStop="False" Style="{StaticResource SubtleIconButton}">
                     <FontIcon FontFamily="{StaticResource Icons}" FontSize="12" Glyph="&#xE74D;" />
                 </Button>
             </StackPanel>
-            <!--  While items are being selected (DESIGN.md §8.2)  -->
-            <Grid x:Name="PickMark" Width="20" Height="20" Margin="0,0,6,0" Visibility="Collapsed">
+            <!--  While items are being selected: when it was, as the order matters (DESIGN.md §8.2, §9.1)  -->
+            <Grid x:Name="PickMark" MinWidth="20" MinHeight="20" Margin="0,0,6,0" Visibility="Collapsed">
                 <Ellipse Width="16" Height="16" Stroke="{ThemeResource ControlStrongStrokeColorDefaultBrush}" StrokeThickness="1" />
-                <FontIcon x:Name="PickGlyph"
-                          FontFamily="{StaticResource Icons}"
-                          FontSize="18"
-                          Foreground="{ThemeResource IrisBrush}"
-                          Glyph="&#xEC61;"
-                          Visibility="Collapsed" />
+                <Border x:Name="PickFill" Padding="5,1,5,2" Background="{ThemeResource IrisBrush}" CornerRadius="10" Visibility="Collapsed">
+                    <TextBlock x:Name="PickNumber" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold" Style="{StaticResource TextOnIris}" />
+                </Border>
             </Grid>
         </Grid>
     </Grid>

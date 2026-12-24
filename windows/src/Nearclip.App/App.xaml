@@ -13,6 +13,8 @@
                     <SolidColorBrush x:Key="IrisBrush" Color="#4C5BF5" />
                     <SolidColorBrush x:Key="IrisSubtleBrush" Color="#1F4C5BF5" />
                     <SolidColorBrush x:Key="IrisFaintBrush" Color="#0F4C5BF5" />
+                    <SolidColorBrush x:Key="OnIrisBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="RowHoverBrush" Color="#0A000000" />
                     <SolidColorBrush x:Key="OnlineBrush" Color="#1E9E5A" />
                     <SolidColorBrush x:Key="OnlineDotBrush" Color="#2FBF71" />
                     <SolidColorBrush x:Key="WarningBrush" Color="#B86E00" />
@@ -30,6 +32,8 @@
                     <SolidColorBrush x:Key="IrisBrush" Color="#8B96FF" />
                     <SolidColorBrush x:Key="IrisSubtleBrush" Color="#2E8B96FF" />
                     <SolidColorBrush x:Key="IrisFaintBrush" Color="#178B96FF" />
+                    <SolidColorBrush x:Key="OnIrisBrush" Color="#000000" />
+                    <SolidColorBrush x:Key="RowHoverBrush" Color="#0FFFFFFF" />
                     <SolidColorBrush x:Key="OnlineBrush" Color="#4FD58C" />
                     <SolidColorBrush x:Key="OnlineDotBrush" Color="#2FBF71" />
                     <SolidColorBrush x:Key="WarningBrush" Color="#F5B54A" />
@@ -47,6 +51,8 @@
                     <SolidColorBrush x:Key="IrisBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="IrisSubtleBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="IrisFaintBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="OnIrisBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                    <SolidColorBrush x:Key="RowHoverBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="OnlineBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="OnlineDotBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="WarningBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
@@ -122,6 +128,46 @@
                 <Setter Property="Margin" Value="1,28,0,6" />
             </Style>
 
+            <!-- A row that is a button: its content keeps its own colors, also on an Iris background. -->
+            <Style x:Key="RowButton" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="FocusVisualMargin" Value="-1" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border x:Name="Hover" Background="{ThemeResource RowHoverBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" />
+                                <ContentPresenter Padding="{TemplateBinding Padding}"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  Content="{TemplateBinding Content}" />
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Hover.Opacity" Value="1" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Hover.Opacity" Value="0.6" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <Style x:Key="PageTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
                 <Setter Property="Margin" Value="0,4,0,4" />
             </Style>
@@ -161,6 +207,15 @@
             </Style>
             <Style x:Key="TextWarning" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource WarningBrush}" />
+            </Style>
+            <Style x:Key="TextPrimary" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+            </Style>
+            <Style x:Key="TextOnIris" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource OnIrisBrush}" />
+            </Style>
+            <Style x:Key="IconOnIris" TargetType="FontIcon">
+                <Setter Property="Foreground" Value="{ThemeResource OnIrisBrush}" />
             </Style>
             <Style x:Key="IconIris" TargetType="FontIcon">
                 <Setter Property="Foreground" Value="{ThemeResource IrisBrush}" />
@@ -226,6 +281,13 @@
             </Style>
             <Style x:Key="PagerInactive" TargetType="Rectangle">
                 <Setter Property="Fill" Value="{ThemeResource ControlStrongFillColorDisabledBrush}" />
+            </Style>
+            <!-- A calendar with days that cannot be chosen (DESIGN.md §9.4). They are pale, like everything that is off, and not crossed out. -->
+            <Style x:Key="CalendarOfSomeDays" TargetType="CalendarView" BasedOn="{StaticResource DefaultCalendarViewStyle}">
+                <Setter Property="BlackoutForeground" Value="{ThemeResource TextFillColorDisabledBrush}" />
+                <Setter Property="BlackoutStrikethroughBrush" Value="Transparent" />
+                <Setter Property="TodayBlackoutBackground" Value="{ThemeResource AccentFillColorDisabledBrush}" />
+                <Setter Property="TodayBlackoutForeground" Value="{ThemeResource TextOnAccentFillColorDisabledBrush}" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

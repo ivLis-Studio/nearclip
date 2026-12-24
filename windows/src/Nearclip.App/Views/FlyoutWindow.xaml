@@ -10,6 +10,15 @@
           DragOver="Root_DragOver"
           Drop="Root_Drop"
           PreviewKeyDown="Root_PreviewKeyDown">
+        <Grid.Resources>
+            <DataTemplate x:Key="ClipTemplate" x:DataType="m:ClipItem">
+                <v:ClipRowView Item="{x:Bind}" />
+            </DataTemplate>
+            <DataTemplate x:Key="FolderTemplate" x:DataType="m:FolderRow">
+                <v:FolderRowView Folder="{x:Bind}" />
+            </DataTemplate>
+            <v:RowTemplates x:Key="RowTemplates" Clip="{StaticResource ClipTemplate}" Folder="{StaticResource FolderTemplate}" />
+        </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -47,7 +56,9 @@
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem x:Name="FilesMenu" Click="Files_Click" Text="{m:Str Key=Files_Title}" />
+                        <MenuFlyoutItem x:Name="FilesMenu" Click="Files_Click" Text="{m:Str Key=Files_Title}">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8CB;" /></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
                         <MenuFlyoutItem Click="Settings_Click" Text="{m:Str Key=Settings_Ellipsis}">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
@@ -59,12 +70,29 @@
             </Button>
         </Grid>
 
-        <AutoSuggestBox x:Name="Search"
-                        Grid.Row="1"
-                        Margin="12,0,12,0"
-                        PlaceholderText="{m:Str Key=Search_Placeholder}"
-                        QueryIcon="Find"
-                        TextChanged="Search_TextChanged" />
+        <StackPanel x:Name="SearchArea" Grid.Row="1" Margin="12,0,12,0" Spacing="6">
+            <Grid ColumnSpacing="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <AutoSuggestBox x:Name="Search"
+                                PlaceholderText="{m:Str Key=Search_Placeholder}"
+                                QueryIcon="Find"
+                                TextChanged="Search_TextChanged" />
+                <Button x:Name="FilterButton"
+                        Grid.Column="1"
+                        Width="32"
+                        Height="32"
+                        Padding="0"
+                        Click="Filter_Click"
+                        Style="{StaticResource SubtleIconButton}">
+                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE71C;" />
+                </Button>
+            </Grid>
+            <!--  The filters by device and date that are on (DESIGN.md §9.4)  -->
+            <StackPanel x:Name="Chips" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" />
+        </StackPanel>
 
         <SelectorBar x:Name="Filters" Grid.Row="2" Margin="4,2,4,0" SelectionChanged="Filters_SelectionChanged">
             <SelectorBarItem x:Name="FilterAll" IsSelected="True" Text="{m:Str Key=Filter_All}" />
@@ -110,6 +138,7 @@
                       DragItemsStarting="List_DragItemsStarting"
                       IsItemClickEnabled="True"
                       ItemClick="List_ItemClick"
+                      ItemTemplateSelector="{StaticResource RowTemplates}"
                       SelectionMode="Single"
                       TabIndex="1">
                 <ListView.ItemsPanel>
@@ -125,11 +154,6 @@
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                     </Style>
                 </ListView.ItemContainerStyle>
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="m:ClipItem">
-                        <v:ClipRowView Item="{x:Bind}" />
-                    </DataTemplate>
-                </ListView.ItemTemplate>
                 <ListView.GroupStyle>
                     <GroupStyle>
                         <GroupStyle.HeaderContainerStyle>
@@ -209,6 +233,7 @@
                         <TextBlock Text="{m:Str Key=NewSnippet}" />
                     </StackPanel>
                 </Button>
+                <Button x:Name="EmptyClear" Margin="0,10,0,0" HorizontalAlignment="Center" Click="ClearFilters_Click" Content="{m:Str Key=FilterClear}" Visibility="Collapsed" />
             </StackPanel>
 
             <!--  Notices float over the list, which would jump each time one comes and goes  -->
@@ -300,6 +325,16 @@
             </Button>
         </Grid>
 
+        <!--  Takes the place of the footer for as long as a deletion can be taken back (DESIGN.md §9.9)  -->
+        <Grid x:Name="DeletedBar" Grid.Row="5" Padding="14,6,6,6" ColumnSpacing="10" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="DeletedText" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap" />
+            <Button x:Name="TakeBackButton" Grid.Column="1" Padding="11,3,11,4" VerticalAlignment="Center" Click="TakeBack_Click" Content="{m:Str Key=ClipboardUndo}" />
+        </Grid>
+
         <!--  Takes the place of the footer while items are being selected (DESIGN.md §8.2)  -->
         <Grid x:Name="PickBar" Grid.Row="5" Padding="14,6,6,6" ColumnSpacing="6" RowSpacing="6" Visibility="Collapsed">
             <Grid.RowDefinitions>
@@ -317,13 +352,23 @@
                        FontSize="12"
                        FontWeight="SemiBold"
                        TextTrimming="CharacterEllipsis" />
-            <Button x:Name="PickCopy" Grid.Column="1" HorizontalAlignment="Stretch" Click="PickCopy_Click" Content="{m:Str Key=CopyTogether}" Style="{StaticResource AccentButtonStyle}" />
+            <Button x:Name="PickFolder" Grid.Column="1" Click="PickFolder_Click" Style="{StaticResource SubtleIconButton}">
+                <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE8DE;" />
+            </Button>
             <Button x:Name="PickDelete" Grid.Column="2" Click="PickDelete_Click" Style="{StaticResource SubtleIconButton}">
                 <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE74D;" />
             </Button>
             <Button x:Name="PickCancel" Grid.Column="3" Click="PickCancel_Click" Style="{StaticResource SubtleIconButton}">
                 <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE711;" />
             </Button>
+            <Grid Grid.Row="1" Grid.ColumnSpan="4" Margin="0,0,8,4" ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="PickQueue" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="PickQueue_Click" />
+                <Button x:Name="PickCopy" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="PickCopy_Click" Style="{StaticResource AccentButtonStyle}" />
+            </Grid>
         </Grid>
     </Grid>
 </Window>

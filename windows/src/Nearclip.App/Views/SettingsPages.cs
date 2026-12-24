@@ -15,7 +15,7 @@ using Windows.UI.Core;
 namespace Nearclip.App.Views;
 
 /// <summary>Builds the five settings pages (General, Devices, Privacy, History, About) from Windows 11 setting cards.</summary>
-internal sealed class SettingsPages
+internal sealed partial class SettingsPages
 {
     readonly SettingsWindow _window;
     StackPanel? _members;
@@ -50,7 +50,11 @@ internal sealed class SettingsPages
         if (page == "devices" && (change & (ModelChange.Members | ModelChange.Online | ModelChange.Network | ModelChange.Identity | ModelChange.Settings | ModelChange.Battery)) != 0)
             RefreshDevices();
         if (page == "general" && (change & (ModelChange.Remote | ModelChange.Settings)) != 0) RefreshRemote();
-        if (page == "general" && change.HasFlag(ModelChange.Settings)) RefreshPause();
+        if (page == "general" && change.HasFlag(ModelChange.Settings))
+        {
+            RefreshPause();
+            RefreshFolder();
+        }
         if (page == "history" && (change & (ModelChange.History | ModelChange.Transfers)) != 0) RefreshCounts();
     }
 
@@ -72,7 +76,8 @@ internal sealed class SettingsPages
     static StackPanel Toggle(bool value, Action<bool> changed, string name, bool enabled = true)
     {
         var label = new TextBlock { Text = Loc.S(value ? "On" : "Off"), VerticalAlignment = VerticalAlignment.Center, Style = St("TextSecondary") };
-        var sw = new ToggleSwitch { IsOn = value, OnContent = "", OffContent = "", MinWidth = 0, IsEnabled = enabled };
+        var sw = BareSwitch.New(value);
+        sw.IsEnabled = enabled;
         AutomationProperties.SetName(sw, name);
         sw.Toggled += (_, _) =>
         {
@@ -126,12 +131,14 @@ internal sealed class SettingsPages
             Toggle(S.SendCopiedFiles, v => { S.SendCopiedFiles = v; Model.SaveSettings(); }, Loc.S("SendFiles_Title"))));
         p.Children.Add(Card("\uE896", Loc.S("ReceiveFiles_Title"), Loc.S("ReceiveFiles_Body"),
             Toggle(S.ReceiveCopiedFiles, Model.SetReceiveCopiedFiles, Loc.S("ReceiveFiles_Title"))));
+        p.Children.Add(FolderCard());
         // Links and photos (DESIGN.md §8.1, §8.8).
         p.Children.Add(Card("\uE8A7", Loc.S("SettingOpenLinks"), Loc.S("SettingOpenLinksInfo"), Toggle(S.OpenLinks, Model.SetOpenLinks, Loc.S("SettingOpenLinks"))));
         p.Children.Add(Card("\uE707", Loc.S("SettingPhotoLocation"), Loc.S("SettingPhotoLocationInfo"),
             Toggle(S.RemovePhotoLocation, Model.SetRemovePhotoLocation, Loc.S("SettingPhotoLocation"))));
         p.Children.Add(Card("\uE71B", Loc.S("SettingCleanLinks"), Loc.S("SettingCleanLinksInfo"),
             Toggle(S.CleanLinks, v => { S.CleanLinks = v; Model.SaveSettings(); }, Loc.S("SettingCleanLinks"))));
+        AddReceiveLimits(p);
 
         if (Model.RemoteAvailable)
         {
@@ -145,7 +152,8 @@ internal sealed class SettingsPages
 
         p.Children.Add(Section("Windows"));
         p.Children.Add(Card("\uE7E8", Loc.S("Gen_OpenAtLogin"), Loc.S("Gen_OpenAtLoginBody"), Toggle(Startup.IsEnabled, v => Startup.Set(v), Loc.S("Gen_OpenAtLogin"))));
-        p.Children.Add(ShortcutCard());
+        p.Children.Add(ShortcutCard("\uE765", Loc.S("Gen_Shortcut"), Loc.S("Gen_ShortcutBody"), () => Host.HistoryKeys, () => Host.HotKeyRegistered, Host.SetHistoryKeys));
+        p.Children.Add(ShortcutCard("\uE8FD", Loc.S("QueueShortcut"), Loc.S("QueueShortcutInfo"), () => S.QueueHotKey, () => Host.QueueKeysRegistered, Host.SetQueueKeys, removable: true));
         p.Children.Add(Card("\uEA8F", Loc.S("Gen_Toasts"), Loc.S("Gen_ToastsBody"),
             Toggle(S.ShowToasts, v => { S.ShowToasts = v; Model.SaveSettings(); }, Loc.S("Gen_Toasts"))));
         p.Children.Add(Card("\uE77F", Loc.S("Gen_Paste"), Loc.S("Gen_PasteBody"),
@@ -191,23 +199,47 @@ internal sealed class SettingsPages
         return p;
     }
 
-    SettingsCard ShortcutCard()
+    /// <summary>A shortcut that works in every app. A click on the button takes new keys.</summary>
+    /// <param name="works">Whether Windows gave Nearclip the current keys.</param>
+    /// <param name="set">False: the new ones are in use.</param>
+    static SettingsCard ShortcutCard(string glyph, string title, string info, Func<HotKey> current, Func<bool> works, Func<HotKey, bool> set, bool removable = false)
     {
-        var button = new Button { MinWidth = 160, Content = Host.HotKeyText };
-        var card = Card("\uE765", Loc.S("Gen_Shortcut"), Host.HotKeyRegistered ? Loc.S("Gen_ShortcutBody") : Loc.S("Gen_ShortcutTaken"), button);
+        var button = new Button { MinWidth = 160 };
+        // Removing it is a button at the end of the field, so that the fields of all shortcuts line up.
+        var remove = new Button
+        {
+            Style = (Style)Application.Current.Resources["SubtleIconButton"], Content = new FontIcon { Glyph = "\uE711", FontSize = 12 },
+            HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 1, 0),
+        };
+        if (removable) button.Padding = new Thickness(34, 5, 34, 6);
+        AutomationProperties.SetName(remove, Loc.S("ShortcutRemove") + ", " + title);
+        ToolTipService.SetToolTip(remove, Loc.S("ShortcutRemove"));
+        var content = new Grid();
+        content.Children.Add(button);
+        content.Children.Add(remove);
+        var card = Card(glyph, title, "", content);
+        void Show(bool free)
+        {
+            button.Content = current().IsSet ? current().ToString() : Loc.S("ShortcutSet");
+            AutomationProperties.SetName(button, title + ", " + button.Content);
+            remove.Visibility = removable && current().IsSet ? Visibility.Visible : Visibility.Collapsed;
+            card.Description = free ? info : Loc.S("Gen_ShortcutTaken");
+        }
+        Show(works() || !current().IsSet);
         var recording = false;
         button.Click += (_, _) =>
         {
             recording = true;
-            Host.SuspendHotKey();
+            Host.SuspendHotKeys();
             button.Content = Loc.S("Gen_TypeShortcut");
         };
+        remove.Click += (_, _) => Show(set(default));
         void Stop()
         {
             if (!recording) return;
             recording = false;
-            Host.ResumeHotKey();
-            button.Content = Host.HotKeyText;
+            Host.ResumeHotKeys();
+            Show(works() || !current().IsSet);
         }
         button.LostFocus += (_, _) => Stop();
         button.PreviewKeyDown += (_, e) =>
@@ -215,24 +247,15 @@ internal sealed class SettingsPages
             if (!recording) return;
             e.Handled = true;
             if (e.Key == VirtualKey.Escape) { Stop(); return; }
-            bool Down(VirtualKey k) => (InputKeyboardSource.GetKeyStateForCurrentThread(k) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
-            uint mods = 0;
-            if (Down(VirtualKey.Control)) mods |= Native.MOD_CONTROL;
-            if (Down(VirtualKey.Menu)) mods |= Native.MOD_ALT;
-            if (Down(VirtualKey.Shift)) mods |= Native.MOD_SHIFT;
-            if (Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows)) mods |= Native.MOD_WIN;
-            var key = e.Key;
-            if (key is VirtualKey.Control or VirtualKey.Menu or VirtualKey.Shift or VirtualKey.LeftWindows or VirtualKey.RightWindows
-                or VirtualKey.LeftControl or VirtualKey.RightControl or VirtualKey.LeftMenu or VirtualKey.RightMenu or VirtualKey.LeftShift or VirtualKey.RightShift)
+            var keys = ShortcutInput.Read(e.Key);
+            if (!keys.IsSet)
             {
-                button.Content = HotKeyService.Describe(mods, 0).Replace(" + " + HotKeyService.KeyName(0), " + …");
+                button.Content = ShortcutInput.Incomplete(keys);
                 return;
             }
-            if (mods == 0 || mods == Native.MOD_SHIFT) return;
+            if (!ShortcutInput.HasModifier(keys)) return;
             recording = false;
-            var ok = Host.SetHotKey(mods, (uint)key);
-            button.Content = Host.HotKeyText;
-            card.Description = ok ? Loc.S("Gen_ShortcutBody") : Loc.S("Gen_ShortcutTaken");
+            Show(set(keys));
         };
         return card;
     }
@@ -344,6 +367,7 @@ internal sealed class SettingsPages
         fw.Children.Add(_firewallButton);
         _firewallCard = Card("\uEA18", Loc.S("Firewall_Title"), Loc.S("Firewall_Body"), fw);
         p.Children.Add(_firewallCard);
+        p.Children.Add(RuleCard());
 
         var header = new Grid { Margin = new Thickness(0, 22, 0, 6) };
         header.Children.Add(new TextBlock { Text = Loc.S("MyDevices"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1, 0, 0, 0) });
@@ -383,6 +407,7 @@ internal sealed class SettingsPages
             var me = Model.Me;
             _selfCard.Description = "Windows PC" + (me?.Model is { Length: > 0 } m ? " · " + m : "");
         }
+        RefreshRuleCard();
         if (_address is not null)
         {
             var addr = Model.Addresses.FirstOrDefault();
@@ -453,6 +478,12 @@ internal sealed class SettingsPages
             statusText += ", " + Format.BatteryText(battery);
         }
         text.Children.Add(status);
+        // What it gets, when that is not everything (DESIGN.md §9.12).
+        if (Model.RuleText(m.Id, m.Platform) is { } rule)
+        {
+            text.Children.Add(new TextBlock { Text = rule, FontSize = 12, Style = St("TextSecondary"), TextWrapping = TextWrapping.Wrap });
+            statusText += ", " + rule;
+        }
         if (repair is not null)
         {
             text.Children.Add(new TextBlock
@@ -482,19 +513,7 @@ internal sealed class SettingsPages
         AutomationProperties.SetName(more, Loc.S("More") + " " + m.Name);
         var menu = new MenuFlyout();
         var sync = new MenuFlyoutItem { Text = Loc.S("SyncSettings_Title"), Icon = new FontIcon { Glyph = "\uE713" } };
-        sync.Click += async (_, _) => {
-            var policy = Model.Node.PolicyFor(m.Id);
-            var panel = new StackPanel { Spacing = 12 };
-            var send = new ToggleSwitch { Header = Loc.S("SyncPolicy_Send"), IsOn = policy.Send };
-            var receive = new ToggleSwitch { Header = Loc.S("SyncPolicy_Receive"), IsOn = policy.Receive };
-            var images = new ToggleSwitch { Header = Loc.S("SyncPolicy_Images"), IsOn = policy.Images };
-            var codes = new ToggleSwitch { Header = Loc.S("SyncPolicy_Codes"), IsOn = policy.Codes };
-            panel.Children.Add(send); panel.Children.Add(receive); panel.Children.Add(images); panel.Children.Add(codes);
-            var dialog = new ContentDialog { XamlRoot = _window.DialogRoot, RequestedTheme = ((FrameworkElement)_window.Content).ActualTheme, Title = m.Name, Content = panel,
-                PrimaryButtonText = Loc.S("Save"), CloseButtonText = Loc.S("Cancel") };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-                Model.Node.SetPolicy(m.Id, new SyncPolicy(send.IsOn, receive.IsOn, images.IsOn, codes.IsOn));
-        };
+        sync.Click += (_, _) => _ = EditSyncAsync(m);
         menu.Items.Add(sync);
         if (!online)
         {
@@ -540,8 +559,16 @@ internal sealed class SettingsPages
     {
         var p = Page(Loc.S("Page_Privacy"));
         // Sensitive text and App lock (DESIGN.md §7.3).
+        var clear = Toggle(S.ClearSensitive, v => { S.ClearSensitive = v; Model.SaveSettings(); }, Loc.S("SettingClearSensitive"), enabled: S.DetectSensitive);
         p.Children.Add(Card("\uED1A", Loc.S("Detect_Title"), Loc.S("Detect_Body"),
-            Toggle(S.DetectSensitive, v => { S.DetectSensitive = v; Model.SaveSettings(); }, Loc.S("Detect_Title"))));
+            Toggle(S.DetectSensitive, v =>
+            {
+                S.DetectSensitive = v;
+                Model.SaveSettings();
+                clear.Children.OfType<ToggleSwitch>().First().IsEnabled = v;
+            }, Loc.S("Detect_Title"))));
+        // Nothing is found to clear while that is off (DESIGN.md §9.18).
+        p.Children.Add(Card("\uE75C", Loc.S("SettingClearSensitive"), Loc.S("SettingClearSensitiveInfo"), clear));
         p.Children.Add(Card("\uE7F4", Loc.S("SettingHideCapture"), Loc.S("SettingHideCaptureInfo"),
             Toggle(S.HideInCapture, Host.SetHideInCapture, Loc.S("SettingHideCapture"))));
         p.Children.Add(AppLockCards());
@@ -596,7 +623,8 @@ internal sealed class SettingsPages
     {
         var panel = new StackPanel { Spacing = 4 };
         var label = new TextBlock { Text = Loc.S(S.AppLock ? "On" : "Off"), VerticalAlignment = VerticalAlignment.Center, Style = St("TextSecondary") };
-        var sw = new ToggleSwitch { IsOn = S.AppLock, OnContent = "", OffContent = "", MinWidth = 0, IsEnabled = false };
+        var sw = BareSwitch.New(S.AppLock);
+        sw.IsEnabled = false;
         AutomationProperties.SetName(sw, Loc.S("Lock_Title"));
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         row.Children.Add(label);
@@ -648,23 +676,23 @@ internal sealed class SettingsPages
     FrameworkElement History()
     {
         var p = Page(Loc.S("Page_History"));
-        var keep = new ComboBox { MinWidth = 180 };
-        int[] days = [1, 7, 30, 0];
-        keep.Items.Add(Loc.S("Hist_1Day"));
-        keep.Items.Add(Loc.S("Hist_7Days"));
-        keep.Items.Add(Loc.S("Hist_30Days"));
-        keep.Items.Add(Loc.S("Hist_Forever"));
-        keep.SelectedIndex = Math.Max(0, Array.IndexOf(days, S.RetentionDays));
-        AutomationProperties.SetName(keep, Loc.S("Hist_Keep"));
-        keep.SelectionChanged += (_, _) => Model.SetRetention(days[Math.Max(0, keep.SelectedIndex)]);
         p.Children.Add(Section(Loc.S("Page_History")));
-        p.Children.Add(Card("\uE81C", Loc.S("Hist_Keep"), Loc.S("Hist_KeepBody"), keep));
+        p.Children.Add(Card("\uE81C", Loc.S("RetentionText"), Loc.S("Hist_KeepBody"),
+            Retention(Loc.S("RetentionText"), Model.RetentionText, days => Model.SetRetention(days, Model.RetentionImages))));
+        p.Children.Add(Card("\uE91B", Loc.S("RetentionImages"), "",
+            Retention(Loc.S("RetentionImages"), Model.RetentionImages, days => Model.SetRetention(Model.RetentionText, days))));
         p.Children.Add(Card("\uE721", Loc.S("SettingImageSearch"), Loc.S("SettingImageSearchInfo"),
             Toggle(S.SearchImages, Model.SetSearchImages, Loc.S("SettingImageSearch"))));
+        // Titles of links and app names (DESIGN.md §9.6, §9.7).
+        p.Children.Add(Card("\uE71B", Loc.S("SettingLinkTitles"), Loc.S("SettingLinkTitlesInfo"),
+            Toggle(S.LinkTitles, v => { S.LinkTitles = v; Model.SaveSettings(); }, Loc.S("SettingLinkTitles"))));
+        p.Children.Add(Card("\uECAA", Loc.S("SettingSourceApp"), Loc.S("SettingSourceAppInfo"),
+            Toggle(S.SourceApps, v => { S.SourceApps = v; Model.SaveSettings(); }, Loc.S("SettingSourceApp"))));
         _clipCount = new TextBlock { Style = St("TextSecondary") };
         _pinCount = new TextBlock { Style = St("TextSecondary") };
         p.Children.Add(Card("\uE8C8", Loc.S("Hist_Clips"), "", _clipCount));
         p.Children.Add(Card("\uE840", Loc.S("Section_Pinned"), "", _pinCount));
+        AddBackup(p);
         p.Children.Add(Section(Loc.S("Hist_ClearSection")));
         _clearButton = new Button { Content = Loc.S("Hist_ClearButton") };
         _clearButton.Click += async (_, _) =>
@@ -694,6 +722,18 @@ internal sealed class SettingsPages
         p.Children.Add(Card("\uE91B", Loc.S("Storage_Images"), "", _storageImages));
         RefreshCounts();
         return p;
+    }
+
+    /// <summary>How long to keep something: a day, a week, a month or forever (DESIGN.md §9.10).</summary>
+    static ComboBox Retention(string name, int current, Action<int> changed)
+    {
+        int[] days = [1, 7, 30, 0];
+        var keep = new ComboBox { MinWidth = 180 };
+        foreach (var key in new[] { "Hist_1Day", "Hist_7Days", "Hist_30Days", "Hist_Forever" }) keep.Items.Add(Loc.S(key));
+        keep.SelectedIndex = Math.Max(0, Array.IndexOf(days, current));
+        AutomationProperties.SetName(keep, name);
+        keep.SelectionChanged += (_, _) => changed(days[Math.Max(0, keep.SelectedIndex)]);
+        return keep;
     }
 
     void RefreshCounts()
@@ -730,7 +770,7 @@ internal sealed class SettingsPages
         var licenses = new StackPanel { Spacing = 4, MinWidth = 420 };
         licenses.Children.Add(new TextBlock { Text = Loc.S("About_OpenSource"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(1, 12, 0, 4) });
         foreach (var (name, license) in new[] { ("Windows App SDK / WinUI 3", "MIT"), (".NET", "MIT"), ("QRCoder", "MIT"),
-                     ("Tailscale (tsnet)", "BSD-3-Clause"), ("wireguard-go", "MIT"), ("gVisor", "Apache-2.0"), ("Go, golang.org/x", "BSD-3-Clause") })
+                     ("ZXing.Net", "Apache-2.0"), ("Tailscale (tsnet)", "BSD-3-Clause"), ("wireguard-go", "MIT"), ("gVisor", "Apache-2.0"), ("Go, golang.org/x", "BSD-3-Clause") })
             licenses.Children.Add(Card("", name, "", new TextBlock { Text = license, Style = St("TextSecondary") }));
         // Every module inside the embedded Tailscale node with its license text (copied next to Nearclip.exe).
         var notices = System.IO.Path.Combine(AppContext.BaseDirectory, "THIRD_PARTY_NOTICES.txt");

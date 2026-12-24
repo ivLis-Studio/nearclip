@@ -223,7 +223,6 @@ Paste there.</value></data>
   <data name="Hist_7Days" xml:space="preserve"><value>7 days</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30 days</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>Forever</value></data>
-  <data name="Hist_Keep" xml:space="preserve"><value>Keep history for</value></data>
   <data name="Hist_KeepBody" xml:space="preserve"><value>Pinned clips are kept until you unpin them. History keeps at most 1,000 clips.</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>Clips</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>Manage</value></data>
@@ -558,4 +557,7 @@ Paste there.</value></data>
   <data name="ShareSent" xml:space="preserve"><value>Sent</value></data>
   <data name="SettingClearSensitive" xml:space="preserve"><value>Clear them from the clipboard too</value></data>
   <data name="SettingClearSensitiveInfo" xml:space="preserve"><value>3 minutes after copying, unless you copied something else.</value></data>
+  <data name="FolderOpenA11y" xml:space="preserve"><value>Folder {0}, items: {1}, open</value></data>
+  <data name="FolderClosedA11y" xml:space="preserve"><value>Folder {0}, items: {1}, closed</value></data>
+  <data name="ShareSend" xml:space="preserve"><value>Send</value></data>
 </root>

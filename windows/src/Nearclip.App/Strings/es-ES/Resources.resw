@@ -223,7 +223,6 @@ Pega allí.</value></data>
   <data name="Hist_7Days" xml:space="preserve"><value>7 días</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30 días</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>Siempre</value></data>
-  <data name="Hist_Keep" xml:space="preserve"><value>Conservar historial durante</value></data>
   <data name="Hist_KeepBody" xml:space="preserve"><value>Los clips fijados se conservan hasta que dejes de fijarlos. El historial guarda como máximo 1000 clips.</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>Clips</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>Administrar</value></data>
@@ -558,4 +557,7 @@ Pega allí.</value></data>
   <data name="ShareSent" xml:space="preserve"><value>Enviado</value></data>
   <data name="SettingClearSensitive" xml:space="preserve"><value>Borrarla también del portapapeles</value></data>
   <data name="SettingClearSensitiveInfo" xml:space="preserve"><value>A los 3 minutos de copiarla, salvo que hayas copiado otra cosa.</value></data>
+  <data name="FolderOpenA11y" xml:space="preserve"><value>Carpeta {0}, elementos: {1}, abierta</value></data>
+  <data name="FolderClosedA11y" xml:space="preserve"><value>Carpeta {0}, elementos: {1}, cerrada</value></data>
+  <data name="ShareSend" xml:space="preserve"><value>Enviar</value></data>
 </root>

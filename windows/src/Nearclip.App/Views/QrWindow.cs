@@ -37,8 +37,9 @@ internal sealed class QrWindow : Window
         WindowHelper.SetIcon(this);
         WindowHelper.SetCorner(this, Native.DWMWCP_ROUND);
 
-        var scale = WindowHelper.Scale(this);
         var area = WindowHelper.WorkAreaAtCursor();
+        WindowHelper.MoveToScreen(this, area);
+        var scale = WindowHelper.Scale(this);
         var max = Math.Min(area.Width * 0.96 - 2 * Space * scale, area.Height * 0.96 - Below * scale);
         var bitmap = QrCode.RenderText(text, (int)(CodeSize * scale), (int)Math.Ceiling(4 * scale), (int)max);
         var code = new Image { Source = bitmap, Width = bitmap.PixelWidth / scale, Height = bitmap.PixelHeight / scale };

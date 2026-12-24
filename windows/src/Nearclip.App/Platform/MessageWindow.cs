@@ -13,6 +13,12 @@ internal sealed class MessageWindow : IDisposable
     public uint TaskbarCreatedMessage { get; }
 
     public event Action? ClipboardChanged;
+    /// <summary>An app asks for a format that Nearclip promised (delayed rendering, DESIGN.md §9.1). It waits for the answer.</summary>
+    public event Action<uint>? RenderFormat;
+    /// <summary>This window goes away: what it promised has to be on the clipboard before.</summary>
+    public event Action? RenderAllFormats;
+    /// <summary>What this window put on the clipboard was replaced.</summary>
+    public event Action? ClipboardTaken;
     public event Action<int>? HotKey;
     public event Action? TaskbarCreated;
     public event Action? SettingsChanged;
@@ -20,6 +26,8 @@ internal sealed class MessageWindow : IDisposable
     public event Action? PowerChanged;
     /// <summary>The PC woke from sleep.</summary>
     public event Action? Woke;
+    /// <summary>The user logs off, or the PC shuts down. Windows ends the process soon after.</summary>
+    public event Action? SessionEnds;
     public event Action<uint, IntPtr, IntPtr>? Message;
     /// <summary>Command line forwarded by a later launch (see <see cref="Program"/>).</summary>
     public event Action<IReadOnlyList<string>>? CommandLine;
@@ -51,6 +59,15 @@ internal sealed class MessageWindow : IDisposable
                 case Native.WM_CLIPBOARDUPDATE:
                     ClipboardChanged?.Invoke();
                     return IntPtr.Zero;
+                case Native.WM_RENDERFORMAT:
+                    RenderFormat?.Invoke((uint)wParam);
+                    return IntPtr.Zero;
+                case Native.WM_RENDERALLFORMATS:
+                    RenderAllFormats?.Invoke();
+                    return IntPtr.Zero;
+                case Native.WM_DESTROYCLIPBOARD:
+                    ClipboardTaken?.Invoke();
+                    return IntPtr.Zero;
                 case Native.WM_HOTKEY:
                     HotKey?.Invoke((int)wParam);
                     return IntPtr.Zero;
@@ -62,6 +79,9 @@ internal sealed class MessageWindow : IDisposable
                     if (wParam == Native.PBT_APMPOWERSTATUSCHANGE) PowerChanged?.Invoke();
                     else if (wParam == Native.PBT_APMRESUMEAUTOMATIC) Woke?.Invoke();
                     break;
+                case Native.WM_ENDSESSION:
+                    if (wParam != IntPtr.Zero) SessionEnds?.Invoke();
+                    return IntPtr.Zero;
                 case Native.WM_COPYDATA:
                     var data = Marshal.PtrToStructure<Native.COPYDATASTRUCT>(lParam);
                     if (data.dwData != Program.ForwardTag || data.lpData == IntPtr.Zero || data.cbData < 2) break;

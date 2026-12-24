@@ -33,6 +33,16 @@ internal static class Format
         return TextTools.MediumDate(e.Start, culture) + (e.AllDay ? "" : " " + TextTools.ShortTime(e.Start, culture));
     }
 
+    /// <summary>"Dec 31, 2026 3:30 PM" for a moment (DESIGN.md §9.3).</summary>
+    public static string FullTime(long ms) => EventTime(new CalendarEvent("", Local(ms), false));
+
+    /// <summary>"Dec 31, 2026"</summary>
+    public static string Date(DateOnly day) => TextTools.MediumDate(day.ToDateTime(TimeOnly.MinValue), Regional);
+
+    /// <summary>The user's languages the way a browser sends them: "ko-KR, en-US;q=0.9".</summary>
+    public static string AcceptedLanguages => string.Join(", ", Windows.System.UserProfile.GlobalizationPreferences.Languages.Take(5)
+        .Select((language, i) => i == 0 ? language : FormattableString.Invariant($"{language};q={1 - i / 10.0:0.0}")));
+
     public static string Relative(long ms)
     {
         var delta = DateTime.Now - Local(ms);

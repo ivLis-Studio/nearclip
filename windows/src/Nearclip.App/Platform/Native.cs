@@ -9,6 +9,9 @@ internal static partial class Native
     public const int WM_SETTINGCHANGE = 0x001A;
     public const int WM_HOTKEY = 0x0312;
     public const int WM_CLIPBOARDUPDATE = 0x031D;
+    public const int WM_RENDERFORMAT = 0x0305;
+    public const int WM_RENDERALLFORMATS = 0x0306;
+    public const int WM_DESTROYCLIPBOARD = 0x0307;
     public const int WM_COMMAND = 0x0111;
     public const int WM_USER = 0x0400;
     public const int WM_APP = 0x8000;
@@ -18,6 +21,7 @@ internal static partial class Native
     public const int WM_DPICHANGED = 0x02E0;
     public const int WM_THEMECHANGED = 0x031A;
     public const int WM_COPYDATA = 0x004A;
+    public const int WM_ENDSESSION = 0x0016;
     public const int WM_POWERBROADCAST = 0x0218;
     public const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
     public const int PBT_APMRESUMEAUTOMATIC = 0x0012;
@@ -100,6 +104,17 @@ internal static partial class Native
         public RECT rcWork;
         public uint dwFlags;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HIGHCONTRAST
+    {
+        public int cbSize;
+        public uint dwFlags;
+        public IntPtr lpszDefaultScheme;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LASTINPUTINFO { public uint cbSize, dwTime; }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct NOTIFYICONDATA
@@ -228,9 +243,11 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint uFormat);
     [DllImport("user32.dll")] public static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
     [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")] public static extern int CountClipboardFormats();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterClipboardFormat(string lpszFormat);
     [DllImport("user32.dll")] public static extern uint EnumClipboardFormats(uint format);
     [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
+    [DllImport("user32.dll")] public static extern IntPtr GetOpenClipboardWindow();
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -239,6 +256,9 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, [Out] char[] className, int size);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
@@ -263,6 +283,9 @@ internal static partial class Native
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
     [DllImport("user32.dll")] public static extern short GetKeyState(int nVirtKey);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
+    [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref HIGHCONTRAST pvParam, uint fWinIni);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetKeyNameText(int lParam, [Out] char[] lpString, int cchSize);
     [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
     [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int dwProcessId);
@@ -289,6 +312,7 @@ internal static partial class Native
     public const uint IMAGE_ICON = 1;
     public const uint LR_LOADFROMFILE = 0x10;
     public const int SM_CXSMICON = 49;
+    public const int SM_SWAPBUTTON = 23;
 
     // shell32 -----------------------------------------------------------------------------------------------
 
@@ -298,6 +322,26 @@ internal static partial class Native
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint DragQueryFile(IntPtr hDrop, uint iFile, [Out] char[]? lpszFile, uint cch);
 
     public const int VK_LBUTTON = 0x01, VK_RBUTTON = 0x02;
+    public const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_INSERT = 0x2D, VK_LWIN = 0x5B, VK_RWIN = 0x5C;
+
+    /// <summary>Whether a mouse button is down, whatever the mouse is over.</summary>
+    public static bool MouseButtonDown() => GetAsyncKeyState(VK_LBUTTON) < 0 || GetAsyncKeyState(VK_RBUTTON) < 0;
+
+    /// <summary>How many milliseconds ago somebody last pressed a key or touched the mouse, in any app. What it was stays unknown.</summary>
+    public static uint SinceInput()
+    {
+        var last = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+        return GetLastInputInfo(ref last) ? (uint)Environment.TickCount - last.dwTime : uint.MaxValue;
+    }
+
+    public const uint SPI_GETHIGHCONTRAST = 0x42, HCF_HIGHCONTRASTON = 1;
+
+    /// <summary>Whether Windows shows a contrast theme.</summary>
+    public static bool IsHighContrast()
+    {
+        var info = new HIGHCONTRAST { cbSize = Marshal.SizeOf<HIGHCONTRAST>() };
+        return SystemParametersInfo(SPI_GETHIGHCONTRAST, (uint)info.cbSize, ref info, 0) && (info.dwFlags & HCF_HIGHCONTRASTON) != 0;
+    }
 
     // kernel32 ----------------------------------------------------------------------------------------------
 
@@ -311,6 +355,9 @@ internal static partial class Native
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern bool QueryFullProcessImageName(IntPtr hProcess, uint flags, [Out] char[] exeName, ref uint size);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+    [DllImport("advapi32.dll")] public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll")] public static extern bool GetTokenInformation(IntPtr token, int kind, IntPtr info, int size, out int needed);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateEvent(IntPtr attrs, bool manualReset, bool initialState, string? name);
     [DllImport("kernel32.dll")] public static extern bool SetEvent(IntPtr hEvent);
     [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
@@ -318,6 +365,8 @@ internal static partial class Native
     [DllImport("ole32.dll")] public static extern int CoWaitForMultipleObjects(uint flags, uint timeout, uint count, IntPtr[] handles, out uint index);
 
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    public const uint TOKEN_QUERY = 0x0008;
+    public const int TokenIntegrityLevel = 25;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct SYSTEM_POWER_STATUS
@@ -373,5 +422,31 @@ internal static partial class Native
         var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         GetMonitorInfo(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), ref mi);
         return mi;
+    }
+
+    /// <summary>The integrity level of a process: 0x2000 for most, 0x3000 for one that runs as an administrator. Null: Windows does not tell, which
+    /// means that it has more rights than this one.</summary>
+    static int? LevelOf(IntPtr process)
+    {
+        if (!OpenProcessToken(process, TOKEN_QUERY, out var token)) return null;
+        // It is the last number of a SID, S-1-16-8192 for example. The SID comes right after the structure that points to it.
+        var label = Marshal.AllocHGlobal(64);
+        try { return GetTokenInformation(token, TokenIntegrityLevel, label, 64, out _) ? Marshal.ReadInt32(Marshal.ReadIntPtr(label), 8) : null; }
+        finally
+        {
+            Marshal.FreeHGlobal(label);
+            CloseHandle(token);
+        }
+    }
+
+    /// <summary>Whether a window belongs to a program with more rights than Nearclip, one that runs as an administrator for example. Windows drops key presses
+    /// from Nearclip on their way there, and does not tell Nearclip what the user presses in it.</summary>
+    public static bool HasMoreRights(IntPtr hWnd)
+    {
+        GetWindowThreadProcessId(hWnd, out var pid);
+        var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (process == IntPtr.Zero) return true;
+        try { return !(LevelOf(process) <= LevelOf(GetCurrentProcess())); }
+        finally { CloseHandle(process); }
     }
 }

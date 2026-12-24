@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using Microsoft.UI.Dispatching;
@@ -26,6 +27,10 @@ internal sealed class AppHost
     OnboardingWindow? _onboarding;
     PairPromptWindow? _promptWindow;
     QrWindow? _qr;
+    QueueWindow? _queue;
+    ViewerWindow? _viewer;
+    /// <summary>Every share has a window of its own.</summary>
+    readonly HashSet<ShareWindow> _shares = [];
     readonly DispatcherQueueTimer _minute;
     bool _quitting;
 
@@ -37,8 +42,12 @@ internal sealed class AppHost
     public FlyoutWindow? Flyout { get; private set; }
     public string DataDirectory { get; }
     public static string AppVersion => Assembly.GetExecutingAssembly().GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.0.0";
-    public bool HotKeyRegistered => _hotkey.IsRegistered;
-    public string HotKeyText => HotKeyService.Describe(Settings.HotKeyModifiers, Settings.HotKeyKey);
+    public PasteInOrder InOrder { get; }
+    public ItemShortcuts Shortcuts { get; }
+    public HotKey HistoryKeys => new(Settings.HotKeyModifiers, Settings.HotKeyKey);
+    public bool HotKeyRegistered => _hotkey.IsRegistered(HotKeyService.History);
+    public bool QueueKeysRegistered => _hotkey.IsRegistered(HotKeyService.Queue);
+    public string HotKeyText => HistoryKeys.ToString();
 
     public ElementTheme Theme => Settings.Theme switch { "light" => ElementTheme.Light, "dark" => ElementTheme.Dark, _ => ElementTheme.Default };
 
@@ -61,6 +70,7 @@ internal sealed class AppHost
 #endif
         var tailnet = new TailnetOptions(Path.Combine(dataDirectory, "tailnet"), tailnetControl,
             Environment.GetEnvironmentVariable("NEARCLIP_TAILNET_LOG"), TestMode: !string.IsNullOrEmpty(tailnetControl));
+        var secrets = new DpapiSecretStore(Path.Combine(dataDirectory, "state", "secrets"));
         Node = new NearclipNode(new NearclipNode.Options
         {
             StateDirectory = Path.Combine(dataDirectory, "state"),
@@ -69,17 +79,19 @@ internal sealed class AppHost
             Model = DeviceModel(),
             AppVersion = AppVersion,
             Port = int.TryParse(Environment.GetEnvironmentVariable("NEARCLIP_PORT"), out var p) ? p : Wire.DefaultPort,
-            SecretStore = new DpapiSecretStore(Path.Combine(dataDirectory, "state", "secrets")),
+            SecretStore = secrets,
             Discovery = Discovery,
             Tailnet = tailnet,
         });
-        Model = new AppModel(Node, settings, dispatcher);
+        Model = new AppModel(Node, settings, dispatcher, secrets);
         _messages = new MessageWindow(Program.InstanceKey);
         _messages.CommandLine += HandleArgs;
         _clipboard = new ClipboardService(_messages, dispatcher)
         {
             IsPaused = () => Settings.Paused,
             IgnoredApps = () => Settings.IgnoredApps,
+            DetectSensitive = text => Settings.DetectSensitive ? SensitiveText.Detect(text) : null,
+            ClearsSensitive = () => Settings is { DetectSensitive: true, ClearSensitive: true },
             // Large images: the other devices show "Receiving…" while this PC encodes (PROTOCOL.md §6.6).
             ImageStarting = () => Model?.AnnounceImage(),
             ImageCancelled = id => Model?.CancelImage(id),
@@ -88,7 +100,6 @@ internal sealed class AppHost
         _clipboard.Changed += Model.ClipboardChanged;
         Model.WriteClipboard = (clip, blob, always) => _clipboard.WriteAsync(clip, blob, always);
         Model.ReplacedKnownContent = () => _clipboard.ReplacedKnownContent;
-        Model.WriteText = text => _clipboard.WriteTextAsync(text);
         Model.WriteFiles = (batch, paths) => _clipboard.WriteFiles(batch, paths);
         Model.OnReceive = ShowToast;
         Model.OnShownTransfer = t =>
@@ -106,14 +117,18 @@ internal sealed class AppHost
         Model.OnActivity = () => _tray?.Pulse();
         Model.OnPairPrompt = ShowPairPrompt;
         Model.Changed += OnModelChanged;
+        Model.InOrder = InOrder = new PasteInOrder(Model, _clipboard, dispatcher);
+        InOrder.Changed += OnListChanged;
         _tray = new TrayIcon(_messages, Path.Combine(AppContext.BaseDirectory, "Assets"));
         _tray.LeftClick += () => Flyout?.ToggleNearTray(_tray.Bounds());
         _tray.RightClick += ShowTrayMenu;
         _hotkey = new HotKeyService(_messages);
-        _hotkey.Pressed += () => Flyout?.ShowFromShortcut();
+        _hotkey.Pressed += OnHotKey;
+        Shortcuts = new ItemShortcuts(settings, _hotkey);
         _messages.SettingsChanged += () => { if (Settings.Theme == "system") ApplyTheme(); };
         _messages.PowerChanged += UpdatePower;
         _messages.Woke += OnMinute;
+        _messages.SessionEnds += Quit;
         _minute = dispatcher.CreateTimer();
         _minute.Interval = TimeSpan.FromMinutes(1);
         _minute.Tick += (_, _) => OnMinute();
@@ -141,11 +156,21 @@ internal sealed class AppHost
         Node.NetworkChanged();
     }
 
-    /// <summary>Every minute and when the PC wakes: the battery, and a pause that may be over.</summary>
+    /// <summary>Every minute and when the PC wakes: the battery, a pause that may be over, and the time zone.</summary>
     void OnMinute()
     {
         UpdatePower();
         Model.CheckPause();
+        TimeZoneInfo.ClearCachedData(); // the hours of a rule go by the clock on the wall (PROTOCOL.md §14.5)
+        // With App lock on, what still shows is covered when its time is up.
+        if (Model.IsLocked) CoverHistory();
+    }
+
+    /// <summary>The history is locked now: the large view closes, and the card for pasting in order hides its texts.</summary>
+    void CoverHistory()
+    {
+        _viewer?.Dismiss();
+        _queue?.Refresh();
     }
 
     void UpdatePower()
@@ -153,18 +178,23 @@ internal sealed class AppHost
         var power = PowerState.Read();
         Node.SetBattery(power.Level, power.Charging);
         Model.ImageReader.Allow(Settings.SearchImages && !power.BatterySaver);
+        Model.QrCodes.Allow(!power.BatterySaver);
     }
 
     public void Start(string[] args)
     {
-        Log.Write($"Nearclip {AppVersion} starting ({string.Join(' ', args)})");
+        // Without a pairing link, which has a ticket in it.
+        Log.Write($"Nearclip {AppVersion} starting ({string.Join(' ', args.Where(a => a.StartsWith("--")))})");
         if (!PackageInfo.IsPackaged) RegisterLinkProtocol(); // the Store edition declares nearclip: in its manifest
-        _hotkey.Register(Settings.HotKeyModifiers, Settings.HotKeyKey);
+        _hotkey.Register(HotKeyService.History, HistoryKeys);
+        _hotkey.Register(HotKeyService.Queue, Settings.QueueHotKey);
+        Shortcuts.Follow(Model.History, Clock.NowMs());
         CaptureGuard.Set(Settings.HideInCapture, _messages.Handle);
         Flyout = new FlyoutWindow();
         ApplyTheme();
         Model.Start();
         UpdatePower();
+        NetworkCost.Watch(on => Node.SetMetered(on));
         _minute.Start();
         UpdateTray();
         if (!Settings.LoginItemInitialized)
@@ -174,7 +204,9 @@ internal sealed class AppHost
             Settings.Save();
         }
         var background = args.Contains("--background") || PackageInfo.StartedAtSignIn();
-        if (!Settings.OnboardingDone && !background && !args.Contains("--show")) ShowOnboarding();
+        // Who opens a backup or shares something wants just that. The introduction comes with the next start.
+        var opens = args.Contains("--show") || args.Contains("--share") || args.Any(IsBackup);
+        if (!Settings.OnboardingDone && !background && !opens) ShowOnboarding();
         HandleArgs(args);
     }
 
@@ -219,10 +251,19 @@ internal sealed class AppHost
                 else _addDevice?.AddView.PrefillPairingLink(a);
                 continue;
             }
+            if (IsBackup(a))
+            {
+                ShowSettings("history");
+                if (_settingsWindow is not null) _ = BackupDialog.RestoreAsync(_settingsWindow, a);
+                continue;
+            }
             switch (a)
             {
                 case "--show":
                     Show(Next() ?? "flyout");
+                    break;
+                case "--share": // the name of the folder with the content (Platform\ShareTarget.cs)
+                    ShowShare(Next() ?? "");
                     break;
                 case "--theme":
                     Settings.Theme = Next() ?? "system";
@@ -266,6 +307,7 @@ internal sealed class AppHost
         {
             case "flyout": if (Flyout is { IsOpen: false }) Flyout.ToggleNearTray(_tray.Bounds()); break;
             case "shortcut": Flyout?.ShowFromShortcut(); break;
+            case "queue": InOrder.Toggle(); break;
             case "settings": ShowSettings(parts.Length > 1 ? parts[1] : "general"); break;
             case "transfers": ShowTransfers(); break;
             case "add":
@@ -290,7 +332,7 @@ internal sealed class AppHost
 
     public void ApplyTheme()
     {
-        foreach (var w in new Window?[] { Flyout, _toast, _fileTransfers, _settingsWindow, _addDevice, _onboarding, _promptWindow, _qr })
+        foreach (var w in new Window?[] { Flyout, _toast, _fileTransfers, _settingsWindow, _addDevice, _onboarding, _promptWindow, _qr, _queue, _viewer }.Concat(_shares))
             if (w is not null) WindowHelper.ApplyTheme(w, Theme);
     }
 
@@ -312,6 +354,43 @@ internal sealed class AppHost
         WindowHelper.ApplyTheme(window, Theme);
         window.Present();
     }
+
+    /// <summary>An item of the history in a window of its own (DESIGN.md §9.3).</summary>
+    /// <param name="ids">The items the arrow keys go through.</param>
+    public void ShowViewer(ClipItem item, IReadOnlyList<string> ids)
+    {
+        if (_viewer is null)
+        {
+            var window = new ViewerWindow();
+            window.Closed += (_, _) => { if (_viewer == window) _viewer = null; };
+            _viewer = window;
+            WindowHelper.ApplyTheme(window, Theme);
+        }
+        _viewer.Show(item, ids);
+    }
+
+    public bool IsViewing => _viewer is not null;
+
+    /// <summary>A file to open that is a backup (DESIGN.md §9.11).</summary>
+    static bool IsBackup(string argument) => argument.EndsWith(BackupDialog.Extension, StringComparison.OrdinalIgnoreCase) && Path.IsPathFullyQualified(argument);
+
+    /// <summary>What another app shares (DESIGN.md §9.16).</summary>
+    void ShowShare(string id)
+    {
+        if (SharedContent.Open(id) is not { } content)
+        {
+            SharedContent.Delete(id);
+            return;
+        }
+        var window = new ShareWindow(id, content);
+        window.Closed += (_, _) => _shares.Remove(window);
+        _shares.Add(window);
+        WindowHelper.ApplyTheme(window, Theme);
+        window.Present();
+    }
+
+    /// <summary>The history or the large view that belongs to it.</summary>
+    public bool ShowsHistory(IntPtr window) => new Window?[] { Flyout, _viewer }.OfType<Window>().Any(w => WindowHelper.Hwnd(w) == window);
 
     public void ShowSettings(string page)
     {
@@ -389,8 +468,29 @@ internal sealed class AppHost
         if (Flyout is { IsOpen: false }) Flyout.ToggleNearTray(_tray.Bounds());
     }
 
-    /// <summary>The history opened or closed, in the corner where the toasts are.</summary>
-    public void HistoryMoved() => _toast?.HistoryMoved();
+    /// <summary>The history opened or closed, in the corner where the toasts and the card for pasting in order are.</summary>
+    public void HistoryMoved()
+    {
+        _queue?.HistoryMoved();
+        _viewer?.HistoryMoved();
+        _toast?.HistoryMoved();
+    }
+
+    /// <summary>The card for pasting in order came, went or changed its size. Toasts stay above it.</summary>
+    public void QueueMoved() => _toast?.QueueMoved();
+
+    /// <summary>What stands in the corner above the tray: the history and the card for pasting in order.</summary>
+    public IEnumerable<Window> InTheCorner => new Window?[] { Flyout, _queue }.OfType<Window>().Where(w => w.AppWindow.IsVisible);
+
+    void OnListChanged()
+    {
+        if (_queue is null && InOrder.Queue is not null)
+        {
+            _queue = new QueueWindow();
+            WindowHelper.ApplyTheme(_queue, Theme);
+        }
+        _queue?.Refresh();
+    }
 
     /// <summary>Inviter side of code pairing: a dialog in the Add-device window, or a small always-on-top window.</summary>
     void ShowPairPrompt(PairPrompt prompt) => ShowPairPrompt(prompt, preview: false);
@@ -410,13 +510,24 @@ internal sealed class AppHost
     {
         Flyout?.Hide();
         var paused = Settings.Paused;
-        const uint pause = 10;
+        const uint pause = 10, list = 20;
         var choices = AppModel.PauseChoices;
+        var queue = InOrder.Queue;
         var choice = _tray.ShowMenu(x, y,
         [
             new(0, Loc.Plain(Model.StatusLine), Enabled: false),
             new(0, null),
             new(1, Loc.Raw("Menu_Open")),
+            // While a list is open, the way to its buttons with the keyboard. The first entry gives the focus to the card.
+            queue is null ? new(7, Loc.Raw("QueueTitle"))
+                : new(0, Loc.Raw("QueueTitle"), Submenu: new TrayIcon.MenuItem[]
+                {
+                    new(list, Loc.Plain(Loc.F("QueueProgress", queue.DoneCount, queue.Items.Count))),
+                    new(0, null),
+                    new(list + 1, Loc.Raw("QueueBack"), Enabled: queue.CanStepBack),
+                    new(list + 2, Loc.Raw("QueueSkip"), Enabled: queue.Next is not null),
+                    new(list + 3, Loc.Raw("QueueEnd")),
+                }),
             new(2, Loc.Raw("AddDevice_Ellipsis")),
             paused ? new(3, Loc.Raw("Resume"))
                 : new(0, Loc.Raw("PauseSyncing"), Submenu: choices.Select((c, i) => new TrayIcon.MenuItem(pause + (uint)i, Loc.Plain(c.Text))).ToList()),
@@ -433,13 +544,24 @@ internal sealed class AppHost
             case 4: ShowSettings("general"); break;
             case 5: Quit(); break;
             case 6: ShowTransfers(); break;
+            case 7: InOrder.Toggle(); break;
+            case list: _queue?.TakeFocus(); break;
+            case > list:
+                if (choice == list + 1) InOrder.Do((q, now) => q.StepBack(now));
+                else if (choice == list + 2) InOrder.Do((q, now) => q.Skip(now));
+                else InOrder.End();
+                // Back to where the user was pasting.
+                Native.SetForegroundWindow(InOrder.LastApp);
+                break;
             case >= pause: Model.PauseFor(choices[choice - pause].Time); break;
         }
     }
 
     void OnModelChanged(ModelChange change)
     {
+        if (change.HasFlag(ModelChange.History)) Shortcuts.Follow(Model.History, Clock.NowMs());
         if (change.HasFlag(ModelChange.Settings)) UpdatePower(); // "Search text in images" may be on or off now
+        if (change.HasFlag(ModelChange.Settings) && Model.IsLocked) CoverHistory();
         if (change.HasFlag(ModelChange.Online) || change.HasFlag(ModelChange.Members) || change.HasFlag(ModelChange.Settings) || change == ModelChange.All)
             UpdateTray();
         if (change.HasFlag(ModelChange.Prompt) && Model.PairPrompt is null) _promptWindow?.Dismissed();
@@ -447,25 +569,82 @@ internal sealed class AppHost
 
     void UpdateTray() => _tray.SetState("Nearclip — " + Model.StatusLine, Settings.Paused);
 
-    public bool SetHotKey(uint modifiers, uint key)
+    // ------------------------------------------------------------------ shortcuts
+
+    void OnHotKey(int id)
     {
-        var ok = _hotkey.Register(modifiers, key);
-        if (ok)
-        {
-            Settings.HotKeyModifiers = modifiers;
-            Settings.HotKeyKey = key;
-            Settings.Save();
-        }
-        else
-        {
-            _hotkey.Register(Settings.HotKeyModifiers, Settings.HotKeyKey);
-        }
-        return ok;
+        if (id == HotKeyService.History) Flyout?.ShowFromShortcut();
+        else if (id == HotKeyService.Queue) InOrder.Toggle();
+        else if (Shortcuts.ClipOf(id) is { } clip) _ = PasteItemAsync(clip);
     }
 
-    public void SuspendHotKey() => _hotkey.Unregister();
+    /// <summary>Whether nothing of Nearclip, Windows or another program uses these keys.</summary>
+    /// <param name="item">The pinned item they are for, whose own keys do not count.</param>
+    public bool AreFree(HotKey keys, ClipItem? item = null) =>
+        keys != HistoryKeys && keys != Settings.QueueHotKey && !Shortcuts.IsUsed(keys, item) && _hotkey.IsFree(keys);
 
-    public void ResumeHotKey() => _hotkey.Register(Settings.HotKeyModifiers, Settings.HotKeyKey);
+    /// <summary>The shortcut for the history. False: the keys are in use, and the old ones stay.</summary>
+    public bool SetHistoryKeys(HotKey keys)
+    {
+        ResumeHotKeys();
+        if (keys == HistoryKeys && HotKeyRegistered) return true;
+        if ((keys != HistoryKeys && !AreFree(keys)) || !_hotkey.Register(HotKeyService.History, keys)) return false;
+        (Settings.HotKeyModifiers, Settings.HotKeyKey) = (keys.Modifiers, keys.Key);
+        Settings.Save();
+        return true;
+    }
+
+    /// <summary>The shortcut for pasting in order, which can also be removed (DESIGN.md §9.1).</summary>
+    public bool SetQueueKeys(HotKey keys)
+    {
+        ResumeHotKeys();
+        if (keys == Settings.QueueHotKey && QueueKeysRegistered) return true;
+        if (keys.IsSet && ((keys != Settings.QueueHotKey && !AreFree(keys)) || !_hotkey.Register(HotKeyService.Queue, keys))) return false;
+        if (!keys.IsSet) _hotkey.Unregister(HotKeyService.Queue);
+        Settings.QueueHotKey = keys;
+        Settings.Save();
+        return true;
+    }
+
+    /// <summary>While new keys are being pressed.</summary>
+    public void SuspendHotKeys() => _hotkey.Suspend();
+
+    public void ResumeHotKeys() => _hotkey.Resume();
+
+    /// <summary>The shortcut of a pinned item (DESIGN.md §9.2): copies it like choosing it in the history, and pastes it into the app in
+    /// front.</summary>
+    async Task PasteItemAsync(string id)
+    {
+        if (Model.IsLocked)
+        {
+            if (Flyout is { IsOpen: false }) Flyout.ShowFromShortcut();
+            return;
+        }
+        if (Model.FindPinned(id) is not { } item) return;
+        // Alt or Win let go of without another key would open a menu in that app. This key means nothing.
+        Press(0xE8);
+        if (await InOrder.PasteFirstAsync(item, PasteInFrontAsync)) return;
+        if (await Model.PutAsync(item, pastList: true)) await PasteInFrontAsync();
+    }
+
+    /// <summary>Presses Ctrl+V once the user has let go of the shortcut. False: that took too long, or Windows does not let Nearclip press
+    /// keys in that app. Then a toast says that the item is copied.</summary>
+    async Task<bool> PasteInFrontAsync()
+    {
+        var takes = !Native.HasMoreRights(Native.GetForegroundWindow());
+        for (var i = 0; takes && AModifierIsDown(); i++)
+        {
+            await Task.Delay(20);
+            takes = i < 50;
+        }
+        if (takes) PressPaste();
+        else SayCopied();
+        return takes;
+
+        static bool AModifierIsDown() => new[] { Native.VK_SHIFT, Native.VK_CONTROL, Native.VK_MENU, Native.VK_LWIN, Native.VK_RWIN }.Any(k => Native.GetAsyncKeyState(k) < 0);
+    }
+
+    void SayCopied() => Toast(force: true)?.ShowCopied(Loc.F("ShortcutCopied", "Ctrl+V"));
 
     /// <summary>Starts a fresh copy (after a language change) and quits this one.</summary>
     public void Restart(string args)
@@ -486,7 +665,8 @@ internal sealed class AppHost
         }
         catch (Exception e)
         {
-            Log.Write("open link failed: " + e.Message);
+            // The message has the whole address in it.
+            Log.Write("open link failed: " + ((e as Win32Exception)?.NativeErrorCode.ToString() ?? e.GetType().Name));
             return false;
         }
     }
@@ -497,16 +677,22 @@ internal sealed class AppHost
         if (!Native.IsWindow(target)) return;
         Native.SetForegroundWindow(target);
         await Task.Delay(120);
-        var inputs = new[]
-        {
-            Key(0x11, false), Key(0x56, false), Key(0x56, true), Key(0x11, true),
-        };
+        if (Native.HasMoreRights(target)) SayCopied();
+        else PressPaste();
+    }
+
+    static void PressPaste() => Press(Native.VK_CONTROL, 'V');
+
+    /// <summary>Presses keys together, and lets go of them the other way round.</summary>
+    static void Press(params int[] keys)
+    {
+        var inputs = keys.Select(k => Key(k, 0)).Concat(keys.Reverse().Select(k => Key(k, Native.KEYEVENTF_KEYUP))).ToArray();
         Native.SendInput((uint)inputs.Length, inputs, System.Runtime.InteropServices.Marshal.SizeOf<Native.INPUT>());
 
-        static Native.INPUT Key(ushort vk, bool up) => new()
+        static Native.INPUT Key(int code, uint flags) => new()
         {
             type = Native.INPUT_KEYBOARD,
-            u = new Native.INPUTUNION { ki = new Native.KEYBDINPUT { wVk = vk, dwFlags = up ? Native.KEYEVENTF_KEYUP : 0 } },
+            u = new Native.INPUTUNION { ki = new Native.KEYBDINPUT { wVk = (ushort)code, dwFlags = flags } },
         };
     }
 
@@ -517,6 +703,8 @@ internal sealed class AppHost
         Log.Write("quitting");
         try
         {
+            Model.CommitDeletion();
+            InOrder.End();
             _hotkey.Dispose();
             _tray.Dispose();
             Node.Dispose();

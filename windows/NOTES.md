@@ -344,3 +344,122 @@ a PC with a battery, waking from sleep during a timed pause, no network at all, 
 right; the runner has no app for it), text recognition in other languages than English, Windows Hello, Mica, 200 % scaling
 (the runner offers up to 175 %, 150 % was seen), Windows 10 and ARM64.
 
+## 1.7: DESIGN §9, history, pasting in order and shortcuts in the app (2026-12-25)
+
+New: `Nearclip.Core/PasteQueue.cs` with `PasteQueueTests.cs`, `Model/PasteInOrder.cs`, `Model/AppModel.History.cs`, `Model/ItemShortcuts.cs`,
+`Model/LinkTitleReader.cs`, `Model/QrCodeReader.cs` (its base `ImageReader.cs` also reads the text in images), `Platform/CopyList.cs`,
+`Platform/QrScanner.cs`, `Platform/SourceApp.cs`, `Views/QueueWindow.xaml`, `Views/ViewerWindow.xaml`, `Views/ShortcutRecorder.cs`,
+`Controls/CaptionPanel.cs`, `Controls/PointerDrag.cs`, `Controls/ShortcutInput.cs`.
+
+Decisions / interpretations:
+
+- Pasting in order: while a list is open the clipboard holds a promise of the next item with the formats that keep clipboard managers and the
+  Windows clipboard history away. Answering WM_RENDERFORMAT counts in the clipboard sequence number but is not announced as a change, so
+  ClipboardService takes over the number each time. A copy that Windows has not announced yet is never overwritten. The promise waits for it.
+- The same content copied twice in a row is one item. Done items make room when the list is full (50 items, 256 MB). Sensitive text leaves the
+  list when it is over everywhere. As the next item it leaves the clipboard after three minutes, and the list waits for the user. A clipboard that a
+  password manager empties lets the list go on.
+- A right click only counts as a paste in terminals, and a click on Nearclip's own windows never does.
+- A browser reads the clipboard again for the page after it has asked once, and Windows only tells of the first time. So the card ticks a pasted item off at once, but the item
+  stays on the clipboard until the next paste is coming: Ctrl goes down again, or stays down although V has been up for 60 ms, or a mouse button is pressed. That is never
+  sooner than 120 ms after the last request. If none of it happens the next item follows after half a second. Shift only counts when the last paste was Shift+Insert, so that a capital
+  letter does not bring the next item. The end of the list waits in the same way before the clipboard gets back what it held.
+- The keys and buttons are looked at every 10 ms. For the next item, paste keys count from the last request for the item before it, because V can go down before the item is there.
+- When another program reads every change, requests say nothing about a paste. The paste keys alone tick the item off then, and the next one comes in the same way, but never sooner than
+  0.3 s after them. A click that no paste keys follow within 1.5 s may have been a paste with the mouse, and only then the card shows the hint about Skip. All of that ends when an item
+  is not read for two seconds.
+- At the end the clipboard gets back what it held, if that is in the history. Codes and sensitive text do not come back. Whatever did not come
+  from the list stays.
+- The place of the card is kept as the distance to the nearest corner, so that it fits any screen. While the history is open in its way the card
+  stands beside it. Its rows and the card itself are dragged by looking at the mouse 60 times a second (`Controls/PointerDrag.cs`), because Windows only
+  lets the active window keep the mouse and the card never is that.
+- The entry in the menu of the tray icon opens a submenu while there is a list. Its first line gives the focus to the card, which is the way to it
+  with the keyboard: Enter chooses a row, Delete takes it out, Alt or Ctrl with the arrows moves it, Esc goes back to the app.
+- A program with more rights than Nearclip, such as a terminal that runs as an administrator, hides its keys and clicks from Nearclip, and Windows drops keys that Nearclip presses there
+  (`Native.HasMoreRights` compares the integrity levels). `GetLastInputInfo` still says when there was any input, but not what. So when that program itself asks for the item, and there was
+  input after the item was put there and in the last second, that is a paste. The next item follows after 120 ms, because nothing shows when it is needed. When it cannot be told who asks,
+  as with Chromium, or when another program reads every change, the card shows the hint about Skip at once. While such a program is in front the card and its rows cannot be dragged.
+- Shortcuts of pinned items: Ctrl+A, C, V, X, Y, Z and Insert and the Alt keys of Windows are refused, although RegisterHotKey would take them. During a list
+  the item goes in front and the list goes on. In a program with more rights a toast says that it is copied, for "Paste after choosing" as well.
+- Folders are rows of the list, so the arrow keys reach them. Left and Right close and open them, F2 renames, Delete deletes.
+- The calendar of the filter shows whole months, and the days without items are off. `CalendarView` leaves out every day beyond its range, so a short history was an empty frame
+  with one day in it.
+- Deleting several items has no question any more, as it can be undone.
+- Every change of the history builds the list anew. It keeps the place, the selection and the focus. The arrow keys tell screen readers the row,
+  because the focus stays in the search box. The buttons on a row never take the focus, as they are gone with the next change.
+- A device that comes or goes does not build the list anew, only what the rows say about devices changes. An open menu belongs to one of the rows, and
+  rebuilding them took long enough to lose a click.
+- When Windows ends the session, the app quits as it does from its menu: a deletion that could still be undone becomes final, and the other devices hear of it.
+- A window goes to its screen first, and its size is worked out after that. Every screen can have its own scaling, which a window takes over when it arrives.
+- The large view shows at most 200,000 characters. It closes when App lock locks.
+- What QR codes say is stored by the SHA-256 of the picture, encrypted with DPAPI, and forgotten with the last copy of the picture.
+- A link that was copied before keeps its title without another request.
+- A `settings.json` that is in use is waited for, one second at most. After that Nearclip does not start, because with the settings of a new user it would delete everything
+  older than 30 days. A value that cannot be read, from a later version for example, costs only itself. A start that fails ends the process. Until 1.6 it stayed without
+  a window and kept the next start from working.
+- The log has no links in it. The messages of `HttpRequestException` and `Process.Start` name the address, so only the kind of error is written.
+
+Verified on the Mac: `PasteQueueTests.cs`, the type check and the XAML check, and the code of the model, the clipboard service, the list, the shortcuts, the
+history and the menus, unchanged, with stand-ins for WinUI and Win32 and real engines on 127.0.0.1, the three minutes of §14.8 in real time included.
+
+Seen on Windows Server 2025 (x64 Debug, hosted runner, `tools/acceptance/windows_ci.py`, 2026-12-25): pasting in order into Notepad and Edge with keys and with the
+menu, with a password, files, a code and a program that reads every change in between, shortcuts of pinned items, filters, folders, the large view, titles, QR codes,
+undo, the end of the session, and all of it in light, dark and contrast colors, Korean, German, 200 % text and 150 % scaling. Found and fixed there:
+
+- In a window that is never active a button gets the press and the focus, but no movement of the mouse while it is down. Rows of the card could not be dragged.
+- A row of a list that takes the focus brings its window to the front, even when another window of the app is in use. The history came to the front of the large view
+  with every copy, and the keys went there.
+- At 200 % text the list took so long to build that a click on Resume was lost when a device went offline at that moment.
+- Showing `ListViewItem`s again starts at the top. `Refresh` puts the first row that shows back where it was.
+- In a contrast theme Windows puts a plate behind every text that has a color of its own, and the plate ends where a text is cut off with "…". On the selected row the rest of a long
+  link could not be read. The rows take the colors of the list now (`Themed.FollowRow`), as `ListViewItemPresenter` hands them down.
+
+Still open, as the runner cannot show it: Mica, Windows 10 and ARM64, two screens with different scaling, dragging and pasting with a finger, Office and Phone Link as
+programs that read every change, real password managers, a program that runs as an administrator in front (everything does on the runner), Windows Hello, and QR codes
+on battery saver.
+
+For a later version, as it concerns every engine: when two devices dial each other at the same moment, one of the two connections is dropped (PROTOCOL §4.4). A text sent on
+that one comes with the catch-up instead, so it is in the history of the other device, but not on its clipboard, and no toast shows. With the C# engine this happened to
+1 of 40 texts sent right at `peer_up` and to none of 40 sent 20 ms or 300 ms later. It is probably, though not proven, why the step `toasts` failed once on the runner.
+Proposed for §4.4: "A live clip sent on a session that is closed as a duplicate is sent once more on the session that stays, still `live`. A receiver ignores an id it has."
+
+## 1.7: PROTOCOL §14, and files, rules, backups and the share sheet in the app (2026-12-25)
+
+Core (`src/Nearclip.Core`):
+
+- New: `GroupRules.cs` (names, links, rules, sizes) and `LinkTitles.cs` port `spec/group_rules.py` and `spec/link_titles.py`. `NearclipNode.Folders.cs` has folders and
+  titles, `NearclipNode.Rules.cs` what each device gets, `Backup.cs` and `NearclipNode.Backup.cs` backups. `WholeFile.cs` writes files for the user under another
+  name first, `WindowsFileName.cs` makes names from other devices valid, `RuleSummary.cs` is the line under a device.
+- What a member gets later (catch-up, restored pinned items) waits in `PeerSession.Backlog` and is written while less than 4 MiB are queued. A history with many
+  large pictures is never in memory at once, and neither is a backup.
+- A file for several devices is stored once and deleted when the last one is done with it. Until 1.6 it stayed in `state\transfers` for good; what is left from then
+  goes at the next start.
+
+Decisions / interpretations:
+
+- Rules: of two with the same `ts` the one with the greater `rule_key` wins. By hand means a receipt with one recipient. What a rule, a retention or "Sync images" left out
+  is asked for again once that changes.
+- Titles: a public name whose DNS answer points into the local network is still asked, because only a server with a valid certificate for that name ever sees the request.
+  The host is checked as it is written and as `Uri.IdnHost` gives it: for "192.168.0.１" .NET asks 192.168.0.1.
+- A file that was taken already only waits for Wi-Fi because of the limit for mobile data. A cost that Windows does not know (some VPNs) counts as not metered.
+- Restored items do not count toward the 1,000 items of the history.
+- A picture that is broken is left out of a backup instead of failing it.
+- Devices that send nonsense (`HostileTests.cs`): times count from 1 to 2^53 - 1, 20,000 deletions and 1,000 members are kept, eight pictures of a device are put together at a
+  time, and a deletion that is forgotten at once is not passed on. A `state.json` that is in use is waited for. When it stays so the node does not start, because a new identity
+  would cost the group.
+- One `want` names at most 500 clips, because a Mac before 1.7 answers no more of a message.
+- Titles in Big5: .NET has no table with the characters of Hong Kong, so those few come out wrong. The other platforms read Big5-HKSCS.
+- Names of files: "_" for what Windows does not take and in front of device names, shortened so that the path has at most 259 characters.
+- The share sheet starts a process for every share (`Platform/ShareTarget.cs`). A ShareOperation belongs to the thread that asked for it, and ReportCompleted brings back the
+  app the content comes from. So that process collects the content into a folder, starts `Nearclip.exe --share <name>`, which finds the running instance, and
+  reports when the folder is gone. Files are not copied: the other app keeps them until the window is closed.
+- "All my devices" sends a text or picture like a new copy (rules apply), single devices get it by hand with a receipt. Files are ordinary transfers either way.
+
+Verified on the Mac:
+
+- Unit tests (404), C# interop (38/38), with 1.6 (40/40), and the scenarios of §14 with Swift (54/54) and Kotlin (32/32). The tests also pass with CRLF files, as Windows
+  checks them out.
+- The code of the model, unchanged, with stand-ins for WinUI and Win32 and real engines on 127.0.0.1: received files (names, numbers, a folder that goes and comes back),
+  metered connections, the lines of rules, sharing texts, pictures, files and folders to all and to single devices, restoring. The rule editor, the backup dialog and the
+  share window in the same way: every step, wrong passwords, closing in the middle, a second dialog, App lock, devices that come and go.
+- Pages of 1 MiB made to be slow for the title parser: 21 ms at most, and four times the size takes four times as long.

@@ -24,7 +24,7 @@ Requires the .NET 10 SDK.
 
 ```sh
 cd windows
-dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj   # 263 tests
+dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj   # 448 tests
 dotnet run --project tests/Nearclip.Core.Tests                               # the same, where dotnet test is unavailable
 dotnet build Nearclip.slnx                                                   # Core + CLI + tests (the app is skipped for Any CPU)
 dotnet build src/Nearclip.Cli/Nearclip.Cli.csproj -c Release
@@ -51,11 +51,15 @@ The 1.4 additions (PROTOCOL.md §12) are there too: `clear`, `pin`, `snippet`, `
 sensitive-text detector), the `file_batch` event (the batch is exported to `<state>/batches/<batch>/`) and the new
 fields of `clip`, `history` and `members`. Copied files are received automatically, and the repair grace is 0 so
 `members` reports `repair` at once. `--platform <name>` sets the platform the peer announces (default `cli`) and
-`--app-version <version>` its Nearclip version (default 1.4.0).
+`--app-version <version>` its Nearclip version (default 1.7.0).
 
 For 1.6 (PROTOCOL.md §13) it has `open`, `open_answer`, `open_links`, `battery`, `image_text`, `photo_location`, `check` and
 `text_tools`, and reports `open_result`, `open_request`, `peer_status`, `image_text` and `check`. It opens nothing itself: it
 answers requests the way `open_answer` says.
+
+For 1.7 (PROTOCOL.md §14) it has the commands and events of §9 for folders, titles of links, rules, files without asking, backups and
+`vector`, which runs one case of the files in `spec/`. `--local-time <weekday>,<minute>,<second>` starts its local time there (1 = Monday, minute
+of the day), for rules with hours. With `metered` on, every session counts as mobile data.
 
 ## Build, run and publish the app (Windows 10 1809+ / Windows 11)
 
@@ -84,8 +88,10 @@ WM_COPYDATA to its hidden window) and exits.
 | Argument | Effect |
 |---|---|
 | `nearclip://pair?…` | pair with the device that showed this QR link (also registered as the `nearclip:` URL handler) |
+| `C:\…\<name>.nearclip` | restore this backup (the Microsoft Store edition is registered for the file type) |
+| `--share <32 hex digits>` | show what was shared: the content is in `%TEMP%\Nearclip\Share\<digits>\share.json` (`{"text":…}`, `{"image":"<file beside it>"}` or `{"files":["<path>",…]}`), in the Store edition in the package's temporary folder. This is how the share sheet hands it over |
 | `--background` | start in the notification area only (used by "Open at login") |
-| `--show <surface>` | open a surface: `flyout`, `shortcut`, `add`, `add:address`, `settings` or `settings:<general, devices, privacy, history, about>`, `transfers`, `onboarding:<0, 1, 2>`, and the previews `toast`, `prompt:<name>` and `merge:<name>` (the prompt for merging two groups while a device is away) |
+| `--show <surface>` | open a surface: `flyout`, `shortcut`, `queue` (starts or ends pasting in order), `add`, `add:address`, `settings` or `settings:<general, devices, privacy, history, about>`, `transfers`, `onboarding:<0, 1, 2>`, and the previews `toast`, `prompt:<name>` and `merge:<name>` (the prompt for merging two groups while a device is away) |
 | `--theme <light, dark, system>`, `--lang <en-US, ko-KR, ja-JP, zh-Hans, zh-Hant, es-ES, de-DE, system>` | theme now; language at the next start (`--lang` is applied at startup) |
 | `--login <on, off>` | turn Open at login on or off (the Run key; the startup task in the Microsoft Store edition) |
 | `--quit` | quit the running instance (sends `bye` and withdraws the DNS-SD advertisement) |
@@ -100,6 +106,7 @@ and state), `logs\nearclip.log`. Copied files received from another computer are
 `%TEMP%\Nearclip\Clipboard\<batch>` (Store edition: the package's temporary folder, which File Explorer can read); exports
 older than ten minutes are removed when another batch arrives, and older than a day at start. A calendar event goes to the
 user's calendar app as an .ics file in `Calendar` next to it, which is removed with the next event and at start.
+Received files stay in `state\transfers` (encrypted) until the user saves them, or go to the folder chosen in Settings.
 
 **Windows Firewall.** The first time Nearclip listens, Windows asks whether to allow it. If that prompt is dismissed,
 Windows adds block rules and other devices cannot connect to this PC (this PC can still connect out). Onboarding,
@@ -128,6 +135,8 @@ At run time `Platform\PackageInfo.cs` tells the editions apart by package identi
   user turn it off in Settings › Apps › Startup); the GitHub build keeps using the Run key and turns it on at first start;
 * gets `nearclip:` links through the manifest's protocol declaration instead of a registry handler;
 * adds its inbound firewall rules on install (TCP and UDP, all profiles), so the first-run firewall prompt does not appear;
+* is in the share sheet of Windows (10 2004 or later) for texts, links, pictures and files;
+* opens backups (`.nearclip`) with a double click;
 * keeps its data in the same `%LOCALAPPDATA%\Nearclip` as the GitHub build, so switching editions keeps the pairing.
 
 Unlike the self-contained GitHub build, the Store edition uses the Windows App SDK as a framework package: its manifest
@@ -174,12 +183,20 @@ Upload folder with `promo/out/store/import/nearclip-listing`.
   DropEffect), and sensitive clips (§12.6) excluded from Windows clipboard history and cloud sync. Never records items carrying
   `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory=0`, `CanUploadToCloudClipboard=0` or
   "Clipboard Viewer Ignore", nor copies from ignored apps (matched by the clipboard owner's executable; defaults:
-  1Password, Bitwarden, KeePassXC, KeePass).
+  1Password, Bitwarden, KeePassXC, KeePass). The same owner gives a copy the name of its app (`Platform/SourceApp.cs`, the file description of the
+  program). Codes and sensitive text leave the clipboard after three minutes, unless something was copied since.
+* **Pasting in order**: `Nearclip.Core/PasteQueue.cs` is the list as a state machine without any system calls, with tests.
+  `Model/PasteInOrder.cs` connects it with Windows. The clipboard only holds a promise of the next item (delayed rendering): Windows sends
+  WM_RENDERFORMAT when an app takes it, and at that moment GetAsyncKeyState tells whether Ctrl+V, Shift+Insert or the mouse button was just
+  pressed. No keyboard hook is needed. `Views/QueueWindow.xaml` is the card, which never takes the focus (WS_EX_NOACTIVATE).
+* **Shortcuts of pinned items** (`Model/ItemShortcuts.cs`, `Platform/HotKeyService.cs`): RegisterHotKey for each one. They stay on this PC and follow
+  an edited snippet. Ctrl+V is pressed once the keys of the shortcut are up.
 * **App lock** (`Platform/AppLock.cs`): Windows Hello through UserConsentVerifier, with the prompt parented to the app window
   (UserConsentVerifierInterop.RequestVerificationForWindowAsync); without Windows Hello the switch is disabled.
   **Copy text** (`Platform/TextRecognition.cs`): Windows.Media.Ocr in the user's profile languages, images larger than
   OcrEngine.MaxImageDimension scaled down first. **Search in images** (`Model/ImageTextReader.cs`) uses the same
   recognizer on a background thread: one image at a time, newest first, only the 200 newest, and not on battery saver.
+  **QR codes** (`Model/QrCodeReader.cs`, ZXing.Net) are looked for in the same way. What they say is stored encrypted on this PC.
   **Drag and drop**: history rows drag out as text (with HTML and RTF), a
   bitmap or files, and text, pictures or files dropped on the flyout are sent like a copy.
 * **Discovery** (`Platform/DnsSdDiscovery.cs`): advertises with DnsServiceRegister (mDNS) and browses with the Windows
@@ -194,6 +211,10 @@ Upload folder with `promo/out/store/import/nearclip-listing`.
 * **Item menu** (`Views/ClipMenu.cs`): put together when it opens, so a text is only looked through for links, phone numbers,
   addresses and dates (`Nearclip.Core/TextTools.cs`) when someone asks. What the entries do is in
   `Model/AppModel.Actions.cs`, which also remembers what a clip from another device replaced on the clipboard (Undo).
+* **History** (`Model/AppModel.History.cs`): filters by device and date, folders of pinned items (their rows are items of the list, so that the arrow
+  keys reach them), and deletions, which are final after five seconds. `Views/ViewerWindow.xaml` shows one item large.
+* **Titles of links** (`Model/LinkTitleReader.cs`): one HTTPS request without cookies when a link is copied here and the setting is on. Every redirect is
+  checked by the rules of PROTOCOL.md §14.4 before it is followed.
 * **Connection check** (`Model/ConnectionCheck.cs`, `Views/ConnectionCheckDialog.cs`): pause, network, firewall and what the
   engine finds for every device, with a button where one helps.
 * **Hide in screen sharing** (`Platform/CaptureGuard.cs`): SetWindowDisplayAffinity on every window of the process. A
@@ -211,19 +232,21 @@ Upload folder with `promo/out/store/import/nearclip-listing`.
 The job `windows-ui` of `.github/workflows/validate.yml` builds the x64 Debug app and works it on the desktop of a GitHub
 runner (Windows Server 2025): `tools/acceptance/windows_ci.py` starts it with a data folder of its own, pairs it with C# CLI
 peers on 127.0.0.1, uses real mouse and keyboard input and the real clipboard, and finds the controls with UI Automation. It
-covers pairing and merging, toasts and Undo, the history with its menus, keys and selection, pausing (also from the
+covers pairing and merging, toasts and Undo, pasting in order into Notepad and Edge, shortcuts of pinned items, the history with its menus, keys,
+selection, filters, folders and large view, titles of links (from example.com), QR codes, pausing (also from the
 notification area), the settings, the connection check, snippets, search in images, hiding from capture and the locked
 history, in several languages, light, dark, a contrast theme, 200 % text size and 150 % scaling. The artifact
-`Windows-screenshots` has a picture and a list of the controls for every step, and the log of the app.
+`Windows-screenshots` has a picture and a list of the controls for every step, and the log of the app. Every step starts with an empty
+history, the settings of a new user and the devices as they were right after pairing, whatever became of the step before.
 
 ```powershell
 pip install comtypes pillow
-python tools\acceptance\windows_ci.py --shots C:\shots                      # everything, about 10 minutes
+python tools\acceptance\windows_ci.py --shots C:\shots                      # everything, about 25 minutes
 python tools\acceptance\windows_ci.py --shots C:\shots --only pairing,toasts # these steps (most need pairing first)
 ```
 
-It moves the mouse, writes to the clipboard and changes the resolution, text size, scaling, contrast theme and the firewall
-rule of that build, so run it on a machine for tests.
+It moves the mouse, writes to the clipboard, closes Notepad and Edge without saving, and changes the resolution, text size, scaling, contrast
+theme and the firewall rule of that build, so run it on a machine for tests.
 
 ## Testing in a VM (how the screenshots were made)
 

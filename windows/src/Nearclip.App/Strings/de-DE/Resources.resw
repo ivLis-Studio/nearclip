@@ -223,7 +223,6 @@ Dort einfügen.</value></data>
   <data name="Hist_7Days" xml:space="preserve"><value>7 Tage</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30 Tage</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>Für immer</value></data>
-  <data name="Hist_Keep" xml:space="preserve"><value>Verlauf behalten</value></data>
   <data name="Hist_KeepBody" xml:space="preserve"><value>Angeheftete Clips bleiben erhalten, bis du sie wieder löst. Der Verlauf behält höchstens 1.000 Clips.</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>Clips</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>Verwalten</value></data>
@@ -558,4 +557,7 @@ Dort einfügen.</value></data>
   <data name="ShareSent" xml:space="preserve"><value>Gesendet</value></data>
   <data name="SettingClearSensitive" xml:space="preserve"><value>Auch aus der Zwischenablage löschen</value></data>
   <data name="SettingClearSensitiveInfo" xml:space="preserve"><value>3 Minuten nach dem Kopieren, außer du hast inzwischen etwas anderes kopiert.</value></data>
+  <data name="FolderOpenA11y" xml:space="preserve"><value>Ordner {0}, Einträge: {1}, geöffnet</value></data>
+  <data name="FolderClosedA11y" xml:space="preserve"><value>Ordner {0}, Einträge: {1}, geschlossen</value></data>
+  <data name="ShareSend" xml:space="preserve"><value>Senden</value></data>
 </root>
