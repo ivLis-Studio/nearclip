@@ -24,7 +24,6 @@ public sealed partial class ToastWindow : Window
     enum Kind { None, Copied, Received, Transfer, Failed, Code, Restored, Opened }
 
     readonly DispatcherTimerLike _timer;
-    bool _hover;
     Kind _kind;
     string? _transferId;
     /// <summary>A transfer the user clicked away: its progress no longer brings the toast back (its arrival still does).</summary>
@@ -378,16 +377,23 @@ public sealed partial class ToastWindow : Window
 
     void HideIfIdle()
     {
-        if (_code is { } code && code.Clip.IsExpired(Clock.NowMs())) _hover = false;
-        if (_hover) { _timer.Restart(TimeSpan.FromSeconds(1)); return; }
+        var expired = _code is { } code && code.Clip.IsExpired(Clock.NowMs());
+        if (PointerIsOver && !expired) { _timer.Restart(TimeSpan.FromSeconds(1)); return; }
         _kind = Kind.None;
         _code = null;
         AppWindow.Hide();
     }
 
-    void Root_PointerEntered(object sender, PointerRoutedEventArgs e) => _hover = true;
-
-    void Root_PointerExited(object sender, PointerRoutedEventArgs e) => _hover = false;
+    /// <summary>Asked for when the time is up: PointerExited does not always come after a click on a button that goes away.</summary>
+    bool PointerIsOver
+    {
+        get
+        {
+            Native.GetCursorPos(out var pointer);
+            int x = pointer.X - AppWindow.Position.X, y = pointer.Y - AppWindow.Position.Y;
+            return x >= 0 && y >= 0 && x < AppWindow.Size.Width && y < AppWindow.Size.Height;
+        }
+    }
 
     void Root_Tapped(object sender, TappedRoutedEventArgs e)
     {

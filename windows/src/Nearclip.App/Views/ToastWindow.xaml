@@ -6,8 +6,6 @@
           Padding="12,10,16,10"
           Background="Transparent"
           ColumnSpacing="11"
-          PointerEntered="Root_PointerEntered"
-          PointerExited="Root_PointerExited"
           Tapped="Root_Tapped">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />

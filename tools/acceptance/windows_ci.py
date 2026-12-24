@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.acceptance import windows_desktop as desktop
 from tools.acceptance.windows_desktop import keys, wait
-from tools.interop.run import Peer, history_ids, is_clip, local_uri
+from tools.interop.run import Peer, history_ids, is_clip, local_uri, pair_qr
 
 APP = ROOT / "windows/src/Nearclip.App/bin/x64/Debug/net10.0-windows10.0.22621.0/win-x64/Nearclip.exe"
 CLI = ROOT / "windows/src/Nearclip.Cli/bin/Release/net10.0/Nearclip.Cli.exe"
@@ -27,6 +27,7 @@ LINK = "https://example.com/article?id=7&utm_source=share&utm_medium=social"
 CLEAN_LINK = "https://example.com/article?id=7"
 COLOR = "rgb(242, 100, 52)"
 RICH = "Quarterly report: revenue is up 12 %"
+RICH_HTML = "<p>Quarterly report: revenue is <b>up 12 %</b></p>"
 CARD = "4111 1111 1111 1111"
 SNIPPET = "Hello, see you on {weekday}, {date} at {time}. {clipboard}"
 INVOICE = ("Invoice 2027-118", "Garden chairs, 4 pieces", "Total 348.50 EUR")
@@ -181,11 +182,13 @@ class Run:
         """A fresh start of the app, connected to the devices that are on."""
         self.app.stop()
         self.app.settings(theme=theme, paused=False, **settings)
-        on = [peer for peer in self.peers if peer.proc.poll() is None]
-        for peer in on:
-            peer.mark()
+        for peer in self.peers:
+            if peer.proc.poll() is None:
+                peer.mark()
+            else:
+                peer.restart()
         self.app.start(language)
-        for peer in on:
+        for peer in self.peers:
             peer.expect("the app", named("peer_up"), timeout=30)
         park()
         return self.app
@@ -217,6 +220,7 @@ class Run:
             print(f"FAIL {name} ({time.monotonic() - started:.0f} s): {e}", flush=True)
             traceback.print_exc()
             try:
+                print("  in front:", desktop.Window(desktop.user32.GetForegroundWindow()), flush=True)
                 desktop.picture().save(self.shots / f"FAIL-{name}.png")
                 with open(self.shots / f"FAIL-{name}.txt", "w", encoding="utf-8") as file:
                     for window in self.app.windows():
@@ -410,6 +414,16 @@ def toasts(run):
     app.expect(name=app.text("ClipboardRestored"))
     run.shot("toast-restored", app.window(holding="TitleText"), margin=12)
     nothing_sent(phone)
+    app.gone()
+
+    # The pointer on it keeps a toast.
+    phone.send(cmd="send_text", text="Read me slowly")
+    toast = app.window(holding="TitleText")
+    desktop.move(*center(toast))
+    time.sleep(7)
+    assert toast.visible, "the toast went away under the pointer"
+    park()
+    app.gone(timeout=3)
 
     phone.send(cmd="send_text", text="Sent from the phone again")
     wait("clip on the clipboard", lambda: clipboard.text() == "Sent from the phone again")
@@ -420,7 +434,7 @@ def toasts(run):
     run.shot("history-replaced")
     phone.mark()
     keys("ctrl+z")
-    wait("earlier text on the clipboard", lambda: clipboard.text() == "My own copy")
+    wait("earlier text on the clipboard", lambda: clipboard.text() == "Read me slowly")
     app.expect(name=app.text("ClipboardRestored"))
     run.shot("history-restored")
     nothing_sent(phone)
@@ -457,7 +471,7 @@ def fill_history(run):
     phone.send(cmd="send_image", path=picture_of(INVOICE), mime="image/png")
     image = next(clip for clip in history_ids(phone) if clip["kind"] == "image")
     phone.send(cmd="image_text", id=image["id"], text="\n".join(INVOICE))
-    phone.send(cmd="send_text", text=RICH, html="<p>Quarterly report: revenue is <b>up 12 %</b></p>")
+    phone.send(cmd="send_text", text=RICH, html=RICH_HTML)
     phone.send(cmd="snippet", text=SNIPPET)
     time.sleep(1)
     clipboard.copy(CARD)
@@ -579,6 +593,69 @@ def selecting(run):
     run.shot("select-deleted")
 
 
+def keyboard(run):
+    """The keys of the history: copying with and without formats, the menu key, numbers, and typing after a click in the list."""
+    app, phone, clipboard = run.begin(), run.phone, run.clipboard
+    phone.send(cmd="send_text", text=LINK)
+    phone.send(cmd="send_text", text=RICH, html=RICH_HTML)
+    wait("text with formats", lambda: clipboard.text() == RICH and "HTML Format" in clipboard.formats())
+    app.history()
+    desktop.type_text("quarterly")
+    app.row(RICH)
+    keys("shift+enter")
+    wait("plain text", lambda: clipboard.text() == RICH and "HTML Format" not in clipboard.formats())
+    app.gone()
+    app.history()
+    desktop.type_text("quarterly")
+    app.row(RICH)
+    keys("enter")
+    wait("text with formats", lambda: "HTML Format" in clipboard.formats())
+    app.gone()
+
+    app.history()
+    desktop.type_text("example")
+    app.click(app.row("example.com"), holding="ctrl")
+    app.expect("PickCount", app.text("SelectedCount", 1))
+    desktop.type_text(".com")
+    wait("typing in the search", lambda: any(e.kind == "Edit" and e.pattern("Value") and e.pattern("Value").CurrentValue == "example.com" for e in app.elements()))
+    keys("esc")
+    wait("end of selecting", lambda: not app.find("PickCount"))
+    app.row("example.com").raw.SetFocus()
+    keys("menu")
+    app.expect(name=app.text("CopyClean"), kind="MenuItem")
+    keys("down")
+    run.shot("menu-by-key")
+    assert app.entries()[app.text("CopyClean")].focused, "the arrow keys do not move in the menu"
+    keys("enter")
+    wait("clean link on the clipboard", lambda: clipboard.text() == CLEAN_LINK)
+    app.gone()
+
+    app.history()
+    desktop.type_text("example")
+    app.row("example.com")
+    keys("ctrl+1")
+    wait("link on the clipboard", lambda: clipboard.text() == LINK)
+    app.gone()
+
+
+def calendar(run):
+    """A date in a text becomes an event for the calendar app."""
+    app = run.begin()
+    run.phone.send(cmd="send_text", text=DINNER)
+    app.expect("TitleText")
+    app.history()
+    entries = app.menu(app.row(DINNER[:20]))
+    app.click(next(e for name, e in entries.items() if name.startswith(app.text("ActionCalendar", ""))))
+    folder = Path(tempfile.gettempdir(), "Nearclip", "Calendar")
+    event = wait("calendar file", lambda: next(folder.glob("*.ics"), None)).read_text("utf-8")
+    print("  event:", event.splitlines(), flush=True)
+    assert "SUMMARY:Dinner with Anna on December 31\\, 2027 at 7:30 PM. Call 415-555-013" in event and "DTSTART:20271231T193000" in event
+    time.sleep(3)
+    desktop.picture().save(run.shots / "calendar.png")
+    keys("esc")
+    subprocess.run(["taskkill", "/f", "/im", "OpenWith.exe"], capture_output=True)
+
+
 def pausing(run):
     """A pause with a time from the history and from the icon in the notification area."""
     app, phone = run.begin(), run.phone
@@ -664,7 +741,8 @@ def settings(run):
     app.run("--show", "settings:devices")
     app.expect(name=app.text("CheckTitle"))
     names = {e.name for e in app.elements()}
-    assert {"· 64%", "· 18%"} <= names, "a battery level is missing"
+    route = app.text("Connected_SameNetwork")
+    assert {f"{route} · 64%", f"{route} · 18%"} <= names, "a battery level is missing"
 
 
 def checking(run):
@@ -682,7 +760,7 @@ def checking(run):
     app.press("CheckAgain")
     app.expect(name=app.text("CheckNotFound", LONG_NAME), timeout=20)
     run.shot("check-problems")
-    app.press("FixAllow")
+    app.click(app.expect(name=app.text("FixAllow") + ", " + app.text("CheckFirewall"), kind="Button"))
     wait("end of the firewall problem", lambda: app.find(name=app.text("CheckNotFound", LONG_NAME)) and not app.find(name=app.text("CheckFirewall")), 30)
     run.shot("check-missing")
     app.click("CloseButton")
@@ -877,6 +955,34 @@ def tour(run, name, language, theme):
     check_buttons(app.window(holding="NavGeneral"), "PrimaryButton", "CloseButton")
 
 
+def merging(run):
+    """Two groups become one while a device is away: the question names it, and it is listed as following later."""
+    app = run.begin()
+    run.tablet.quit()
+    desk, pad = run.peer("Studio iMac", "mac"), run.peer("Old iPad", "ios")
+    pair_qr(desk, pad)
+    desk.mark()
+    desk.send(cmd="pair_code", host="127.0.0.1", port=app.port)
+    prompt = app.window(app.text("Pair_MergeTitle"))
+    assert app.find(name=app.text("Pair_MergeWaiting", LONG_NAME)), "the device that is away is not named"
+    run.shot("merge-real", prompt)
+    check_buttons(prompt, "DeclineButton", "AddButton")
+    check_all_visible(prompt)
+    app.click("AddButton")
+    code = desk.expect("local question", lambda e: e.get("confirmOffer"))["sas"]
+    desk.send(cmd="confirm_offer", sas=code)
+    desk.expect("paired", named("paired"))
+    app.expect(name=app.text("Pair_Joined", "Studio iMac"))
+    run.shot("merge-real-done", prompt)
+    pad.expect("the app", named("peer_up", id=run.id), timeout=30)
+    app.gone()
+    app.run("--show", "settings:devices")
+    whole_page(run, "merge-devices")
+    app.press("CheckTitle")
+    app.expect(name=app.text("Pair_MergeWaiting", LONG_NAME), timeout=20)
+    run.shot("check-waiting")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", type=Path, default=APP)
@@ -909,7 +1015,7 @@ def main():
         desktop.set_text_size(100)
         step("windows", windows)
         step("pairing", pairing)
-        for function in (toasts, history, selecting, pausing, settings, checking, snippets, searching, capturing, locked):
+        for function in (toasts, history, selecting, keyboard, calendar, pausing, settings, checking, snippets, searching, capturing, locked):
             step(function.__name__, function)
         step("tour-dark", tour, "dark", "en-US", "dark")
         step("tour-korean", tour, "korean", "ko-KR", "light")
@@ -920,6 +1026,7 @@ def main():
         if desktop.set_scale(150):
             step("tour-scaled", tour, "scaled", "en-US", "light")
             desktop.set_scale(100)
+        step("merging", merging)
     finally:
         try:
             app.stop()

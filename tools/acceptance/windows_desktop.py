@@ -339,7 +339,18 @@ def prepare():
     """Other programs out of the way, and new windows may come to the front."""
     user32.SystemParametersInfoW(0x2001, 0, None, 0)  # SPI_SETFOREGROUNDLOCKTIMEOUT
     comtypes.client.CreateObject("Shell.Application", dynamic=True).MinimizeAll()
+    threading.Thread(target=_dismiss_notices, daemon=True).start()
     time.sleep(1)
+
+
+def _dismiss_notices():
+    """Some minutes after its start a hosted runner may complain about its paging file, which takes the focus."""
+    while True:
+        notice = user32.FindWindowW("#32770", "System Properties")
+        if notice:
+            print("  (closed a notice of Windows)", flush=True)
+            user32.PostMessageW(notice, 0x10, 0, 0)
+        time.sleep(0.5)
 
 
 def modes():

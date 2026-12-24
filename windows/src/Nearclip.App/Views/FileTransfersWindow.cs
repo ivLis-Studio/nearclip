@@ -292,6 +292,7 @@ internal sealed class FileTransfersWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = ((FrameworkElement)Content).XamlRoot,
+            RequestedTheme = ((FrameworkElement)Content).ActualTheme,
             Title = Loc.S("Files_DeleteTitle"),
             Content = Loc.S("Files_DeleteBody"),
             PrimaryButtonText = Loc.S("Files_Delete"),

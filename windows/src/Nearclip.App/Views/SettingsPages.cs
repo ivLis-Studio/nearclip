@@ -405,11 +405,15 @@ internal sealed class SettingsPages
         if (_checkButton is not null) _checkButton.IsEnabled = others.Count > 0;
     }
 
-    Task CheckConnectionAsync() => ConnectionCheckDialog.ShowAsync(_window.DialogRoot, ((FrameworkElement)_window.Content).ActualTheme, () =>
+    async Task CheckConnectionAsync()
     {
-        _window.Navigate("general");
-        _window.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _remote?.StartBringIntoView());
-    });
+        await ConnectionCheckDialog.ShowAsync(_window.DialogRoot, ((FrameworkElement)_window.Content).ActualTheme, () =>
+        {
+            _window.Navigate("general");
+            _window.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _remote?.StartBringIntoView());
+        });
+        await RefreshFirewall(); // it may be allowed now
+    }
 
     FrameworkElement MemberRow(MemberRecord m)
     {
@@ -430,14 +434,21 @@ internal sealed class SettingsPages
         status.Children.Add(new Ellipse { Width = 7, Height = 7, Style = St(repair is not null ? "DotWarning" : online ? "DotOnline" : "DotOffline"), VerticalAlignment = VerticalAlignment.Center });
         var statusText = repair is not null ? Loc.S("Repair_Title")
             : online ? Model.ConnectionText(m.Id) : Format.LastSeen(Model.LastSeen.TryGetValue(m.Id, out var seen) ? seen : null);
-        status.Children.Add(new TextBlock { Text = statusText, FontSize = 12, Style = St(repair is not null ? "TextWarning" : "TextSecondary") });
-        if (online && Model.Route(m.Id) == PeerRoute.Remote)
-            status.Children.Add(new FontIcon { Glyph = "\uE774", FontSize = 11, Style = St("IconOnline"), VerticalAlignment = VerticalAlignment.Center });
         // Its battery (DESIGN.md §8.7).
         var battery = online && repair is null ? Model.Batteries.GetValueOrDefault(m.Id) : null;
+        var level = battery is null ? "" : "· " + battery.Level + "%";
+        var remote = online && Model.Route(m.Id) == PeerRoute.Remote;
+        status.Children.Add(new TextBlock
+        {
+            Text = remote || battery is null ? statusText : statusText + " " + level, FontSize = 12, Style = St(repair is not null ? "TextWarning" : "TextSecondary"),
+        });
+        if (remote)
+        {
+            status.Children.Add(new FontIcon { Glyph = "\uE774", FontSize = 11, Style = St("IconOnline"), VerticalAlignment = VerticalAlignment.Center });
+            if (battery is not null) status.Children.Add(new TextBlock { Text = level, FontSize = 12, Style = St("TextSecondary") });
+        }
         if (battery is not null)
         {
-            status.Children.Add(new TextBlock { Text = "· " + battery.Level + "%", FontSize = 12, Style = St("TextSecondary") });
             status.Children.Add(new FontIcon { Glyph = Format.BatteryGlyph(battery), FontSize = 14, Style = St("IconSecondary"), VerticalAlignment = VerticalAlignment.Center });
             statusText += ", " + Format.BatteryText(battery);
         }
@@ -479,7 +490,7 @@ internal sealed class SettingsPages
             var images = new ToggleSwitch { Header = Loc.S("SyncPolicy_Images"), IsOn = policy.Images };
             var codes = new ToggleSwitch { Header = Loc.S("SyncPolicy_Codes"), IsOn = policy.Codes };
             panel.Children.Add(send); panel.Children.Add(receive); panel.Children.Add(images); panel.Children.Add(codes);
-            var dialog = new ContentDialog { XamlRoot = _window.DialogRoot, Title = m.Name, Content = panel,
+            var dialog = new ContentDialog { XamlRoot = _window.DialogRoot, RequestedTheme = ((FrameworkElement)_window.Content).ActualTheme, Title = m.Name, Content = panel,
                 PrimaryButtonText = Loc.S("Save"), CloseButtonText = Loc.S("Cancel") };
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
                 Model.Node.SetPolicy(m.Id, new SyncPolicy(send.IsOn, receive.IsOn, images.IsOn, codes.IsOn));

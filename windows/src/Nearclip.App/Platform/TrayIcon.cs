@@ -151,7 +151,7 @@ internal sealed class TrayIcon : IDisposable
     }
 
     /// <summary>Shows a native popup menu (follows the system light/dark mode) and returns the chosen id or 0.</summary>
-    public uint ShowMenu(int x, int y, IReadOnlyList<MenuItem> items)
+    public uint ShowMenu(int x, int y, List<MenuItem> items)
     {
         var menu = CreateMenu(items);
         try

@@ -15,7 +15,7 @@ internal sealed record CheckFinding(CheckTone Tone, string Title, string Detail 
 internal sealed partial class AppModel
 {
     /// <summary>Dials every device and says why one is not connected, most urgent first.</summary>
-    public async Task<IReadOnlyList<CheckFinding>> CheckConnectionAsync()
+    public async Task<List<CheckFinding>> CheckConnectionAsync()
     {
         if (Settings.Paused) return [new(CheckTone.Problem, Loc.S("CheckPaused"), Fix: CheckFix.Resume)];
         var online = Task.Run(() => NetworkInterface.GetIsNetworkAvailable() && LocalAddresses.Ipv4().Count > 0);

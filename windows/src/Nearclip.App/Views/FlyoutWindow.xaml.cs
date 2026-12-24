@@ -418,6 +418,8 @@ public sealed partial class FlyoutWindow : Window
     {
         var ctrl = Down(VirtualKey.Control);
         var focused = FocusManager.GetFocusedElement(Content.XamlRoot);
+        // An open menu has keys of its own, which come by here first.
+        if (focused is MenuFlyoutItemBase or MenuFlyoutPresenter) return;
         var inSearch = focused is TextBox;
         if (Model.IsLocked)
         {
@@ -728,7 +730,8 @@ public sealed partial class FlyoutWindow : Window
         {
             XamlRoot = Content.XamlRoot,
             RequestedTheme = ((FrameworkElement)Content).ActualTheme,
-            Content = new TextBlock { Text = Loc.F("DeleteSelectedTitle", items.Count), TextWrapping = TextWrapping.Wrap },
+            // A plain text as the title ends after two lines.
+            Title = new TextBlock { Text = Loc.F("DeleteSelectedTitle", items.Count), TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = Loc.S("Delete"),
             CloseButtonText = Loc.S("Cancel"),
             DefaultButton = ContentDialogButton.Close,

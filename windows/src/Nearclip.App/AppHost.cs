@@ -281,7 +281,7 @@ internal sealed class AppHost
             case "merge":
                 var merge = parts[0] == "merge";
                 ShowPairPrompt(new PairPrompt("00000000-0000-4000-8000-000000000000", parts.Length > 1 ? parts[1] : "Pixel 9", "android", "231291",
-                    merge, merge ? ["Galaxy S25"] : null), preview: true);
+                    merge, merge ? new[] { "Galaxy S25" } : null), preview: true);
                 break;
         }
     }
