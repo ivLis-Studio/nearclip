@@ -52,6 +52,12 @@ def named(name, **fields):
     return lambda e: e.get("ev") == name and all(e.get(key) == value for key, value in fields.items())
 
 
+def deletions(peer, *texts):
+    """Says which of these texts have been deleted on a peer from now on. Codes that earlier steps left there go by themselves after ten minutes."""
+    ids = {c["id"]: c["text"] for c in history_ids(peer) if c.get("text") in texts}
+    return lambda: sorted(ids[e["id"]] for e in peer.events[peer.cursor:] if e.get("ev") == "deleted" and e["id"] in ids)
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -762,12 +768,12 @@ def selecting(run):
     selected(1)
     app.click(app.row("Two"))
     selected(2)
-    phone.mark()
+    deleted = deletions(phone, "One", "Two")
     app.click("PickDelete")
     app.expect("DeletedText", app.text("DeletedMany", 2))
     run.shot("select-deleted")
     assert not any(e.kind == "ListItem" and e.name.startswith(("One", "Two")) for e in app.elements()), "the rows are still there"
-    wait("two deletions", lambda: sum(e.get("ev") == "deleted" for e in phone.events[phone.cursor:]) == 2)
+    wait("two deletions", lambda: deleted() == ["One", "Two"])
     app.expect("StatusText")
 
 
@@ -1688,7 +1694,7 @@ def undoing(run):
 
     def gone():
         return not any(e.kind == "ListItem" and e.name.startswith("Delete me") for e in desktop.elements(window))
-    phone.mark()
+    deleted = deletions(phone, "Delete me")
     app.search("me")
     app.row("Keep me too")
     keys("down", "ctrl+delete")
@@ -1705,7 +1711,7 @@ def undoing(run):
     app.click("TakeBackButton")
     app.row("Delete me")
     time.sleep(1)
-    assert not any(e.get("ev") == "deleted" for e in phone.events[phone.cursor:]), "it was deleted on the other devices"
+    assert not deleted(), "it was deleted on the other devices"
     # Without a search the Delete key alone does it.
     keys("esc")
     app.gone()
@@ -1715,7 +1721,7 @@ def undoing(run):
     app.expect("DeletedText")
     keys("esc")
     app.gone()
-    phone.expect("deletion", named("deleted"), timeout=8)
+    wait("deletion on the phone", deleted, 8)
     app.history()
     assert gone()
 
@@ -1726,13 +1732,13 @@ def ending(run):
     run.receive(phone, "The last one")
     app.gone()
     app.history()
-    phone.mark()
+    deleted = deletions(phone, "The last one")
     app.menu(app.row("The last one"))
     app.choose("DeleteEverywhere")
     app.expect("DeletedText")
     desktop.user32.PostMessageW(desktop.user32.FindWindowW("NearclipMessageWindow", None), 0x16, 1, 0)
     app.process.wait(10)
-    phone.expect("deletion at the end", named("deleted"))
+    wait("deletion at the end", deleted, 20)
 
 
 def scrolling(run):

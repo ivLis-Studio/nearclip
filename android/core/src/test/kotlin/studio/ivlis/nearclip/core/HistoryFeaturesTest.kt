@@ -34,6 +34,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.text.Normalizer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -272,8 +274,18 @@ class HistoryFeaturesTest : EngineTest() {
         assertFalse(assertNotNull(a.stored(sent.id)).delivered)
         assertNull(b.stored(sent.id), "nothing is stored")
 
-        assertTrue(a.engine.retryClip(sent.id))
-        assertNull(assertNotNull(a.stored(sent.id)).refused, "retrying clears the reason")
+        // The recipient answers only after the reason has been looked at: its events come from the thread that also reads what arrives.
+        val held = CountDownLatch(1)
+        val looked = CountDownLatch(1)
+        b.engine.listener = { held.countDown(); looked.await(); b.events.add(it) }
+        b.engine.rename("Busy recipient")
+        assertTrue(held.await(5, TimeUnit.SECONDS))
+        try {
+            assertTrue(a.engine.retryClip(sent.id))
+            assertNull(assertNotNull(a.stored(sent.id)).refused, "retrying clears the reason")
+        } finally {
+            looked.countDown()
+        }
         a.until("refused again") { a.stored(sent.id)?.refused == "policy" }
 
         b.engine.setPolicy(a.id, SyncPolicy())

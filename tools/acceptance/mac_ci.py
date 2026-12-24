@@ -58,6 +58,12 @@ def named(name, **fields):
     return lambda e: e.get("ev") == name and all(e.get(key) == value for key, value in fields.items())
 
 
+def deletions(peer, *texts):
+    """Says which of these texts have been deleted on a peer from now on. Codes that earlier steps left there go by themselves after ten minutes."""
+    ids = {c["id"]: c["text"] for c in history_ids(peer) if c.get("text") in texts}
+    return lambda: sorted(ids[e["id"]] for e in peer.events[peer.cursor:] if e.get("ev") == "deleted" and e["id"] in ids)
+
+
 def plain(text):
     """On one line, and without the special spaces of dates."""
     return " ".join(text.replace("\u2060", "").split())
@@ -1365,7 +1371,7 @@ def undoing(run):
         run.receive(phone, text)
     history = app.history()
     app.row("Keep me too")
-    phone.mark()
+    deleted = deletions(phone, "Delete me", "Keep me too")
     keys("down", "cmd+delete")
     app.saying("Deleted")
     app.lost("Delete me")
@@ -1380,10 +1386,10 @@ def undoing(run):
         app.click(app.row(text), holding=["cmd"])
     app.click("pick.delete")
     app.saying("%@ deleted", 2)
-    assert not any(e.get("ev") == "deleted" for e in phone.events[phone.cursor:]), "deleted on the phone although it was taken back"
+    assert not deleted(), "deleted on the phone although it was taken back"
     keys("esc")
     app.gone(history)
-    wait("two deletions on the phone", lambda: sum(e.get("ev") == "deleted" for e in phone.events[phone.cursor:]) == 2, 8)
+    wait("two deletions on the phone", lambda: deleted() == ["Delete me", "Keep me too"], 8)
 
 
 def keyboard(run):
