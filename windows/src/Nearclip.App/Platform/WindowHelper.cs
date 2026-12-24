@@ -18,6 +18,9 @@ internal static class WindowHelper
     /// <summary>"Text size" in the accessibility settings of Windows: 1 to 2.25.</summary>
     public static double TextScale => new Windows.UI.ViewManagement.UISettings().TextScaleFactor;
 
+    /// <summary>Windows get larger with the text size, up to a point.</summary>
+    public static double Growth => Math.Min(TextScale, 1.5);
+
     public static void SetIcon(Window w) =>
         w.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Nearclip.ico"));
 
@@ -82,19 +85,24 @@ internal static class WindowHelper
         w.AppWindow.MoveAndResize(new RectInt32(area.Left + (area.Width - pw) / 2, area.Top + (area.Height - ph) / 2, pw, ph));
     }
 
+    /// <summary>What the frame adds to the content of a window. Most of it is invisible: the edges one can grab.</summary>
+    public static Windows.Foundation.Size Frame(Window w)
+    {
+        var scale = Scale(w);
+        return new(Math.Max(0, w.AppWindow.Size.Width - w.AppWindow.ClientSize.Width) / scale,
+            Math.Max(0, w.AppWindow.Size.Height - w.AppWindow.ClientSize.Height) / scale);
+    }
+
     /// <summary>Makes a window as wide as asked and as high as its content needs at that width, and centers it. On a screen that is
     /// too small for it, the content gets less and has to scroll.</summary>
     public static void FitToContent(Window w, double width)
     {
         if (w.Content is not FrameworkElement content) return;
-        var scale = Scale(w);
-        // The window size includes its frame.
-        var frameWidth = Math.Max(0, w.AppWindow.Size.Width - w.AppWindow.ClientSize.Width) / scale;
-        var frameHeight = Math.Max(0, w.AppWindow.Size.Height - w.AppWindow.ClientSize.Height) / scale;
-        width = Math.Min(width, WorkAreaAtCursor().Width * 0.96 / scale - frameWidth);
+        var frame = Frame(w);
+        width = Math.Min(width, WorkAreaAtCursor().Width * 0.96 / Scale(w) - frame.Width);
         content.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
         // One more, as the size in pixels is rounded down.
-        CenterOnScreen(w, width + frameWidth, Math.Ceiling(content.DesiredSize.Height) + frameHeight + 1);
+        CenterOnScreen(w, width + frame.Width, Math.Ceiling(content.DesiredSize.Height) + frame.Height + 1);
         content.InvalidateMeasure();
     }
 

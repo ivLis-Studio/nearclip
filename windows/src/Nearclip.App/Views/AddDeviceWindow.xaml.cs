@@ -18,7 +18,7 @@ public sealed partial class AddDeviceWindow : Window
         AppWindow.SetPresenter(presenter);
         WindowHelper.SetIcon(this);
         WindowHelper.UseBackdrop(this);
-        WindowHelper.CenterOnScreen(this, 740, 500);
+        WindowHelper.CenterOnScreen(this, 740 * WindowHelper.Growth, 500 * WindowHelper.Growth);
     }
 
     public AddDeviceView AddView => View;

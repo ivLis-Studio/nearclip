@@ -267,6 +267,12 @@ def nothing_sent(peer, seconds=1.5):
     assert not sent, f"sent to {peer.name}: {sent}"
 
 
+def knows(peer, id):
+    peer.mark()
+    peer.send(cmd="members")
+    return any(m["id"] == id for m in peer.expect("members", named("members"))["members"])
+
+
 def picture_of(lines):
     """A picture with text in it."""
     picture = Image.new("RGB", (900, 420), "white")
@@ -337,6 +343,25 @@ def windows(run):
         app.run("--show", f"onboarding:{step}")
         time.sleep(0.7)
         run.shot(f"alone-onboarding-{step}")
+
+
+def flashes(run):
+    """In dark mode no window starts out white."""
+    app = run.begin(theme="dark")
+    for name, arguments in (("history", ["--show", "flyout"]), ("prompt", ["--show", "prompt:Pixel 9"]), ("prompt-again", ["--show", "prompt:Pixel 9"]),
+                            ("settings", ["--show", "settings:general"]), ("add", ["--show", "add"])):
+        started = time.monotonic()
+        second = subprocess.Popen([app.exe, *arguments], env=app.env)
+        window = wait("window", lambda: next(iter(app.windows()), None), step=0.005)
+        frames = []
+        while time.monotonic() - started < 3:
+            left, top, right, bottom = window.rect
+            frame = desktop.picture((left + 10, top + 40, right - 10, bottom - 10))
+            frames.append((time.monotonic() - started, sum(frame.convert("L").resize((1, 1)).getdata()), frame))
+        second.wait(10)
+        print(" ", name, " ".join(f"{at:.2f}:{light}" for at, light, _ in frames[:40]), flush=True)
+        max(frames, key=lambda f: f[1])[2].save(run.shots / f"flash-{name}.png")
+        app.close(window)
 
 
 def pairing(run):
@@ -881,6 +906,41 @@ def locked(run):
     app.run("--debug-lock", "off")
 
 
+def dragging(run):
+    """A snippet dropped on another program is filled in, and text dropped on the history reaches the other devices."""
+    app, phone, clipboard = run.begin(), run.phone, run.clipboard
+    phone.send(cmd="snippet", text=SNIPPET)
+    phone.send(cmd="send_text", text="the newest text")
+    wait("clip on the clipboard", lambda: clipboard.text() == "the newest text")
+    page = "data:text/html,<title>Drop here</title><textarea style='width:95vw;height:90vh;font-size:24px'></textarea>"
+    edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+    browser = subprocess.Popen([edge, "--app=" + page, "--user-data-dir=" + tempfile.mkdtemp(prefix="nearclip-edge-"), "--no-first-run",
+                                "--window-position=300,150", "--window-size=700,500"])
+    try:
+        target = wait("browser", lambda: next((x for x in desktop.windows() if x.title.startswith("Drop here")), None), 40)
+        time.sleep(3)
+        app.history()
+        desktop.drag(app.row("Hello, see you").center, center(target), lambda: desktop.picture().save(run.shots / "drag-out.png"))
+        desktop.click(*center(target))
+        keys("ctrl+a", "ctrl+c")
+        dropped = wait("dropped text", lambda: (clipboard.text() or "").startswith("Hello, see you on ") and clipboard.text())
+        print("  dropped:", dropped, flush=True)
+        assert "{" not in dropped and dropped.endswith("the newest text"), dropped
+        phone.expect("copy made in the browser", is_clip(text=dropped))
+
+        # And back: the selected text goes on the history.
+        app.gone()
+        window = app.history()
+        phone.mark()
+        left, top, right, bottom = target.rect
+        desktop.drag((left + 60, top + 60), center(window), lambda: run.shot("drag-in", window))
+        phone.expect("dropped text", is_clip(text=dropped))
+        assert app.find("Search"), "the history closed after the drop"
+    finally:
+        browser.kill()
+        subprocess.run(["taskkill", "/f", "/im", "msedge.exe"], capture_output=True)
+
+
 def tour(run, name, language, theme):
     """What is new in 1.6 in another language, theme, text size or scaling."""
     app, phone, tablet, clipboard = run.begin(language, theme), run.phone, run.tablet, run.clipboard
@@ -953,6 +1013,17 @@ def tour(run, name, language, theme):
     wait("result of the check", lambda: app.find(name="Pixel 9") and not app.find(name=app.text("CheckRunning")), 20)
     run.shot(f"{name}-check", app.window(holding="NavGeneral"))
     check_buttons(app.window(holding="NavGeneral"), "PrimaryButton", "CloseButton")
+    app.click("CloseButton")
+    app.close(app.window(holding="NavGeneral"))
+    app.run("--show", "add:address")
+    app.expect("LinkBox")
+    time.sleep(0.7)
+    run.shot(f"{name}-add-device")
+    app.close(app.window(holding="LinkBox"))
+    for step in range(3):
+        app.run("--show", f"onboarding:{step}")
+        time.sleep(0.7)
+        run.shot(f"{name}-onboarding-{step}")
 
 
 def merging(run):
@@ -974,13 +1045,20 @@ def merging(run):
     desk.expect("paired", named("paired"))
     app.expect(name=app.text("Pair_Joined", "Studio iMac"))
     run.shot("merge-real-done", prompt)
-    pad.expect("the app", named("peer_up", id=run.id), timeout=30)
+    # These peers do not search the network, so the iPad hears of this PC but does not find it.
+    wait("the app in the other group", lambda: knows(pad, run.id), timeout=20, step=0.5)
     app.gone()
     app.run("--show", "settings:devices")
     whole_page(run, "merge-devices")
     app.press("CheckTitle")
     app.expect(name=app.text("Pair_MergeWaiting", LONG_NAME), timeout=20)
     run.shot("check-waiting")
+    app.click("CloseButton")
+    run.tablet.restart()
+    run.tablet.expect("the app", named("peer_up", id=run.id), timeout=60)
+    assert knows(run.tablet, desk.id), "the tablet did not follow into the merged group"
+    time.sleep(1)
+    run.shot("merge-followed")
 
 
 def main():
@@ -1014,8 +1092,9 @@ def main():
             step(f"prompts-{language}-large", prompts, language, 200)
         desktop.set_text_size(100)
         step("windows", windows)
+        step("flashes", flashes)
         step("pairing", pairing)
-        for function in (toasts, history, selecting, keyboard, calendar, pausing, settings, checking, snippets, searching, capturing, locked):
+        for function in (toasts, history, selecting, keyboard, calendar, pausing, settings, checking, snippets, searching, capturing, locked, dragging):
             step(function.__name__, function)
         step("tour-dark", tour, "dark", "en-US", "dark")
         step("tour-korean", tour, "korean", "ko-KR", "light")
@@ -1026,6 +1105,9 @@ def main():
         if desktop.set_scale(150):
             step("tour-scaled", tour, "scaled", "en-US", "light")
             desktop.set_scale(100)
+        desktop.set_high_contrast(True)
+        step("tour-contrast", tour, "contrast", "en-US", "system")
+        desktop.set_high_contrast(False)
         step("merging", merging)
     finally:
         try:

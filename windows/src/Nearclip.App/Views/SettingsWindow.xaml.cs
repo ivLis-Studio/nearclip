@@ -20,7 +20,7 @@ public sealed partial class SettingsWindow : Window
         SetTitleBar(TitleBar);
         WindowHelper.SetIcon(this);
         WindowHelper.UseBackdrop(this);
-        WindowHelper.CenterOnScreen(this, 940, 680);
+        WindowHelper.CenterOnScreen(this, 940 * WindowHelper.Growth, 680 * WindowHelper.Growth);
         _pages = new SettingsPages(this);
         AppHost.Current.Model.Changed += OnChanged;
         // The first keyboard focus goes to the selected page's item, as in Windows Settings (not to the first item).

@@ -33,7 +33,7 @@ public sealed partial class OnboardingWindow : Window
         AppWindow.SetPresenter(presenter);
         WindowHelper.SetIcon(this);
         WindowHelper.UseBackdrop(this);
-        WindowHelper.CenterOnScreen(this, 640, 660);
+        WindowHelper.CenterOnScreen(this, 640 * WindowHelper.Growth, 660 * WindowHelper.Growth);
         BuildFeatures();
         BuildChecks();
         Model.Changed += OnChanged;

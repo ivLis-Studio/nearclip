@@ -38,6 +38,8 @@ public sealed class AppTextTests
         Assert.Contains(@"SUMMARY:a\\b\; c\, d:\ne", Lines(new CalendarEvent("a\\b; c, d:\r\ne\u0007", Stamp, true)));
         var title = CalendarEvent.From("2026-12-31", string.Concat(Enumerable.Repeat("연말 모임😀", 30)))!.Title;
         Assert.Equal(80, new StringInfo(title).LengthInTextElements);
+        // Cut between two words, it does not end with the space.
+        Assert.Equal(new string('a', 79), CalendarEvent.From("2026-12-31", new string('a', 79) + " and more")!.Title);
         var ics = new CalendarEvent(title, Stamp, true).ToIcs(Stamp);
         Assert.All(ics.Split("\r\n"), line => Assert.True(Encoding.UTF8.GetByteCount(line) <= 75, line));
         Assert.DoesNotContain('\ufffd', ics);

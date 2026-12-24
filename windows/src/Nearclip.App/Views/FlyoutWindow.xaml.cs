@@ -79,6 +79,7 @@ public sealed partial class FlyoutWindow : Window
         ToolTipService.SetToolTip(PickDelete, Loc.S("DeleteEverywhere"));
         AutomationProperties.SetName(PickCancel, Loc.S("Cancel"));
         ToolTipService.SetToolTip(PickCancel, Loc.S("Cancel"));
+        ResumeButton.SetWrappingText(Loc.S("Resume"));
         AutomationProperties.SetAcceleratorKey(UndoButton, "Ctrl+Z");
         ToolTipService.SetToolTip(UndoButton, "Ctrl+Z");
         foreach (var choice in PauseChoices()) MenuPause.Items.Add(choice);
@@ -120,11 +121,13 @@ public sealed partial class FlyoutWindow : Window
         _openedByShortcut = false;
         _previousForeground = IntPtr.Zero;
         var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
-        int w = (int)(LogicalWidth * scale), h = (int)(LogicalHeight * scale), gap = (int)(12 * scale);
+        var growth = WindowHelper.Growth;
+        int w = (int)(LogicalWidth * growth * scale), h = (int)(LogicalHeight * growth * scale), gap = (int)(12 * scale);
         Native.POINT anchor;
         if (icon is { } r) anchor = new Native.POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
         else Native.GetCursorPos(out anchor);
         var area = Native.MonitorInfoFor(anchor).rcWork;
+        w = Math.Min(w, area.Width - 2 * gap);
         h = Math.Min(h, area.Height - 2 * gap);
         var abd = new Native.APPBARDATA { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.APPBARDATA>() };
         Native.SHAppBarMessage(Native.ABM_GETTASKBARPOS, ref abd);
@@ -159,7 +162,9 @@ public sealed partial class FlyoutWindow : Window
         _previousForeground = Native.GetForegroundWindow();
         var area = WindowHelper.WorkAreaAtCursor();
         var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
-        int w = (int)(LogicalWidth * scale), h = Math.Min((int)(LogicalHeight * scale), area.Height - (int)(24 * scale));
+        var growth = WindowHelper.Growth;
+        var gap = (int)(24 * scale);
+        int w = Math.Min((int)(LogicalWidth * growth * scale), area.Width - gap), h = Math.Min((int)(LogicalHeight * growth * scale), area.Height - gap);
         Present(new RectInt32(area.Left + (area.Width - w) / 2, area.Top + (area.Height - h) / 2, w, h), fromBelow: false);
     }
 
@@ -308,7 +313,8 @@ public sealed partial class FlyoutWindow : Window
             NoticeBar.Message = n.Text;
             NoticeBar.Severity = n.Tone switch { NoticeTone.Warning => InfoBarSeverity.Warning, NoticeTone.Success => InfoBarSeverity.Success, _ => InfoBarSeverity.Informational };
         }
-        Open(NoticeBar, Model.Notice is not null);
+        NoticeCard.Visibility = Model.Notice is null ? Visibility.Collapsed : Visibility.Visible;
+        NoticeBar.IsOpen = Model.Notice is not null;
         BuildDeviceStack();
     }
 
@@ -432,6 +438,9 @@ public sealed partial class FlyoutWindow : Window
         if (_keepOpen) return;
         // A button reached with Tab is pressed.
         if (e.Key is VirtualKey.Enter or VirtualKey.Space && focused is ButtonBase { FocusState: FocusState.Keyboard }) return;
+        // The search follows a moment after the last letter. A key pressed before that already means what was typed.
+        if (focused is TextBox search && (ctrl || e.Key is VirtualKey.Enter or VirtualKey.Down or VirtualKey.Up or VirtualKey.Delete || (Picking && e.Key == VirtualKey.Space)))
+            Find(search.Text);
         var selected = List.SelectedItem as ClipItem;
         switch (e.Key)
         {
@@ -505,9 +514,12 @@ public sealed partial class FlyoutWindow : Window
         if (!Picking && i >= 0 && i < _flat.Count) CopyItem(_flat[i]);
     }
 
-    void Search_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    void Search_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => Find(sender.Text ?? "");
+
+    void Find(string query)
     {
-        _query = sender.Text ?? "";
+        if (query == _query) return;
+        _query = query;
         Refresh();
         SelectFirst();
     }

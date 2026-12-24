@@ -152,7 +152,7 @@ public sealed partial class ToastWindow : Window
         NotNowButton.Content = Loc.S("Toast_NotNow");
         _kind = Kind.Code;
         _transferId = null;
-        Present(TitleText.Text + " " + CodeText.Text, TimeSpan.FromMilliseconds(Math.Clamp(sc.Clip.Ts + 180_000 - Clock.NowMs(), 1, 60_000)), MeasureHeight());
+        Present(TitleText.Text + " " + CodeText.Text, TimeSpan.FromMilliseconds(Math.Clamp(sc.Clip.Ts + 180_000 - Clock.NowMs(), 1, 60_000)));
     }
 
     /// <summary>Copy on a code offer: the code goes to this PC's clipboard, and the toast says so.</summary>
@@ -194,14 +194,6 @@ public sealed partial class ToastWindow : Window
         ThumbBorder.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>The height the content needs at the toast's width (the title can wrap).</summary>
-    double MeasureHeight(double width = ToastWidth)
-    {
-        const int border = 2; // the window has a thin one
-        Root.Measure(new Windows.Foundation.Size(width - 2 * border, double.PositiveInfinity));
-        return Math.Max(62, Math.Ceiling(Root.DesiredSize.Height) + border);
-    }
-
     void OfferUndo(StoredClip? sc)
     {
         _undo = sc;
@@ -232,7 +224,7 @@ public sealed partial class ToastWindow : Window
         ProgressRow.Visibility = Visibility.Collapsed;
         ThumbBorder.Visibility = Visibility.Collapsed;
         _kind = Kind.Restored;
-        Present(TitleText.Text, TimeSpan.FromSeconds(2.5), MeasureHeight());
+        Present(TitleText.Text, TimeSpan.FromSeconds(2.5));
         Narration.Say(TitleText, TitleText.Text);
     }
 
@@ -284,8 +276,7 @@ public sealed partial class ToastWindow : Window
         {
             OfferUndo(sc);
             AllowTwoLines();
-            var width = UndoWidth * Math.Min(WindowHelper.TextScale, 1.4);
-            Present(name, TimeSpan.FromSeconds(5), MeasureHeight(width), width);
+            Present(name, TimeSpan.FromSeconds(5), UndoWidth * WindowHelper.Growth);
             name += ". " + Loc.S("ClipboardUndo");
         }
         else Present(name, TimeSpan.FromSeconds(2.5));
@@ -313,12 +304,17 @@ public sealed partial class ToastWindow : Window
     const double ToastWidth = 340;
     /// <summary>With the Undo button.</summary>
     const double UndoWidth = 420;
+    const double MinHeight = 62;
     double _width, _height;
 
-    void Present(string accessibleName, TimeSpan? hideAfter, double height = 62, double width = ToastWidth)
+    /// <summary>Shows the toast at this width, as high as its content needs.</summary>
+    void Present(string accessibleName, TimeSpan? hideAfter, double width = ToastWidth)
     {
         AutomationProperties.SetName(Root, accessibleName);
-        (_width, _height) = (width, height);
+        var frame = WindowHelper.Frame(this);
+        Root.Measure(new Windows.Foundation.Size(width - frame.Width, double.PositiveInfinity));
+        (_width, _height) = (width, Math.Max(MinHeight, Math.Ceiling(Root.DesiredSize.Height) + frame.Height + 1));
+        Root.InvalidateMeasure();
         Place();
         if (!AppWindow.IsVisible)
         {
@@ -397,13 +393,15 @@ public sealed partial class ToastWindow : Window
 
     void Root_Tapped(object sender, TappedRoutedEventArgs e)
     {
+        // A button's own click comes by here afterwards.
+        var source = e.OriginalSource as DependencyObject;
+        if (IsWithin(source, UndoButton) || IsWithin(source, CodeButtons)) return;
         if (_kind == Kind.Code)
         {
             // Clicking a code offer anywhere but its buttons copies it, like Copy.
-            if (!IsWithin(e.OriginalSource as DependencyObject, CodeButtons)) CopyCode();
+            CopyCode();
             return;
         }
-        if (IsWithin(e.OriginalSource as DependencyObject, UndoButton)) return;
         if (_kind == Kind.Transfer) _dismissedTransfer = _transferId;
         Dismiss();
         AppHost.Current.ToastClicked();

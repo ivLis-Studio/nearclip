@@ -54,7 +54,7 @@ internal sealed class FileTransfersWindow : Window
         };
         WindowHelper.SetIcon(this);
         WindowHelper.UseBackdrop(this);
-        WindowHelper.CenterOnScreen(this, 530, 625);
+        WindowHelper.CenterOnScreen(this, 530 * WindowHelper.Growth, 625 * WindowHelper.Growth);
         _model.Changed += Changed;
         Closed += (_, _) => _model.Changed -= Changed;
         RefreshDevices();

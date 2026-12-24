@@ -259,6 +259,21 @@ def scroll(x, y, notches):
     time.sleep(0.3)
 
 
+def drag(start, end, before_drop=lambda: None):
+    move(*start)
+    time.sleep(0.2)
+    _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, 2, 0, None))))
+    try:
+        for step in range(1, 41):
+            time.sleep(0.02)
+            move(*(round(a + (b - a) * step / 40) for a, b in zip(start, end)))
+        time.sleep(0.5)
+        before_drop()
+    finally:
+        _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, 4, 0, None))))
+    time.sleep(0.5)
+
+
 # ---------------------------------------------------------------------- clipboard
 
 class Clipboard:
@@ -339,18 +354,7 @@ def prepare():
     """Other programs out of the way, and new windows may come to the front."""
     user32.SystemParametersInfoW(0x2001, 0, None, 0)  # SPI_SETFOREGROUNDLOCKTIMEOUT
     comtypes.client.CreateObject("Shell.Application", dynamic=True).MinimizeAll()
-    threading.Thread(target=_dismiss_notices, daemon=True).start()
     time.sleep(1)
-
-
-def _dismiss_notices():
-    """Some minutes after its start a hosted runner may complain about its paging file, which takes the focus."""
-    while True:
-        notice = user32.FindWindowW("#32770", "System Properties")
-        if notice:
-            print("  (closed a notice of Windows)", flush=True)
-            user32.PostMessageW(notice, 0x10, 0, 0)
-        time.sleep(0.5)
 
 
 def modes():
@@ -420,3 +424,16 @@ def set_text_size(percent):
     """Settings > Accessibility > Text size. Programs that start afterwards use it."""
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Accessibility") as key:
         winreg.SetValueEx(key, "TextScaleFactor", 0, winreg.REG_DWORD, percent)
+
+
+class _HighContrast(ctypes.Structure):
+    _fields_ = [("size", w.UINT), ("flags", w.DWORD), ("scheme", w.LPWSTR)]
+
+
+def set_high_contrast(on):
+    """Settings > Accessibility > Contrast themes."""
+    now = _HighContrast(ctypes.sizeof(_HighContrast))
+    user32.SystemParametersInfoW(0x42, now.size, ctypes.byref(now), 0)
+    now.flags = now.flags | 1 if on else now.flags & ~1
+    user32.SystemParametersInfoW(0x43, now.size, ctypes.byref(now), 2)
+    time.sleep(4)

@@ -19,7 +19,7 @@ public sealed record CalendarEvent(string Title, DateTime Start, bool AllDay)
         var allDay = !date.Contains('T');
         if (!DateTime.TryParseExact(date, allDay ? "yyyy-MM-dd" : "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)) return null;
         var title = text.ReplaceLineEndings("\n").Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.Length > 0) ?? "";
-        return new CalendarEvent(Utf8.TruncateChars(title, MaxTitle), start, allDay);
+        return new CalendarEvent(Utf8.TruncateChars(title, MaxTitle).TrimEnd(), start, allDay);
     }
 
     /// <summary>The event as an .ics file. Its times have no time zone: they are the reader's local time.</summary>

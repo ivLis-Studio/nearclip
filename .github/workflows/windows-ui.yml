@@ -17,6 +17,12 @@ jobs:
       PYTHONUTF8: 1
     steps:
       - uses: actions/checkout@v7
+      - name: Keep a notice about the runner's paging file away, which would take the focus
+        run: |
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SystemPropertiesPerformance.exe"
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key Debugger systray.exe
+          Stop-Process -Name SystemPropertiesPerformance -Force -ErrorAction SilentlyContinue
       - uses: actions/cache/restore@v4
         id: app
         with:
@@ -43,7 +49,7 @@ jobs:
       - name: Work the app
         timeout-minutes: 20
         shell: pwsh
-        run: python tools/acceptance/windows_ci.py --shots "$env:RUNNER_TEMP/windows-shots" --only pairing,toasts,history,selecting,keyboard,calendar,pausing,settings,checking,snippets,searching,capturing,locked,tour,merging
+        run: python tools/acceptance/windows_ci.py --shots "$env:RUNNER_TEMP/windows-shots" --only flashes,pairing,toasts,history,selecting,keyboard,calendar,pausing,settings,checking,snippets,searching,capturing,locked,dragging,tour,merging
       - uses: actions/upload-artifact@v6
         if: always()
         with:
