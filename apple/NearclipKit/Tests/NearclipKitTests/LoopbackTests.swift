@@ -69,7 +69,8 @@ final class Peer {
             if let found { return found }
             Thread.sleep(forTimeInterval: 0.02)
         }
-        XCTFail("\(name): timed out waiting for \(what)")
+        lock.lock(); let seen = events[cursor...].suffix(8).map { String("\($0)".prefix(120)) }; lock.unlock()
+        XCTFail("\(name): timed out waiting for \(what), after \(seen)")
         return nil
     }
 

@@ -39,6 +39,8 @@ final class FramedConnection {
     private var racers: [ObjectIdentifier: NWConnection] = [:]
     private var pendingStarts = 0
     private var lastError: String?
+    /// How often a dial may get a local port that is taken.
+    private static let portAttempts = 40
 
     init(nw: NWConnection, queue: DispatchQueue) {
         self.nw = nw
@@ -115,7 +117,7 @@ final class FramedConnection {
         }
     }
 
-    private func launch(_ c: DialCandidate) {
+    private func launch(_ c: DialCandidate, portAttempt: Int = 1) {
         pendingStarts -= 1
         guard !isClosed, winner == nil else { return }
         let conn = NWConnection(to: c.endpoint, using: Self.parameters())
@@ -130,6 +132,11 @@ final class FramedConnection {
                 } else {
                     self.win(conn, c)
                 }
+            case .waiting(.posix(.EADDRINUSE)) where portAttempt < Self.portAttempts, .failed(.posix(.EADDRINUSE)) where portAttempt < Self.portAttempts:
+                // The system picked a local port that is still in use, which says nothing about the peer. The next one is another.
+                self.pendingStarts += 1
+                self.lose(conn, nil)
+                self.launch(c, portAttempt: portAttempt + 1)
             case .waiting(let error), .failed(let error):
                 self.lose(conn, error.localizedDescription)
             case .cancelled:
