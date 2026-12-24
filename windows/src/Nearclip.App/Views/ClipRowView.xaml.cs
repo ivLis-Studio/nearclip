@@ -171,7 +171,6 @@ public sealed partial class ClipRowView : UserControl
             });
         }
         if (statuses.Count > 0) _name += " · " + string.Join(" · ", statuses);
-        ContextFlyout = ClipMenu.For(item);
         ShowPick();
     }
 

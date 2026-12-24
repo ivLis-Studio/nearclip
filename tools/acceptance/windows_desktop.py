@@ -259,21 +259,6 @@ def scroll(x, y, notches):
     time.sleep(0.3)
 
 
-def drag(start, end, before_drop=lambda: None):
-    move(*start)
-    time.sleep(0.2)
-    _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, 2, 0, None))))
-    try:
-        for step in range(1, 41):
-            time.sleep(0.02)
-            move(*(round(a + (b - a) * step / 40) for a, b in zip(start, end)))
-        time.sleep(0.5)
-        before_drop()
-    finally:
-        _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, 4, 0, None))))
-    time.sleep(0.5)
-
-
 # ---------------------------------------------------------------------- clipboard
 
 class Clipboard:

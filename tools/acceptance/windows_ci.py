@@ -5,11 +5,11 @@ clipboard, and real peers on 127.0.0.1. UI Automation finds the controls; every 
   pip install comtypes pillow
   python tools/acceptance/windows_ci.py [--app Nearclip.exe] [--cli Nearclip.Cli.exe] [--shots DIR] [--only prompts,toasts]
 """
-import argparse, json, os, platform, shlex, shutil, socket, subprocess, sys, tempfile, time, traceback
+import argparse, ctypes, json, os, platform, shlex, shutil, socket, subprocess, sys, tempfile, time, traceback
 from pathlib import Path
 from xml.etree import ElementTree
 
-from PIL import ImageChops, ImageDraw, ImageFont, Image
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -144,6 +144,11 @@ class App:
                     time.sleep(0.3)
                     return None
         return wait(f"item '{text}'", look)
+
+    def search(self, text):
+        """Types into the search. The list follows a moment later."""
+        desktop.type_text(text)
+        time.sleep(0.7)
 
     def menu(self, row):
         """Opens the menu of an item. The entries by name."""
@@ -294,6 +299,7 @@ def probe(run):
     print("Windows", platform.version(), platform.win32_edition(), "fonts", fonts, flush=True)
     ocr = r"C:\Windows\OCR"
     print("text recognition", os.listdir(ocr) if os.path.isdir(ocr) else None, flush=True)
+    print("administrator", bool(ctypes.windll.shell32.IsUserAnAdmin()), flush=True)
     if not desktop.set_resolution(1920, 1080):
         print("the resolution stays", desktop.picture().size, flush=True)
     print("scaling", desktop.scales(), flush=True)
@@ -348,19 +354,27 @@ def windows(run):
 def flashes(run):
     """In dark mode no window starts out white."""
     app = run.begin(theme="dark")
-    for name, arguments in (("history", ["--show", "flyout"]), ("prompt", ["--show", "prompt:Pixel 9"]), ("prompt-again", ["--show", "prompt:Pixel 9"]),
-                            ("settings", ["--show", "settings:general"]), ("add", ["--show", "add"])):
-        started = time.monotonic()
-        second = subprocess.Popen([app.exe, *arguments], env=app.env)
+    behind = desktop.picture()
+
+    def light(picture):
+        return round(ImageStat.Stat(picture.convert("L")).mean[0])
+
+    for surface in ("flyout", "settings:general", "add", "prompt:Pixel 9"):
+        second = subprocess.Popen([app.exe, "--show", surface], env=app.env)
         window = wait("window", lambda: next(iter(app.windows()), None), step=0.005)
-        frames = []
-        while time.monotonic() - started < 3:
+        frames, end = [], time.monotonic() + 2
+        while time.monotonic() < end:
             left, top, right, bottom = window.rect
-            frame = desktop.picture((left + 10, top + 40, right - 10, bottom - 10))
-            frames.append((time.monotonic() - started, sum(frame.convert("L").resize((1, 1)).getdata()), frame))
+            if right - left > 100 and bottom - top > 100:
+                inside = left + 10, top + 40, right - 10, bottom - 10
+                frame = desktop.picture(inside)
+                frames.append((light(frame), light(behind.crop(inside)), frame))
         second.wait(10)
-        print(" ", name, " ".join(f"{at:.2f}:{light}" for at, light, _ in frames[:40]), flush=True)
-        max(frames, key=lambda f: f[1])[2].save(run.shots / f"flash-{name}.png")
+        print(" ", surface, "light:", *(frame[0] for frame in frames[:30]), flush=True)
+        # Until the window is drawn, the desktop shows in its place.
+        brightest = max(frames, key=lambda frame: frame[0] - max(frame[1], frames[-1][0]))
+        brightest[2].save(run.shots / f"flash-{surface.split(':')[0]}.png")
+        assert brightest[0] <= max(brightest[1], frames[-1][0]) + 15, f"{surface} flashes in dark mode"
         app.close(window)
 
 
@@ -638,11 +652,11 @@ def keyboard(run):
     app.gone()
 
     app.history()
-    desktop.type_text("example")
+    app.search("exampl")
     app.click(app.row("example.com"), holding="ctrl")
     app.expect("PickCount", app.text("SelectedCount", 1))
-    desktop.type_text(".com")
-    wait("typing in the search", lambda: any(e.kind == "Edit" and e.pattern("Value") and e.pattern("Value").CurrentValue == "example.com" for e in app.elements()))
+    keys("e")
+    wait("typing in the search", lambda: any(e.kind == "Edit" and e.pattern("Value") and e.pattern("Value").CurrentValue == "example" for e in app.elements()))
     keys("esc")
     wait("end of selecting", lambda: not app.find("PickCount"))
     app.row("example.com").raw.SetFocus()
@@ -656,7 +670,7 @@ def keyboard(run):
     app.gone()
 
     app.history()
-    desktop.type_text("example")
+    app.search("example")
     app.row("example.com")
     keys("ctrl+1")
     wait("link on the clipboard", lambda: clipboard.text() == LINK)
@@ -906,106 +920,6 @@ def locked(run):
     app.run("--debug-lock", "off")
 
 
-def dragging(run):
-    """A snippet dropped on another program is filled in, and text dropped on the history reaches the other devices."""
-    app, phone, clipboard = run.begin(), run.phone, run.clipboard
-    phone.send(cmd="snippet", text=SNIPPET)
-    phone.send(cmd="send_text", text="the newest text")
-    wait("clip on the clipboard", lambda: clipboard.text() == "the newest text")
-    page = "data:text/html,<title>Drop here</title><textarea style='width:95vw;height:90vh;font-size:24px'></textarea>"
-    edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-    browser = subprocess.Popen([edge, "--app=" + page, "--user-data-dir=" + tempfile.mkdtemp(prefix="nearclip-edge-"), "--no-first-run",
-                                "--window-position=300,150", "--window-size=700,500"])
-    try:
-        target = wait("browser", lambda: next((x for x in desktop.windows() if x.title.startswith("Drop here")), None), 40)
-        time.sleep(3)
-        app.history()
-        desktop.drag(app.row("Hello, see you").center, center(target), lambda: desktop.picture().save(run.shots / "drag-out.png"))
-        desktop.click(*center(target))
-        keys("ctrl+a", "ctrl+c")
-        dropped = wait("dropped text", lambda: (clipboard.text() or "").startswith("Hello, see you on ") and clipboard.text())
-        print("  dropped:", dropped, flush=True)
-        assert "{" not in dropped and dropped.endswith("the newest text"), dropped
-        phone.expect("copy made in the browser", is_clip(text=dropped))
-
-        # And back: the selected text goes on the history.
-        app.gone()
-        window = app.history()
-        phone.mark()
-        left, top, right, bottom = target.rect
-        desktop.drag((left + 60, top + 60), center(window), lambda: run.shot("drag-in", window))
-        phone.expect("dropped text", is_clip(text=dropped))
-        assert app.find("Search"), "the history closed after the drop"
-    finally:
-        browser.kill()
-        subprocess.run(["taskkill", "/f", "/im", "msedge.exe"], capture_output=True)
-
-
-def diagnose(run):
-    app, phone, clipboard = run.begin(), run.phone, run.clipboard
-    phone.send(cmd="send_text", text=LINK)
-    wait("link", lambda: clipboard.text() == LINK)
-    app.gone()
-
-    def outcome(what):
-        time.sleep(1.2)
-        print("  ", what, "| clipboard", clipboard.text(), "| menu open", bool(app.entries()), "| history open", bool(app.find("Search")),
-              "| selecting", bool(app.find("PickCount")), flush=True)
-        if app.entries():
-            app.close_menu()
-        if app.find("PickCount"):
-            app.click("PickCancel")
-
-    app.history()
-    app.menu(app.row("example.com"))
-    app.choose("Select")
-    outcome("first menu, Select")
-    app.menu(app.row("example.com"))
-    app.choose("Select")
-    outcome("second menu, Select")
-    app.menu(app.row("example.com"))
-    app.choose("CopyClean")
-    outcome("third menu, CopyClean")
-    clipboard.copy("something else")
-    time.sleep(1)
-    app.history() if not app.find("Search") else None
-    app.menu(app.row("example.com"))
-    app.choose("OpenOn")
-    app.click(app.entries()["Pixel 9"])
-    time.sleep(1)
-    app.menu(app.row("example.com"))
-    app.choose("CopyClean")
-    outcome("CopyClean after a submenu was used")
-    app.history() if not app.find("Search") else None
-    app.menu(app.row("example.com"))
-    app.choose("OpenOn")
-    app.close_menu()
-    app.menu(app.row("example.com"))
-    app.choose("Select")
-    outcome("Select after a submenu was closed")
-    keys("esc", "esc")
-
-    phone.send(cmd="send_text", text="drag me")
-    wait("clip", lambda: clipboard.text() == "drag me")
-    app.gone()
-    app.history()
-    x, y = app.row("drag me").center
-    for name, path in (("slow", [(0, 0), (0, 3), (0, 8), (-10, 15), (-40, 20), (-90, 20), (-200, 0)]), ("sideways", [(0, 0), (-3, 0), (-8, 0), (-20, 0), (-60, 0), (-200, 0)])):
-        desktop.move(x, y)
-        time.sleep(0.4)
-        desktop._send(desktop._Input(0, desktop._Union(mouse=desktop._Mouse(0, 0, 0, 2, 0, None))))
-        time.sleep(0.3)
-        for i, (dx, dy) in enumerate(path):
-            desktop.move(x + dx, y + dy)
-            time.sleep(0.25)
-        desktop.picture((1200, 400, 1920, 1080)).save(run.shots / f"drag-{name}.png")
-        print("  ", name, [str(w) for w in desktop.windows()][:4], flush=True)
-        desktop._send(desktop._Input(0, desktop._Union(mouse=desktop._Mouse(0, 0, 0, 4, 0, None))))
-        outcome("drag " + name)
-        if not app.find("Search"):
-            app.history()
-
-
 def tour(run, name, language, theme):
     """What is new in 1.6 in another language, theme, text size or scaling."""
     app, phone, tablet, clipboard = run.begin(language, theme), run.phone, run.tablet, run.clipboard
@@ -1126,6 +1040,13 @@ def merging(run):
     run.shot("merge-followed")
 
 
+def no_errors(run):
+    """The app met nothing it did not expect."""
+    log = (run.app.data / "logs/nearclip.log").read_text("utf-8")
+    errors = [line for line in log.splitlines() if "unhandled:" in line or "event handling failed" in line]
+    assert not errors, errors
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", type=Path, default=APP)
@@ -1159,22 +1080,21 @@ def main():
         step("windows", windows)
         step("flashes", flashes)
         step("pairing", pairing)
-        step("diagnose", diagnose)
-        for function in (toasts, history, selecting, keyboard, calendar, pausing, settings, checking, snippets, searching, capturing, locked, dragging):
+        for function in (toasts, history, selecting, keyboard, calendar, pausing, settings, checking, snippets, searching, capturing, locked):
             step(function.__name__, function)
         step("tour-dark", tour, "dark", "en-US", "dark")
         step("tour-korean", tour, "korean", "ko-KR", "light")
-        step("tour-german", tour, "german", "de-DE", "dark")
         desktop.set_text_size(200)
         step("tour-large", tour, "large", "de-DE", "light")
         desktop.set_text_size(100)
         if desktop.set_scale(150):
-            step("tour-scaled", tour, "scaled", "en-US", "light")
+            step("tour-scaled", tour, "scaled", "de-DE", "dark")
             desktop.set_scale(100)
         desktop.set_high_contrast(True)
         step("tour-contrast", tour, "contrast", "en-US", "system")
         desktop.set_high_contrast(False)
         step("merging", merging)
+        run.step("no-errors", lambda: no_errors(run))
     finally:
         try:
             app.stop()

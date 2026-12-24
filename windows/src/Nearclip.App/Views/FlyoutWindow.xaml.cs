@@ -60,7 +60,6 @@ public sealed partial class FlyoutWindow : Window
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
         WindowHelper.SetIcon(this);
-        WindowHelper.UseBackdrop(this);
         WindowHelper.SetCorner(this, Native.DWMWCP_ROUND);
         AppWindow.Closing += (_, e) => { e.Cancel = true; Hide(); };
         Activated += (_, e) =>
@@ -763,11 +762,14 @@ public sealed partial class FlyoutWindow : Window
         Search.Focus(FocusState.Programmatic);
     }
 
-    /// <summary>The menu key on a row. The menu belongs to the row's content, which does not have the focus.</summary>
+    /// <summary>A right click, a long press or the menu key on a row.</summary>
     void List_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
     {
-        if (e.TryGetPosition(sender, out _) || e.OriginalSource is not ListViewItem { ContentTemplateRoot: ClipRowView { ContextFlyout: { } menu } row }) return;
-        menu.ShowAt(row);
+        var node = e.OriginalSource as DependencyObject;
+        while (node is not (null or ListViewItem)) node = VisualTreeHelper.GetParent(node);
+        if (node is not ListViewItem { Content: ClipItem item } row) return;
+        if (e.TryGetPosition(row, out var pointer)) ClipMenu.For(item).ShowAt(row, pointer);
+        else ClipMenu.For(item).ShowAt(row);
         e.Handled = true;
     }
 

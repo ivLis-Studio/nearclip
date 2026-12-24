@@ -13,17 +13,12 @@ internal static class ClipMenu
     static AppHost Host => AppHost.Current;
     static AppModel Model => AppHost.Current.Model;
 
-    /// <summary>The menu is put together when it opens: only then is the text looked through, and it offers the devices that are
-    /// connected at that moment.</summary>
+    /// <summary>A new menu each time one opens: only then is the text looked through, and it offers the devices that are connected
+    /// at that moment. (A menu whose entries are replaced while it opens again does not react to clicks on them.)</summary>
     public static MenuFlyout For(ClipItem item)
     {
         var menu = new MenuFlyout();
-        menu.Items.Add(new MenuFlyoutItem()); // a menu without entries does not open
-        menu.Opening += (_, _) =>
-        {
-            menu.Items.Clear();
-            foreach (var entry in Entries(item)) menu.Items.Add(entry);
-        };
+        foreach (var entry in Entries(item)) menu.Items.Add(entry);
         return menu;
     }
 

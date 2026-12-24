@@ -53,7 +53,6 @@ internal sealed class FileTransfersWindow : Window
                 _caption.Text = Loc.S(_model.SendTo(item, peer.Id) ? "Files_Queued" : "Files_Error");
         };
         WindowHelper.SetIcon(this);
-        WindowHelper.UseBackdrop(this);
         WindowHelper.CenterOnScreen(this, 530 * WindowHelper.Growth, 625 * WindowHelper.Growth);
         _model.Changed += Changed;
         Closed += (_, _) => _model.Changed -= Changed;

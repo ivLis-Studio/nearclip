@@ -19,7 +19,6 @@ public sealed partial class SettingsWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
         WindowHelper.SetIcon(this);
-        WindowHelper.UseBackdrop(this);
         WindowHelper.CenterOnScreen(this, 940 * WindowHelper.Growth, 680 * WindowHelper.Growth);
         _pages = new SettingsPages(this);
         AppHost.Current.Model.Changed += OnChanged;

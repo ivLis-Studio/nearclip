@@ -32,7 +32,6 @@ public sealed partial class OnboardingWindow : Window
         var presenter = OverlappedPresenter.CreateForDialog();
         AppWindow.SetPresenter(presenter);
         WindowHelper.SetIcon(this);
-        WindowHelper.UseBackdrop(this);
         WindowHelper.CenterOnScreen(this, 640 * WindowHelper.Growth, 660 * WindowHelper.Growth);
         BuildFeatures();
         BuildChecks();

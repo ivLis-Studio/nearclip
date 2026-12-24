@@ -35,7 +35,6 @@ internal sealed class QrWindow : Window
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
         WindowHelper.SetIcon(this);
-        WindowHelper.UseBackdrop(this);
         WindowHelper.SetCorner(this, Native.DWMWCP_ROUND);
 
         var scale = WindowHelper.Scale(this);
