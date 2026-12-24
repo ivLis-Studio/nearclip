@@ -158,22 +158,40 @@ final class NearclipFlowTests: XCTestCase {
 
     private var toast: XCUIElement { app.descendants(matching: .any)["toast"] }
 
+    /// The animation of an open context menu never counts as finished, so XCTest waits a minute at every step with one. This
+    /// test waits for the elements it needs itself.
+    private func stopWaitingForAnimations() {
+        guard let process = NSClassFromString("XCUIApplicationProcess") else { return }
+        if let m = class_getInstanceMethod(process, Selector(("waitForQuiescenceIncludingAnimationsIdle:"))) {
+            let skip: @convention(block) (AnyObject, Bool) -> Void = { _, _ in }
+            method_setImplementation(m, imp_implementationWithBlock(skip))
+        }
+        if let m = class_getInstanceMethod(process, Selector(("waitForQuiescenceIncludingAnimationsIdle:isPreEvent:"))) {
+            let skip: @convention(block) (AnyObject, Bool, Bool) -> Void = { _, _, _ in }
+            method_setImplementation(m, imp_implementationWithBlock(skip))
+        }
+    }
+
     /// Opens the menu of an item and chooses an entry; `name` keeps a picture of the menu.
     private func choose(_ title: String, in row: XCUIElement, picture name: String? = nil) {
         row.press(forDuration: 1.2)
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5), "no \(title) in the menu")
+        sleep(1)
         if let name { shot(name) }
         for _ in 0..<3 where !entry.isHittable { app.buttons["Copy"].firstMatch.swipeUp() }
         entry.tap()
+        sleep(1)
     }
 
     /// What is new in 1.6 (DESIGN.md §8), on the app that testOnboardingPairSyncAndSend has paired. The peer of
     /// tools/acceptance/ios_ci.py sent a link and a text with a date, and answers an opened link with a copy of its own.
     func testPhoneFeatures() throws {
+        executionTimeAllowance = 600
         app.launchArguments = language()
         app.launch()
         XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        stopWaitingForAnimations()
         // Not the row with both, once they were copied together.
         let link = row("example.com", without: "Dinner"), date = row("Dinner on December 31", without: "example.com")
         XCTAssertTrue(link.waitForExistence(timeout: 20))

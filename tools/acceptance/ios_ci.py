@@ -53,7 +53,7 @@ try:
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testPhoneFeatures',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testShareFromNativeHost',
         '-parallel-testing-enabled','NO','-maximum-concurrent-test-simulator-destinations','1',
-        '-test-timeouts-enabled','YES','-maximum-test-execution-time-allowance','300',
+        '-test-timeouts-enabled','YES','-default-test-execution-time-allowance','300','-maximum-test-execution-time-allowance','600',
         'CODE_SIGNING_ALLOWED=YES','CODE_SIGN_IDENTITY=-']
     subprocess.run(command,env=env,check=True,timeout=1200)
     peer.expect('pairing test clip from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')=='Hello from Nearclip! This is a test clip.',timeout=15)

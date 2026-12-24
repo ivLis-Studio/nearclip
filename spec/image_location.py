@@ -5,7 +5,8 @@ spec/image-location-vectors.json.
     python3 spec/image_location.py            # check
     python3 spec/image_location.py --write    # regenerate
 
-The picture itself is never touched: only metadata segments change, so there is no recompression.
+The picture itself is never touched: only metadata segments change, so there is no recompression. Stray bytes are skipped and
+a cut-off part ends the search, but a location that was found is gone in any case: programs still show such files.
 """
 import base64, hashlib, json, os, struct, sys, zlib
 
@@ -14,6 +15,7 @@ EXIF = b"Exif\0\0"
 XMP = b"http://ns.adobe.com/xap/1.0/\0"
 XMP_EXT = b"http://ns.adobe.com/xmp/extension/\0"
 TYPE_SIZE = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8}
+MAX_CLEARED = 1 << 29      # Entries that all cover a large block would take minutes. No camera writes that.
 
 
 class Malformed(Exception):
@@ -53,12 +55,14 @@ def clear_gps(tiff):
         raise Malformed
     if count == 0:
         return None
+    cleared = 0
     for i in range(count):
         entry = gps + 2 + 12 * i
         size = TYPE_SIZE.get(u16(entry + 2), 1) * u32(entry + 4)
         if size > 4:
             at = u32(entry + 8)
-            if at + size > len(b):
+            cleared += size
+            if at + size > len(b) or cleared > MAX_CLEARED:
                 raise Malformed
             b[at:at + size] = bytes(size)
     b[gps:gps + 2 + 12 * count] = bytes(2 + 12 * count)
@@ -69,7 +73,8 @@ def _jpeg(d):
     out, i, changed = bytearray(d[:2]), 2, False
     while i + 4 <= len(d):
         if d[i] != 0xFF:
-            return None
+            out += d[i:i + 1]; i += 1            # stray byte
+            continue
         marker = d[i + 1]
         if marker == 0xFF:                       # fill byte
             out += d[i:i + 1]; i += 1
@@ -81,7 +86,7 @@ def _jpeg(d):
             continue
         size = struct.unpack_from(">H", d, i + 2)[0]
         if size < 2 or i + 2 + size > len(d):
-            return None
+            break                                # cut off
         segment, body = d[i:i + 2 + size], d[i + 4:i + 2 + size]
         i += 2 + size
         if marker == 0xE1 and body.startswith(EXIF):
@@ -105,7 +110,7 @@ def _png(d):
     while i + 12 <= len(d):
         size = struct.unpack_from(">I", d, i)[0]
         if i + 12 + size > len(d):
-            return None
+            break                                # cut off
         kind, body, chunk = d[i + 4:i + 8], d[i + 8:i + 8 + size], d[i:i + 12 + size]
         i += 12 + size
         if kind == b"eXIf":
@@ -178,11 +183,15 @@ def build():
         "jpeg gps with too many entries": jpeg((0xE1, EXIF + tiff("<", entries=60))),
         "jpeg no metadata": jpeg(jfif),
         "jpeg truncated segment": b"\xff\xd8\xff\xe1\xff\xff" + EXIF + tiff("<"),
+        "jpeg stray byte after exif": jpeg((0xE1, EXIF + tiff(">")), (0xDB, bytes(65))).replace(b"\xff\xdb", b"\0\xff\xdb", 1),
+        "jpeg stray byte before xmp": jpeg(jfif, (0xE1, xmp)).replace(b"\xff\xe1", b"\x7f\xff\xe1", 1),
+        "jpeg cut off after exif": jpeg((0xE1, EXIF + tiff("<")), (0xDB, bytes(65)))[:-60],
         "png exif": png((b"eXIf", tiff(">"))),
         "png xmp": png((b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0<x exif:GPSLatitude='1'/>"), (b"tEXt", b"Comment\0GPS")),
         "png raw profile": png((b"tEXt", b"Raw profile type exif\0\nexif\n 8\n")),
         "png malformed exif": png((b"eXIf", b"XX")),
         "png no metadata": png(),
+        "png cut off after exif": png((b"eXIf", tiff("<")))[:-20],
         "gif": b"GIF89aGPS",
         "empty": b"",
     }

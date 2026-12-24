@@ -201,7 +201,8 @@ public enum TextTools {
             + #"(?:[가-힣]{1,6}[읍면][ ]+)?[가-힣0-9·.]{1,20}(?:로|길)(?:[ ]?[0-9]{1,4}번?길)?[ ]?[0-9]{1,5}(?:-[0-9]{1,5})?(?![0-9])"#)
 
     private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-    private static let monthName = #"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]{0,6}\.?"#
+    private static let monthName = #"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?"#
+        + #"|Nov(?:ember)?|Dec(?:ember)?)\.?"#
     /// Each with the groups that hold the year (may be missing), the month and the day.
     private static let dates: [(pattern: NSRegularExpression, year: Int, month: Int, day: Int)] = [
         (regex(#"(?<![0-9])(20[0-9]{2})[ ]?[./-][ ]?(1[0-2]|0?[1-9])[ ]?[./-][ ]?(3[01]|[12][0-9]|0?[1-9])(?![0-9])\.?"#), 1, 2, 3),

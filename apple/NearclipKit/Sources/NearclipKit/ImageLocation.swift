@@ -43,8 +43,7 @@ public enum ImageLocation {
         var edits: [Edit] = []
         var i = 2
         while i + 4 <= d.count {
-            // Readers skip stray bytes and show a cut-off picture, so a flaw in the file must not keep its location. The
-            // reference returns such files as they are.
+            // Readers skip stray bytes and show a cut-off picture, so a flaw in the file must not keep its location.
             guard d[i] == 0xFF else { i += 1; continue }
             let marker = d[i + 1]
             if marker == 0xFF { i += 1; continue }                                            // fill byte

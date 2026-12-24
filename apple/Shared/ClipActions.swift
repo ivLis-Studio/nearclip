@@ -288,24 +288,25 @@ struct ClipMenu<Share: View>: View {
 struct ClipQRCode: View {
     let text: String
     var size: CGFloat = 260
+    @State private var code: CGImage?
 
     var body: some View {
         VStack(spacing: 14) {
-            Group {
-                // Less error correction makes a long text easier to scan.
-                if let code = QRCode.cgImage(text, level: text.utf8.count > 400 ? "L" : "M", dark: .black) {
-                    Image(decorative: code, scale: 1)
-                        .interpolation(.none)
-                        .resizable()
-                        .scaledToFit()
+            RoundedRectangle(cornerRadius: size * 0.05, style: .continuous)
+                .fill(.white)
+                .frame(width: size, height: size)
+                .overlay {
+                    if let code {
+                        Image(decorative: code, scale: 1)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(size * 0.06)
+                    }
                 }
-            }
-            .padding(size * 0.06)
-            .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: size * 0.05, style: .continuous).fill(.white))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.05, style: .continuous).strokeBorder(Color.black.opacity(0.08)))
-            .accessibilityElement()
-            .accessibilityLabel(Text("Show QR code"))
+                .overlay(RoundedRectangle(cornerRadius: size * 0.05, style: .continuous).strokeBorder(Color.black.opacity(0.08)))
+                .accessibilityElement()
+                .accessibilityLabel(Text("Show QR code"))
             Text("Scan it with any phone’s camera. Nearclip isn’t needed there.")
                 .font(.callout)
                 .multilineTextAlignment(.center)
@@ -317,6 +318,8 @@ struct ClipQRCode: View {
                 .truncationMode(.middle)
         }
         .frame(maxWidth: size + 40)
+        // Made once. Less error correction makes a long text easier to scan.
+        .onAppear { code = QRCode.cgImage(text, level: text.utf8.count > 400 ? "L" : "M", dark: .black) }
     }
 }
 

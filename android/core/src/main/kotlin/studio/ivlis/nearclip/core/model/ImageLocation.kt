@@ -7,8 +7,8 @@ import java.util.zip.CRC32
 
 /**
  * Takes the place a photo was taken out of a JPEG or PNG (PROTOCOL §13.5): the EXIF GPS directory is emptied in place, XMP
- * that mentions GPS is dropped, and so is metadata that cannot be parsed. The picture data is copied as it is. In a damaged
- * file the search ends at the damage; what was found before it still goes.
+ * that mentions GPS is dropped, and so is metadata that cannot be parsed. The picture data is copied as it is. Stray bytes are
+ * skipped, as readers do, and a cut-off part ends the search; what was found before it still goes.
  * spec/image_location.py is the reference; spec/image-location-vectors.json holds the cases.
  */
 object ImageLocation {
@@ -29,6 +29,8 @@ object ImageLocation {
     private val TYPE_SIZE = intArrayOf(1, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8)
     /** Larger chunks are not read into memory when an image is copied as a stream. No camera writes one. */
     private const val MAX_METADATA = 64L * 1024 * 1024
+    /** Entries that all cover a large block would take minutes. No camera writes that. */
+    private const val MAX_CLEARED = 1L shl 29
 
     private class Malformed : Exception()
 
@@ -98,12 +100,13 @@ object ImageLocation {
         return edits
     }
 
-    /** Where the segment after the one at [i] starts; null at the picture or when there is no segment at [i]. */
+    /** Where the segment after the one at [i] starts; null at the picture or when the file ends there. */
     private fun nextSegment(i: Int, u8: (Int) -> Int): Int? {
         val marker = u8(i + 1)
         val size = (u8(i + 2) shl 8) or u8(i + 3)
         return when {
-            u8(i) != 0xFF || marker == 0xDA || marker == 0xD9 -> null
+            u8(i) != 0xFF -> i + 1 // a stray byte
+            marker == 0xDA || marker == 0xD9 -> null
             marker == 0xFF -> i + 1 // a fill byte
             marker == 0x01 || marker in 0xD0..0xD7 -> i + 2 // no length, no body
             size < 2 -> null
@@ -221,12 +224,14 @@ object ImageLocation {
         val end = gps + 2 + 12L * count
         if (end > b.size) throw Malformed()
         if (count == 0) return null
+        var cleared = 0L
         for (i in 0 until count) {
             val entry = gps + 2 + 12L * i
             val size = (TYPE_SIZE.getOrNull(u16(entry + 2)) ?: 1) * u32(entry + 4)
             if (size <= 4) continue // the value is in the entry itself
             val at = u32(entry + 8)
-            if (at + size > b.size) throw Malformed()
+            cleared += size
+            if (at + size > b.size || cleared > MAX_CLEARED) throw Malformed()
             b.fill(0, at.toInt(), (at + size).toInt())
         }
         b.fill(0, gps.toInt(), end.toInt())

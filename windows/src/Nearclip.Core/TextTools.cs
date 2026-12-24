@@ -226,6 +226,38 @@ public static partial class TextTools
     public static string Fill(string text, IReadOnlyDictionary<string, string> values) => Placeholder().Replace(text, m =>
         m.Groups[1].Success ? "{" + m.Groups[1].Value + "}" : values.GetValueOrDefault(m.Groups[2].Value) ?? "");
 
+    /// <summary>What the placeholders stand for at this moment, in the user's regional settings.</summary>
+    /// <param name="clipboard"><see cref="NearclipNode.NewestText"/>.</param>
+    public static IReadOnlyDictionary<string, string> PlaceholderValues(DateTime now, CultureInfo culture, string? clipboard) => new Dictionary<string, string>
+    {
+        ["date"] = MediumDate(now, culture),
+        ["time"] = ShortTime(now, culture),
+        ["weekday"] = culture.DateTimeFormat.GetDayName(now.DayOfWeek),
+        ["clipboard"] = clipboard ?? "",
+    };
+
+    static readonly char[] WeekdaySeparators = [' ', ',', '،', '、'];
+
+    /// <summary>.NET has no medium date: this is the long one without its weekday and with a short month
+    /// ("Dec 31, 2026", "31. Dez 2026", "2026년 12월 31일").</summary>
+    public static string MediumDate(DateTime date, CultureInfo culture)
+    {
+        var pattern = culture.DateTimeFormat.LongDatePattern;
+        var weekday = pattern.IndexOf("ddd", StringComparison.Ordinal);
+        if (weekday >= 0)
+        {
+            var before = pattern[..weekday].TrimEnd(WeekdaySeparators);
+            var after = pattern[weekday..].TrimStart('d').TrimStart(WeekdaySeparators);
+            pattern = before + (before.Length > 0 && after.Length > 0 ? pattern[before.Length..weekday] : "") + after;
+        }
+        // Spanish and Portuguese write "de" between the parts only when the month is written out.
+        pattern = pattern.Replace("MMMM", "MMM", StringComparison.Ordinal).Replace("' de '", " ", StringComparison.Ordinal).Replace("'de' ", "", StringComparison.Ordinal);
+        return date.ToString(pattern.Contains('d') && pattern.Contains('M') && pattern.Contains('y') ? pattern : "d", culture);
+    }
+
+    /// <summary>With an ordinary space before AM and PM, which some versions of Windows write as a narrow one.</summary>
+    public static string ShortTime(DateTime time, CultureInfo culture) => time.ToString("t", culture).Replace('\u202f', ' ');
+
     // ---- things to act on ----
 
     const int MaxActionText = 10_000;
@@ -249,7 +281,8 @@ public static partial class TextTools
 
     const string Day = "(3[01]|[12][0-9]|0?[1-9])";
     const string MonthNumber = "(1[0-2]|0?[1-9])";
-    const string MonthName = @"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|[S\u017f]ep|Oct|Nov|Dec)" + Letter + @"{0,6}\.?";
+    const string MonthName = @"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?" +
+        @"|Nov(?:ember)?|Dec(?:ember)?)\.?";
     const string Ordinal = @"(?:[s\u017f]t|nd|rd|th)?";
     const string YearAfter = "(?:,?[ ](20[0-9]{2})(?![0-9]))?";
 

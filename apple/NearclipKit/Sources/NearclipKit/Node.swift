@@ -218,13 +218,13 @@ public final class NearclipNode: @unchecked Sendable {
 
     public func snapshot() -> NodeSnapshot { queue.sync { snapshotInternal() } }
 
-    public func shareSeed(paused: Bool, images: Bool) throws -> ShareSeed {
+    public func shareSeed(paused: Bool, pausedUntil: Int64? = nil, images: Bool) throws -> ShareSeed {
         try queue.sync {
             var state = store.state
             state.members = memberList()
             return ShareSeed(state: try JSONEncoder().encode(state), groupId: state.groupId, groupKey: groupKey,
                              deviceName: deviceName, model: config.model, appVersion: config.appVersion, members: memberList().filter { !$0.removed && $0.id != deviceId }, paused: paused, images: images, remote: tailnetStatus.isRunning ? tailnetStatus : nil,
-                             removesPhotoLocation: removesPhotoLocation)
+                             pausedUntil: pausedUntil, removesPhotoLocation: removesPhotoLocation)
         }
     }
     func borrowShareRoute(_ status: TailnetStatus) { queue.sync { tailnetStatus = status } }

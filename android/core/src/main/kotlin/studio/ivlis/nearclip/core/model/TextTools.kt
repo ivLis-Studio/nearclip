@@ -204,19 +204,25 @@ object TextTools {
             "(?:[가-힣]{1,6}[읍면][ ]+)?[가-힣0-9·.]{1,20}(?:로|길)(?:[ ]?[0-9]{1,4}번?길)?[ ]?[0-9]{1,5}(?:-[0-9]{1,5})?(?![0-9])",
     )
     private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-    private const val MONTH = "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]{0,6}\\.?"
+    /** Written out before short, so that the longer form is taken. */
+    private val MONTH_NAMES = listOf("january", "february", "march", "april", "june", "july", "august", "september", "sept", "october", "november", "december") + MONTHS
+    private val MONTH = "(${anyCase(MONTH_NAMES)})\\.?"
     private const val DAY = "(3[01]|[12][0-9]|0?[1-9])"
+    private val NTH = "(?:${anyCase(listOf("st", "nd", "rd", "th"))})?"
+
+    /** ASCII letters in either case. IGNORE_CASE would also take a long s for an s. */
+    private fun anyCase(words: List<String>) = words.joinToString("|") { word -> word.map { "[${it.uppercase()}$it]" }.joinToString("") }
 
     /** A way to write a date, with the groups of its year, month and day. */
     private class DatePattern(pattern: String, val year: Int, val month: Int, val day: Int) {
-        val regex = Regex(pattern, RegexOption.IGNORE_CASE)
+        val regex = Regex(pattern)
     }
 
     private val DATES = listOf(
         DatePattern("(?<![0-9])(20[0-9]{2})[ ]?[./-][ ]?(1[0-2]|0?[1-9])[ ]?[./-][ ]?$DAY(?![0-9])\\.?", 1, 2, 3),
         DatePattern("(?<![0-9])(?:(20[0-9]{2})[ ]?[년年][ ]?)?(1[0-2]|0?[1-9])[ ]?[월月][ ]?$DAY[ ]?[일日号號]", 1, 2, 3),
-        DatePattern("(?<![A-Za-z])$MONTH[ ]$DAY(?:st|nd|rd|th)?(?![0-9])(?:,?[ ](20[0-9]{2})(?![0-9]))?", 3, 1, 2),
-        DatePattern("(?<![0-9])$DAY(?:st|nd|rd|th)?[ ]$MONTH(?![A-Za-z])(?:,?[ ](20[0-9]{2})(?![0-9]))?", 3, 2, 1),
+        DatePattern("(?<![A-Za-z])$MONTH[ ]$DAY$NTH(?![0-9])(?:,?[ ](20[0-9]{2})(?![0-9]))?", 3, 1, 2),
+        DatePattern("(?<![0-9])$DAY$NTH[ ]$MONTH(?![A-Za-z])(?:,?[ ](20[0-9]{2})(?![0-9]))?", 3, 2, 1),
     )
     private val CLOCK = Regex(
         "(?:[ ]?\\([^()]{1,4}\\))?[ ,T]{0,3}(?:at[ ])?(?:(오전|오후|午前|午後|上午|下午)[ ]?)?([01]?[0-9]|2[0-3])" +

@@ -73,8 +73,8 @@ class TextToolsTest {
         assertEquals(emptyList(), TextTools.actions("010-1234-5678" + " ".repeat(10_000), today))
         assertEquals(emptyList(), TextTools.actions("Feb 29", today), "2027 has no such day")
         assertEquals(listOf(TextAction(TextAction.Kind.DATE, "2028-02-29")), TextTools.actions("2028-02-29", today))
-        // Case folding lets a long s match "sep" on some engines.
-        TextTools.actions("ſep 5, 5 ſep", today)
+        assertEquals(emptyList(), TextTools.actions("ſep 5, 5 ſep, auguſt 5", today), "case folding would take a long s for an s")
+        assertEquals(listOf(TextAction(TextAction.Kind.DATE, "2027-09-01T15:00")), TextTools.actions("1ST SEPTEMBER 2027, 3:00 pm", today))
     }
 
     /** A clip from another device must not freeze or crash the app that looks at it. */

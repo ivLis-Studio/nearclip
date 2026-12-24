@@ -3,9 +3,13 @@ using System.Buffers.Binary;
 namespace Nearclip.Core;
 
 /// <summary>Photos without the place they were taken (PROTOCOL.md §13.5; reference: spec/image_location.py, vectors:
-/// spec/image-location-vectors.json). Only metadata changes: the picture data is copied as it is.</summary>
+/// spec/image-location-vectors.json). Only metadata changes: the picture data is copied as it is. Stray bytes are skipped, as
+/// readers do, and a cut-off part ends the search; a location that was found before it is gone in any case.</summary>
 public static class ImageLocation
 {
+    /// <summary>Entries that all cover a large block would take minutes. No camera writes that.</summary>
+    const long MaxCleared = 1L << 29;
+
     static ReadOnlySpan<byte> JpegStart => [0xFF, 0xD8, 0xFF];
     static ReadOnlySpan<byte> PngStart => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     static ReadOnlySpan<byte> Exif => "Exif\0\0"u8;
@@ -31,9 +35,8 @@ public static class ImageLocation
         var changed = false;
         while (i + 4 <= d.Length)
         {
-            if (d[i] != 0xFF) return null;
             var marker = d[i + 1];
-            if (marker == 0xFF) // fill byte
+            if (d[i] != 0xFF || marker == 0xFF) // stray or fill byte
             {
                 output.WriteByte(d[i++]);
                 continue;
@@ -46,7 +49,7 @@ public static class ImageLocation
                 continue;
             }
             var size = BinaryPrimitives.ReadUInt16BigEndian(d[(i + 2)..]);
-            if (size < 2 || i + 2 + size > d.Length) return null;
+            if (size < 2 || i + 2 + size > d.Length) break; // cut off
             var segment = d.Slice(i, 2 + size);
             var body = segment[4..];
             i += 2 + size;
@@ -83,7 +86,7 @@ public static class ImageLocation
         while (i + 12 <= d.Length)
         {
             var length = BinaryPrimitives.ReadUInt32BigEndian(d[i..]);
-            if (i + 12L + length > d.Length) return null;
+            if (i + 12L + length > d.Length) break; // cut off
             var size = (int)length;
             var chunk = d.Slice(i, 12 + size);
             var kind = chunk.Slice(4, 4);
@@ -142,13 +145,15 @@ public static class ImageLocation
         var count = U16(b, gps, little);
         if (count < 0 || gps + 2 + 12 * count > b.Length) return false;
         if (count == 0) return true;
+        var total = 0L;
         for (var i = 0; i < count; i++)
         {
             var entry = gps + 2 + 12L * i;
             var size = TypeSize(U16(b, entry + 2, little)) * U32(b, entry + 4, little);
             if (size <= 4) continue;
             var at = U32(b, entry + 8, little);
-            if (at + size > b.Length) return false;
+            total += size;
+            if (at + size > b.Length || total > MaxCleared) return false;
             b.Slice((int)at, (int)size).Clear();
         }
         b.Slice((int)gps, (int)(2 + 12 * count)).Clear();

@@ -640,6 +640,32 @@
       "value": "2026-12-25T00:05"
      }
     ]
+   },
+   {
+    "in": "Decide 5 things, 5 marches, Marathon 12",
+    "out": []
+   },
+   {
+    "in": "Sept. 5",
+    "out": [
+     {
+      "kind": "date",
+      "value": "2027-09-05"
+     }
+    ]
+   },
+   {
+    "in": "5 June, 2027",
+    "out": [
+     {
+      "kind": "date",
+      "value": "2027-06-05"
+     }
+    ]
+   },
+   {
+    "in": "ſep 5",
+    "out": []
    }
   ]
  }

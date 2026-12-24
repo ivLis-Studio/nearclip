@@ -91,7 +91,7 @@ final class ShareViewController: UITableViewController {
                 say(NSLocalizedString("Open Nearclip and add a device first.", comment: "")); return
             }
             let seed = try JSONDecoder().decode(ShareSeed.self, from: data)
-            guard !seed.paused else { say(NSLocalizedString("Syncing paused", comment: "")); return }
+            guard !seed.isPaused else { say(NSLocalizedString("Syncing paused", comment: "")); return }
             self.seed = seed
             let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
             guard let provider = providers.first(where: isImage) ?? providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.url.identifier) || $0.hasItemConformingToTypeIdentifier(UTType.text.identifier) }) else { say(NSLocalizedString("Nothing to send", comment: "")); return }

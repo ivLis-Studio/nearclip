@@ -160,7 +160,8 @@ final class AppEnvironment {
     }
 
     func exportShareContext() {
-        guard let seed = try? model.node.shareSeed(paused: settings.paused, images: settings.syncImages),
+        guard let seed = try? model.node.shareSeed(paused: settings.paused, pausedUntil: model.pauseEnd.map { Int64($0.timeIntervalSince1970 * 1000) },
+                                                   images: settings.syncImages),
               let data = try? JSONEncoder().encode(seed) else { return }
         try? KeychainSecretStore(service: "studio.ivlis.nearclip.share").save(data, account: "context")
     }

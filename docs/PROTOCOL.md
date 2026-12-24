@@ -994,7 +994,8 @@ encrypted like the rest of the history, and shared with the other devices so tha
 With "Remove location from photos" on (default), the origin removes GPS metadata from an image clip **before** computing
 `size` and `sha`. `spec/image_location.py` is the reference and `spec/image-location-vectors.json` has the vectors: the
 EXIF GPS directory is emptied in place, XMP packets that mention GPS are dropped, and metadata that cannot be parsed is
-dropped as a whole. The picture data is copied unchanged, so nothing is recompressed. A copied image that is too large for
+dropped as a whole. The picture data is copied unchanged, so nothing is recompressed. Stray bytes and a cut-off end, which
+programs overlook, do not bring back a location that was found. A copied image that is too large for
 a clip and goes as a file transfer instead is treated the same way. Other files (6.8, 12.7) are never changed. Apps that
 compare a copied image with the newest clip by its bytes compare the image without its location.
 

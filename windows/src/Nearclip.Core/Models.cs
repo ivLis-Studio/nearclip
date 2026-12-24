@@ -46,7 +46,13 @@ public sealed record MemberRecord(
     long AddedAt,
     long UpdatedAt,
     bool Removed,
-    string? HistoryToken = null);
+    string? HistoryToken = null)
+{
+    /// <summary>Whether the member has an older Nearclip than <paramref name="own"/>, such as 1.5 before 1.6. The third number
+    /// does not count: the stores do not release on the same day.</summary>
+    public bool HasOlderAppThan(string? own) =>
+        Version.TryParse(App, out var theirs) && Version.TryParse(own, out var ours) && (theirs.Major, theirs.Minor).CompareTo((ours.Major, ours.Minor)) < 0;
+}
 
 /// <summary>Wire form of a clip (PROTOCOL.md §6.1). <see cref="Otp"/>: a verification code a phone found in a message
 /// (§6.7), offered rather than copied by the devices that receive it. <see cref="Html"/> and <see cref="Rtf"/> (b64u) are

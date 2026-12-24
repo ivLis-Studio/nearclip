@@ -145,7 +145,8 @@ def pair_qr(inviter, joiner, include_history=True):
     inviter.send(cmd="ticket")
     uri = inviter.expect("ticket", lambda e: e.get("ev") == "ticket")["uri"]
     joiner.send(cmd="pair_qr", uri=local_uri(uri), includeHistory=include_history)
-    joiner.expect("paired (joiner)", lambda e: e.get("ev") == "paired" and e.get("peer") == inviter.id)
+    done = joiner.expect("paired (joiner)", lambda e: e.get("ev") == "pair_failed" or e.get("ev") == "paired" and e.get("peer") == inviter.id)
+    assert done["ev"] == "paired", f"{joiner.name}: {done}"
     inviter.expect("paired (inviter)", lambda e: e.get("ev") == "paired" and e.get("peer") == joiner.id)
     joiner.expect("peer_up", lambda e: e.get("ev") == "peer_up" and e.get("id") == inviter.id)
     inviter.expect("peer_up", lambda e: e.get("ev") == "peer_up" and e.get("id") == joiner.id)

@@ -775,7 +775,6 @@ private struct QRSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("sheet.done") } }
         }
-        .presentationDetents([.medium, .large], selection: .constant(.large))
         .onAppear {
             guard let screen = Self.screen else { return }
             brightness = screen.brightness
