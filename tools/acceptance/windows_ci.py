@@ -53,7 +53,7 @@ def named(name, **fields):
 
 
 def deletions(peer, *texts):
-    """Says which of these texts have been deleted on a peer from now on. Codes that earlier steps left there go by themselves after ten minutes."""
+    """Says which of these texts have been deleted on a peer from now on. A code that an earlier step left there goes by itself after three minutes."""
     ids = {c["id"]: c["text"] for c in history_ids(peer) if c.get("text") in texts}
     return lambda: sorted(ids[e["id"]] for e in peer.events[peer.cursor:] if e.get("ev") == "deleted" and e["id"] in ids)
 

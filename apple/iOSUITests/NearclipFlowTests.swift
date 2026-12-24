@@ -190,14 +190,12 @@ final class NearclipFlowTests: XCTestCase {
         sleep(1)
         if let name { shot(name) }
         for _ in 0..<3 where !entry.isHittable { app.buttons["Copy"].firstMatch.swipeUp() }
-        /// Where the entry is, as long as the menu is open.
-        func place() -> CGRect? { entry.exists ? (try? entry.snapshot())?.frame : nil }
-        let before = place()
+        // On a slow simulator a menu that is still opening can miss the touch. Then it stays, with the entry in it.
+        let same = app.buttons.matching(identifier: entry.identifier).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         entry.tap()
-        // On a slow simulator a menu that is still opening can miss the touch. Then it stays as it is.
         let end = Date().addingTimeInterval(2)
-        while let now = place(), now == before, Date() < end { usleep(100_000) }
-        if let now = place(), now == before { entry.tap() }
+        while same.exists, Date() < end { usleep(100_000) }
+        if same.exists { same.tap() }
         sleep(pause)
     }
 
@@ -236,7 +234,7 @@ final class NearclipFlowTests: XCTestCase {
         choose("Add to calendar", in: date, picture: "74-date-menu")
         let title = app.textFields.matching(NSPredicate(format: "value CONTAINS %@", "Dinner on December 31")).firstMatch
         // It opens empty, and the system fills it in when it gets round to it.
-        XCTAssertTrue(title.waitForExistence(timeout: 60), "the event editor did not open")
+        XCTAssertTrue(title.waitForExistence(timeout: 180), "the event editor did not open")
         shot("75-event")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         tapIfExists(app.buttons["Discard Changes"], timeout: 3)
