@@ -558,7 +558,7 @@ at that moment, the paste keys were just pressed or the mouse was just clicked, 
 | | Keys | Mouse |
 |---|---|---|
 | macOS | a key was pressed with ⌘ in the last 0.5 s (`NSEvent.modifierFlags` with `CGEventSource.secondsSinceLastEventType`, many times a second while the card is open, because a busy app asks when ⌘ is up again) | the last left click is at most 1 s old |
-| Windows | Ctrl and V, or Shift and Insert, are down or went down in the last 0.5 s (`GetAsyncKeyState` 60 times a second while the card is open) | the same with the left button, 1 s |
+| Windows | Ctrl and V, or Shift and Insert, are down or went down in the last 0.5 s (`GetAsyncKeyState` 100 times a second while the card is open) | the same with the left button, 1 s |
 
 * After a paste the card ticks the item off at once, but the next one only takes its place on the clipboard when somebody needs it: when the paste modifier (⌘, or Ctrl or Shift)
   goes down again, when it stays down although the letter has been up for 60 ms, or when a mouse button is clicked, never before 120 ms after the last request, and after 500 ms in
@@ -566,8 +566,9 @@ at that moment, the paste keys were just pressed or the mouse was just clicked, 
   find the next item, or nothing at all.
 * After a request that was no paste the item is promised again after 80 ms, or 200 ms when the app takes only some of the formats.
 * Some places hide the keys. In a password field on a Mac (`IsSecureEventInputEnabled`) ⌘ alone counts, or a request later than 0.5 s after the item was put there. A Windows program with
-  more rights than Nearclip hides keys and clicks: its own request counts when there was any input after the item was put there (`GetLastInputInfo`), and when it cannot be told who
-  asks, the card shows `queue_reader_hint`.
+  more rights than Nearclip, such as a terminal that runs as an administrator, hides keys and clicks: its own request counts when there was any input after the item was put there and
+  within the last second (`GetLastInputInfo`), and the next item follows 120 ms after the last request. When it cannot be told who asks, or another program reads every change, the card
+  shows `queue_reader_hint`.
 * A request without keys or click comes from an app that reads every change, such as another clipboard manager. The item is promised again. After two such
   requests in a row that come within 2 s of the promise, the item stays as it is, and the list moves on 0.5 s after the paste keys were pressed, or as soon as another key goes
   down, but never before 0.3 s (on a Mac only when Nearclip may control the computer, 4.6). Where the keys cannot be seen, and for a paste with the mouse, the card shows

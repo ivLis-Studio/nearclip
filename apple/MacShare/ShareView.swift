@@ -19,7 +19,12 @@ struct ShareView: View {
         let ending = sharing.ending
         VStack(alignment: .leading, spacing: 14) {
             header
-            if let preview = sharing.preview { PreviewCard(preview: preview) }
+            if let preview = sharing.preview {
+                PreviewCard(preview: preview)
+            } else if sharing.step == .preparing {
+                // Room for one, so that the window opens with the right size.
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)).frame(height: 64)
+            }
             destination
             buttons
         }

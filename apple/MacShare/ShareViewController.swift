@@ -5,9 +5,10 @@ import SwiftUI
 /// the sending, so this one needs neither the history nor the network.
 final class ShareViewController: NSViewController {
     private let sharing = Sharing()
-    /// As large as what is in it, what the window was last asked for, and whether it is still opening or changing.
+    /// As large as what is in it, and what the window was last asked for.
     private var size = CGSize.zero, asked = CGSize.zero
-    private var isMoving = false
+    /// While the window opens or changes.
+    private var moving: DispatchWorkItem?
 
     override func loadView() {
         view = NSHostingView(rootView: ShareView(sharing: sharing).onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] in
@@ -18,12 +19,14 @@ final class ShareViewController: NSViewController {
         .frame(maxHeight: .infinity, alignment: .top))
         size = view.fittingSize
         resize()
+        // The next change waits until the window is open, or for as long as that takes at most.
+        wait(3)
     }
 
     /// The system makes the window as large as the controller says and puts it in the middle, but leaves the view as large as it is.
     /// While the window opens or changes it does not listen, so one change waits for the other.
     private func resize() {
-        guard !isMoving else { return }
+        guard moving == nil else { return }
         let isNew = asked != size
         asked = size
         view.setFrameSize(size)
@@ -31,12 +34,14 @@ final class ShareViewController: NSViewController {
         if isNew, view.window != nil { wait() }
     }
 
-    private func wait() {
-        isMoving = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            self?.isMoving = false
+    private func wait(_ seconds: Double = 0.6) {
+        moving?.cancel()
+        let over = DispatchWorkItem { [weak self] in
+            self?.moving = nil
             self?.resize()
         }
+        moving = over
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: over)
     }
 
     override func viewDidAppear() {

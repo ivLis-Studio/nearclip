@@ -404,7 +404,8 @@ history and the menus, unchanged, with stand-ins for WinUI and Win32 and real en
 
 Seen on Windows Server 2025 (x64 Debug, hosted runner, `tools/acceptance/windows_ci.py`, 2026-12-25): pasting in order into Notepad and Edge with keys and with the
 menu, with a password, files, a code and a program that reads every change in between, shortcuts of pinned items, filters, folders, the large view, titles, QR codes,
-undo, the end of the session, and all of it in light, dark and contrast colors, Korean, German, 200 % text and 150 % scaling. Found and fixed there:
+undo, the end of the session, and all of it in light, dark and contrast colors, Korean, German, 200 % text and 150 % scaling. Everything on the runner runs as an
+administrator, so the step `administrator` starts Nearclip at the medium integrity level, beside a Notepad that has more rights. Found and fixed there:
 
 - In a window that is never active a button gets the press and the focus, but no movement of the mouse while it is down. Rows of the card could not be dragged.
 - A row of a list that takes the focus brings its window to the front, even when another window of the app is in use. The history came to the front of the large view
@@ -413,10 +414,12 @@ undo, the end of the session, and all of it in light, dark and contrast colors, 
 - Showing `ListViewItem`s again starts at the top. `Refresh` puts the first row that shows back where it was.
 - In a contrast theme Windows puts a plate behind every text that has a color of its own, and the plate ends where a text is cut off with "…". On the selected row the rest of a long
   link could not be read. The rows take the colors of the list now (`Themed.FollowRow`), as `ListViewItemPresenter` hands them down.
+- While a program with more rights is in front, `GetAsyncKeyState` says that nothing is down: of three presses of V a program without these rights saw none. Every paste brought the
+  same item again.
+- When Nearclip quits, its windows close in any order, and a closed one has no `AppWindow`. The large view gave the focus back to a history that was closed already.
 
 Still open, as the runner cannot show it: Mica, Windows 10 and ARM64, two screens with different scaling, dragging and pasting with a finger, Office and Phone Link as
-programs that read every change, real password managers, a program that runs as an administrator in front (everything does on the runner), Windows Hello, and QR codes
-on battery saver.
+programs that read every change, real password managers, Windows Hello, and QR codes on battery saver.
 
 For a later version, as it concerns every engine: when two devices dial each other at the same moment, one of the two connections is dropped (PROTOCOL §4.4). A text sent on
 that one comes with the catch-up instead, so it is in the history of the other device, but not on its clipboard, and no toast shows. With the C# engine this happened to

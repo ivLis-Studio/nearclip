@@ -109,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         node.setBattery(MacSystem.battery)
         MacSystem.watchBattery { node.setBattery(MacSystem.battery) }
         model.imageReader.active = true
-        watchCapture()
+        watchWindows()
         // Reconnect quickly after the Mac wakes up or the network changes.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -196,15 +196,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// "Hide Nearclip in screen sharing" applies to every window, also to sheets and alerts opened later (DESIGN.md §8.8).
     /// The menu bar icon stays visible.
-    private func watchCapture() {
-        observeChanges { [weak self] in self?.applyCapture() }
+    private func watchWindows() {
+        observeChanges { [weak self] in self?.prepareWindows() }
         NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyCapture() }
+            MainActor.assumeIsolated { self?.prepareWindows() }
         }
     }
 
-    private func applyCapture() {
-        for window in NSApp.windows where String(describing: type(of: window)) != "NSStatusBarWindow" { window.hideInCapture(settings) }
+    private func prepareWindows() {
+        for window in NSApp.windows where String(describing: type(of: window)) != "NSStatusBarWindow" {
+            window.hideInCapture(settings)
+            // While a sheet or an alert is open the system refuses to quit without asking anybody, and a restart fails as well.
+            // Each of them can be cancelled at any time.
+            window.preventsApplicationTerminationWhenModal = false
+        }
     }
 
     /// Files copied on another computer arrive ready to paste: exported to a folder of the app's own and put on the

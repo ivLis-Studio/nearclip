@@ -417,6 +417,8 @@ tell();
 class Share:
     """Another program that shares something, and the window of Nearclip for it. That one is an extension, which the system runs in a process of its own."""
     EXTENSION = "studio.ivlis.nearclip.share"
+    # How often the system opened no window for it.
+    missed = 0
 
     def __init__(self, *what, window="560x440"):
         self.command, self.window = [desktop.program, "share", self.EXTENSION, *map(str, what)], window
@@ -425,11 +427,12 @@ class Share:
         for is_last in (False, True):
             self.process = subprocess.Popen(self.command, env=os.environ | {"WINDOW": self.window}, stdout=subprocess.PIPE, encoding="utf-8")
             try:
-                self.expect("share.cancel")
+                self.expect("share.cancel", 10)
                 break
             except AssertionError as error:
-                # Seen on macOS 26, right after another share: the extension runs, but the system opens no window for it.
-                self.print_log()
+                # The extension runs, but the system opens no window for it.
+                Share.missed += 1
+                self.print_log("no window of the extension")
                 self.__exit__(error if is_last else None)
                 if is_last:
                     raise
@@ -441,11 +444,11 @@ class Share:
             Program.witness()
         self.process.kill()
 
-    def print_log(self):
+    def print_log(self, title):
         """What the system noted about the program and the extension."""
         about = f'process IN {{"NearclipShare", "mac_desktop"}} OR eventMessage CONTAINS "{self.EXTENSION}"'
-        lines = subprocess.run(["log", "show", "--last", "30s", "--style", "compact", "--predicate", about], capture_output=True, text=True, timeout=90).stdout.splitlines()
-        print("  no window of the extension. The system says:", *(line[:300] for line in lines[-80:]), sep="\n    ", flush=True)
+        lines = subprocess.run(["log", "show", "--last", "20s", "--style", "compact", "--predicate", about], capture_output=True, text=True, timeout=90).stdout.splitlines()
+        print(f"  {title}. The system says:", *(line[:300] for line in lines[-80:]), sep="\n    ", flush=True)
 
     def elements(self):
         """What both of them show: the window of the extension can be listed under either."""
@@ -1322,6 +1325,14 @@ def viewing(run):
     keys("space")
     app.gone(view)
     assert app.shows(history), "the history closed with the large view"
+    for _ in range(8):
+        keys("space")
+        view = app.window(app.text("View larger"))
+        app.still()
+        app.click(next(e for e in app.elements() if e.kind == "CloseButton"))
+        app.gone(view)
+    time.sleep(1)
+    assert app.shows(history), "the history closed with the large view"
     keys("space")
     app.window(app.text("View larger"))
     keys("return")
@@ -1399,7 +1410,7 @@ def icon(run):
 
 
 def quitting(run):
-    """Quitting makes a deletion final and ends a list. Afterwards everything is as it should be."""
+    """Quitting makes a deletion final and ends a list, and a sheet does not hold it up. Afterwards everything is as it should be."""
     def quit_from_menu():
         app.menu(app.expect(name=app.text("More")))
         app.choose(app.text("Quit Nearclip"))
@@ -1437,6 +1448,12 @@ def quitting(run):
     app.history()
     for text in PERSON:
         app.row(text)
+    app.start(show="settings:history")
+    # It can be further down than the window shows.
+    desktop("act", n=app.expect("backup.create").n, action="AXPress")
+    app.expect("backup.password")
+    desktop("quit", pid=app.pid)
+    app.ended()
 
 
 def register(app):
@@ -1554,6 +1571,20 @@ def sharing_alone(run):
         run.screen("share-add-device")
     desktop("quit", pid=pid)
     wait("end of the app", lambda: not running(app.bundle))
+
+
+def sharing_often(run):
+    """The window of the extension opens every time, and with the right size."""
+    run.begin()
+    Share.missed, times = 0, 25
+    for n in range(times):
+        with Share("text", f"Number {n + 1}") as share:
+            share.ready()
+            if n == 0:
+                share.print_log("a window that opened")
+            keys("esc")
+            share.ended("not shared: 3072")
+    assert not Share.missed, f"{Share.missed} of {times} did not open"
 
 
 def services(run):
@@ -1845,7 +1876,8 @@ def look(run, language, dark):
         for _ in range(3):
             desktop("clipboard", board=app.board, read=True)
             time.sleep(0.4)
-        click([20, 400])
+        # Not on the wallpaper: with that the system shows the desktop, and moves all windows away.
+        click([card.left + 60, card.top + 22])
         app.saying("Another app reads the clipboard too, so Nearclip can’t tell when you paste. Press Skip after each paste.")
         shot("queue-reader", card)
     app.click("queue.skip")
@@ -1945,7 +1977,8 @@ STEPS = {
     "secret": lambda run: secret(run, True), "secret-untrusted": lambda run: secret(run, False),
     "reading": lambda run: reading(run, True), "reading-untrusted": lambda run: reading(run, False),
     "shortcuts": lambda run: shortcuts(run, True), "shortcuts-untrusted": lambda run: shortcuts(run, False),
-    "viewing": viewing, "undoing": undoing, "keyboard": keyboard, "icon": icon, "quitting": quitting, "sharing": sharing, "sharing-alone": sharing_alone, "services": services,
+    "viewing": viewing, "undoing": undoing, "keyboard": keyboard, "icon": icon, "quitting": quitting,
+    "sharing": sharing, "sharing-alone": sharing_alone, "sharing-often": sharing_often, "services": services,
     # While these wait for the clipboard to be cleared, the looks have one of their own.
     "lasting-code-card": lambda run: lasting(run, "code", "card"),
     "looks-en-light": lambda run: look(run, "en", False), "looks-en-dark": lambda run: look(run, "en", True),
