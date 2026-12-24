@@ -270,6 +270,7 @@ Visual Studio는 필요 없습니다).
 | Tailnet 브리지(Go, 프로세스 내 조정 서버 대상) | `cd tailnet && go test ./...` |
 | **구현 간 상호 운용**(Swift × Kotlin × C#, 225개 시나리오. 연결, 그룹 합치기, 동기화, 파일, 원격 연결, 1.6의 새 기능) | `python3 tools/interop/run.py` |
 | iOS UI 흐름(시작 → 연결 → 밀린 내용 → 보내기, 원격, 라이선스) | `xcodebuild test -scheme NearclipiOS …` (`apple/iOSUITests` 참고) |
+| 데스크톱에서 마우스와 키보드로 조작하는 Windows 앱(연결, 합치기, 모든 화면 캡처, Windows에서 실행) | `python tools/acceptance/windows_ci.py --shots DIR` |
 | macOS 인수 데모(실제 앱 + 가상 기기) | `python3 apple/tools/demo.py` |
 | 실제 앱의 큰 이미지 진행률(천천히 보내는 기기, 스크린샷) | `tools/acceptance/mac_transfer.py`, `windows_transfer.py`, `android_transfer.py`, `apple/tools/ios_transfer.py` |
 | 실제 앱의 인증번호(에뮬레이터의 실제 문자, 모든 플랫폼의 “복사할까요?”) | `tools/acceptance/mac_code.py`, `windows_code.py`, `android_code.py`, `apple/tools/ios_code.py [--intent]` |
@@ -288,6 +289,9 @@ Visual Studio는 필요 없습니다).
   메시 전달, 모든 쌍의 이미지 진행률, 원격: 모든 쌍이 LAN에서 연결한 뒤 원격 연결로 다시 만나 테일넷으로 서로를 찾고 양방향 동기화).
   3단계 전달을 거쳐도 인증번호 표시가 유지됩니다. 1.6에서 추가된 것은 꺼져 있거나 전에 제거된 기기가 있는 그룹 합치기, 다른 기기에서
   링크 열기, 배터리 표시, 이미지 속 글자, 위치를 지운 사진, 연결 확인입니다. 1.6 이전 시나리오는 한쪽이 1.5.0일 때도 통과합니다.
+- **1.6 실제 앱 확인**: 모든 새 기능을 Mac 앱(가상 기기 두 대와 연결), iPhone 시뮬레이터, Android 16 에뮬레이터, 그리고 호스팅된 Windows
+  데스크톱의 Windows 앱에서 확인했습니다. Windows에서는 마우스와 키보드로 연결, 꺼진 기기가 있는 그룹 합치기, 되돌리기, 모든 메뉴, 여러 항목
+  선택, 이미지 속 글자 검색, 화면 캡처에서 숨기기를 영어, 한국어, 독일어와 라이트, 다크, 고대비 테마, 큰 글자, 150% 배율로 확인했습니다.
 - **1.1 실제 앱 확인**: Android 16 에뮬레이터에 실제 문자를 보내자 아무것도 누르지 않아도 번호만 다른 기기에 도착했고, 번호
   없는 문자는 아무것도 보내지 않았습니다. Android 16이 가린 영어 인증번호는 그렇다고 알렸고, 한 번 허용한 뒤에는 다음
   번호가 전달됐습니다. Windows 알림, macOS 캡슐, Android 알림·배너, iOS 배너가 클립보드를 건드리지 않고 “복사할까요?”를

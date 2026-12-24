@@ -288,6 +288,7 @@ only, no Visual Studio needed).
 | Tailnet bridge (Go, against an in-process control server) | `cd tailnet && go test ./...` |
 | **Cross-implementation interop** (Swift × Kotlin × C#, 225 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6) | `python3 tools/interop/run.py` |
 | iOS UI flow (onboarding → pair → catch-up → send; remote; licenses) | `xcodebuild test -scheme NearclipiOS …` (see `apple/iOSUITests`) |
+| Windows app on a desktop with mouse and keyboard (pairing, merging, every surface, screenshots; runs on Windows) | `python tools/acceptance/windows_ci.py --shots DIR` |
 | macOS acceptance demo (real app + simulated peers) | `python3 apple/tools/demo.py` |
 | Large-image progress in the real apps (a peer that sends slowly; screenshots) | `tools/acceptance/mac_transfer.py`, `windows_transfer.py`, `android_transfer.py`, `apple/tools/ios_transfer.py` |
 | Verification codes in the real apps (real SMS on the emulator, "Copy it?" on every platform) | `tools/acceptance/mac_code.py`, `windows_code.py`, `android_code.py`, `apple/tools/ios_code.py [--intent]` |
@@ -309,6 +310,10 @@ only, no Visual Studio needed).
   tailnet and syncs both ways; a verification code keeps its mark across 3-hop forwarding). New with 1.6: merging two groups
   while a member is away or was removed before, links opened on another device, battery levels, text in images, photos
   without their location and the connection check. The scenarios from before 1.6 also run with a 1.5.0 device on one side.
+- **1.6 in the real apps**: every new feature in the Mac app with two simulated peers, in the iPhone simulator, on the Android 16
+  emulator, and in the Windows app on a hosted Windows desktop with mouse and keyboard. The Windows run covers pairing, merging
+  with a device that is away, undo, all menus, selecting, search in images and hiding from screen capture, in English, Korean and
+  German, in light, dark and contrast themes, with large text and at 150 % scaling.
 - **1.1 in the real apps**: a real text message on the Android 16 emulator reached a peer as just the code, with nothing
   tapped; a message without a code sent nothing; an English code that Android 16 hid was reported, and after the
   one-time allowance the next one went through. The Windows toast, the macOS capsule, the Android notification and
