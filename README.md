@@ -37,13 +37,13 @@ https://github.com/user-attachments/assets/d8bc854c-e50d-4059-b01a-d28369d9fb0b
 
 <p align="center"><sub>39 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
-## New in 1.4
+## New in 1.6
 
-Files you copy in Finder or File Explorer paste on your other computer, formatting comes along, and pins and saved
-snippets follow you to every device. Card numbers, API keys and private keys are hidden and deleted everywhere after
-10 minutes, App lock guards your history, and Copy text reads the words in any image on the device itself. Drag and
-drop works in every history, iPhone gets a widget, a Control Center control and Shortcuts actions, Android a home-screen
-widget, and the apps speak Japanese, Chinese, Spanish and German too. See the [1.4 release notes](docs/releases/1.4.0.md).
+Open a link straight on another device, and put your clipboard back when a copy from another device replaced it. Search
+finds the words in your screenshots, several clips copy as one, and a phone number, address or date in a clip starts the
+call, the map or the calendar. Snippets fill in the date and time, links lose their tracking and photos their location,
+a QR code hands text to a phone without Nearclip, and the connection check says why a device is not connected. See the
+[1.6 release notes](docs/releases/1.6.0.md).
 
 ## Copy on one. Paste on any other.
 
@@ -95,9 +95,18 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
   *Receiving an image from iPhone…* with the size and a progress bar at once — in the toast on computers, as a card in
   the phone apps, as a quiet banner on Android in the background — and the same place turns into *Copied from iPhone*.
 - **One shared history** on every device: search, filters (Text · Links · Images · Pinned), drag and drop, delete
-  everywhere. **Pins and snippets** sync too: pin a clip or save a snippet once and it is on every device.
-- **Copy text** from any image, recognized on the device (Vision on Apple devices, Windows.Media.Ocr on Windows,
-  Tesseract on Android). Nothing is uploaded.
+  everywhere. **Pins and snippets** sync too: pin a clip or save a snippet once and it is on every device. Snippets fill in
+  today's date, the time, the weekday or your last copied text when you copy them.
+- **Text in images.** Search your history for the words in a screenshot, or copy the text out of any image. It is
+  recognized on your own devices (Vision on Apple devices, Windows.Media.Ocr on Windows, Tesseract on Android), which
+  share the result with each other. Nothing is uploaded.
+- **Open on another device.** Send a link straight to the browser of another device, or start a call on your phone from
+  a number on your computer. For a phone without Nearclip, show any text or link as a QR code.
+- **Undo.** When a copy from another device replaces what you had copied, one click puts yours back.
+- **More than copying.** Call a number, write an email, open a map or add a date to your calendar right from a clip. Pick
+  several clips and copy them as one. Copy without formatting, without link tracking, or a color as HEX, RGB or HSL.
+- **Connection check.** Finds out why a device is not connected and shows the button that fixes it. The device list shows
+  the battery of connected phones and laptops.
 - **Verification codes, where you type them.** When a text message (on Android, KakaoTalk too) brings a 4–8 digit code,
   the phone sends just the code to your other devices, which ask *“A verification code arrived from iPhone. Copy it?”*
   — nothing to tap on the phone, nothing pasted on its own. Android reads its messaging notifications (on by default;
@@ -114,7 +123,8 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
   and each device shows how it's connected: *Connected · Same network* or *Connected · Remote*.
 - **Private by design.** Items that password managers mark private are never synced (macOS
   `org.nspasteboard.ConcealedType`, Windows `ExcludeClipboardContentFromMonitorProcessing`, Android
-  `EXTRA_IS_SENSITIVE`), computers can ignore apps, and every device can pause.
+  `EXTRA_IS_SENSITIVE`), computers can ignore apps, and every device can pause, also for just 15 minutes or an hour.
+  Copied photos leave without the place they were taken, and Nearclip can stay out of screen sharing and recordings.
 - **Sensitive info, handled.** Card numbers, API keys, private keys and Korean registration numbers you copy are masked
   in history and deleted from every device after 10 minutes. **App lock** asks for Touch ID, Face ID, Windows Hello or
   the phone's screen lock before showing history.

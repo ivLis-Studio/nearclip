@@ -1,0 +1,14 @@
+• Abre un enlace en otro dispositivo: elige “Abrir en…” y aparecerá en su navegador.
+• La búsqueda encuentra el texto de las imágenes. Se lee en tus propios dispositivos.
+• Deshacer recupera tu portapapeles cuando una copia de otro dispositivo lo ha sustituido.
+• Selecciona varios elementos para copiarlos juntos o eliminarlos.
+• Llama, escribe un correo, abre un mapa o añade un evento directamente desde un texto copiado.
+• Los fragmentos se rellenan con la fecha, la hora o tu último texto copiado.
+• Copia sin formato, sin rastreo en los enlaces, o un color como HEX, RGB o HSL.
+• Muestra un texto o un enlace como código QR para un teléfono sin Nearclip.
+• Comprobar conexión averigua por qué un dispositivo no se conecta.
+• Nivel de batería en la lista de dispositivos.
+• Pausa de 15 minutos o 1 hora. La sincronización se reanuda sola.
+• Las fotos copiadas se envían sin el lugar donde se hicieron.
+• Oculta Nearclip al compartir o grabar la pantalla.
+• Ahora puedes unir dos grupos aunque un dispositivo no esté conectado, y la solicitud de conexión del Mac vuelve a mostrar sus botones. Actualiza todos tus dispositivos.
