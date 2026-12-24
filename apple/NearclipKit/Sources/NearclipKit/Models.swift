@@ -172,6 +172,8 @@ public struct PairPrompt: Hashable, Sendable {
     public var platform: String
     public var code: String
     public var merge = false
+    /// Merging: names of this group's members that are away and follow when they reconnect (PROTOCOL.md §5.3).
+    public var waiting: [String] = []
 }
 
 /// `nearclip://pair?…` (PROTOCOL.md §5.1).

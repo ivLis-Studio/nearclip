@@ -980,7 +980,8 @@ final class AppModel {
     static func failureText(_ reason: String) -> String {
         switch reason {
         case "invite_here": return String(localized: "Your devices are still connected. On the new device, scan this device’s QR code or select it in Nearby.")
-        case "group_conflict": return String(localized: "The groups were kept separate. Connect all devices, update Nearclip on each, and try again.")
+        case "group_conflict": return String(localized: "Nothing was changed. The other device has an older Nearclip. Update it there, then try again.")
+        case "group_changed": return String(localized: "A device was added or removed in the meantime. Please try again.")
         case "declined": return String(localized: "The other device declined.")
         case "no_ticket": return String(localized: "That code expired. Show a new one on the other device.")
         case "unreachable", "io":

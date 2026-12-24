@@ -267,6 +267,7 @@ struct JoinProgressView: View {
 
 /// Inviter side of code pairing.
 struct PairPromptView: View {
+    static let width: CGFloat = 360
     let model: AppModel
     let prompt: PairPrompt
 
@@ -283,7 +284,18 @@ struct PairPromptView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             CodeDigits(code: prompt.code)
+            if !prompt.waiting.isEmpty {
+                Label {
+                    Text("‘\(prompt.waiting.joined(separator: ", "))’ will join by itself the next time it connects.")
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "clock")
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
             HStack(spacing: 10) {
                 Button {
                     model.answerPrompt(false)
@@ -306,7 +318,7 @@ struct PairPromptView: View {
         .padding(.horizontal, 26)
         .padding(.top, 30)
         .padding(.bottom, 22)
-        .frame(width: 360)
+        .frame(width: Self.width)
     }
 }
 

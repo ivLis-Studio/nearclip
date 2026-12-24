@@ -35,10 +35,19 @@ final class PeerSession: Hashable {
     var supportsFreshHistory = false
     var supportsClipReceipts = false
     var supportsMerge = false
-    var localGroup = [MemberRecord]()
-    var otherGroup = [MemberRecord]()
-    var merging: Bool { localGroup.count > 1 && otherGroup.count > 1 }
-    var mergeNames: String { (localGroup + otherGroup).map { $0.name }.joined(separator: ", ") }
+    /// This side's active members without the peer, and the ones the peer sent (PROTOCOL.md §5.3).
+    private(set) var localGroup = [MemberRecord]()
+    private(set) var otherGroup = [MemberRecord]()
+    /// The accepting side has other devices too: both groups become the initiator's.
+    private(set) var merging = false
+    /// The offer comes from this device's own group, whose current key it does not have.
+    private(set) var rejoining = false
+    var mergeNames: String {
+        var seen = Set<String>()
+        return (localGroup + otherGroup).filter { seen.insert($0.id).inserted }.map(\.name).joined(separator: ", ")
+    }
+    /// Set when the peer still uses a group this device merged out of. The session then only hands over the new group.
+    private(set) var handover: GroupKeys?
     var supportsRekey = false
     /// PROTOCOL.md §12: `clear1`, `receipt2`, `pin1`, `fileclip1`.
     var supportsClear = false
@@ -59,6 +68,8 @@ final class PeerSession: Hashable {
     var historyToken: String?
     private(set) var offeredGroup: String?
     private(set) var receivedOffer = false
+    /// The `pair_request` carried this device's group, so the peer may answer it like an offer.
+    private var askedWithGroup = false
 
     func acceptOffer() {
         guard let node else { return }
@@ -87,11 +98,12 @@ final class PeerSession: Hashable {
     private var recvCipher: FrameCipher?
     private var timer: DispatchSourceTimer?
 
-    init(role: Role, mode: Mode?, connection: FramedConnection, node: NearclipNode) {
+    init(role: Role, mode: Mode?, connection: FramedConnection, node: NearclipNode, handover: GroupKeys? = nil) {
         self.role = role
         self.mode = mode
         self.conn = connection
         self.node = node
+        self.handover = handover
         self.phase = role == .client ? .connecting : .awaitHello
     }
 
@@ -164,7 +176,7 @@ final class PeerSession: Hashable {
         ]
         switch mode {
         case .member:
-            hello["gt"] = node.groupTag
+            hello["gt"] = handover?.tag ?? node.groupTag
             hello["n"] = Base64URL.encode(myNonce)
         case .pairQR:
             hello["n"] = Base64URL.encode(myNonce)
@@ -267,9 +279,9 @@ final class PeerSession: Hashable {
         let z = try eph.sharedSecret(withX963: h.e)
         switch mode {
         case .member:
-            guard obj["gt"] as? String == node.groupTag else { throw NearclipError.remote("group_mismatch") }
+            guard obj["gt"] as? String == handover?.tag ?? node.groupTag else { throw NearclipError.remote("group_mismatch") }
             let th = NCCrypto.sha256(myHello + frame)
-            installKeys(NCCrypto.hkdf(ikm: z, salt: node.authKey, info: Data("nearclip-session".utf8) + th, count: 64))
+            installKeys(NCCrypto.hkdf(ikm: z, salt: handover?.auth ?? node.authKey, info: Data("nearclip-session".utf8) + th, count: 64))
             phase = .established
             node.sessionEstablished(self)
         case .pairQR:
@@ -303,14 +315,17 @@ final class PeerSession: Hashable {
     }
 
     private func sendPairRequest(_ node: NearclipNode) {
-        if let id = peerId, node.needsInvite(id) {
-            offeredGroup = node.store.state.groupId
-            localGroup = node.roster()
-        }
+        guard let id = peerId else { return }
+        let start = node.pairingStart(with: id)
+        let group = node.store.state.groupId
+        localGroup = node.roster(besides: id)
+        if start == .offer { offeredGroup = group }
+        askedWithGroup = start == .ask
         phase = offeredGroup == nil ? .awaitPairResult : .awaitOfferReply
         if mode == .pairCode || offeredGroup != nil { node.joinerGotCode(self) }
         let record = node.joinerRecord(historyToken: offeredGroup == nil ? historyToken : nil)
-        sendJSON(PairRequestMsg(t: offeredGroup == nil ? "pair_request" : "pair_offer", device: record, roster: offeredGroup == nil ? nil : localGroup))
+        sendJSON(PairRequestMsg(t: start == .offer ? "pair_offer" : "pair_request", device: record,
+                                group: start == .join ? nil : group, roster: start == .join ? nil : localGroup))
     }
 
     private func serverHello(_ obj: [String: Any], _ frame: Data) throws {
@@ -324,17 +339,19 @@ final class PeerSession: Hashable {
         switch h.mode {
         case "member":
             mode = .member
-            guard obj["gt"] as? String == node.groupTag else {
+            let tag = obj["gt"] as? String ?? ""
+            if tag != node.groupTag { handover = node.handoverKeys(for: h.id).first { $0.tag == tag } }
+            guard tag == node.groupTag || handover != nil else {
                 sendPlain(Wire.jsonBytes(["t": "error", "code": "group_mismatch"]), thenClose: true)
                 return
             }
             myHello = Wire.jsonBytes([
-                "t": "hello", "v": 1, "mode": "member", "id": node.deviceId, "gt": node.groupTag,
+                "t": "hello", "v": 1, "mode": "member", "id": node.deviceId, "gt": tag,
                 "e": Base64URL.encode(eph.publicX963), "n": Base64URL.encode(myNonce),
             ])
             sendPlain(myHello)
             let th = NCCrypto.sha256(frame + myHello)
-            installKeys(NCCrypto.hkdf(ikm: z, salt: node.authKey, info: Data("nearclip-session".utf8) + th, count: 64))
+            installKeys(NCCrypto.hkdf(ikm: z, salt: handover?.auth ?? node.authKey, info: Data("nearclip-session".utf8) + th, count: 64))
             phase = .established
             node.sessionEstablished(self)
         case "pair-qr":
@@ -414,36 +431,45 @@ final class PeerSession: Hashable {
         let dec = Wire.decoder
         switch phase {
         case .awaitPairRequest:
-            receivedOffer = t == "pair_offer"
-            guard receivedOffer || t == "pair_request", let msg = try? dec.decode(PairRequestMsg.self, from: json) else {
+            guard t == "pair_offer" || t == "pair_request", let node, let msg = try? dec.decode(PairRequestMsg.self, from: json) else {
                 throw NearclipError.protocolViolation("expected pair_request")
             }
-            if receivedOffer { localGroup = node?.roster() ?? []; otherGroup = msg.roster ?? [] }
+            let ownGroup = msg.group?.lowercased() == node.store.state.groupId
+            // A request that lists other devices of another group is an offer: joining here would cut them off (§5.3).
+            receivedOffer = t == "pair_offer" || (msg.group != nil && !ownGroup && (msg.roster?.count ?? 0) > 1)
+            if receivedOffer {
+                rejoining = ownGroup
+                localGroup = node.roster(besides: peerId)
+                otherGroup = Self.members(msg.roster, without: node.deviceId)
+                merging = !rejoining && localGroup.count > 1
+            }
             var rec = msg.device
             rec.id = peerId ?? rec.id
             peerRecord = rec
             if mode == .pairQR && receivedOffer {
                 guard merging else { sendJSON(ErrorMsg(code: "invite_here"), thenClose: true); return }
-                guard node?.reserveQrMerge(self) == true else { sendJSON(ErrorMsg(code: "busy"), thenClose: true); return }
+                guard node.reserveQrMerge(self) else { sendJSON(ErrorMsg(code: "busy"), thenClose: true); return }
             }
             if mode == .pairQR && !receivedOffer {
-                node?.inviterAccept(self)
+                node.inviterAccept(self)
             } else {
                 phase = .awaitDecision
-                node?.inviterPrompt(self)
+                node.inviterPrompt(self)
             }
         case .awaitOfferReply, .awaitPairResult:
             switch t {
-            case "pair_request" where phase == .awaitOfferReply:
-                guard let msg = try? dec.decode(PairRequestMsg.self, from: json), msg.device.historyToken != nil else {
+            case "pair_request" where phase == .awaitOfferReply || askedWithGroup:
+                guard let node, let msg = try? dec.decode(PairRequestMsg.self, from: json), msg.device.historyToken != nil else {
                     throw NearclipError.protocolViolation("expected fresh joiner")
                 }
-                otherGroup = msg.roster ?? []
-                if !otherGroup.isEmpty && node?.validMerge(self) != true { throw NearclipError.remote("group_conflict") }
+                if offeredGroup == nil { offeredGroup = node.store.state.groupId }
+                otherGroup = Self.members(msg.roster, without: nil)
+                merging = !otherGroup.isEmpty
+                if merging && !node.validMerge(self) { throw NearclipError.remote("group_changed") }
                 peerRecord = msg.device
                 peerRecord?.id = peerId ?? msg.device.id
                 phase = .confirmOffer
-                node?.joinerGotCode(self)
+                node.joinerGotCode(self)
             case "pair_accept" where phase == .awaitPairResult:
                 guard let msg = try? dec.decode(PairAcceptMsg.self, from: json) else { throw NearclipError.protocolViolation("bad pair_accept") }
                 guard msg.device.id.lowercased() == peerId else { throw NearclipError.remote("wrong_device") }
@@ -483,6 +509,10 @@ final class PeerSession: Hashable {
         default:
             throw NearclipError.protocolViolation("unexpected \(t)")
         }
+    }
+
+    private static func members(_ list: [MemberRecord]?, without own: String?) -> [MemberRecord] {
+        (list ?? []).map { var m = $0; m.id = m.id.lowercased(); return m }.filter { $0.id != own }
     }
 }
 

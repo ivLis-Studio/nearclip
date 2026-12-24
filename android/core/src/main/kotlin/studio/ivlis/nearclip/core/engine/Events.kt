@@ -8,7 +8,11 @@ import studio.ivlis.nearclip.core.tailnet.TailnetStatus
 
 data class TicketInfo(val uri: String, val expiresAt: Long, val hosts: List<String>, val port: Int)
 
-data class PairPromptInfo(val peerId: String, val name: String, val platform: String, val sas: String, val merge: Boolean = false)
+/** [waiting], when merging: names of this group's members that are away and follow when they reconnect (PROTOCOL §5.3). */
+data class PairPromptInfo(
+    val peerId: String, val name: String, val platform: String, val sas: String, val merge: Boolean = false,
+    val waiting: List<String> = emptyList(),
+)
 
 /** A device found with DNS-SD (fed in by the platform layer; the engine itself does not browse). */
 data class DiscoveredService(

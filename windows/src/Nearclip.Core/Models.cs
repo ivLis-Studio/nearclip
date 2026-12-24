@@ -117,7 +117,9 @@ public sealed record CopiedBatch(string Batch, IReadOnlyList<string> Ids);
 
 public sealed record NearbyDevice(string Id, string Name, string Platform, bool PairingMode);
 
-public sealed record PairPrompt(string PeerId, string Name, string Platform, string Code, bool Merge = false);
+/// <param name="Waiting">Merging: names of this group's members that are away and follow when they reconnect
+/// (PROTOCOL.md §5.3).</param>
+public sealed record PairPrompt(string PeerId, string Name, string Platform, string Code, bool Merge = false, IReadOnlyList<string>? Waiting = null);
 
 /// <summary><c>nearclip://pair?…</c> (PROTOCOL.md §5.1).</summary>
 public sealed record PairingInvite(string InviterId, string Name, string Platform, IReadOnlyList<string> Hosts, int Port, byte[] Secret)

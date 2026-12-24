@@ -12,6 +12,7 @@ import studio.ivlis.nearclip.core.crypto.readU32
 import studio.ivlis.nearclip.core.crypto.utf8
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Tombstone
 import studio.ivlis.nearclip.core.proto.Wire
@@ -106,12 +107,23 @@ internal object Msg {
         put("cancel", true)
     }
 
-    val GROUP_CONFLICT = buildJsonObject { put("t", "error"); put("code", "group_conflict") }
+    fun error(code: String) = buildJsonObject { put("t", "error"); put("code", code) }
 
-    fun pairRequest(device: MemberRecord, offer: Boolean = false, roster: List<MemberRecord> = emptyList()) = buildJsonObject {
+    /** [group] and [roster] let the other side see what the sender would lose by joining (PROTOCOL §5.3). */
+    fun pairRequest(device: MemberRecord, offer: Boolean = false, roster: List<MemberRecord> = emptyList(), group: String? = null) = buildJsonObject {
+        group?.let { put("group", it) }
         if (roster.isNotEmpty()) putJsonArray("roster") { roster.forEach { add(it.toJson()) } }
         put("t", if (offer) "pair_offer" else "pair_request")
         put("device", device.toJson())
+    }
+
+    /** Moves the members of the group with the tag [previous] into [group] (PROTOCOL §5.3). */
+    fun groupMerge(previous: String, group: Group, members: List<MemberRecord>) = buildJsonObject {
+        put("t", "group_merge")
+        put("previous", previous)
+        put("groupId", group.id)
+        put("key", B64u.encode(group.key))
+        putJsonArray("members") { members.forEach { add(it.toJson()) } }
     }
 
     fun pairAccept(groupId: String, key: ByteArray, device: MemberRecord, members: List<MemberRecord>) = buildJsonObject {

@@ -386,3 +386,124 @@ same keys. `{device}` is a device name, `{n}` a count, `{size}` a formatted size
 * Android: a home-screen widget "Recent" · "최근 항목" with up to three items (tap copies on this device) and a "Send
   clipboard" · "클립보드 보내기" button, using the same rules.
 
+## 8. Additions in 1.6
+
+Protocol: PROTOCOL.md 5.3 and section 13. **No new notifications**, with one exception that answers something the user just
+did: a link sent to an Android phone whose app is in the background needs a tap (8.1). All strings, in every language, are in
+`tools/l10n/strings-1.6.json`; the names in `code` below are its ids. `tools/l10n/add_strings.py` writes them into the
+catalogs of the four apps.
+
+### 8.1 Item actions
+
+One order everywhere, leaving out what does not apply. Existing actions keep their labels.
+
+1. Copy
+2. `copy_plain`: text items that carry HTML or RTF. Computers also: Shift+Enter in the history panel.
+3. `copy_clean`: links that `links` (PROTOCOL 13.7) can shorten. Copies the clean link on this device.
+4. `copy_as` ▸ HEX, RGB, HSL (values from `colors`, each menu entry shows its value): color items. `rgb()` and `hsl()` texts count
+   as colors now and show a swatch like hex codes.
+5. Copy text (images) · Show / Hide (sensitive) · Edit (snippets)
+6. Up to three of the text's `actions` (PROTOCOL 13.7), for texts that are not a link or color themselves and not masked:
+   * phone: `action_call`, opens `tel:` on phones. On computers `action_call_on` for each connected phone with `open1`, which
+     sends `tel:` there (13.2). Android opens the dialer without calling. iOS asks by itself.
+   * email: `action_email` (`mailto:`), address: `action_maps` (Apple Maps, `geo:` on Android, Google Maps in the browser on
+     Windows), url: `action_open`.
+   * date: `action_calendar` with the date in the user's format. Opens a prefilled new event (EventKitUI on iOS, the insert
+     intent on Android, a temporary .ics file on computers): title = first line of the text (≤ 80 characters), one hour, or
+     all day without a time. The user saves it.
+7. Open link · `open_on` ▸ connected devices with `open1` (links). The result shows as an inline notice in the app:
+   `open_on_done`, `open_on_tap`, `open_on_refused`, `open_on_failed`.
+8. `show_qr`: texts and links up to 1,000 bytes that are not sensitive and not codes. Shows the code large on white with
+   `qr_hint` and the first line of the text, without the app glyph, error correction M (L above 400 bytes). Closes with
+   Esc, a click outside or a swipe. Phones raise the brightness while it is open.
+9. Send to device ▸ · Retry · Pin / Unpin · Share · Save image
+10. `select`
+11. Delete from all devices
+
+**Receiving a link** (8.1.7). Computers open it in the default browser and show the usual small toast with `opened_from` when
+arrival toasts are on. Phones open it directly while the app is in front. In the background Android posts one notification
+`open_from_title` / `open_from_tap` (channel `open_channel`, removed after 10 minutes) and answers `tap`. iOS is not connected
+in the background. With App lock active the link still opens; it shows nothing from the history. Setting `setting_open_links`
+with `setting_open_links_info` in the Sync group, default on.
+
+### 8.2 Several items at once
+
+* `select` starts selecting with that item. Computers also: ⌘-click or Ctrl-click toggles, Shift-click extends, and ⌘/Ctrl+A
+  inside the list while selecting takes all shown items. Rows show a check mark in place of the shortcut number.
+* A bar replaces the footer (phones: the top bar): `selected_count`, `copy_together`, Delete, Cancel. Esc cancels.
+* `copy_together` joins the texts **in the order they were selected**, one line break between them, writes the result to this
+  device's clipboard and adds it to the history as a new copy, so the other devices get it too. Notice `copied_together`. Images
+  are left out; if any were selected the notice adds `images_left_out`. With only images selected the button is disabled.
+* Delete asks `delete_selected_title` and removes them everywhere. Pinned items are included; the question is the safeguard.
+* Masked sensitive items and codes cannot be selected.
+
+### 8.3 Putting back what was overwritten
+
+* When a clip from another device replaces this device's clipboard, and what was there is still a clip in the history (copied
+  here or applied earlier), the "Copied from …" surface offers `clipboard_undo`: the toast on computers, the banner on iOS, the
+  snackbar on Android. The toast stays 5 s instead of 2.5 s when it has the button.
+* For two minutes the top of the history also shows `clipboard_replaced` with `clipboard_undo`.
+* It copies the earlier clip on this device only, with all its formats, and shows `clipboard_restored`. It is not sent again.
+* No offer when the earlier content is unknown: password-manager items, ignored apps, files, or anything not in history. The
+  offer ends with the next copy.
+
+### 8.4 Pausing for a while
+
+"Pause syncing" gets three choices where it is a menu or a button: `pause_15`, `pause_60`, `pause_indefinitely`. The switch in
+Settings stays and means until turned back on. While paused for a time, every place that says "Syncing paused" shows
+`paused_until` with the local time. Syncing resumes by itself at that time, also after sleep or a restart that passed it
+(checked at launch, on wake and when a phone app opens). Turning it back on early works as before.
+
+### 8.5 Snippets that fill themselves in
+
+The snippet editor has a row `insert_label` with `insert_date`, `insert_time`, `insert_weekday` and `insert_clipboard`. A button
+inserts the token (`{date}` …) at the cursor. Rows show tokens as written, in the accent color. Copying the snippet replaces
+them (PROTOCOL 13.7): date medium style, time short style, weekday in full, all in the device's locale. Drag and drop, "Send
+to device" and "Copy together" use the filled text as well. The stored snippet keeps its tokens.
+
+### 8.6 Search inside images
+
+* History search also matches the recognized text of images (PROTOCOL 13.4). A row found that way shows `found_in_image` with
+  the matching line, shortened around the match, in place of its size.
+* Computers read new images in the background at low priority, one at a time, newest first, at most the 200 newest, and pause
+  on battery saver. Phones read up to the 30 newest without a result, only while the app is in front and not in battery saver.
+* `setting_image_search` with `setting_image_search_info` in the History settings, default on. Turning it off stops reading,
+  deletes the stored results on this device and ignores results from other devices.
+
+### 8.7 Devices
+
+* A connected device with a battery shows its level at the end of its status line, with a battery glyph: "Connected · Same
+  network · 82%". Charging adds a bolt. Accessibility: `battery_a11y` or `battery_charging`.
+* **Connection check.** A button `check_title` under the device list, and in the menu of a disconnected device. It opens a sheet
+  that says `check_running`, then a list, most urgent first: one line with a symbol (red, amber, green), an explanation and at
+  most one button.
+
+| Finding | Shown on | Text · explanation | Button |
+|---|---|---|---|
+| paused | all | `check_paused` | Resume |
+| no network | all | `check_no_network` | `fix_open_settings` (Android, Windows) |
+| local network not allowed | Mac, iOS | `check_local_network` | `fix_open_settings` |
+| firewall | Windows | `check_firewall` | `fix_allow` |
+| background off | Android | `check_background` · `check_background_info` | `fix_turn_on` |
+| `pairing` | all | `check_repair` · `check_repair_info` | `fix_pair` |
+| `blocked` | all | `check_unreachable` · `check_unreachable_info` | — |
+| `missing` | all | `check_not_found` · `check_not_found_info`, with Remote connection off also `check_not_found_remote` | `fix_turn_on` (Remote connection) |
+| `waiting` | all | `pair_merge_waiting` | — |
+| older version | all | `check_old_version` · `check_old_version_info` | — |
+| `connected` | all | name · route | — |
+
+  With nothing to fix the headline is `check_ok`. `check_again` repeats it. The states come from PROTOCOL 13.6.
+* **Merging.** The prompt on the device that moves names members that are away: `pair_merge_waiting`, one line under the code.
+
+### 8.8 Privacy
+
+* `setting_hide_capture` with `setting_hide_capture_info`, default off: Nearclip's windows stay out of screen sharing,
+  recordings and screenshots (macOS `sharingType = .none` on every window, Windows `WDA_EXCLUDEFROMCAPTURE`, Android
+  `FLAG_SECURE`). iOS cannot leave an app out, so while the screen is recorded or mirrored the content is covered with
+  `capture_cover`.
+* `setting_photo_location` with `setting_photo_location_info`, default on (PROTOCOL 13.5).
+* `setting_clean_links` with `setting_clean_links_info`, default off (PROTOCOL 13.7).
+
+Settings groups: Sync gets `setting_open_links`, `setting_photo_location` and `setting_clean_links`. Privacy gets
+`setting_hide_capture`. History gets `setting_image_search`.
+

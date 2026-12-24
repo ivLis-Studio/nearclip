@@ -11,6 +11,7 @@ import kotlinx.serialization.json.putJsonObject
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
@@ -28,6 +29,18 @@ internal data class ClearMarker(val id: String, val at: Long, val group: String)
 
 /** A pin change for a clip that is not stored yet (PROTOCOL §12.4), remembered since [at]. */
 internal data class PendingPin(val pinned: Boolean, val ts: Long, val at: Long)
+
+/**
+ * A group this device merged out of (PROTOCOL §5.3). Its key is kept for a while, so that members that were away can still
+ * be handed the new group. [members] know the key: once one of them is removed, it must not open anything any more.
+ * [waiting]: members not seen in the new group yet.
+ */
+internal data class PreviousGroup(val group: Group, val mergedAt: Long, val members: Set<String>, val waiting: Set<String>) {
+    companion object {
+        const val LIFETIME_MS = 30 * 86_400_000L
+        const val LIMIT = 8
+    }
+}
 
 /** Everything the engine persists apart from the history (state.json). */
 internal class PersistedState(
@@ -50,6 +63,8 @@ internal class PersistedState(
     var rekeyedAt: Long = 0,
     /** When each member's latest session started (or when it became known), for §12.8. */
     val lastSession: HashMap<String, Long> = HashMap(),
+    /** Groups this device merged out of whose members have not all followed yet, oldest first (PROTOCOL §5.3). */
+    var previous: List<PreviousGroup> = emptyList(),
 )
 
 internal object Persistence {
@@ -97,6 +112,13 @@ internal object Persistence {
         }
         st.rekeyedAt = o.long("rekeyedAt") ?: 0
         o.obj("lastSession")?.let { m -> m.keys.forEach { pid -> m.long(pid)?.let { st.lastSession[pid] = it } } }
+        st.previous = o.arr("previous")?.objects()?.mapNotNull { g ->
+            val gid = normalizeId(g.str("id")) ?: return@mapNotNull null
+            val secret = try { store.keyProtector.unprotect(g.str("key") ?: "").takeIf { it.size == 32 } } catch (_: Exception) { null }
+            val at = g.long("mergedAt") ?: 0
+            fun ids(name: String) = g.arr(name)?.mapNotNull { normalizeId((it as? JsonPrimitive)?.contentOrNull) }.orEmpty().toSet()
+            secret?.let { PreviousGroup(Group(gid, it, at), at, ids("members"), ids("waiting")) }
+        }.orEmpty()
         return st
     }
 
@@ -123,6 +145,15 @@ internal object Persistence {
         }
         put("rekeyedAt", st.rekeyedAt)
         putJsonObject("lastSession") { st.lastSession.forEach { (pid, ts) -> put(pid, ts) } }
+        putJsonArray("previous") {
+            for (g in st.previous) add(buildJsonObject {
+                put("id", g.group.id)
+                put("key", store.keyProtector.protect(g.group.key))
+                put("mergedAt", g.mergedAt)
+                put("members", JsonArray(g.members.map(::JsonPrimitive)))
+                put("waiting", JsonArray(g.waiting.map(::JsonPrimitive)))
+            })
+        }
     }.toString()
 
     fun textFileName(id: String) = "$id.txt"

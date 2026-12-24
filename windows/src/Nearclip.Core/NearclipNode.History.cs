@@ -160,13 +160,19 @@ public sealed partial class NearclipNode
         foreach (var m in _store.Members.Values)
         {
             if (m.Id == DeviceId || m.Removed || _online.ContainsKey(m.Id)) continue;
-            if (rekeyedAt > 0 && _store.State.SessionAt.GetValueOrDefault(m.Id) < rekeyedAt && now - rekeyedAt >= grace)
+            if (MissedRotation(m) && now - rekeyedAt >= grace)
                 states[m.Id] = "rekey";
-            else if (_discovered.TryGetValue(m.Id, out var d) && d.Gt.Length > 0 && d.Gt != GroupTag)
+            // A member that is about to be handed the new group does not need pairing again (§5.3).
+            else if (_discovered.TryGetValue(m.Id, out var d) && d.Gt.Length > 0 && !IsReachable(d))
                 states[m.Id] = "mismatch";
         }
         return states;
     }
+
+    /// <summary>This device installed a rotated key and <paramref name="m"/> has not been connected since: it still has the
+    /// old one.</summary>
+    bool MissedRotation(MemberRecord m) => _store.State.RekeyedAt > 0 && !m.Removed && !_online.ContainsKey(m.Id) &&
+        _store.State.SessionAt.GetValueOrDefault(m.Id) < _store.State.RekeyedAt;
 
     NodeEvent.MembersChanged MembersEvent()
     {

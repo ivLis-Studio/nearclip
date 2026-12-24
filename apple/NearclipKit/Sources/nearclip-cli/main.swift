@@ -138,7 +138,7 @@ node.onEvent = { ev in
     case .pairCode(let code, _, let confirm, let merge):
         emit(["ev": "pair_sas", "sas": code, "confirmOffer": confirm, "merge": merge])
     case .pairPrompt(let p):
-        emit(["ev": "pair_prompt", "peer": p.peerId, "name": p.name, "sas": p.code])
+        emit(["ev": "pair_prompt", "peer": p.peerId, "name": p.name, "sas": p.code, "waiting": p.waiting])
     case .paired(let g, let peer, _, _):
         emit(["ev": "paired", "group": g, "peer": peer])
     case .pairFailed(let reason):

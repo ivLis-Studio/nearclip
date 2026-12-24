@@ -95,6 +95,20 @@ struct PendingPin: Codable, Equatable {
     var at: Int64
 }
 
+/// A group this device merged out of (PROTOCOL.md §5.3). Its key stays in the secret store for a while, so that members
+/// that were away can still be handed the new group.
+struct PreviousGroup: Codable, Equatable {
+    var id: String
+    var mergedAt: Int64
+    /// Everyone who knows the key. Once one of them is removed, the key must not open anything any more.
+    var members: [String]
+    /// Members not seen in the new group yet.
+    var waiting: [String]
+
+    static let lifetime: Int64 = 30 * 86_400_000
+    static let limit = 8
+}
+
 struct PersistedState: Codable {
     var deviceId: String
     var deviceName: String
@@ -115,6 +129,8 @@ struct PersistedState: Codable {
     var rekeyedAt: Int64?
     /// When each member last opened a session with this device (§12.8).
     var sessionAt: [String: Int64]?
+    /// Groups this device merged out of whose members have not all followed yet, oldest first (§5.3).
+    var previous: [PreviousGroup]?
 }
 
 private struct PersistedHistory: Codable { var clips: [StoredClip] }

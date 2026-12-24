@@ -56,7 +56,8 @@ struct DelMsg: Codable { var t = "del"; var items: [IdTs]? }
 struct MembersMsg: Codable { var t = "members"; var members: [MemberRecord]? }
 /// A live image is on its way (PROTOCOL.md §6.6); `cancel`: it will not be sent after all.
 struct IncomingMsg: Codable { var t = "incoming"; var id: String; var kind: String? = nil; var cancel: Bool? = nil }
-struct PairRequestMsg: Codable { var t = "pair_request"; var device: MemberRecord; var roster: [MemberRecord]? }
+/// `pair_request` or `pair_offer`; `group` and `roster` let the other side see what the sender would lose by joining (§5.3).
+struct PairRequestMsg: Codable { var t = "pair_request"; var device: MemberRecord; var group: String? = nil; var roster: [MemberRecord]? }
 struct PairAcceptMsg: Codable { var t = "pair_accept"; var group: GroupWire; var device: MemberRecord; var members: [MemberRecord]? }
 struct RekeyMsg: Codable { var t = "rekey"; var previous: String; var groupId: String; var key: String; var members: [MemberRecord] }
 struct SimpleMsg: Codable { var t: String }

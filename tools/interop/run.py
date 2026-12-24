@@ -8,7 +8,7 @@ implementation pairs, syncs, catches up, deletes and removes with every other.
   python3 tools/interop/run.py --impl swift=/path/to/cli --impl kotlin="/path/to/cli"
   python3 tools/interop/run.py --only swift,kotlin  # restrict to some implementations
 """
-import argparse, base64, hashlib, itertools, json, os, queue, random, shlex, shutil, subprocess, sys, tempfile, threading, time, uuid
+import argparse, base64, hashlib, itertools, json, os, queue, random, shlex, shutil, socket, subprocess, sys, tempfile, threading, time, uuid
 from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit, quote
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -48,10 +48,11 @@ def detect():
     return found
 
 class Peer:
-    def __init__(self, impl, cmd, name, state=None, tailnet=False):
+    def __init__(self, impl, cmd, name, state=None, tailnet=False, port=0):
         self.impl, self.cmd, self.name = impl, cmd, name
         self.state = state or tempfile.mkdtemp(prefix=f"nearclip-{impl}-")
         self.tailnet = tailnet
+        self.listen = port
         self.events = []
         self.cond = threading.Condition()
         self.cursor = 0
@@ -59,7 +60,7 @@ class Peer:
         self.start()
 
     def start(self):
-        args = f"{self.cmd} --state {shlex.quote(self.state)} --name {shlex.quote(self.name)} --port 0"
+        args = f"{self.cmd} --state {shlex.quote(self.state)} --name {shlex.quote(self.name)} --port {self.listen}"
         if self.tailnet:
             args += f" --tailnet {shlex.quote(os.path.join(self.state, 'tailnet'))} --tailnet-control {shlex.quote(control_url())}"
         self.proc = subprocess.Popen(args, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -332,33 +333,11 @@ def scenario_merge(impls, tmp, qr=False):
     x, a, b, y = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp))
                           for (impl, cmd), name in zip(impls, ("Windows", "A", "B", "Mac"))]
 
-    def members(p):
-        return {m["id"] for m in query(p, "members", "members")["members"] if not m.get("removed")}
-
-    def deliver(src, dst):
-        dst.mark()
-        text = str(uuid.uuid4())
-        src.send(cmd="send_text", text=text)
-        dst.expect("delivery across the merged group", is_clip(text=text), timeout=15)
-        return text
-
     try:
         pair_qr(x, a)
         pair_qr(y, b)
         left = deliver(x, a)
         right = deliver(y, b)
-        if not qr:
-            # Never split a group by moving its online members without the others.
-            b.mark()
-            y.quit()
-            b.expect("Y offline", lambda e: e["ev"] == "peer_down" and e["id"] == y.id)
-            a.mark()
-            a.send(cmd="pair_code", host="127.0.0.1", port=b.port)
-            a.expect("blocked incomplete group", lambda e: e["ev"] == "pair_failed" and e["reason"] == "group_conflict", timeout=6)
-            assert members(a) == {x.id, a.id} and members(b) == {y.id, b.id}
-            y.restart()
-            y.send(cmd="connect", host="127.0.0.1", port=b.port)
-            b.expect("Y connected again", lambda e: e["ev"] == "peer_up" and e["id"] == y.id, timeout=10)
         pair_code(b, a, accept=False)
         assert members(a) == {x.id, a.id} and members(b) == {y.id, b.id}
         a.mark(); b.mark()
@@ -370,6 +349,7 @@ def scenario_merge(impls, tmp, qr=False):
             a.send(cmd="pair_code", host="127.0.0.1", port=b.port, includeHistory=False)
         prompt = b.expect("merge prompt", lambda e: e["ev"] == "pair_prompt", timeout=5)
         assert all(p.name in prompt["name"] for p in peers), prompt
+        assert not prompt.get("waiting"), prompt
         sas = prompt["sas"]
         assert a.expect("matching codes", lambda e: e.get("ev") == "pair_sas")["sas"] == sas
         b.send(cmd="accept", peer=a.id)
@@ -396,6 +376,172 @@ def scenario_merge(impls, tmp, qr=False):
         x.expect("outer peers reconnect directly", lambda e: e["ev"] == "peer_up" and e["id"] == y.id)
         deliver(x, y)
         deliver(y, x)
+    finally:
+        for p in peers: p.quit()
+
+
+def members(p):
+    return {m["id"] for m in query(p, "members", "members")["members"] if not m.get("removed")}
+
+def deliver(src, dst):
+    dst.mark()
+    text = str(uuid.uuid4())
+    src.send(cmd="send_text", text=text)
+    dst.expect("delivery across the group", is_clip(text=text), timeout=20)
+    return text
+
+def go_offline(p, *others):
+    for o in others: o.mark()
+    p.quit()
+    for o in others: o.expect(f"{p.name} offline", lambda e: e["ev"] == "peer_down" and e["id"] == p.id, timeout=15)
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+def approve(a, b, merge=True):
+    """a starts by code, b accepts, a confirms: a's group stays. Returns b's prompt."""
+    a.mark(); b.mark()
+    a.send(cmd="pair_code", host="127.0.0.1", port=b.port, includeHistory=False)
+    prompt = b.expect("prompt", lambda e: e["ev"] == "pair_prompt", timeout=8)
+    b.send(cmd="accept", peer=a.id)
+    confirm = a.expect("local confirmation", lambda e: e.get("confirmOffer"), timeout=8)
+    assert confirm["sas"] == prompt["sas"] and bool(confirm.get("merge")) == merge, confirm
+    a.send(cmd="confirm_offer", sas=confirm["sas"])
+    a.expect("paired (initiator)", lambda e: e["ev"] == "paired" and e["peer"] == b.id, timeout=10)
+    b.expect("paired (acceptor)", lambda e: e["ev"] == "paired" and e["peer"] == a.id, timeout=10)
+    return prompt
+
+def scenario_merge_away(impls, tmp):
+    """PROTOCOL 5.3: a member of the moving group is off during the merge. It follows by itself when it comes back,
+    also after the device that moved was restarted, whichever of the two can reach the other."""
+    for dialer in ("late", "moved"):
+        x, a, b, y = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp), port=free_port())
+                              for (impl, cmd), name in zip(impls, ("Windows", "A", "B", "Phone"))]
+        everyone = {p.id for p in peers}
+        try:
+            pair_qr(x, a)
+            pair_qr(y, b)
+            left, right = deliver(x, a), deliver(y, b)
+            go_offline(y, b)
+            prompt = approve(a, b)
+            assert all(p.name in prompt["name"] for p in peers), prompt
+            assert prompt["waiting"] == ["Phone"], prompt
+            wait_until("merged without the phone", lambda: all(members(p) == everyone for p in (x, a, b)), timeout=15)
+            deliver(x, b)
+            # Only one direction works afterwards: the other device's remembered port is dead.
+            (b if dialer == "moved" else y).listen = free_port()
+            b.restart()
+            y.restart()
+            wait_until("phone followed", lambda: members(y) == everyone, timeout=60)
+            wait_until("phone connected", lambda: any(e["ev"] == "peer_up" and e["id"] == b.id for e in y.events), timeout=30)
+            deliver(b, y)
+            deliver(y, b)
+            assert left not in {c.get("text") for c in history_ids(y)}, "pre-merge content escaped"
+            assert right not in {c.get("text") for p in (a, x) for c in history_ids(p)}, "pre-merge content escaped"
+            # The old key is gone once nobody waits for it, and everything survives another restart.
+            for p in peers: p.restart()
+            assert all(members(p) == everyone for p in peers)
+        finally:
+            for p in peers: p.quit()
+
+def scenario_merge_known(impls, tmp):
+    """PROTOCOL 5.3: old records do not stand in the way of a merge: a device removed earlier, and one that is still
+    listed in a group it left, with either side starting."""
+    for case in ("removed", "left", "left, old group starts"):
+        x, a, b, y = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp))
+                              for (impl, cmd), name in zip(impls, ("Windows", "A", "B", "Mac"))]
+        everyone = {p.id for p in peers}
+        try:
+            pair_qr(b, a)
+            pair_qr(b, y)
+            if case == "removed":
+                a.mark()
+                b.send(cmd="remove", peer=a.id)
+                a.expect("left", lambda e: e["ev"] == "left", timeout=15)
+                b.mark()
+                y.send(cmd="connect", host="127.0.0.1", port=b.port)
+                b.expect("Y back with the new key", lambda e: e["ev"] == "peer_up" and e["id"] == y.id, timeout=20)
+            else:
+                go_offline(b, a, y)
+                y.quit()
+                a.mark()
+                a.send(cmd="leave")
+                a.expect("left", lambda e: e["ev"] == "left", timeout=15)
+                b.restart(); y.restart()
+                y.send(cmd="connect", host="127.0.0.1", port=b.port)
+                b.expect("Y connected again", lambda e: e["ev"] == "peer_up" and e["id"] == y.id, timeout=15)
+                assert a.id in members(b), "B should not know yet that A left"
+            pair_qr(x, a)
+            first, second = (b, a) if case.endswith("starts") else (a, b)
+            prompt = approve(first, second)
+            names = prompt["name"].split(", ")
+            assert sorted(names) == sorted(p.name for p in peers), prompt
+            wait_until(f"four members ({case})", lambda: all(members(p) == everyone for p in peers), timeout=20)
+            for p in peers: p.mark()
+            for p in peers: p.restart()
+            hub = first
+            for p in peers:
+                if p is hub: continue
+                p.send(cmd="connect", host="127.0.0.1", port=hub.port)
+                p.expect("connected", lambda e: e["ev"] == "peer_up" and e["id"] == hub.id, timeout=20)
+            deliver(x, y)
+            deliver(y, x)
+            assert all(members(p) == everyone for p in peers), "an old record removed somebody"
+            assert not any(e["ev"] == "left" for p in peers for e in p.events)
+        finally:
+            for p in peers: p.quit()
+
+def scenario_merge_removed(impls, tmp):
+    """PROTOCOL 5.3: the key of the group that was left stops working as soon as somebody who knows it is removed."""
+    a, b, y, z = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp))
+                          for (impl, cmd), name in zip(impls, ("A", "B", "Removed", "Late"))]
+    try:
+        x = Peer(*impls[0], "Windows", state=tempfile.mkdtemp(dir=tmp)); peers.append(x)
+        pair_qr(x, a)
+        pair_qr(b, y)
+        pair_qr(b, z)
+        go_offline(z, b)
+        go_offline(y, b)
+        # Somebody who kept the old group's key.
+        copy = tempfile.mkdtemp(dir=tmp); shutil.copytree(y.state, copy, dirs_exist_ok=True)
+        prompt = approve(a, b)
+        assert sorted(prompt["waiting"]) == ["Late", "Removed"], prompt
+        wait_until("merged", lambda: members(b) == {p.id for p in peers}, timeout=15)
+        b.send(cmd="remove", peer=y.id)
+        wait_until("removed", lambda: y.id not in members(b), timeout=10)
+        since = len(b.events)
+        old = Peer(y.impl, y.cmd, "Removed", state=copy); peers.append(old)
+        before = members(old)
+        for attempt in range(3):
+            old.send(cmd="connect", host="127.0.0.1", port=b.port)
+            time.sleep(1)
+        assert members(old) == before and x.id not in before, "a removed device was handed the group"
+        assert not any(e["ev"] == "peer_up" and e["id"] == old.id for e in b.events[since:]), "a removed device connected"
+    finally:
+        for p in peers: p.quit()
+
+def scenario_rejoin(impls, tmp):
+    """PROTOCOL 5.3: the device with the current key starts pairing with a member that missed the rotation. The group
+    keeps the current key, and the device that was removed stays removed."""
+    a, b, c = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp))
+                       for (impl, cmd), name in zip(impls, ("A", "Behind", "Removed"))]
+    try:
+        pair_qr(a, b)
+        pair_qr(a, c)
+        wait_until("three members", lambda: all(len(members(p)) == 3 for p in peers), timeout=15)
+        go_offline(b, a)
+        a.send(cmd="remove", peer=c.id)
+        c.expect("left", lambda e: e["ev"] == "left", timeout=15)
+        time.sleep(0.2)
+        b.restart()
+        approve(a, b, merge=False)
+        a.expect("connected", lambda e: e["ev"] == "peer_up" and e["id"] == b.id, timeout=15)
+        for p in (a, b):
+            wait_until("removed device stays out", lambda: members(p) == {a.id, b.id}, timeout=10)
+        deliver(a, b)
+        deliver(b, a)
     finally:
         for p in peers: p.quit()
 
@@ -1074,7 +1220,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--impl", action="append", default=[], help="name=command")
     ap.add_argument("--only", default="")
-    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,merge,add-device,mesh,readd,remote,"
+    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,merge,merge-away,merge-known,merge-removed,rejoin,add-device,mesh,readd,remote,"
                                                     "clear,clear-pins,pins,refused,rich,sensitive,fileclip,repair")
     ap.add_argument("--keep", action="store_true", help="keep temp state dirs")
     args = ap.parse_args()
@@ -1124,8 +1270,13 @@ def main():
             title = "merge qr      " if qr else "merge code    "
             cases.append((title + " / ".join(p[0] for p in group), scenario_merge, (group, tmp, qr)))
         cases.append(("add device    " + " / ".join(p[0] for p in perm), scenario_add_device, (list(perm), tmp)))
+        cases.append(("merge away    " + " / ".join(p[0] for p in group), scenario_merge_away, (group, tmp)))
+        cases.append(("merge known   " + " / ".join(p[0] for p in group), scenario_merge_known, (group, tmp)))
+        cases.append(("merge removed " + " / ".join(p[0] for p in group), scenario_merge_removed, (group, tmp)))
+        cases.append(("rejoin        " + " / ".join(p[0] for p in perm), scenario_rejoin, (list(perm), tmp)))
     if args.scenarios:
-        wanted = {"merge": scenario_merge, "add-device": scenario_add_device, "pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
+        wanted = {"merge": scenario_merge, "merge-away": scenario_merge_away, "merge-known": scenario_merge_known,
+                  "merge-removed": scenario_merge_removed, "rejoin": scenario_rejoin, "add-device": scenario_add_device, "pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
                   "readd": scenario_readd, "remote": scenario_remote, "files": scenario_files, "file-recovery": scenario_file_recovery,
                   "clip-receipts": scenario_clip_receipts, "clear": scenario_clear, "clear-pins": scenario_clear_pins, "pins": scenario_pins,
                   "refused": scenario_refused, "rich": scenario_rich, "sensitive": scenario_sensitive,

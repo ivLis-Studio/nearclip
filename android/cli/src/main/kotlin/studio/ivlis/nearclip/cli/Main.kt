@@ -143,9 +143,10 @@ fun main(args: Array<String>) {
                 put("ev", "ready"); put("id", engine.deviceId); put("port", ev.port); put("group", ev.groupId); put("gt", ev.groupTag)
             })
             is EngineEvent.TicketCreated -> emit(buildJsonObject { put("ev", "ticket"); put("uri", ev.ticket.uri) })
-            is EngineEvent.PairSas -> emit(buildJsonObject { put("ev", "pair_sas"); put("sas", ev.sas); put("confirmOffer", ev.confirmOffer) })
+            is EngineEvent.PairSas -> emit(buildJsonObject { put("ev", "pair_sas"); put("sas", ev.sas); put("confirmOffer", ev.confirmOffer); put("merge", ev.merge) })
             is EngineEvent.PairPrompt -> emit(buildJsonObject {
                 put("ev", "pair_prompt"); put("peer", ev.prompt.peerId); put("name", ev.prompt.name); put("sas", ev.prompt.sas)
+                put("waiting", kotlinx.serialization.json.JsonArray(ev.prompt.waiting.map { kotlinx.serialization.json.JsonPrimitive(it) }))
             })
             is EngineEvent.Paired -> emit(buildJsonObject { put("ev", "paired"); put("group", ev.groupId); put("peer", ev.peerId) })
             is EngineEvent.PairFailed -> emit(buildJsonObject { put("ev", "pair_failed"); put("reason", ev.reason) })

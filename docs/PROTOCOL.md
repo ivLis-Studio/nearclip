@@ -246,33 +246,84 @@ probability 10⁻⁶ per attempt). Inviters SHOULD handle one code request at a 
 
 ### 5.3 Keeping an existing group and merging two groups
 
-An initiator with any non-removed peer, including an offline one, sends an encrypted
-`pair_offer` instead of `pair_request` to an unfamiliar device. It includes the initiating
-device and the active `roster`. It does not include the group key. Older versions that do
-not understand this message cannot cause an automatic switch to another group. In that
-case start pairing from the new device. A known member can still repair its connection.
+Joining another group must never cut off the devices a device already has. *Others* below means its
+active (non-removed) members apart from itself and the device it is pairing with, offline ones included.
 
-* For code pairing with a solo device, the recipient compares the code and accepts.
-  The recipient sends a `pair_request` with a fresh history token on the same channel.
-  Only after confirmation on the initiator does it send `pair_accept`. The initiator
-  keeps its group and dials the new member at the address that answered the request.
-  For a solo QR target, show the QR code on the existing member instead.
-* When both sides have groups, both prompts display the combined list. For QR pairing
-  each side displays the same comparison code computed from the QR transcript hash.
-  A scanned QR alone never authorizes a merge. The accepting side includes its roster
-  with a new history token for each member in the encrypted `pair_request`.
-* The initiating group keeps its ID and key. The moving group must be disjoint and its
-  other active members must be directly connected with `merge1` in `welcome.features`.
-  Recheck membership before committing. If a member is offline or incompatible,
-  reconnect or update and retry. Do not automatically remove it.
-* After both approvals, the initiator adds the incoming records and gossips the changes.
-  The accepting device checks that the final roster and tokens match the approved set.
-  It persists its new group and sends `group_merge` over the registered sessions of
-  its prior group. This uses the fields of `rekey` with the prior group tag in
-  `previous` and the destination ID in `groupId`. Receivers check the source session,
-  old tag, new group ID and continued membership, then reconnect with the new credentials.
-  History from the previous group remains local. The handoff is not a distributed
-  transaction. An interrupted device can require pairing again.
+**What the initiator sends**
+
+| Situation on the initiator | First encrypted message |
+|---|---|
+| The peer is not an active member and there are no others | `pair_request` (5.1, 5.2) |
+| The peer is not an active member and there are others | `pair_offer` |
+| The peer is an active member that missed a key rotation installed here (12.8) | `pair_offer` |
+| The peer is another active member (repairing a connection) | `pair_request`. With others, it also carries `group` and `roster` |
+
+```json
+{"t":"pair_offer","device":{<initiator record>},"group":"<initiator groupId>","roster":[<its active members without the peer>]}
+```
+
+The group key is never part of an offer. Versions before 1.5 do not understand `pair_offer` and close the
+connection. In that case start pairing from the new device. 1.5.0 does not send `group`.
+
+**What the recipient does**
+
+* A `pair_request` with a `group` other than its own and more than one `roster` entry is handled as an offer. The
+  sender still lists this device as a member although it has moved on, and would lose its others by joining here.
+* An offer from its **own** group id means that this device is the one without the current key. It rejoins that
+  group. Lists are not merged, so a device removed in the meantime stays removed.
+* Without others it joins the initiator's group. With others the two groups merge.
+* It leaves the initiator out of its own list in all of these decisions. A device that offers another group is
+  not in this one, whatever an old record says.
+
+**Approval.** For code pairing the recipient compares the code and accepts, then sends a `pair_request` with a fresh
+history token on the same channel. Only after confirmation on the initiator does it send `pair_accept`. The
+initiator keeps its group and dials the new member at the address that answered the request. For a QR target
+without others, show the QR code on the existing member instead (`invite_here`).
+
+**Merging**
+
+* Both prompts display the union of the two lists. For QR pairing each side displays the same comparison code
+  computed from the QR transcript hash. A scanned QR alone never authorizes a merge. The accepting side
+  includes its `roster` (without the initiator) with a new history token for each member in the `pair_request`.
+* The initiating group keeps its id and key. Members of the moving group do **not** have to be connected. The
+  accepting side's prompt names the ones that will follow later.
+* The initiator adds the received records. An id that is already an active member keeps the history token and
+  `addedAt` known here, with the newer of the two records, because that device may be in either group. Every other
+  id, also one with a tombstone, is added with `addedAt = now` and `updatedAt = max(now, received, known + 1)`.
+  Then it gossips the changes.
+* Both sides recheck their list before committing and answer `group_changed` when it no longer matches what was
+  approved. The accepting device also checks that the final active members are exactly the approved union and
+  that the tokens it issued are unchanged for members that were not in both lists.
+* It persists the new group and sends `group_merge` over its registered sessions with `merge1`. The message has the
+  fields of `rekey` with the prior group tag in `previous` and the destination id in `groupId`. Receivers check the
+  source session, the old tag and that they are an active member of the new list, then reconnect with the
+  new credentials. Members of the old group that the new list does not know, because they were added while the
+  approving device was away, are kept with a new history token.
+* History from the previous group remains local.
+
+**Members that were away.** Every device that moves keeps the key of the group it left as a *previous group*, with that
+group's `members` and the ones still `waiting`, which it has not seen in the new group yet.
+
+* A member `hello` whose `gt` is the tag of a previous group and whose `id` is waiting there is answered with that
+  group's tag and `authKey`. A dialer whose waiting member answers `group_mismatch`, or shows a previous group's tag
+  in DNS-SD, dials it with that group's tag.
+* This session only hands over the group: a `welcome` with an empty `members` list, then, if the peer's `welcome` has
+  `merge1`, a `group_merge` with that tag in `previous` and the **current** id, key and members, then `bye`. Everything
+  else that arrives on it is ignored, and the peer is not reported as connected. 1.5.0 understands this
+  `group_merge`, so only the device that moved needs a newer version.
+* After 6 handovers within an hour without the member showing up in the new group, answer `group_mismatch` again.
+* A dialer whose member was added less than 10 s ago and answers `group_mismatch` tries again after a second: that
+  member may still be storing the group it was given.
+* A previous group and its key are deleted when nobody is waiting, 30 days after the merge, when this device
+  leaves or joins another group by pairing, and **at once when one of its `members` is removed**: the removed device
+  knows that key and could otherwise ask for the current one.
+
+**Errors.** `group_changed`: a list changed between offer and approval, try again. `busy`: a pairing is already in
+progress. `group_conflict` comes from 1.5.0, which refuses a merge when a member of the moving group is offline, was
+removed there before or is in both lists. Apps then ask to update the other device.
+
+The merge is not a distributed transaction. A device that is interrupted between approval and `pair_accept` can
+require pairing again.
 
 ### 5.4 After pairing
 
@@ -547,7 +598,7 @@ object per line on **stdin** (commands). stderr is free-form logging.
 | `ready` | `id`, `port`, `group`, `gt` |
 | `ticket` | `uri` |
 | `pair_sas` | `sas` (initiator side, 6 digits, no space), `confirmOffer: true` when the initiator must approve adding the peer or merging groups |
-| `pair_prompt` | `peer`, `name`, `sas` (inviter side) |
+| `pair_prompt` | `peer`, `name`, `sas` (inviter side), `waiting`: names of members that follow later when groups merge (5.3) |
 | `paired` | `group`, `peer` (the other side's id) — emitted by both sides |
 | `pair_failed` | `reason`: `declined`, `no_ticket` (QR ticket expired/used/wrong — the inviter closed after the hellos), `busy`, `commit`, `timeout`, `unreachable` (no address answered), `io` (other connection errors) |
 | `peer_up` / `peer_down` | `id` (+ `name` and `route`: `lan` or `remote` for `peer_up`) |
@@ -607,6 +658,27 @@ Section 12 adds these commands and fields (every implementation's CLI supports t
 | `members` | each member additionally carries `repair`: `rekey` or `mismatch` when it needs pairing again (12.8) |
 | `file_batch` | `batch`, `from`, `apply`, `files`: `[{id,name,size,sha,path}]` — every file of a copied batch arrived (12.7); `path` is a decrypted export the CLI writes into `--state` |
 | `usage` | `files`, `fileBytes`, `images`, `imageBytes` |
+
+Section 13 adds these commands and events:
+
+| Command | Fields | Effect |
+|---|---|---|
+| `open` | `peer`, `url` | ask a device to open a link (13.2), emit `open_result` with `result`: `opened`, `tap`, `refused` or `failed` |
+| `open_answer` | `result` | how this CLI answers from now on: `opened` (default) or `tap` |
+| `open_links` | `on` | the setting "Open links from my devices" |
+| `battery` | `level`, `charging` | the level this device reports (13.3) |
+| `image_text` | `id`, `text` | store recognized text for an image clip (13.4), as if this device had read it |
+| `photo_location` | `remove` | the setting of 13.5; the CLI starts with it on |
+| `check` | | run a connection check (13.6), emit `check` |
+| `text_tools` | `fn`: `link`, `color`, `fill` or `actions`, `text`, and `values` or `today` | emit `text_tools` with `out` in the form of the vectors (13.7) |
+
+| Event | Fields |
+|---|---|
+| `open_request` | `from`, `url`: a link this device is asked to open |
+| `peer_status` | `id`, `battery`, `charging` |
+| `image_text` | `id`, `text`: a result was stored, from here or from another device |
+| `check` | `members`: `[{id,state,route?}]` |
+| `history` | each image entry additionally carries `imageText` when it has a result |
 
 With `--tailnet`, the CLI starts the embedded node as soon as its listener is up (node state in the given
 directory, verbose node logs in `<dir>/tailnet.log`). `--tailnet-control` points it at a test control
@@ -851,7 +923,8 @@ member as needing pairing again (`repair`) while it is not connected and either
 
 * `rekey`: this device installed a rotated key at `rekeyedAt`, the member has not had a session since, and at least 30 s
   have passed (so devices that only reconnect are not flagged); or
-* `mismatch`: DNS-SD shows a service with the member's id and a different group tag.
+* `mismatch`: DNS-SD shows a service with the member's id and a different group tag, unless it is a previous group's
+  tag and the member is still waiting there (5.3).
 
 Apps show "Reconnect needed" with a way to pair it again. The state clears when the member connects.
 
@@ -859,3 +932,91 @@ Apps show "Reconnect needed" with a way to pair it again. The state clears when 
 
 Apps show the local storage used by received files (6.8) and by images in history, and let the user delete all
 received files on that device. This is local; nothing is sent.
+
+## 13. Additions in 1.6
+
+### 13.1 Features
+
+`welcome.features` additionally advertises `open1` (13.2), `status1` (13.3) and `imgtext1` (13.4). These messages travel only
+on the registered session with a peer that advertised the feature. Only `imgtext` is forwarded.
+
+### 13.2 Opening a link on another device (`open1`)
+
+```json
+{"t":"open","id":"<uuid>","url":"https://example.com/article","ageMs":0}
+{"t":"open_result","id":"<uuid>","result":"opened"}
+```
+
+* Sent to one connected device the user picked. It is not a clip: nothing is stored or relayed.
+* `url` is at most 8,192 bytes of UTF-8 without whitespace or control characters. Either absolute `http` / `https` with a
+  non-empty host, or `tel:` followed by 3–20 characters of `0-9 + * #`.
+* The receiver answers `refused` when the URL is not valid, "Open links from my devices" is off, its policy for the
+  sender has receiving off, `clamp(ageMs)` is over 60 s, or the sender asked more than 10 times in a minute. Computers
+  refuse `tel:`. Otherwise the app opens the link and the answer is `opened`, or `tap` when the user has to tap a
+  notification first (Android in the background).
+* An `id` seen in the last 10 minutes gets the same answer again and is not opened twice.
+* The sender reports a failure when no answer arrives within 5 s or the session closes.
+
+### 13.3 Battery level (`status1`)
+
+```json
+{"t":"status","battery":82,"charging":true}
+```
+
+Devices with a battery send this after the `welcome` exchange and again when `charging` changes or `battery` (0–100) moved by
+5 or more since the last message, at most once a minute per session. Receivers keep it in memory while the session is
+open. Devices without a battery send nothing.
+
+### 13.4 Text in images (`imgtext1`)
+
+Devices recognize the text of image clips locally, so that history search finds it. The result is stored with the clip,
+encrypted like the rest of the history, and shared with the other devices so that phones do not repeat the work.
+
+```json
+{"t":"imgtext","items":[{"id":"<clip uuid>","text":"Invoice 2024-113\nTotal 42,000"}]}
+```
+
+* `text` is at most 8,192 bytes of UTF-8 (cut at a character boundary), lines joined with `\n`. The empty string means
+  that the image was read and has no usable text.
+* When the sensitive-text detector (12.6) matches the whole text or any of its lines, the text is replaced by the empty
+  string before it is stored or sent.
+* A new result goes to every `imgtext1` session that may receive the clip (6.1, section 11, `historyFor`). A receiver
+  stores an item when the clip is an image of the current group and has no result yet, and then forwards it to its other
+  `imgtext1` sessions. Everything else is ignored.
+* `inv` entries (6.2) for `imgtext1` peers carry `"txt":true` on images that have a result. After processing an `inv`, a
+  device sends its results for the listed images without `txt`. After sending the last chunk of an image clip to an
+  `imgtext1` peer, it sends the result if it has one.
+
+### 13.5 Photos without their location
+
+With "Remove location from photos" on (default), the origin removes GPS metadata from an image clip **before** computing
+`size` and `sha`. `spec/image_location.py` is the reference and `spec/image-location-vectors.json` has the vectors: the
+EXIF GPS directory is emptied in place, XMP packets that mention GPS are dropped, and metadata that cannot be parsed is
+dropped as a whole. The picture data is copied unchanged, so nothing is recompressed. Files (6.8, 12.7) are never changed.
+
+### 13.6 Connection check
+
+A check forgets all back-off, dials every disconnected member at once and reports after all are connected or 6 s have
+passed. The state of a member is the first that applies:
+
+| State | Meaning |
+|---|---|
+| `connected` | has a session (with its route) |
+| `waiting` | follows a merge when it connects (5.3) |
+| `pairing` | reported by 12.8, or it answered `group_mismatch` during the check |
+| `blocked` | DNS-SD shows it with this group's tag, but no connection opened |
+| `missing` | nothing answered at any known address |
+
+### 13.7 Text tools
+
+`spec/text_tools.py` is the reference for four functions that have to give the same result on every platform, with the vectors
+in `spec/text-tools.json`.
+
+* **links**: a text that is one `http(s)` link, without tracking parameters. The rest of the link is not re-encoded. With
+  "Remove tracking from links" on (default off), a link copied on this device is cleaned before it becomes a clip.
+* **colors**: `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, `rgb()`, `rgba()`, `hsl()` and `hsla()` as HEX, RGB and HSL.
+* **placeholders**: `{date}`, `{time}`, `{weekday}` and `{clipboard}` in snippets. They are stored and synced as written and
+  replaced on the device that copies the snippet, in its language. `{clipboard}` is the newest text in the history of the
+  current group that is neither a snippet, a code nor sensitive.
+* **actions**: links, email addresses, phone numbers, Korean road addresses and dates in a text. Apps may add addresses
+  that the operating system recognizes.

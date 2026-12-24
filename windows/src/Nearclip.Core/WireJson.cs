@@ -189,9 +189,12 @@ public static class WireJson
         w.WritePropertyName("members"); WriteMembers(w, members);
     });
 
-    public static byte[] PairRequest(MemberRecord device, bool offer = false, List<MemberRecord>? roster = null) => Object(w =>
+    /// <param name="group">With <paramref name="roster"/>, lets the other side see what the sender would lose by joining
+    /// (PROTOCOL.md §5.3).</param>
+    public static byte[] PairRequest(MemberRecord device, bool offer = false, List<MemberRecord>? roster = null, string? group = null) => Object(w =>
     {
         w.WriteString("t", offer ? "pair_offer" : "pair_request");
+        if (group != null) w.WriteString("group", group);
         if (roster != null) { w.WritePropertyName("roster"); WriteMembers(w, roster); }
         w.WritePropertyName("device"); WriteMember(w, device);
     });

@@ -160,10 +160,11 @@ node.Event += ev =>
             Emit(w => { w.WriteString("ev", "ticket"); w.WriteString("uri", t.Ticket.Uri); });
             break;
         case NodeEvent.PairCode c:
-            Emit(w => { w.WriteString("ev", "pair_sas"); w.WriteString("sas", c.Code); w.WriteBoolean("confirmOffer", c.ConfirmOffer); });
+            Emit(w => { w.WriteString("ev", "pair_sas"); w.WriteString("sas", c.Code); w.WriteBoolean("confirmOffer", c.ConfirmOffer); w.WriteBoolean("merge", c.Merge); });
             break;
         case NodeEvent.PairPromptShown p:
-            Emit(w => { w.WriteString("ev", "pair_prompt"); w.WriteString("peer", p.Prompt.PeerId); w.WriteString("name", p.Prompt.Name); w.WriteString("sas", p.Prompt.Code); });
+            Emit(w => { w.WriteString("ev", "pair_prompt"); w.WriteString("peer", p.Prompt.PeerId); w.WriteString("name", p.Prompt.Name); w.WriteString("sas", p.Prompt.Code);
+                w.WriteStartArray("waiting"); foreach (var n in p.Prompt.Waiting ?? []) w.WriteStringValue(n); w.WriteEndArray(); });
             break;
         case NodeEvent.Paired p:
             Emit(w => { w.WriteString("ev", "paired"); w.WriteString("group", p.GroupId); w.WriteString("peer", p.PeerId); });
