@@ -24,7 +24,7 @@ def _declare(lib, result, *signatures):
 
 
 _declare(user32, w.BOOL, ("SetProcessDpiAwarenessContext", w.LPVOID), ("IsWindowVisible", w.HWND), ("EnumWindows", _EnumProc, w.LPARAM),
-         ("SetCursorPos", w.INT, w.INT), ("OpenClipboard", w.HWND), ("CloseClipboard",), ("EmptyClipboard",),
+         ("SetCursorPos", w.INT, w.INT), ("PostMessageW", w.HWND, w.UINT, w.WPARAM, w.LPARAM), ("OpenClipboard", w.HWND), ("CloseClipboard",), ("EmptyClipboard",),
          ("SystemParametersInfoW", w.UINT, w.UINT, w.LPVOID, w.UINT), ("EnumDisplaySettingsW", w.LPCWSTR, w.DWORD, w.LPVOID))
 _declare(user32, w.HWND, ("GetForegroundWindow",), ("WindowFromPoint", w.POINT), ("GetAncestor", w.HWND, w.UINT), ("FindWindowW", w.LPCWSTR, w.LPCWSTR),
          ("CreateWindowExW", w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, w.INT, w.INT, w.INT, w.INT, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID))
@@ -148,7 +148,9 @@ class Element:
 
     def __init__(self, raw):
         self.raw = raw
-        self.id, self.name, self.kind = raw.CachedAutomationId or "", raw.CachedName or "", _TYPES.get(raw.CachedControlType, "?")
+        # The app joins the letters of Korean words with invisible characters, so that lines break between words.
+        name = (raw.CachedName or "").replace("\u2060", "")
+        self.id, self.name, self.kind = raw.CachedAutomationId or "", name, _TYPES.get(raw.CachedControlType, "?")
         r = raw.CachedBoundingRectangle
         self.rect = r.left, r.top, r.right, r.bottom
         self.enabled, self.offscreen, self.focused = bool(raw.CachedIsEnabled), bool(raw.CachedIsOffscreen), bool(raw.CachedHasKeyboardFocus)
@@ -336,7 +338,7 @@ def _cf_html(html):
 def prepare():
     """Other programs out of the way, and new windows may come to the front."""
     user32.SystemParametersInfoW(0x2001, 0, None, 0)  # SPI_SETFOREGROUNDLOCKTIMEOUT
-    comtypes.client.CreateObject("Shell.Application").MinimizeAll()
+    comtypes.client.CreateObject("Shell.Application", dynamic=True).MinimizeAll()
     time.sleep(1)
 
 
