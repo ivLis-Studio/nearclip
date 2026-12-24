@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import IOKit.ps
 import NearclipKit
 import ServiceManagement
@@ -76,6 +77,15 @@ enum MacSystem {
 
     static var isAccessibilityTrusted: Bool { AXIsProcessTrusted() }
 
+    /// Whether Nearclip may press ⌘V in another app. The Mac App Store build is sandboxed and cannot.
+    static var canPaste: Bool {
+        #if APPSTORE
+        return false
+        #else
+        return isAccessibilityTrusted
+        #endif
+    }
+
     static func requestAccessibility() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
@@ -83,6 +93,13 @@ enum MacSystem {
 
     static func openPrivacyPane(_ anchor: String) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// The list of share extensions, or the pane with all kinds of them where macOS does not know the way to one kind.
+    static func openShareExtensions() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.ExtensionsPreferences?extensionPointIdentifier=com.apple.share-services") {
             NSWorkspace.shared.open(url)
         }
     }
@@ -106,15 +123,51 @@ enum MacSystem {
         _ = NSPasteboard.general.string(forType: .string)
     }
 
+    /// The key that is V together with ⌘, which is not everywhere the same one: Dvorak has it elsewhere, and with a Korean or Japanese
+    /// input method the Latin keyboard counts.
+    @MainActor private(set) static var pasteKey = CGKeyCode(kVK_ANSI_V)
+
+    /// Looks for it again. Keyboards rarely change.
+    @MainActor
+    static func findPasteKey() {
+        pasteKey = TISCopyCurrentASCIICapableKeyboardLayoutInputSource().map { key(for: "v", on: $0.takeRetainedValue()) } ?? CGKeyCode(kVK_ANSI_V)
+    }
+
+    private static func key(for letter: String, on keyboard: TISInputSource) -> CGKeyCode {
+        let data = TISGetInputSourceProperty(keyboard, kTISPropertyUnicodeKeyLayoutData).map { Unmanaged<CFData>.fromOpaque($0).takeUnretainedValue() as Data }
+        return data?.withUnsafeBytes { bytes in
+            let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress
+            return (0..<128).first { code in
+                var dead: UInt32 = 0, count = 0, letters = [UniChar](repeating: 0, count: 4)
+                let error = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8), UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask),
+                                           &dead, letters.count, &count, &letters)
+                return error == noErr && String(utf16CodeUnits: letters, count: count) == letter
+            }
+        } ?? CGKeyCode(kVK_ANSI_V)
+    }
+
     /// Sends ⌘V to the frontmost app (needs Accessibility).
+    @MainActor
     static func pasteIntoFrontApp() {
+        findPasteKey()
         let src = CGEventSource(stateID: .combinedSessionState)
-        let down = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: true)
+        let down = CGEvent(keyboardEventSource: src, virtualKey: pasteKey, keyDown: true)
         down?.flags = .maskCommand
-        let up = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: false)
+        let up = CGEvent(keyboardEventSource: src, virtualKey: pasteKey, keyDown: false)
         up?.flags = .maskCommand
         down?.post(tap: .cgAnnotatedSessionEventTap)
         up?.post(tap: .cgAnnotatedSessionEventTap)
+    }
+
+    /// The same once the keys of a shortcut are released, because held down they would be a part of it. Waits a second at most.
+    @MainActor
+    static func pasteIntoFrontAppWhenReleased(patience: Int = 50, then done: @escaping @MainActor () -> Void) {
+        let held = NSEvent.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard !held.isEmpty, patience > 0 else {
+            pasteIntoFrontApp()
+            return done()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { pasteIntoFrontAppWhenReleased(patience: patience - 1, then: done) }
     }
 
     // MARK: Login item

@@ -4,7 +4,8 @@
 <dict>
 	<!-- Mac App Store build (target NearclipAppStore). Clips travel over the local network (Bonjour + a TCP listener)
 	     and, with Remote connection, through the embedded Tailscale node: both directions need the network. The file
-	     panel picks apps to ignore. -->
+	     panels pick apps to ignore, backups and the folder for received files, which a bookmark finds again after a
+	     restart (DESIGN.md §9.13). -->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
 	<key>com.apple.security.network.client</key>
@@ -12,6 +13,8 @@
 	<key>com.apple.security.network.server</key>
 	<true/>
 	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
 </dict>
 </plist>

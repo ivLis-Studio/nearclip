@@ -8,8 +8,8 @@ options:
     iOS: "17.0"
 settings:
   base:
-    MARKETING_VERSION: "1.6.0"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "1.7.0"
+    CURRENT_PROJECT_VERSION: "9"
     SWIFT_VERSION: "5.0"
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -27,6 +27,12 @@ targetTemplates:
     sources:
       - path: macOS
       - path: Shared
+      # The actions for Shortcuts, which are the ones of the iOS app (DESIGN.md §9.15).
+      - path: iOS/QuickAccess/AppQuickAccess.swift
+      - path: iOS/QuickAccess/GetLatestItemIntent.swift
+      - path: iOS/QuickAccess/NearclipShortcuts.swift
+      - path: iOS/QuickAccess/SendTextIntent.swift
+      - path: iOS/QuickAccess/QuickAccess.xcstrings
       - path: ../tailnet/notices/THIRD_PARTY_NOTICES.txt
         group: Shared
         buildPhase: resources
@@ -54,6 +60,28 @@ targetTemplates:
         CFBundleURLTypes:
           - CFBundleURLName: studio.ivlis.nearclip.pair
             CFBundleURLSchemes: [nearclip]
+        # Backups (DESIGN.md §9.11) open in Nearclip from Finder. Their name is translated in InfoPlist.xcstrings.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: studio.ivlis.nearclip.backup
+            UTTypeDescription: Nearclip backup
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [nearclip]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Nearclip backup
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [studio.ivlis.nearclip.backup]
+        # "Send with Nearclip" in the Services menu (DESIGN.md §9.15). ServicesMenu.xcstrings has its name in the other languages. macOS
+        # offers it without being asked to because there is a context, although an empty one.
+        NSServices:
+          - NSMenuItem:
+              default: Send with Nearclip
+            NSMessage: sendWithNearclip
+            NSPortName: Nearclip
+            NSRequiredContext: {}
+            NSSendTypes: [public.utf8-plain-text, public.png, public.jpeg, public.tiff, public.heic]
+            NSSendFileTypes: [public.item]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: studio.ivlis.nearclip
@@ -61,9 +89,51 @@ targetTemplates:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         COMBINE_HIDPI_IMAGES: YES
+  # Nearclip in the share menu of other Mac apps (DESIGN.md §9.15). The app does the sending, so of the kit it only needs the file with
+  # which the two talk to each other. Each edition of the app has its own, because an extension has to be signed like its app.
+  MacShare:
+    type: app-extension
+    platform: macOS
+    productName: NearclipShare
+    sources:
+      - path: MacShare
+      - path: NearclipKit/Sources/NearclipKit/ShareHandover.swift
+        group: MacShare
+      - path: macOS/Assets.xcassets
+      - path: macOS/PrivacyInfo.xcprivacy
+    info:
+      path: MacShare/Info.plist
+      properties:
+        CFBundleDisplayName: Nearclip
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # Every file counts as a file, pictures and movies too. 20 is ShareHandover.Request.maxFiles.
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.ivlis.nearclip.share
+        PRODUCT_NAME: NearclipShare
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        COMBINE_HIDPI_IMAGES: YES
+        CODE_SIGN_ENTITLEMENTS: MacShare/NearclipShare.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
 targets:
   Nearclip:
     templates: [MacApp]
+    dependencies:
+      - target: NearclipMacShare
+        embed: true
     settings:
       base:
         CODE_SIGN_STYLE: Manual
@@ -72,12 +142,29 @@ targets:
         ENABLE_HARDENED_RUNTIME: NO
   NearclipAppStore:
     templates: [MacApp]
+    dependencies:
+      - target: NearclipAppStoreShare
+        embed: true
     settings:
       base:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: AppStore/Nearclip.entitlements
         ENABLE_HARDENED_RUNTIME: YES
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) APPSTORE
+  NearclipMacShare:
+    templates: [MacShare]
+    settings:
+      base:
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        ENABLE_HARDENED_RUNTIME: NO
+  NearclipAppStoreShare:
+    templates: [MacShare]
+    settings:
+      base:
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: YES
   NearclipShare:
     type: app-extension
     platform: iOS
@@ -155,6 +242,19 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: studio.ivlis.nearclip.pair
             CFBundleURLSchemes: [nearclip]
+        # Backups (DESIGN.md §9.11) open in Nearclip from Files and other apps. Their name is translated in InfoPlist.xcstrings.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: studio.ivlis.nearclip.backup
+            UTTypeDescription: Nearclip backup
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [nearclip]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Nearclip backup
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [studio.ivlis.nearclip.backup]
+        LSSupportsOpeningDocumentsInPlace: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: studio.ivlis.nearclip

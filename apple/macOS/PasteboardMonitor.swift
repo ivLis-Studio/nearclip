@@ -6,6 +6,9 @@ import NearclipKit
 /// The pasteboard set again to what it already holds is not a new copy: a screenshot tool that puts its picture there
 /// twice, or Universal Clipboard bringing back the text Nearclip just wrote, would otherwise send it again — and around
 /// again (DESIGN.md §4.3). Likewise a clip that the pasteboard already holds is not written again.
+///
+/// While "Paste in order" is on (DESIGN.md §9.1), what is copied also goes to its list, which decides what the pasteboard
+/// holds, and clips that arrive are not written to it.
 @MainActor
 final class PasteboardMonitor: ClipboardWriter {
     enum Content {
@@ -15,11 +18,6 @@ final class PasteboardMonitor: ClipboardWriter {
         case image(Data, mime: String, width: Int, height: Int, announced: String?)
         /// Files copied in Finder (§12.7); folders are still folders here.
         case files([URL])
-    }
-
-    /// What the pasteboard holds for an image, before it is encoded for sending.
-    private enum RawImage: Sendable {
-        case png(Data), bitmap(Data), jpeg(Data)
     }
 
     private enum Encoded: Sendable {
@@ -35,18 +33,18 @@ final class PasteboardMonitor: ClipboardWriter {
         "com.agilebits.onepassword", "de.petermaurer.TransientPasteboardType", "Pasteboard generator type",
         "com.typeit4me.clipping",
     ]
-    static let imageTypes: Set<NSPasteboard.PasteboardType> = [.png, .tiff, NSPasteboard.PasteboardType("public.jpeg"),
-                                                               NSPasteboard.PasteboardType("public.heic")]
+    /// JPEG before TIFF: macOS offers one for every JPEG on the pasteboard, many times its size.
+    static let imageTypes: [NSPasteboard.PasteboardType] = [.png, .jpeg, .tiff, .heic]
 
     /// NC_PASTEBOARD (development only) points the monitor at a private named pasteboard so automated tests
     /// never touch the user's real clipboard.
     private let pb: NSPasteboard = ProcessInfo.processInfo.environment["NC_PASTEBOARD"].map { NSPasteboard(name: NSPasteboard.Name($0)) } ?? .general
     private let settings: AppSettings
     private var lastChange: Int
-    /// How often nothing could be read at the current change.
-    private var emptyLooks = 0
+    /// Since when nothing could be read at the current change.
+    private var emptySince: Date?
     private var timer: Timer?
-    private var tiffProvider: TIFFProvider?
+    private var provider: ClipboardPromise?
     /// Bumped on every clipboard change: an image still being encoded when a newer copy comes is dropped, so the
     /// newest copy always wins.
     private var generation = 0
@@ -55,11 +53,25 @@ final class PasteboardMonitor: ClipboardWriter {
     private var lastKey: String?
     private var lastFileKey: String?
     private var lastKeyChange = -1
-    var onCopy: ((Content) -> Void)?
+    /// When the pasteboard got it, and whether it is an item the history knows about, which can be offered with Undo
+    /// (DESIGN.md §8.3). What "Paste in order" leaves there may be gone from the history.
+    private var lastKeyTime: Int64 = 0
+    private var lastInHistory = true
+    /// With the name of the app it was copied in (DESIGN.md §9.6); nil when it is not known or not wanted.
+    var onCopy: ((Content, _ app: String?) -> Void)?
     /// An image copy is about to be encoded: returns an announcement id (PROTOCOL.md §6.6) or nil.
     var onImageStart: (() -> String?)?
     /// The announced image will not be sent (unreadable, too large, or replaced by a newer copy).
     var onImageCancel: ((String?) -> Void)?
+
+    /// "Paste in order".
+    weak var queue: PasteQueueController?
+    private var openQueue: PasteQueueController? { queue?.isOpen == true ? queue : nil }
+    /// The change at which the pasteboard got an item of the list, and when.
+    private var queueChange = -1
+    private var queueTime: TimeInterval = 0
+    /// A change that was seen while a list is open, to be read at the next look.
+    private var seenChange = -1
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -67,46 +79,82 @@ final class PasteboardMonitor: ClipboardWriter {
         lastChange = pb.changeCount
     }
 
-    func start() {
-        let t = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.poll() }
+    func start() { follow(every: 0.4) }
+
+    /// A list looks more often: its next item has to be back on the clipboard before the user pastes.
+    func follow(every interval: TimeInterval) {
+        timer?.invalidate()
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.look() }
         }
-        t.tolerance = 0.1
+        t.tolerance = interval / 4
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
 
-    private func poll() {
+    /// Reads what was copied since the last look.
+    func look() {
         let cc = pb.changeCount
         guard cc != lastChange else { return }
-        if cc != lastKeyChange { emptyLooks = 0 }
+        let queue = openQueue
+        // The list writes to the pasteboard as soon as it has the copy, so the app gets a moment to finish its own writing.
+        if queue != nil, cc != seenChange {
+            seenChange = cc
+            return
+        }
+        if cc != lastKeyChange { emptySince = nil }
+        let answered = queueChange == lastChange && isAnswer
         lastChange = cc
         generation += 1
-        guard !settings.paused else { return forget(cc) }
-        if pb == NSPasteboard.general, MacSystem.clipboardAccess == .denied { return forget(cc) }
+        guard !settings.paused || queue != nil else { return forget(cc) }
+        if let queue, answered {
+            forget(cc)
+            queueChange = cc
+            return queue.overwritten()
+        }
+        if pb == NSPasteboard.general, MacSystem.clipboardAccess == .denied { return leave(cc) }
         let types = pb.types ?? []
         // A clip of Nearclip's set again by another app (marker included): never sent back out; which one, is not known.
-        if types.contains(Self.marker) { return forget(cc) }
-        if types.contains(where: { Self.skipTypes.contains($0.rawValue) }) { return forget(cc) }
-        if let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, settings.ignoredApps.contains(app) { return forget(cc) }
+        if types.contains(Self.marker) { return leave(cc) }
+        if types.contains(where: { Self.skipTypes.contains($0.rawValue) }) { return leave(cc) }
+        let app = NSWorkspace.shared.frontmostApplication
+        if let id = app?.bundleIdentifier, settings.ignoredApps.contains(id) { return leave(cc) }
         if types.contains(.fileURL) { return readFiles(change: cc) }
-        read(types, change: cc)
+        // Windows of Nearclip have the keys while another app is in front.
+        let isOwn = app == .current || NSApp.keyWindow != nil
+        read(types, from: settings.rememberApp && !isOwn ? app?.localizedName : nil, change: cc)
+    }
+
+    /// Nobody pressed a key or clicked since the list wrote its item a moment ago: another app put a version of its own in
+    /// its place, for example without the formats. Taken for a copy, it would go around in circles.
+    private var isAnswer: Bool {
+        let age = ProcessInfo.processInfo.systemUptime - queueTime
+        return age <= 2 && !PasteSignal.now.isUser(age: age)
     }
 
     private func remember(_ key: String?, file: String?, change: Int) {
         lastKey = key
         lastFileKey = file
         lastKeyChange = change
+        lastKeyTime = nowMs()
+        lastInHistory = true
     }
 
     private func forget(_ change: Int) { remember(nil, file: nil, change: change) }
+
+    /// Something Nearclip does not read. An open list waits until the user goes on with it.
+    private func leave(_ change: Int) {
+        forget(change)
+        openQueue?.interrupted(.other)
+    }
 
     /// Apps clear the pasteboard and then write to it, and only the first of the two counts as a change: a look in between finds
     /// nothing. The next ones, for two seconds, may.
     private func lookAgain(_ change: Int) {
         forget(change)
-        emptyLooks += 1
-        if emptyLooks < 5 { lastChange = change - 1 }
+        let since = emptySince ?? Date()
+        emptySince = since
+        if Date().timeIntervalSince(since) < 2 { lastChange = change - 1 } else { openQueue?.interrupted(.other) }
     }
 
     /// Files copied in Finder go to the other computers as one batch (PROTOCOL.md §12.7). The same files set again are
@@ -117,151 +165,114 @@ final class PasteboardMonitor: ClipboardWriter {
         let key = Self.filesKey(urls)
         let again = key == lastKey
         remember(key, file: nil, change: change)
-        if !again { onCopy?(.files(urls)) }
+        if !again { onCopy?(.files(urls), nil) }
+        openQueue?.interrupted(.files)
     }
 
     private static func filesKey(_ urls: [URL]) -> String { "u:" + urls.map(\.path).joined(separator: "\n") }
 
-    private func read(_ types: [NSPasteboard.PasteboardType], change: Int) {
+    /// The text or the picture on the pasteboard, whichever the app put first.
+    private func content(_ types: [NSPasteboard.PasteboardType]) -> ClipboardCopy? {
         let imageFirst = types.first.map { Self.imageTypes.contains($0) } ?? false
-        if imageFirst || !types.contains(.string), types.contains(where: { Self.imageTypes.contains($0) }) {
-            if let raw = rawImage() {
-                encodeAndSend(raw, change: change)
-                return
+        if imageFirst || !types.contains(.string) {
+            for type in Self.imageTypes where types.contains(type) {
+                if let data = pb.data(forType: type) { return ClipboardCopy(image: data, type: type) }
             }
         }
-        guard let s = pb.string(forType: .string), !s.isEmpty else { return lookAgain(change) }
-        let key = ContentKey.text(s)
-        let again = key == lastKey
-        remember(key, file: nil, change: change)
-        if !again { onCopy?(.text(s, html: pb.string(forType: .html), rtf: pb.data(forType: .rtf))) }
+        guard let s = pb.string(forType: .string), !s.isEmpty else { return nil }
+        return ClipboardCopy(text: s, html: pb.string(forType: .html), rtf: pb.data(forType: .rtf),
+                             sensitive: settings.detectSensitive ? SensitiveText.detect(s) : nil)
     }
 
-    private func rawImage() -> RawImage? {
-        if let png = pb.data(forType: .png) { return .png(png) }
-        // Before TIFF: macOS offers one for every JPEG on the pasteboard, many times its size.
-        if let jpeg = pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")) { return .jpeg(jpeg) }
-        if let raw = pb.data(forType: .tiff) ?? pb.data(forType: NSPasteboard.PasteboardType("public.heic")) { return .bitmap(raw) }
-        return nil
+    private func read(_ types: [NSPasteboard.PasteboardType], from app: String?, change: Int) {
+        guard let copy = content(types) else { return lookAgain(change) }
+        let queue = openQueue
+        switch copy.content {
+        case .image(let data, let type, _, _):
+            if queue != nil { forget(change) }
+            if !settings.paused { encodeAndSend(data, type, from: app, change: change, generation: queue == nil ? generation : nil) }
+        case .text(let s, let html, let rtf):
+            let key = ContentKey.text(s)
+            let again = key == lastKey
+            remember(key, file: nil, change: change)
+            if !again { onCopy?(.text(s, html: html, rtf: rtf), app) }
+            if copy.sensitive != nil { clearSensitive(change) }
+        }
+        queue?.copied(copy)
     }
 
     /// Compares the picture with what the pasteboard held, announces the copy, encodes it off the main thread (a large
-    /// screenshot takes a moment), then sends it. The same picture set again is not even announced.
-    private func encodeAndSend(_ raw: RawImage, change: Int) {
-        let gen = generation
+    /// screenshot takes a moment), then sends it. The same picture set again is not even announced. A newer copy takes its
+    /// place, except in a list (no `generation`), which is there to copy several things one after another.
+    private func encodeAndSend(_ data: Data, _ type: NSPasteboard.PasteboardType, from app: String?, change: Int, generation gen: Int?) {
         Task.detached(priority: .userInitiated) {
-            let key = Self.pixelKey(raw)
+            let key = gen == nil ? nil : ContentKey.pixels(ofImageData: data)
             let start: (go: Bool, announced: String?) = await MainActor.run { [weak self] in
-                guard let self, gen == self.generation, !self.settings.paused else { return (false, nil) }
-                if let key, key == self.lastKey {
-                    self.remember(key, file: self.lastFileKey, change: change)
-                    return (false, nil)
+                guard let self, gen == nil || gen == self.generation, !self.settings.paused else { return (false, nil) }
+                if gen != nil {
+                    if let key, key == self.lastKey {
+                        self.remember(key, file: self.lastFileKey, change: change)
+                        return (false, nil)
+                    }
+                    self.remember(key, file: nil, change: change)
                 }
-                self.remember(key, file: nil, change: change)
                 return (true, self.onImageStart?())
             }
             guard start.go else { return }
-            let result = Self.encode(raw)
-            await MainActor.run { [weak self] in self?.finish(result, generation: gen, announced: start.announced) }
+            let result = Self.encode(data, type)
+            await MainActor.run { [weak self] in self?.finish(result, from: app, generation: gen, announced: start.announced) }
         }
     }
 
-    private func finish(_ result: Encoded, generation gen: Int, announced: String?) {
-        guard gen == generation, !settings.paused else {
+    private func finish(_ result: Encoded, from app: String?, generation gen: Int?, announced: String?) {
+        guard gen == nil || gen == generation, !settings.paused else {
             onImageCancel?(announced)
             return
         }
         switch result {
         case .image(let data, let mime, let w, let h, let file):
-            lastFileKey = file
-            onCopy?(.image(data, mime: mime, width: w, height: h, announced: announced))
+            if gen != nil { lastFileKey = file }
+            onCopy?(.image(data, mime: mime, width: w, height: h, announced: announced), app)
         case .unreadable:
             onImageCancel?(announced)
         }
     }
 
-    nonisolated private static func pixelKey(_ raw: RawImage) -> String? {
-        switch raw {
-        case .png(let d), .bitmap(let d), .jpeg(let d): return ContentKey.pixels(ofImageData: d)
-        }
-    }
-
-    nonisolated private static func encode(_ raw: RawImage) -> Encoded {
-        var out: Data
-        var mime = "image/png"
-        switch raw {
-        case .png(let d):
-            out = d
-        case .bitmap(let d):
-            guard let rep = NSBitmapImageRep(data: d), let png = rep.representation(using: .png, properties: [:]) else { return .unreadable }
+    nonisolated private static func encode(_ data: Data, _ type: NSPasteboard.PasteboardType) -> Encoded {
+        var out = data
+        if type != .png && type != .jpeg {
+            guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return .unreadable }
             out = png
-        case .jpeg(let d):
-            out = d
-            mime = "image/jpeg"
         }
         guard let rep = NSBitmapImageRep(data: out) else { return .unreadable }
-        return .image(out, mime: mime, width: rep.pixelsWide, height: rep.pixelsHigh, file: ContentKey.file(out))
+        return .image(out, mime: type == .jpeg ? "image/jpeg" : "image/png", width: rep.pixelsWide, height: rep.pixelsHigh, file: ContentKey.file(out))
     }
 
     // MARK: ClipboardWriter
 
-    var isKnown: Bool { pb.changeCount == lastKeyChange && (lastKey != nil || lastFileKey != nil) }
+    var isKnown: Bool { pb.changeCount == lastKeyChange && lastInHistory && (lastKey != nil || lastFileKey != nil) }
 
     @discardableResult
     func write(_ clip: Clip, blob: Data?, always: Bool) -> Bool {
-        guard !clip.isExpired() else { return false }
+        guard !clip.isExpired(), let copy = ClipboardCopy(clip, blob: blob) else { return false }
+        if let queue = openQueue {
+            // What arrives goes to the history only. What the user chooses there joins the list, except a code.
+            guard always else { return false }
+            if !clip.isCode, queue.chosen(copy) { return true }
+        }
         // Already there (copied on this Mac too, or brought by Universal Clipboard): not written again.
         let unchanged = !always && pb.changeCount == lastKeyChange
         let textKey = clip.isText ? clip.text.map(ContentKey.text) : nil
         let fileKey = clip.isImage ? ContentKey.of(clip) : nil
         if unchanged, (textKey != nil && textKey == lastKey) || (fileKey != nil && fileKey == lastFileKey) { return false }
-        let item = NSPasteboardItem()
-        if clip.isImage, let blob {
-            if clip.mime == "image/jpeg" {
-                item.setData(blob, forType: NSPasteboard.PasteboardType("public.jpeg"))
-            } else {
-                item.setData(blob, forType: .png)
-            }
-            // Older apps only read TIFF; render it lazily instead of up front.
-            let provider = TIFFProvider(source: blob)
-            item.setDataProvider(provider, forTypes: [.tiff])
-            tiffProvider = provider
-        } else if let text = clip.text {
-            item.setString(text, forType: .string)
-            // The formats it came with, so it pastes formatted (§12.5).
-            if let html = clip.html { item.setString(html, forType: .html) }
-            if let rtf = clip.rtfData { item.setData(rtf, forType: .rtf) }
-        } else {
-            return false
-        }
-        if clip.isCode { item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) }
-        item.setData(Data(), forType: Self.marker)
-        pb.clearContents()
-        pb.writeObjects([item])
-        lastChange = pb.changeCount
-        generation += 1
+        let item = item(copy)
+        if clip.isCode { item.setData(Data(), forType: .concealed) }
+        put([item])
         remember(textKey, file: fileKey, change: lastChange)
-        if clip.isCode {
-            let written = pb.changeCount
-            let wait = max(0, clip.ts + Clip.codeLifetime - nowMs())
-            Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(wait))
-                guard let self, self.pb.changeCount == written, self.pb.string(forType: .string) == clip.text else { return }
-                self.pb.clearContents(); self.lastChange = self.pb.changeCount
-                self.remember(nil, file: nil, change: self.lastChange)
-            }
-        }
-        if clip.isImage, let blob {
-            // The pixels, so the same picture coming back in another format (TIFF) is recognised too.
-            let written = lastChange
-            Task.detached(priority: .utility) {
-                let key = ContentKey.pixels(ofImageData: blob)
-                await MainActor.run { [weak self] in
-                    guard let self, self.lastKeyChange == written, self.lastKey == nil else { return }
-                    self.lastKey = key
-                }
-            }
-        }
+        if clip.isCode { clear(lastChange, after: clip.ts + Clip.codeLifetime - nowMs()) }
+        if clip.isSensitive { clearSensitive(lastChange) }
+        rememberPixels(copy)
+        openQueue?.interrupted(.other)
         return true
     }
 
@@ -269,30 +280,120 @@ final class PasteboardMonitor: ClipboardWriter {
     /// are not sent back (PROTOCOL.md §12.7).
     @discardableResult
     func writeFiles(_ urls: [URL]) -> Bool {
-        guard !urls.isEmpty else { return false }
+        guard !urls.isEmpty, openQueue == nil else { return false }
         let items = urls.map { url -> NSPasteboardItem in
             let item = NSPasteboardItem()
             item.setString(url.absoluteString, forType: .fileURL)
-            item.setData(Data(), forType: Self.marker)
             return item
         }
+        guard put(items) else { return false }
+        remember(Self.filesKey(urls), file: nil, change: lastChange)
+        return true
+    }
+
+    /// The content in its own formats, ready to read. Another picture format is made when an app asks for it.
+    private func item(_ copy: ClipboardCopy) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        for type in copy.ownTypes { copy.provide(type, to: item) }
+        if !copy.madeTypes.isEmpty {
+            let promise = ClipboardPromise(copy)
+            item.setDataProvider(promise, forTypes: copy.madeTypes)
+            provider = promise
+        }
+        return item
+    }
+
+    /// Everything Nearclip writes is marked, so that it is not picked up again.
+    @discardableResult
+    private func put(_ items: [NSPasteboardItem]) -> Bool {
+        for item in items { item.setData(Data(), forType: Self.marker) }
         pb.clearContents()
         guard pb.writeObjects(items) else { return false }
         lastChange = pb.changeCount
         generation += 1
-        remember(Self.filesKey(urls), file: nil, change: lastChange)
         return true
     }
-}
 
-private final class TIFFProvider: NSObject, NSPasteboardItemDataProvider {
-    let source: Data
-    init(source: Data) { self.source = source }
-
-    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-        if type == .tiff, let rep = NSBitmapImageRep(data: source), let tiff = rep.tiffRepresentation {
-            item.setData(tiff, forType: .tiff)
+    /// The pixels of a picture that was just written, so that it is recognised when it comes back in another format (TIFF).
+    private func rememberPixels(_ copy: ClipboardCopy) {
+        guard case .image(let data, _, _, _) = copy.content else { return }
+        let written = lastChange
+        Task.detached(priority: .utility) {
+            let key = ContentKey.pixels(ofImageData: data)
+            await MainActor.run { [weak self] in
+                guard let self, self.lastKeyChange == written, self.lastKey == nil else { return }
+                self.lastKey = key
+            }
         }
     }
-}
 
+    // MARK: Codes and sensitive text (PROTOCOL.md §14.8)
+
+    private func clearSensitive(_ change: Int) {
+        clear(change, after: SensitiveText.clipboardLifetime) { [settings] in settings.clearSensitive }
+    }
+
+    /// Clears the pasteboard later, unless something else was put there in the meantime.
+    private func clear(_ change: Int, after milliseconds: Int64, if wanted: @escaping @MainActor () -> Bool = { true }) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(max(0, milliseconds)))
+            guard let self, self.pb.changeCount == change, wanted() else { return }
+            self.clear()
+            self.openQueue?.interrupted(.other)
+        }
+    }
+
+    private func clear() {
+        pb.clearContents()
+        lastChange = pb.changeCount
+        forget(lastChange)
+    }
+
+    // MARK: Paste in order (DESIGN.md §9.1)
+
+    /// Whether the pasteboard still has what the list wrote last.
+    var hasQueueItem: Bool { pb.changeCount == queueChange }
+
+    /// Puts an item of the list on the pasteboard, as a promise that says when an app takes it, or as it is. False when
+    /// something was copied since the last look: that has to be read first.
+    func offer(_ copy: ClipboardCopy, as promise: ClipboardPromise?) -> Bool {
+        guard pb.changeCount == lastChange else { return false }
+        let item: NSPasteboardItem
+        if let promise {
+            item = NSPasteboardItem()
+            item.setDataProvider(promise, forTypes: copy.ownTypes + copy.madeTypes)
+            provider = promise
+        } else {
+            item = self.item(copy)
+        }
+        // Clipboard managers have it already, from when it was copied.
+        item.setData(Data(), forType: .transient)
+        guard put([item]) else { return false }
+        forget(lastChange)
+        queueChange = lastChange
+        queueTime = ProcessInfo.processInfo.systemUptime
+        if copy.sensitive != nil { clearSensitive(lastChange) }
+        return true
+    }
+
+    /// What the clipboard holds, to put it back when the list ends. Only what Nearclip read or wrote itself, so never a
+    /// password, a code, files or a copy from an app on the ignore list (DESIGN.md §8.3).
+    func held() -> ClipboardCopy? {
+        let types = pb.types ?? []
+        guard pb.changeCount == lastKeyChange, lastKey != nil || lastFileKey != nil,
+              !types.contains(.fileURL), !types.contains(.concealed), var copy = content(types) else { return nil }
+        if copy.sensitive != nil { copy.deadline = lastKeyTime + (settings.clearSensitive ? SensitiveText.clipboardLifetime : SensitiveText.lifetime) }
+        return copy
+    }
+
+    /// Takes the item of the list off the pasteboard; this stays there like any other clip.
+    func putBack(_ copy: ClipboardCopy?) {
+        guard hasQueueItem else { return }
+        guard let copy else { return clear() }
+        put([item(copy)])
+        if case .text(let s, _, _) = copy.content { remember(ContentKey.text(s), file: nil, change: lastChange) } else { forget(lastChange) }
+        lastInHistory = false
+        rememberPixels(copy)
+        if copy.sensitive != nil { clearSensitive(lastChange) }
+    }
+}

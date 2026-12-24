@@ -1,11 +1,14 @@
 import NearclipKit
 import Observation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 /// Quick access in the app (DESIGN.md §7.4): quick links, the pending "send the clipboard" request, the widget feed and
-/// "Send Text to My Devices".
+/// "Send Text to My Devices". The Mac app takes only the last one and the errors (apple/macOS/QuickAccess.swift).
 extension AppEnvironment {
+    #if os(iOS)
     /// `nearclip://copy` and `nearclip://send-clipboard` (QuickLinks). Other links go to `open(_:)` as before.
     func handleQuickLink(_ link: QuickLink) {
         switch link {
@@ -32,6 +35,7 @@ extension AppEnvironment {
         }
         sendPasted(pb.itemProviders)
     }
+    #endif
 
     /// "Send Text to My Devices": the text goes to the other devices as a new copy from this device. It may run while
     /// Nearclip is in the background, like "Send Verification Code" (`forwardCode`).
@@ -60,6 +64,7 @@ enum QuickAccessError: Error, CustomLocalizedStringResourceConvertible {
     }
 }
 
+#if os(iOS)
 /// Starts quick access in the app; the intents shared with the widget extension reach the app through it.
 @MainActor
 enum QuickAccessApp {
@@ -140,3 +145,4 @@ extension WidgetFeed {
         return out
     }
 }
+#endif

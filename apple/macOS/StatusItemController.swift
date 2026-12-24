@@ -7,14 +7,18 @@ final class StatusItemController: NSObject {
     private let model: AppModel
     private let panel: HistoryPanelController
     private let windows: WindowManager
+    private let queue: PasteQueueController
+    private let shortcuts: Shortcuts
     private var pulseWork: DispatchWorkItem?
 
     var anchorView: NSView? { item.button }
 
-    init(model: AppModel, panel: HistoryPanelController, windows: WindowManager) {
+    init(model: AppModel, panel: HistoryPanelController, windows: WindowManager, queue: PasteQueueController, shortcuts: Shortcuts) {
         self.model = model
         self.panel = panel
         self.windows = windows
+        self.queue = queue
+        self.shortcuts = shortcuts
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
         if let b = item.button {
@@ -58,6 +62,8 @@ final class StatusItemController: NSObject {
         menu.addItem(header)
         menu.addItem(.separator())
         add(String(localized: "Open History"), #selector(openPanel))
+        add(String(localized: "Paste in order"), #selector(pasteInOrder), state: queue.isOpen ? .on : .off)
+        if let keys = shortcuts.keys(of: .queue) { menu.items.last?.show(keys) }
         add(String(localized: "Add Device…"), #selector(addDevice))
         if model.settings.paused {
             add(String(localized: "Resume Syncing"), #selector(resume))
@@ -83,6 +89,7 @@ final class StatusItemController: NSObject {
     }
 
     @objc private func openPanel() { panel.show(anchor: item.button) }
+    @objc private func pasteInOrder() { queue.toggle() }
     @objc private func addDevice() { windows.showAddDevice() }
     /// The tag holds the seconds; 0 pauses until the user resumes (DESIGN.md §8.4).
     @objc private func pause(_ sender: NSMenuItem) { model.setPaused(true, for: sender.tag > 0 ? TimeInterval(sender.tag) : nil) }

@@ -43,7 +43,22 @@ extension AppModel {
     /// Codes and hidden sensitive text are left out of a selection.
     func canSelect(_ item: ClipItem) -> Bool { !item.clip.clip.isCode && !isMasked(item) }
 
-    func delete(_ items: [ClipItem]) { node.delete(ids: items.flatMap(\.ids)) }
+    // MARK: QR codes in images (DESIGN.md §9.8)
+
+    /// The content of the largest QR code in an image.
+    func qrContent(_ item: ClipItem) -> String? { item.clip.qrText.flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// The address in it, when it is nothing but one.
+    func qrLink(_ item: ClipItem) -> URL? {
+        qrContent(item).flatMap { GroupRules.isLink($0) ? URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) : nil }
+    }
+
+    /// On this device only.
+    func copyQRContent(_ item: ClipItem) {
+        guard let text = qrContent(item) else { return }
+        copyHere(text)
+        show(String(localized: "QR code content copied"), symbol: "checkmark.circle.fill", tone: .success)
+    }
 
     // MARK: Links on other devices (PROTOCOL.md §13.2)
 
@@ -208,6 +223,9 @@ struct ClipMenuActions {
     var select: (ClipItem) -> Void
     var open: (URL) -> Void
     var addEvent: (EventDraft) -> Void
+    var viewLarge: (ClipItem) -> Void
+    /// Asks for the name of a new folder for these items.
+    var newFolder: ([ClipItem]) -> Void
 }
 
 /// The menu of an item, in one order on every device (DESIGN.md §8.1). A view of its own, so that the text is only looked
@@ -223,6 +241,7 @@ struct ClipMenu<Share: View>: View {
         let content = ClipContent.of(clip)
         let masked = model.isMasked(item)
         Button("Copy", systemImage: "doc.on.doc") { actions.copy(item) }
+        Button("View larger", systemImage: "arrow.up.left.and.arrow.down.right") { actions.viewLarge(item) }
         if clip.html != nil || clip.rtf != nil {
             Button("Copy as plain text", systemImage: "textformat") { actions.copyOther { model.copyPlain(item) } }
         }
@@ -238,6 +257,7 @@ struct ClipMenu<Share: View>: View {
         }
         if clip.isImage {
             Button("Copy text", systemImage: "text.viewfinder") { model.copyText(from: item) }
+            QRActions(model: model, item: item, open: actions.open)
         }
         if clip.isSensitive {
             Button(masked ? "Show" : "Hide", systemImage: masked ? "eye" : "eye.slash") { model.setRevealed(item, masked) }
@@ -267,12 +287,13 @@ struct ClipMenu<Share: View>: View {
         if clip.isPinnable {
             Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
         }
+        if item.pinned { FolderMenu(model: model, items: [item], newFolder: actions.newFolder) }
         if !masked { share }
         if model.canSelect(item) {
             Button("Select", systemImage: "checkmark.circle") { actions.select(item) }
         }
         Divider()
-        Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.delete(item) }
+        Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.deleteWithUndo([item]) }
     }
 
     private func perform(_ action: ClipAction) {
@@ -426,7 +447,8 @@ struct WrappingRow: Layout {
         var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0
         return subviews.map { view in
             var size = view.sizeThatFits(.unspecified)
-            size.width = min(size.width, width)
+            // Too long for a line of its own: in several lines.
+            if size.width > width { size = view.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
             if x > 0, x + size.width > width {
                 x = 0
                 y += line + spacing

@@ -11,7 +11,6 @@ final class AppSettings {
     var syncImages: Bool { didSet { defaults.set(syncImages, forKey: "syncImages") } }
     var showToasts: Bool { didSet { defaults.set(showToasts, forKey: "showToasts") } }
     var pasteAfterChoosing: Bool { didSet { defaults.set(pasteAfterChoosing, forKey: "pasteAfterChoosing") } }
-    var retentionDays: Int { didSet { defaults.set(retentionDays, forKey: "retentionDays") } }
     var paused: Bool { didSet { defaults.set(paused, forKey: "paused") } }
     var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: "onboardingDone") } }
     var sendOnOpen: Bool { didSet { defaults.set(sendOnOpen, forKey: "sendOnOpen") } }
@@ -38,6 +37,25 @@ final class AppSettings {
     /// "Search text in images" and "Hide Nearclip in screen sharing" (DESIGN.md §8.6, §8.8).
     var searchImages: Bool { didSet { defaults.set(searchImages, forKey: "searchImages") } }
     var hideInCapture: Bool { didSet { defaults.set(hideInCapture, forKey: "hideInCapture") } }
+    /// "Keep text and links for" and "Keep images for" in days, 0 for ever (DESIGN.md §9.10).
+    var retentionText: Int { didSet { defaults.set(retentionText, forKey: "retentionText") } }
+    var retentionImages: Int { didSet { defaults.set(retentionImages, forKey: "retentionImages") } }
+    /// "Clear them from the clipboard too", "Show titles of links" and, on computers, "Remember which app it came from"
+    /// (DESIGN.md §9.18, §9.7, §9.6).
+    var clearSensitive: Bool { didSet { defaults.set(clearSensitive, forKey: "clearSensitive") } }
+    var linkTitles: Bool { didSet { defaults.set(linkTitles, forKey: "linkTitles") } }
+    var rememberApp: Bool { didSet { defaults.set(rememberApp, forKey: "rememberApp") } }
+    /// The largest files taken without asking, on an ordinary connection and over mobile data: nil for any size, 0 for none
+    /// (DESIGN.md §9.14).
+    var receiveWifi: Int64? { didSet { defaults.set(receiveWifi ?? -1, forKey: "receiveWifi") } }
+    var receiveMobile: Int64? { didSet { defaults.set(receiveMobile ?? -1, forKey: "receiveMobile") } }
+    /// Folders of pinned items that are closed on this device (DESIGN.md §9.5).
+    var closedFolders: Set<String> { didSet { defaults.set(Array(closedFolders), forKey: "closedFolders") } }
+    /// Where received files go (DESIGN.md §9.13): a bookmark of the folder, nil to keep them in Nearclip, its name, and since
+    /// when files go to a folder (Unix ms).
+    var filesFolder: Data? { didSet { defaults.set(filesFolder, forKey: "filesFolder") } }
+    var filesFolderName: String { didSet { defaults.set(filesFolderName, forKey: "filesFolderName") } }
+    var filesFolderSince: Double { didSet { defaults.set(filesFolderSince, forKey: "filesFolderSince") } }
 
     static let defaultIgnoredApps = [
         "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
@@ -64,12 +82,12 @@ final class AppSettings {
             "detectSensitive": true, "appLock": false, "lockAfter": 300, "sendCopiedFiles": true,
             "receiveCopiedFiles": receiveCopiedFilesDefault, "pausedUntil": 0, "openLinks": true,
             "removePhotoLocation": true, "cleanLinks": false, "searchImages": true, "hideInCapture": false,
+            "clearSensitive": true, "linkTitles": false, "rememberApp": true, "receiveWifi": 30_000_000, "receiveMobile": 10_000_000,
         ])
         autoApply = defaults.bool(forKey: "autoApply")
         syncImages = defaults.bool(forKey: "syncImages")
         showToasts = defaults.bool(forKey: "showToasts")
         pasteAfterChoosing = defaults.bool(forKey: "pasteAfterChoosing")
-        retentionDays = defaults.integer(forKey: "retentionDays")
         paused = defaults.bool(forKey: "paused")
         onboardingDone = defaults.bool(forKey: "onboardingDone")
         sendOnOpen = defaults.bool(forKey: "sendOnOpen")
@@ -89,6 +107,20 @@ final class AppSettings {
         cleanLinks = defaults.bool(forKey: "cleanLinks")
         searchImages = defaults.bool(forKey: "searchImages")
         hideInCapture = defaults.bool(forKey: "hideInCapture")
+        // Up to 1.6 there was one retention for everything. Both start with it.
+        let retention = defaults.integer(forKey: "retentionDays")
+        retentionText = defaults.object(forKey: "retentionText") as? Int ?? retention
+        retentionImages = defaults.object(forKey: "retentionImages") as? Int ?? retention
+        clearSensitive = defaults.bool(forKey: "clearSensitive")
+        linkTitles = defaults.bool(forKey: "linkTitles")
+        rememberApp = defaults.bool(forKey: "rememberApp")
+        func limit(_ key: String) -> Int64? { let n = Int64(defaults.integer(forKey: key)); return n < 0 ? nil : n }
+        receiveWifi = limit("receiveWifi")
+        receiveMobile = limit("receiveMobile")
+        closedFolders = Set(defaults.stringArray(forKey: "closedFolders") ?? [])
+        filesFolder = defaults.data(forKey: "filesFolder")
+        filesFolderName = defaults.string(forKey: "filesFolderName") ?? ""
+        filesFolderSince = defaults.double(forKey: "filesFolderSince")
     }
 }
 

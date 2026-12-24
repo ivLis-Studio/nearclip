@@ -10,7 +10,7 @@ struct SendTextIntent: AppIntent {
     /// Not from a locked device: the text lands on the other devices' clipboards.
     static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
 
-    @available(iOS 26.0, *)
+    @available(iOS 26.0, macOS 26.0, *)
     static var supportedModes: IntentModes { .background }
 
     static var parameterSummary: some ParameterSummary {

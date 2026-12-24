@@ -16,16 +16,19 @@ xcodegen generate >/dev/null
 xcodebuild -project Nearclip.xcodeproj -scheme Nearclip -configuration Release -derivedDataPath build/release \
   -destination 'generic/platform=macOS' ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY="-" build | tail -3
 APP="build/release/Build/Products/Release/Nearclip.app"
-if [ "$SIGN_IDENTITY" = "-" ]; then
-  codesign --force --deep --sign - "$APP"
-else
+EXTENSION="$APP/Contents/PlugIns/NearclipShare.appex"
+flags=(--force --sign "$SIGN_IDENTITY")
+if [ "$SIGN_IDENTITY" != "-" ]; then
   # An interrupted codesign leaves Nearclip.cstemp behind, and the next signature would seal it in.
   find "$APP" -name '*.cstemp' -delete
-  keychain=()
-  if [ -n "${SIGN_KEYCHAIN:-}" ]; then keychain=(--keychain "$SIGN_KEYCHAIN"); fi
-  codesign --force --options runtime --timestamp "${keychain[@]}" --sign "$SIGN_IDENTITY" "$APP"
+  flags+=(--options runtime --timestamp)
+  if [ -n "${SIGN_KEYCHAIN:-}" ]; then flags+=(--keychain "$SIGN_KEYCHAIN"); fi
 fi
-codesign --verify --strict --verbose=2 "$APP"
+# From the inside out: --deep would take the sandbox away from the share extension, and macOS does not run one without it.
+codesign "${flags[@]}" --entitlements MacShare/NearclipShare.entitlements "$EXTENSION"
+codesign "${flags[@]}" "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
+codesign --display --entitlements - "$EXTENSION" 2>/dev/null | grep com.apple.security.app-sandbox >/dev/null || { echo "The share extension is not sandboxed"; exit 1; }
 mkdir -p "$ROOT/dist"
 ZIP="$ROOT/dist/Nearclip-macOS.zip"
 ditto -c -k --keepParent "$APP" "$ZIP"

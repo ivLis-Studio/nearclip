@@ -38,6 +38,8 @@ enum ClipContent: Equatable {
 
     static func of(_ clip: Clip) -> ClipContent {
         guard clip.isText, let raw = clip.text else { return .image }
+        // No link and no color is this long, and some texts have megabytes.
+        guard raw.utf8.count <= 10_000 else { return .text(raw) }
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let first = t.first, "#rRhH".contains(first), t.utf8.count <= 80, TextTools.color(t) != nil { return .color(t) }
         if t.count < 2048, !t.contains(where: { $0.isWhitespace }), let url = Self.link(t) { return .link(url) }
@@ -62,6 +64,8 @@ struct ClipItem: Identifiable, Hashable {
     /// Every history entry with the same content (newest first); deleting the item deletes them all.
     var ids: [String]
     var pinned: Bool
+    /// The folder of the pinned item (PROTOCOL.md §14.3).
+    var folder: String?
     var receipts: [String: StoredClip] = [:]
     var id: String { clip.id }
 }
@@ -134,6 +138,8 @@ enum Brand {
     static let iris = Color("Iris")
     static let online = Color(red: 0x2F / 255, green: 0xBF / 255, blue: 0x71 / 255)
     static let warning = Color(red: 0xF5 / 255, green: 0xA5 / 255, blue: 0x24 / 255)
+    /// The iris of light mode in both appearances: white text can be read on it, but not on the lighter one of dark mode.
+    static let irisFill = Color(red: 0x4C / 255, green: 0x5B / 255, blue: 0xF5 / 255)
 }
 
 // MARK: - 1.4 (DESIGN.md §7)
@@ -159,7 +165,11 @@ struct SnippetEditor: View {
     var editing: ClipItem?
     var onClose: () -> Void
     @State private var text = ""
+    /// Empty for none. `newFolder` is a name that is still being typed.
+    @State private var folder = ""
+    @State private var newFolder: String?
     @FocusState private var focused: Bool
+    @FocusState private var naming: Bool
 
     var body: some View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -184,12 +194,14 @@ struct SnippetEditor: View {
             .padding(6)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
             SnippetTokenRow(text: $text)
+            folderRow
             HStack {
                 Spacer()
                 Button("Cancel", action: onClose)
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    let saved = editing.map { model.editSnippet($0, text: trimmed) } ?? model.saveSnippet(trimmed)
+                    let folder = newFolder ?? folder
+                    let saved = editing.map { model.editSnippet($0, text: trimmed, folder: folder) } ?? model.saveSnippet(trimmed, folder: folder)
                     if saved { onClose() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -201,8 +213,40 @@ struct SnippetEditor: View {
         .padding(16)
         .onAppear {
             text = editing?.clip.clip.text ?? ""
+            folder = editing?.folder ?? ""
             focused = true
         }
+    }
+
+    /// "Folder" with the choices of the item menu; a new one is named in place (DESIGN.md §9.5).
+    private var folderRow: some View {
+        HStack(spacing: 8) {
+            Label("Folder", systemImage: "folder").foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if newFolder != nil {
+                TextField("Folder name", text: Binding(get: { newFolder ?? "" }, set: { newFolder = $0 }))
+                    .multilineTextAlignment(.trailing)
+                    .focused($naming)
+                    .accessibilityIdentifier("snippet.folderName")
+                Button { newFolder = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("Cancel"))
+            } else {
+                Menu {
+                    FolderChoices(names: folder.isEmpty || model.folders.contains(folder) ? model.folders : model.folders + [folder], chosen: folder) { folder = $0 }
+                    Divider()
+                    Button("New folder…", systemImage: "folder.badge.plus") {
+                        newFolder = ""
+                        naming = true
+                    }
+                } label: {
+                    if folder.isEmpty { Text("No folder") } else { Text(verbatim: folder).lineLimit(1) }
+                }
+                .fixedSize()
+                .accessibilityIdentifier("snippet.folder")
+            }
+        }
+        .font(.callout)
     }
 }
 
@@ -405,6 +449,12 @@ struct SensitiveToggle: View {
             Text("Card numbers, API keys and private keys you copy are hidden in history and deleted from every device after 10 minutes.")
         }
         .accessibilityIdentifier("settings.detectSensitive")
+        Toggle(isOn: $settings.clearSensitive) {
+            Text("Clear them from the clipboard too")
+            Text("3 minutes after copying, unless you copied something else.")
+        }
+        .disabled(!settings.detectSensitive)
+        .accessibilityIdentifier("settings.clearSensitive")
     }
 }
 
@@ -442,16 +492,16 @@ struct CopiedFilesToggles: View {
         #if os(macOS)
         Toggle(isOn: $settings.sendCopiedFiles) {
             Text("Send copied files")
-            Text("Files you copy in Finder go to your other computers, up to 200 MB at a time. They ask before taking more than 30 MB.")
+            Text("Files you copy in Finder go to your other computers, up to 200 MB at a time.")
         }
         .accessibilityIdentifier("settings.sendCopiedFiles")
         #endif
         Toggle(isOn: Binding(get: { settings.receiveCopiedFiles }, set: { model.setReceiveCopiedFiles($0) })) {
             Text("Receive copied files automatically")
             #if os(macOS)
-            Text("Files copied on another computer arrive ready to paste, up to 30 MB.")
+            Text("Files copied on another computer arrive ready to paste.")
             #else
-            Text("Files copied on a computer arrive here automatically, up to 30 MB.")
+            Text("Files copied on a computer arrive here automatically.")
             #endif
         }
         .accessibilityIdentifier("settings.receiveCopiedFiles")
@@ -492,6 +542,48 @@ struct ImageSearchToggle: View {
             Text("Reads the text in copied images on your devices. Nothing is uploaded.")
         }
         .accessibilityIdentifier("settings.searchImages")
+    }
+}
+
+/// "Show titles of links" and, on computers, "Remember which app it came from" (DESIGN.md §9.7, §9.6).
+struct LinkTitleAndAppToggles: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        Toggle(isOn: $settings.linkTitles) {
+            Text("Show titles of links")
+            Text("When you copy a link on this device, Nearclip opens the page once to read its title. Sign-in links and others that may work only once are left alone.")
+        }
+        .accessibilityIdentifier("settings.linkTitles")
+        #if os(macOS)
+        Toggle(isOn: $settings.rememberApp) {
+            Text("Remember which app it came from")
+            Text("History shows it next to the device. Your other devices see it too.")
+        }
+        .accessibilityIdentifier("settings.rememberApp")
+        #endif
+    }
+}
+
+/// "Keep text and links for" and "Keep images for" (DESIGN.md §9.10).
+struct RetentionPickers: View {
+    let model: AppModel
+
+    var body: some View {
+        picker("Keep text and links for", model.settings.retentionText) { model.setRetention(text: $0) }
+            .accessibilityIdentifier("settings.retentionText")
+        picker("Keep images for", model.settings.retentionImages) { model.setRetention(images: $0) }
+            .accessibilityIdentifier("settings.retentionImages")
+    }
+
+    private func picker(_ title: LocalizedStringKey, _ days: Int, set: @escaping (Int) -> Void) -> some View {
+        Picker(title, selection: Binding(get: { days }, set: set)) {
+            Text("1 day").tag(1)
+            Text("7 days").tag(7)
+            Text("30 days").tag(30)
+            Text("Forever").tag(0)
+        }
     }
 }
 
@@ -559,16 +651,16 @@ struct StorageSection: View {
             Button("Delete received files…", role: .destructive) { confirmDelete = true }
                 .disabled((usage?.files ?? 0) == 0)
                 .accessibilityIdentifier("storage.deleteFiles")
+                .alert("Delete all received files from this device? Other devices keep theirs.", isPresented: $confirmDelete) {
+                    Button("Delete", role: .destructive) { model.deleteAllReceivedFiles() }
+                    Button("Cancel", role: .cancel) {}
+                }
         } header: {
             Text("Storage")
         }
         .onAppear { model.refreshStorage() }
         .onChange(of: model.fileTransfers.count) { _, _ in model.refreshStorage() }
         .onChange(of: model.history.count) { _, _ in model.refreshStorage() }
-        .alert("Delete all received files from this device? Other devices keep theirs.", isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) { model.deleteAllReceivedFiles() }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     static func size(_ bytes: Int64) -> String {
@@ -638,7 +730,8 @@ enum Format {
 
     /// First lines of a text, whitespace-trimmed, for a two-line preview.
     static func preview(_ text: String, maxLines: Int = 3) -> String {
-        let lines = text.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline)
+        // Nothing after the beginning would be shown.
+        let lines = text.drop(while: \.isWhitespace).prefix(2_000).split(omittingEmptySubsequences: true, whereSeparator: \.isNewline)
             .prefix(maxLines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
         let joined = lines.joined(separator: "\n")

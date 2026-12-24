@@ -15,18 +15,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private(set) var model: AppModel!
     private var settings: AppSettings!
+    private var macSettings: MacSettings!
     private var monitor: PasteboardMonitor!
     private var status: StatusItemController!
     private var panel: HistoryPanelController!
     private var toast: ToastController!
     private var windows: WindowManager!
-    private let hotKey = HotKey()
+    private var queue: PasteQueueController!
+    private var queueCard: PasteQueueCard!
+    private var shortcuts: Shortcuts!
+    private let shares = ShareReceiver()
+    /// What Nearclip was started with, until it is ready.
+    private var opened: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Development hooks (screenshots, local multi-instance tests):
         //   NC_STATE_DIR, NC_PORT, NC_DEFAULTS_SUITE, NC_TICKET_FILE, NC_SHOW=panel|add|onboarding|settings:<page>
         let env = ProcessInfo.processInfo.environment
-        settings = AppSettings(defaults: env["NC_DEFAULTS_SUITE"].flatMap { UserDefaults(suiteName: $0) } ?? .standard)
+        let defaults = env["NC_DEFAULTS_SUITE"].flatMap { UserDefaults(suiteName: $0) } ?? .standard
+        settings = AppSettings(defaults: defaults)
+        macSettings = MacSettings(defaults: defaults)
         let dir = env["NC_STATE_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Nearclip", isDirectory: true)
@@ -50,14 +58,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model = AppModel(node: node, settings: settings)
         model.onOpenTailnetLogin = { NSWorkspace.shared.open($0) }
+        MainMenu.install()
         monitor = PasteboardMonitor(settings: settings)
         model.clipboard = monitor
-        monitor.onCopy = { [weak self] content in
+        monitor.onCopy = { [weak self] content, app in
             guard let self else { return }
             switch content {
-            case .text(let t, let html, let rtf): self.model.localCopy(text: t, html: html, rtf: rtf)
+            case .text(let t, let html, let rtf): self.model.localCopy(text: t, html: html, rtf: rtf, app: app)
             case .image(let data, let mime, let w, let h, let announced):
-                self.model.localCopy(image: data, mime: mime, width: w, height: h, announced: announced)
+                self.model.localCopy(image: data, mime: mime, width: w, height: h, announced: announced, app: app)
             case .files(let urls): self.model.sendCopiedFiles(urls)
             }
         }
@@ -65,11 +74,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.onImageStart = { [weak self] in self?.model.announceImage() }
         monitor.onImageCancel = { [weak self] id in self?.model.cancelImage(id) }
 
-        windows = WindowManager(model: model, monitor: monitor)
+        queue = PasteQueueController(model: model, monitor: monitor)
+        queueCard = PasteQueueCard(model: model, controller: queue, settings: macSettings)
+        shortcuts = Shortcuts(model: model, settings: settings, macSettings: macSettings)
+        windows = WindowManager(model: model, monitor: monitor, shortcuts: shortcuts)
         toast = ToastController(model: model)
-        panel = HistoryPanelController(model: model, windows: windows, monitor: monitor)
-        status = StatusItemController(model: model, panel: panel, windows: windows)
-        windows.onShortcutChange = { [weak self] in self?.registerHotKey() }
+        toast.isQuiet = { [weak self] in self?.queue.isOpen == true }
+        panel = HistoryPanelController(model: model, windows: windows, monitor: monitor, queue: queue, shortcuts: shortcuts)
+        status = StatusItemController(model: model, panel: panel, windows: windows, queue: queue, shortcuts: shortcuts)
         model.onReceive = { [weak self] sc in self?.toast.show(sc) }
         model.onShownTransfer = { [weak self] t in self?.toast.transfer(t) }
         model.onReceivedQuietly = { [weak self] sc in self?.toast.received(sc) }
@@ -85,8 +97,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return (try? await NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())) != nil
         }
         model.onLinkOpened = { [weak self] url, device in self?.toast.opened(url, from: device) }
-        hotKey.onPress = { [weak self] in self?.panel.toggle(anchor: nil) }
-        registerHotKey()
+        shortcuts.onPress = { [weak self] owner in
+            switch owner {
+            case .history: self?.panel.toggle(anchor: nil)
+            case .queue: self?.queue.toggle()
+            case .item(let id): self?.paste(item: id)
+            }
+        }
         model.start()
         monitor.start()
         node.setBattery(MacSystem.battery)
@@ -107,9 +124,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let show = env["NC_SHOW"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.debugShow(show) }
-        } else if !settings.onboardingDone {
+        } else if !settings.onboardingDone, !shares.isAwaited {
             windows.showOnboarding()
         }
+        // Sending from other apps (DESIGN.md §9.15).
+        shares.start(model: model, windows: windows)
+        NSApp.servicesProvider = ServicesMenu(model: model, windows: windows)
+        AppEnvironment.start(model)
+        application(NSApp, open: opened)
+        opened = []
         #if DEBUG
         // NC_SNAPSHOT=<file.png> (with NC_SHOW): the app draws its largest window itself, no screen recording needed.
         if let file = env["NC_SNAPSHOT"] {
@@ -150,7 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "panel-centered": panel.show(anchor: nil)
         case "panel-preview":
             panel.show(anchor: nil)
-            panel.state.previewId = panel.state.flat(model).first?.id
+            if let item = panel.state.flat(model).first { panel.large.show(item) }
         case "add": windows.showAddDevice()
         case "onboarding": windows.showOnboarding()
         default:
@@ -161,8 +184,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func registerHotKey() {
-        _ = hotKey.register(keyCode: settings.hotKeyCode, modifiers: settings.hotKeyModifiers)
+    /// The shortcut of a pinned item (DESIGN.md §9.2): copies it like choosing it in the history, and pastes it where Nearclip
+    /// can. In a list of "Paste in order" it comes before the rest.
+    private func paste(item id: String) {
+        guard !model.isLockedNow else { return panel.show(anchor: nil) }
+        guard let item = model.items.first(where: { $0.ids.contains(id) }) else { return }
+        if queue.isOpen { queue.insert(item) } else { model.copy(item) }
+        guard MacSystem.canPaste else { return toast.shortcutCopied() }
+        MacSystem.pasteIntoFrontAppWhenReleased { [weak self] in self?.queue.pressed() }
     }
 
     /// "Hide Nearclip in screen sharing" applies to every window, also to sheets and alerts opened later (DESIGN.md §8.8).
@@ -181,6 +210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Files copied on another computer arrive ready to paste: exported to a folder of the app's own and put on the
     /// clipboard as files (PROTOCOL.md §12.7). Only the newest batch is kept there.
     private func pasteFiles(_ batch: FileBatch) {
+        // They would take the place of the next item of the list. They wait in Transfers (DESIGN.md §9.1).
+        guard !queue.isOpen else { return }
         let node = model.node
         Task {
             let urls: [URL] = await Task.detached(priority: .userInitiated) {
@@ -210,9 +241,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.scheme?.lowercased() == "nearclip" {
-            windows.showAddDevice()
-            model.reviewPairingLink(url.absoluteString)
+        let urls = urls.filter { !shares.take($0) }
+        // A file that starts Nearclip comes before it has finished launching.
+        guard windows != nil else { return opened += urls }
+        for url in urls {
+            if url.isFileURL {
+                windows.showRestore(url)
+            } else if url.scheme?.lowercased() == "nearclip" {
+                windows.showAddDevice()
+                model.reviewPairingLink(url.absoluteString)
+            }
         }
     }
 
@@ -222,6 +260,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // The clipboard gets back what it held: nobody answers the promise of the next item any more.
+        queue?.end()
+        // Nobody can take it back any more (DESIGN.md §9.9).
+        model?.commitDeletion()
         model?.node.stop()
     }
 }
