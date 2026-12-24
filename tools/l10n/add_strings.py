@@ -14,6 +14,7 @@ One entry per string, with {0} {1} for its arguments:
 
 Every argument is text, so numbers are passed as text too (an interpolated Int would look for %lld on Apple).
 "windows" gives another resw name, "only" limits a string to some platforms, and "replaces" names an Apple key to remove.
+"services" as the only platform is an entry of the Mac's Services menu, whose names the system looks up in a table of their own.
 "apple" holds the languages in which Apple says it differently, for example paste in German and Japanese.
 Running it again changes nothing. An Apple text that exists already keeps its translations.
 """
@@ -24,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from l10n import ANDROID_RES, LANGS, ROOT, WINDOWS_STRINGS
 
 CATALOG = os.path.join(ROOT, "apple/Shared/Localizable.xcstrings")
+SERVICES = os.path.join(ROOT, "apple/macOS/ServicesMenu.xcstrings")
 FOLDERS = {"en": ("values", "en-US"), "ko": ("values-ko", "ko-KR"), **LANGS}
 ARGUMENT = re.compile(r"\{(\d)\}")
 
@@ -58,13 +60,13 @@ def write(path, old, new):
     return new != old
 
 
-def add_apple(strings):
-    raw = open(CATALOG, encoding="utf-8").read()
+def add_apple(strings, path=CATALOG, platform="apple"):
+    raw = open(path, encoding="utf-8").read()
     data = json.loads(raw)
     rows = data["strings"]
     for entry in strings.values():
         rows.pop(entry.get("replaces"), None)
-        if not wanted(entry, "apple"):
+        if not wanted(entry, platform):
             continue
         key = apple_text(entry["en"], key=True)
         if any(loc.get("stringUnit", {}).get("value") for loc in rows.get(key, {}).get("localizations", {}).values()):
@@ -72,7 +74,7 @@ def add_apple(strings):
         own = entry.get("apple", {})
         rows[key] = {"localizations": {lang: {"stringUnit": {"state": "translated", "value": apple_text(own.get(lang, entry[lang]))}}
                                        for lang in ("ko", *LANGS)}}
-    return write(CATALOG, raw, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return write(path, raw, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def add_xml(path, rows, start, end, line):
@@ -121,9 +123,9 @@ def main():
     if "--list" in sys.argv:
         for name, entry in strings.items():
             print(" | ".join([name if wanted(entry, "android") else "-", windows_name(name, entry) if wanted(entry, "windows") else "-",
-                              apple_text(entry["en"], key=True) if wanted(entry, "apple") else "-", entry["ko"]]))
+                              apple_text(entry["en"], key=True) if wanted(entry, "apple") or wanted(entry, "services") else "-", entry["ko"]]))
         return 0
-    changed = add_apple(strings)
+    changed = add_apple(strings) | add_apple(strings, SERVICES, "services")
     for lang in FOLDERS:
         changed = add_android(strings, lang) | add_windows(strings, lang) | changed
     print(f"{len(strings)} strings, " + ("catalogs updated" if changed else "nothing to change"))
