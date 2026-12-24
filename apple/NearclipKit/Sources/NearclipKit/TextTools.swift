@@ -264,7 +264,7 @@ public enum TextTools {
 
     /// "2026-12-31". Without a year it is the next such day, today included. Nil when there is no such day.
     private static func date(year: String?, month: String?, day: String?, today: DateComponents) -> String? {
-        guard let month, let m = Int(month) ?? months.firstIndex(of: month.lowercased()).map({ $0 + 1 }), let d = day.flatMap({ Int($0) }) else { return nil }
+        guard let month, let m = Int(month) ?? months.firstIndex(of: month.prefix(3).lowercased()).map({ $0 + 1 }), let d = day.flatMap({ Int($0) }) else { return nil }
         func exists(_ y: Int) -> Bool {
             let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
             return y > 0 && d <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]
