@@ -10,6 +10,7 @@ struct DevicesView: View {
     @State private var confirmRemove: MemberRecord?
     @State private var confirmLeave = false
     @State private var syncMember: MemberRecord?
+    @State private var checking = false
 
     var body: some View {
         if embedded {
@@ -56,6 +57,7 @@ struct DevicesView: View {
                                     Circle().fill(online ? Brand.online : (repair ? Brand.warning : Color.secondary.opacity(0.5))).frame(width: 7, height: 7)
                                     if !repair { Text(verbatim: model.connectionText(m.id)) }
                                     if model.route(m.id) == .remote { Image(systemName: "globe") }
+                                    if let battery = model.batteries[m.id] { BatteryLabel(battery: battery) }
                                     Text(verbatim: "· " + DeviceStyle.platformName(m.platform, model: m.model))
                                 }
                                 .font(.caption)
@@ -70,6 +72,7 @@ struct DevicesView: View {
                         }
                         .contextMenu {
                             Button("Sync settings…", systemImage: "arrow.triangle.2.circlepath") { syncMember = m }
+                            if !online { Button("Check connection", systemImage: "stethoscope") { checking = true } }
                             Button("Remove…", systemImage: "minus.circle", role: .destructive) { confirmRemove = m }
                         }
                     }
@@ -79,6 +82,12 @@ struct DevicesView: View {
                         Label("Add Device", systemImage: "plus.circle.fill")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(Brand.iris)
+                    }
+                    if !model.otherMembers.isEmpty {
+                        Button { checking = true } label: {
+                            Label("Check connection", systemImage: "stethoscope").foregroundStyle(Brand.iris)
+                        }
+                        .accessibilityIdentifier("devices.check")
                     }
                 } header: {
                     Text("My devices")
@@ -100,6 +109,11 @@ struct DevicesView: View {
                 }
             }
             .sheet(item: $syncMember) { DeviceSyncSettings(model: model, member: $0) }
+            .sheet(isPresented: $checking) {
+                ConnectionCheckView(model: model,
+                                    openSettings: { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } },
+                                    pairAgain: { env.showAddDevice = true })
+            }
             .navigationTitle("Devices")
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("devices.list")

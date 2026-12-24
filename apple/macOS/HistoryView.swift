@@ -40,17 +40,19 @@ struct HistoryView: View {
                 emptyState
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                list(sections, flat: flat)
+                list(sections)
             }
             Divider().opacity(0.5)
-            footer
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+            Group {
+                if state.picked != nil { PickBar(model: model, state: state, copyTogether: actions.copyTogether) } else { footer }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
         }
         .frame(width: HistoryPanelController.size.width, height: HistoryPanelController.size.height)
         .overlay {
             if let id = state.previewId, let item = flat.first(where: { $0.id == id }) {
-                ClipPreviewOverlay(model: model, item: item, copy: { actions.copy(item) }, close: { state.previewId = nil })
+                ClipPreviewOverlay(model: model, item: item, copy: { actions.menu.copy(item) }, close: { state.previewId = nil })
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
@@ -63,6 +65,12 @@ struct HistoryView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
+        .overlay {
+            if let text = state.qrText {
+                qrCode(text)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            }
+        }
         // Text, images and files dropped here are sent like a new copy; files as a copied batch (DESIGN.md §7.1).
         .onDrop(of: [.fileURL, .image, .plainText, .url], isTargeted: $dropTargeted) { providers in
             Task { if let dropped = await Dropped.load(providers) { model.send(dropped) } }
@@ -70,6 +78,7 @@ struct HistoryView: View {
         }
         .animation(.easeOut(duration: 0.15), value: state.previewId)
         .animation(.easeOut(duration: 0.15), value: state.snippetEditor)
+        .animation(.easeOut(duration: 0.15), value: state.qrText)
         .onChange(of: state.focusToken) { _, _ in searchFocused = true }
         .onChange(of: state.query) { _, _ in state.selection = state.flat(model).first?.id }
         .onChange(of: state.filter) { _, _ in state.selection = state.flat(model).first?.id }
@@ -79,7 +88,7 @@ struct HistoryView: View {
         var item: ClipItem?
         if case .edit(let i) = editing { item = i }
         return SnippetEditor(model: model, editing: item) { state.snippetEditor = nil }
-            .frame(height: 260)
+            .frame(height: 330)
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
@@ -87,6 +96,27 @@ struct HistoryView: View {
             .padding(10)
             .frame(maxHeight: .infinity, alignment: .top)
             .padding(.top, 40)
+    }
+
+    /// A click anywhere closes it.
+    private func qrCode(_ text: String) -> some View {
+        ZStack(alignment: .topTrailing) {
+            ClipQRCode(text: text, size: 284)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button { state.qrText = nil } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.plain)
+            .padding(12)
+            .accessibilityLabel(Text("Close"))
+        }
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
+        .padding(10)
+        .contentShape(Rectangle())
+        .onTapGesture { state.qrText = nil }
     }
 
     // MARK: Header
@@ -112,9 +142,10 @@ struct HistoryView: View {
             .help("Transfers")
             Menu {
                 Button("Add Device…", systemImage: "plus") { actions.addDevice() }
-                Button(model.settings.paused ? "Resume Syncing" : "Pause Syncing",
-                       systemImage: model.settings.paused ? "play.circle" : "pause.circle") {
-                    model.setPaused(!model.settings.paused)
+                if model.settings.paused {
+                    Button("Resume Syncing", systemImage: "play.circle") { model.setPaused(false) }
+                } else {
+                    Menu("Pause Syncing", systemImage: "pause.circle") { PauseChoices(model: model) }
                 }
                 Divider()
                 Button("Settings…", systemImage: "gearshape") { actions.settings(.general) }
@@ -182,12 +213,26 @@ struct HistoryView: View {
 
     // MARK: List
 
-    private func list(_ sections: [PanelState.Section], flat: [ClipItem]) -> some View {
-        let index = Dictionary(uniqueKeysWithValues: flat.enumerated().map { ($1.id, $0) })
+    /// A row with its place in the whole list, for the ⌘1–⌘9 hints. The place is part of the data: rows that stay on
+    /// screen while the list around them changes would keep one from a captured variable.
+    private struct Row: Identifiable {
+        let place: Int
+        let item: ClipItem
+        var id: String { item.id }
+    }
+
+    private func list(_ sections: [PanelState.Section]) -> some View {
+        var place = -1
+        let rows = sections.map { section in
+            (section: section, rows: section.items.map { item in
+                place += 1
+                return Row(place: place, item: item)
+            })
+        }
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(sections) { section in
+                    ForEach(rows, id: \.section.id) { section, rows in
                         HStack {
                             Text(section.title)
                                 .font(.system(size: 11, weight: .semibold))
@@ -202,11 +247,14 @@ struct HistoryView: View {
                         .padding(.trailing, 6)
                         .padding(.top, section.id == sections.first?.id ? 4 : 12)
                         .padding(.bottom, 4)
-                        ForEach(section.items) { item in
-                            ClipRow(model: model, item: item, index: index[item.id] ?? 99,
+                        ForEach(rows) { row in
+                            let item = row.item
+                            ClipRow(model: model, item: item, index: row.place,
                                     selected: state.selection == item.id,
-                                    onCopy: { actions.copy(item) },
-                                    onEdit: { state.snippetEditor = .edit(item) })
+                                    picked: state.picked.map { $0.contains(item.id) },
+                                    foundText: model.foundInImage(item, query: state.query),
+                                    actions: actions.menu,
+                                    onTap: { tapped(item) })
                                 .id(item.id)
                         }
                     }
@@ -219,6 +267,19 @@ struct HistoryView: View {
                 guard let sel else { return }
                 withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(sel) }
             }
+        }
+    }
+
+    /// A click copies. ⌘-click picks items and ⇧-click extends the choice, and once something is picked every click
+    /// picks (DESIGN.md §8.2).
+    private func tapped(_ item: ClipItem) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift) {
+            state.extendPick(to: item, model)
+        } else if flags.contains(.command) || state.picked != nil {
+            state.togglePick(item, model)
+        } else {
+            actions.menu.copy(item)
         }
     }
 
@@ -287,17 +348,80 @@ struct HistoryView: View {
             .buttonStyle(.borderless)
             .help(Text("Add Device…"))
             .accessibilityLabel(Text("Add Device"))
-            Button {
-                model.setPaused(!paused)
-            } label: {
-                Image(systemName: paused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 11, weight: .medium))
+            if paused {
+                Button {
+                    model.setPaused(false)
+                } label: {
+                    Image(systemName: "play.fill").font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+                .help(Text("Resume Syncing"))
+                .accessibilityLabel(Text("Resume Syncing"))
+            } else {
+                Menu {
+                    PauseChoices(model: model)
+                } label: {
+                    Image(systemName: "pause.fill")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                // A menu draws its label in the full text color; the button next to it is secondary.
+                .opacity(0.55)
+                .help(Text("Pause Syncing"))
+                .accessibilityLabel(Text("Pause Syncing"))
             }
-            .buttonStyle(.borderless)
-            .help(paused ? Text("Resume Syncing") : Text("Pause Syncing"))
-            .accessibilityLabel(paused ? Text("Resume Syncing") : Text("Pause Syncing"))
         }
         .foregroundStyle(.secondary)
+    }
+}
+
+/// Replaces the footer while items are being picked: how many, "Copy together" and Delete (DESIGN.md §8.2).
+private struct PickBar: View {
+    let model: AppModel
+    let state: PanelState
+    let copyTogether: () -> Void
+
+    var body: some View {
+        let items = state.pickedItems(model)
+        HStack(spacing: 8) {
+            if state.confirmingDelete {
+                Text("Delete the selected items from all devices? (\(String(items.count)))")
+                    .font(.system(size: 11.5))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button("Cancel") { state.confirmingDelete = false }
+                Button("Delete", role: .destructive) {
+                    model.delete(items)
+                    state.endPicking()
+                }
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("pick.confirmDelete")
+            } else {
+                Text("\(String(items.count)) selected")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Cancel") { state.endPicking() }
+                Button {
+                    state.confirmingDelete = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .disabled(items.isEmpty)
+                .help(Text("Delete from All Devices"))
+                .accessibilityLabel(Text("Delete from All Devices"))
+                Button("Copy together", action: copyTogether)
+                    .buttonStyle(.borderedProminent)
+                    .tint(Brand.iris)
+                    .disabled(!items.contains { $0.clip.clip.isText })
+                    .accessibilityIdentifier("pick.copy")
+            }
+        }
+        .controlSize(.small)
     }
 }
 
@@ -344,8 +468,12 @@ struct ClipRow: View {
     let item: ClipItem
     let index: Int
     let selected: Bool
-    let onCopy: () -> Void
-    var onEdit: () -> Void = {}
+    /// Whether this item is picked; nil while nothing is being picked.
+    let picked: Bool?
+    /// The line of the image's text that matches the search.
+    let foundText: String?
+    let actions: ClipMenuActions
+    let onTap: () -> Void
     @State private var hovering = false
 
     var body: some View {
@@ -396,33 +524,13 @@ struct ClipRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onHover { hovering = $0 }
-        .onTapGesture(perform: onCopy)
+        .onTapGesture(perform: onTap)
         .onDrag { model.dragProvider(item) }
-        .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc", action: onCopy)
-            if sc.clip.isSensitive {
-                Button(masked ? "Show" : "Hide", systemImage: masked ? "eye" : "eye.slash") { model.setRevealed(item, masked) }
-            }
-            if sc.clip.isSnippet {
-                Button("Edit", systemImage: "pencil", action: onEdit)
-            }
-            if sc.clip.isImage {
-                Button("Copy text", systemImage: "text.viewfinder") { model.copyText(from: item) }
-            }
-            SendClipMenu(model: model, item: item)
-            RetryClipMenu(item: item, model: model)
-            if case .link(let url) = content {
-                Button("Open Link", systemImage: "safari") { NSWorkspace.shared.open(url) }
-            }
-            if sc.clip.isPinnable {
-                Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
-            }
-            Divider()
-            Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.delete(item) }
-        }
+        .contextMenu { ClipMenu(model: model, item: item, actions: actions) { EmptyView() } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint(Text("Copies to the clipboard"))
+        .accessibilityAddTraits(picked == true ? .isSelected : [])
+        .accessibilityHint(picked == nil ? Text("Copies to the clipboard") : Text("Select"))
     }
 
     @ViewBuilder
@@ -445,7 +553,7 @@ struct ClipRow: View {
         case .link:
             symbolTile("link", tint: Brand.iris)
         case .color(let hex):
-            shape.fill(Format.colorFromHex(hex) ?? .gray)
+            shape.fill(Format.color(hex) ?? .gray)
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.15)))
                 .padding(4)
         case .text:
@@ -464,7 +572,7 @@ struct ClipRow: View {
         switch content {
         case .text(let t):
             let preview = Format.preview(t, maxLines: 2)
-            Text(verbatim: preview.isEmpty ? " " : preview)
+            (sc.clip.isSnippet ? Text(SnippetTokens.highlighted(preview)) : Text(verbatim: preview.isEmpty ? " " : preview))
                 .font(looksLikeCode(t) ? .system(size: 12, design: .monospaced) : .system(size: 13))
                 .lineLimit(2)
                 .truncationMode(.tail)
@@ -475,13 +583,20 @@ struct ClipRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         case .color(let hex):
-            Text(verbatim: hex.uppercased())
+            Text(verbatim: Format.colorTitle(hex))
                 .font(.system(size: 13, design: .monospaced))
-        case .image:
-            let dims = (sc.clip.w ?? 0) > 0 ? " · \(sc.clip.w!)×\(sc.clip.h ?? 0)" : ""
-            (Text("Image") + Text(verbatim: dims + " · " + Format.bytes(sc.clip.size ?? 0)).foregroundColor(.secondary))
-                .font(.system(size: 13))
                 .lineLimit(1)
+        case .image:
+            if let foundText {
+                Text("In the image: \(foundText)")
+                    .font(.system(size: 13))
+                    .lineLimit(2)
+            } else {
+                let dims = (sc.clip.w ?? 0) > 0 ? " · \(sc.clip.w!)×\(sc.clip.h ?? 0)" : ""
+                (Text("Image") + Text(verbatim: dims + " · " + Format.bytes(sc.clip.size ?? 0)).foregroundColor(.secondary))
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -494,7 +609,13 @@ struct ClipRow: View {
 
     @ViewBuilder
     private var trailing: some View {
-        if hovering {
+        if let picked {
+            Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 15))
+                .foregroundStyle(picked ? AnyShapeStyle(Brand.iris) : AnyShapeStyle(.tertiary))
+                .opacity(model.canSelect(item) ? 1 : 0)
+                .accessibilityHidden(true)
+        } else if hovering {
             HStack(spacing: 2) {
                 if item.clip.clip.isSensitive {
                     let masked = model.isMasked(item)
@@ -643,10 +764,23 @@ struct PanelBanners: View {
                        text: Text(verbatim: n.text), action: nil, perform: nil)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
+            if model.replaced != nil {
+                ReplacedNote(model: model) { undo() }
+                    .font(.system(size: 11.5))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Brand.iris.opacity(0.12)))
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, (access == .denied || access == .ask || model.notice != nil) ? 8 : 0)
+        .padding(.bottom, (access == .denied || access == .ask || model.notice != nil || model.replaced != nil) ? 8 : 0)
         .animation(.easeOut(duration: 0.2), value: model.notice)
+        .animation(.easeOut(duration: 0.2), value: model.replaced)
+    }
+
+    private func undo() {
+        if model.undoReplaced() { model.show(String(localized: "Your earlier copy is back"), symbol: "checkmark.circle.fill", tone: .success) }
     }
 
     private func banner(symbol: String, tint: Color, text: Text, action: Text?, perform: (() -> Void)?) -> some View {

@@ -139,6 +139,98 @@
           }
         }
       }
+    },
+    "NSCalendarsUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip adds a date from your history to your calendar when you choose Add to calendar."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "‘캘린더에 추가’를 누르면 기록에 있는 날짜를 캘린더에 추가합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「カレンダーに追加」を選ぶと、履歴にある日付をカレンダーに追加します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当你选择“添加到日历”时，Nearclip 会将历史记录中的日期添加到日历。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "當你選擇「加入行事曆」時，Nearclip 會將記錄中的日期加入行事曆。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip añade a tu calendario una fecha del historial cuando eliges “Añadir al calendario”."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip trägt ein Datum aus deinem Verlauf in den Kalender ein, wenn du „Zum Kalender hinzufügen“ wählst."
+          }
+        }
+      }
+    },
+    "NSCalendarsWriteOnlyAccessUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip adds a date from your history to your calendar when you choose Add to calendar."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "‘캘린더에 추가’를 누르면 기록에 있는 날짜를 캘린더에 추가합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「カレンダーに追加」を選ぶと、履歴にある日付をカレンダーに追加します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当你选择“添加到日历”时，Nearclip 会将历史记录中的日期添加到日历。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "當你選擇「加入行事曆」時，Nearclip 會將記錄中的日期加入行事曆。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip añade a tu calendario una fecha del historial cuando eliges “Añadir al calendario”."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip trägt ein Datum aus deinem Verlauf in den Kalender ein, wenn du „Zum Kalender hinzufügen“ wählst."
+          }
+        }
+      }
     }
   }
 }

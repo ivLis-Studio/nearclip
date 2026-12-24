@@ -59,7 +59,21 @@ final class StatusItemController: NSObject {
         menu.addItem(.separator())
         add(String(localized: "Open History"), #selector(openPanel))
         add(String(localized: "Add Device…"), #selector(addDevice))
-        add(String(localized: "Pause Syncing"), #selector(togglePause), state: model.settings.paused ? .on : .off)
+        if model.settings.paused {
+            add(String(localized: "Resume Syncing"), #selector(resume))
+        } else {
+            let choices = NSMenu()
+            for (title, seconds) in [(String(localized: "For 15 minutes"), 900), (String(localized: "For 1 hour"), 3600),
+                                     (String(localized: "Until I turn it back on"), 0)] {
+                let choice = NSMenuItem(title: title, action: #selector(pause(_:)), keyEquivalent: "")
+                choice.target = self
+                choice.tag = seconds
+                choices.addItem(choice)
+            }
+            let pause = NSMenuItem(title: String(localized: "Pause Syncing"), action: nil, keyEquivalent: "")
+            pause.submenu = choices
+            menu.addItem(pause)
+        }
         menu.addItem(.separator())
         add(String(localized: "Settings…"), #selector(openSettings), ",")
         add(String(localized: "Quit Nearclip"), #selector(quit), "q")
@@ -70,7 +84,9 @@ final class StatusItemController: NSObject {
 
     @objc private func openPanel() { panel.show(anchor: item.button) }
     @objc private func addDevice() { windows.showAddDevice() }
-    @objc private func togglePause() { model.setPaused(!model.settings.paused) }
+    /// The tag holds the seconds; 0 pauses until the user resumes (DESIGN.md §8.4).
+    @objc private func pause(_ sender: NSMenuItem) { model.setPaused(true, for: sender.tag > 0 ? TimeInterval(sender.tag) : nil) }
+    @objc private func resume() { model.setPaused(false) }
     @objc private func openSettings() { windows.showSettings() }
     @objc private func quit() { NSApp.terminate(nil) }
 

@@ -8,8 +8,8 @@ options:
     iOS: "17.0"
 settings:
   base:
-    MARKETING_VERSION: "1.5.0"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "1.6.0"
+    CURRENT_PROJECT_VERSION: "8"
     SWIFT_VERSION: "5.0"
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -149,6 +149,9 @@ targets:
         NSBonjourServices: [_nearclip._tcp]
         NSCameraUsageDescription: Nearclip uses the camera to scan the pairing code shown on your other device.
         NSFaceIDUsageDescription: Nearclip uses Face ID to unlock your history when App lock is on.
+        # Add to calendar uses the system's event editor, which needs no permission; App Store Connect asks for the texts.
+        NSCalendarsUsageDescription: Nearclip adds a date from your history to your calendar when you choose Add to calendar.
+        NSCalendarsWriteOnlyAccessUsageDescription: Nearclip adds a date from your history to your calendar when you choose Add to calendar.
         CFBundleURLTypes:
           - CFBundleURLName: studio.ivlis.nearclip.pair
             CFBundleURLSchemes: [nearclip]

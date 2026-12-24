@@ -3,14 +3,16 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 enum QRCode {
-    /// High error-correction QR (room for the logo in the centre), dark iris modules on white.
-    static func cgImage(_ string: String, moduleSize: CGFloat = 12) -> CGImage? {
+    static let iris = CIColor(red: 0.17, green: 0.20, blue: 0.55)
+
+    /// High error correction (level H) leaves room for the logo in the centre of a pairing code; dark iris modules on white.
+    static func cgImage(_ string: String, moduleSize: CGFloat = 12, level: String = "H", dark: CIColor = iris) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
-        filter.correctionLevel = "H"
+        filter.correctionLevel = level
         guard let output = filter.outputImage else { return nil }
         let colored = output.applyingFilter("CIFalseColor", parameters: [
-            "inputColor0": CIColor(red: 0.17, green: 0.20, blue: 0.55),
+            "inputColor0": dark,
             "inputColor1": CIColor(red: 1, green: 1, blue: 1),
         ])
         let scaled = colored.samplingNearest().transformed(by: CGAffineTransform(scaleX: moduleSize, y: moduleSize))

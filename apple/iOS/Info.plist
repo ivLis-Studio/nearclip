@@ -47,6 +47,10 @@
 	<array>
 		<string>_nearclip._tcp</string>
 	</array>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Nearclip adds a date from your history to your calendar when you choose Add to calendar.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>Nearclip adds a date from your history to your calendar when you choose Add to calendar.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Nearclip uses the camera to scan the pairing code shown on your other device.</string>
 	<key>NSFaceIDUsageDescription</key>

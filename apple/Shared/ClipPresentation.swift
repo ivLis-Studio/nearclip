@@ -39,9 +39,7 @@ enum ClipContent: Equatable {
     static func of(_ clip: Clip) -> ClipContent {
         guard clip.isText, let raw = clip.text else { return .image }
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.range(of: "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", options: .regularExpression) != nil {
-            return .color(t)
-        }
+        if let first = t.first, "#rRhH".contains(first), t.utf8.count <= 80, TextTools.color(t) != nil { return .color(t) }
         if t.count < 2048, !t.contains(where: { $0.isWhitespace }), let url = Self.link(t) { return .link(url) }
         return .text(raw)
     }
@@ -146,6 +144,8 @@ struct SnippetTag: View {
         Text("Snippet")
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(Brand.iris)
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(Capsule().fill(Brand.iris.opacity(0.14)))
@@ -183,6 +183,7 @@ struct SnippetEditor: View {
             }
             .padding(6)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+            SnippetTokenRow(text: $text)
             HStack {
                 Spacer()
                 Button("Cancel", action: onClose)
@@ -457,6 +458,90 @@ struct CopiedFilesToggles: View {
     }
 }
 
+/// "Open links from my devices", "Remove location from photos" and "Remove tracking from links" (DESIGN.md §8.8).
+struct LinkAndPhotoToggles: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        Toggle(isOn: Binding(get: { settings.openLinks }, set: { model.setOpenLinks($0) })) {
+            Text("Open links from my devices")
+            Text("Only when you choose “Open on…” on another device.")
+        }
+        .accessibilityIdentifier("settings.openLinks")
+        Toggle(isOn: Binding(get: { settings.removePhotoLocation }, set: { model.setRemovePhotoLocation($0) })) {
+            Text("Remove location from photos")
+            Text("Copied photos reach your other devices without the place they were taken. Files stay unchanged.")
+        }
+        .accessibilityIdentifier("settings.removePhotoLocation")
+        Toggle(isOn: $settings.cleanLinks) {
+            Text("Remove tracking from links")
+            Text("Links you copy here reach your other devices without parts like utm_source or fbclid.")
+        }
+        .accessibilityIdentifier("settings.cleanLinks")
+    }
+}
+
+/// "Search text in images" (DESIGN.md §8.6).
+struct ImageSearchToggle: View {
+    let model: AppModel
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { model.settings.searchImages }, set: { model.setSearchImages($0) })) {
+            Text("Search text in images")
+            Text("Reads the text in copied images on your devices. Nothing is uploaded.")
+        }
+        .accessibilityIdentifier("settings.searchImages")
+    }
+}
+
+/// "Hide Nearclip in screen sharing" (DESIGN.md §8.8).
+struct HideInCaptureToggle: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        Toggle(isOn: $settings.hideInCapture) {
+            Text("Hide Nearclip in screen sharing")
+            Text("Your clips don’t show up in calls, recordings or screenshots.")
+        }
+        .accessibilityIdentifier("settings.hideInCapture")
+    }
+}
+
+/// "For 15 minutes", "For 1 hour", "Until I turn it back on" (DESIGN.md §8.4).
+struct PauseChoices: View {
+    let model: AppModel
+
+    var body: some View {
+        Button("For 15 minutes") { model.setPaused(true, for: 15 * 60) }
+        Button("For 1 hour") { model.setPaused(true, for: 60 * 60) }
+        Button("Until I turn it back on") { model.setPaused(true) }
+    }
+}
+
+/// "Pixel 9 replaced your clipboard" with Undo, on top of the history for two minutes (DESIGN.md §8.3).
+struct ReplacedNote: View {
+    let model: AppModel
+    var undo: () -> Void
+
+    var body: some View {
+        if let replaced = model.replaced {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(Brand.iris)
+                Text("\(replaced.device) replaced your clipboard")
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button(action: undo) { Text("Undo").fontWeight(.semibold) }
+                    .buttonStyle(.borderless)
+                    .tint(Brand.iris)
+                    .accessibilityIdentifier("clipboard.undo")
+            }
+            .accessibilityElement(children: .contain)
+        }
+    }
+}
+
 /// "Storage": received files and images in history on this device, and deleting all received files (§12.9).
 struct StorageSection: View {
     let model: AppModel
@@ -560,18 +645,25 @@ enum Format {
         return joined.count > 400 ? String(joined.prefix(400)) + "…" : joined
     }
 
-    static func colorFromHex(_ hex: String) -> Color? {
-        var s = hex.trimmingCharacters(in: .whitespaces)
-        if s.hasPrefix("#") { s.removeFirst() }
-        if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
-        guard s.count == 6 || s.count == 8, let v = UInt64(s, radix: 16) else { return nil }
-        let r, g, b, a: Double
-        if s.count == 6 {
-            r = Double((v >> 16) & 0xff) / 255; g = Double((v >> 8) & 0xff) / 255; b = Double(v & 0xff) / 255; a = 1
-        } else {
-            r = Double((v >> 24) & 0xff) / 255; g = Double((v >> 16) & 0xff) / 255; b = Double((v >> 8) & 0xff) / 255; a = Double(v & 0xff) / 255
+    /// The swatch of a color text: a hex code, `rgb()` or `hsl()` (PROTOCOL.md §13.7).
+    static func color(_ text: String) -> Color? {
+        TextTools.color(text).map {
+            Color(.sRGB, red: Double($0.red) / 255, green: Double($0.green) / 255, blue: Double($0.blue) / 255, opacity: Double($0.alpha) / 255)
         }
-        return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+    }
+
+    /// How a color text is shown: hex codes in capitals, functions as they were written.
+    static func colorTitle(_ text: String) -> String { text.hasPrefix("#") ? text.uppercased() : text }
+
+    /// The line around a match, shortened so that the match stays visible.
+    static func excerpt(_ text: String, around match: Range<String.Index>, length: Int = 60) -> String {
+        let line = text.lineRange(for: match)
+        let before = text[line.lowerBound..<match.lowerBound]
+        let after = text[match.upperBound..<line.upperBound]
+        let room = max(0, length - text[match].count)
+        let head = before.suffix(room / 3), tail = after.prefix(room - head.count)
+        let shown = (head + text[match] + tail).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (head.count < before.count ? "…" : "") + shown + (tail.count < after.count ? "…" : "")
     }
 
     static func groupedCode(_ code: String) -> String {

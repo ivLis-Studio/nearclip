@@ -134,6 +134,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.hideInCapture(model.settings)
         host.view.layoutSubtreeIfNeeded()
         p.setContentSize(host.view.fittingSize)
         p.center()
@@ -154,6 +155,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         w.setContentSize(size)
         w.isReleasedWhenClosed = false
         w.delegate = self
+        w.hideInCapture(model.settings)
         w.center()
         return w
     }

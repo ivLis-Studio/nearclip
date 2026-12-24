@@ -411,8 +411,8 @@ One order everywhere, leaving out what does not apply. Existing actions keep the
    * date: `action_calendar` with the date in the user's format. Opens a prefilled new event (EventKitUI on iOS, the insert
      intent on Android, a temporary .ics file on computers): title = first line of the text (≤ 80 characters), one hour, or
      all day without a time. The user saves it.
-7. Open link · `open_on` ▸ connected devices with `open1` (links). The result shows as an inline notice in the app:
-   `open_on_done`, `open_on_tap`, `open_on_refused`, `open_on_failed`.
+7. Open link · `open_on` ▸ connected devices with `open1` to which sending is on (links). The result shows as an inline
+   notice in the app: `open_on_done`, `open_on_tap`, `open_on_refused`, `open_on_failed`.
 8. `show_qr`: texts and links up to 1,000 bytes that are not sensitive and not codes. Shows the code large on white with
    `qr_hint` and the first line of the text, without the app glyph, error correction M (L above 400 bytes). Closes with
    Esc, a click outside or a swipe. Phones raise the brightness while it is open.
@@ -445,7 +445,8 @@ with `setting_open_links_info` in the Sync group, default on.
 * For two minutes the top of the history also shows `clipboard_replaced` with `clipboard_undo`.
 * It copies the earlier clip on this device only, with all its formats, and shows `clipboard_restored`. It is not sent again.
 * No offer when the earlier content is unknown: password-manager items, ignored apps, files, or anything not in history. The
-  offer ends with the next copy.
+  same goes for a clipboard that may have changed unseen: on iOS when the pasteboard's change count moved, on Android when the
+  app neither has the focus to read the clipboard nor runs instant capture. The offer ends with the next copy.
 
 ### 8.4 Pausing for a while
 

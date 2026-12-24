@@ -45,6 +45,8 @@ struct Toast: Identifiable, Equatable {
     var text: String
     var symbol: String
     var tint: Color = Brand.iris
+    /// Offers to put back what the arriving clip replaced (DESIGN.md §8.3).
+    var undo = false
 }
 
 /// App-wide state that is specific to iOS (sheets, lifecycle, clipboard detection).
@@ -77,6 +79,7 @@ final class AppEnvironment {
     /// Whether the app counts as shown for App lock (DESIGN.md §7.3).
     @ObservationIgnored private var lockVisible = false
     @ObservationIgnored private let lockCover = LockCover()
+    @ObservationIgnored private let captureCover = CaptureCover()
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -101,9 +104,19 @@ final class AppEnvironment {
         model.clipboard = clipboard
         model.onReceive = { [weak self] sc in
             guard let self else { return }
-            self.show(Toast(text: String(localized: "Copied from \(self.model.sourceName(sc))"), symbol: "arrow.down.doc.fill"))
+            self.show(Toast(text: String(localized: "Copied from \(self.model.sourceName(sc))"), symbol: "arrow.down.doc.fill",
+                            undo: self.model.replaced?.by == sc.id))
             self.clipboard.markSeen()
             self.pendingClipboard = nil
+        }
+        model.onNotice = { [weak self] notice in
+            let tint = notice.tone == .warning ? Brand.warning : (notice.tone == .success ? Brand.online : Brand.iris)
+            self?.show(Toast(text: notice.text, symbol: notice.symbol, tint: tint))
+        }
+        // Links other devices send (PROTOCOL.md §13.2). iOS asks by itself before it dials a number.
+        model.openLink = { url in
+            guard ["http", "https", "tel"].contains(url.scheme?.lowercased()) else { return false }
+            return await UIApplication.shared.open(url)
         }
         model.onReceivedQuietly = { [weak self] sc in
             guard let self else { return }
@@ -127,7 +140,23 @@ final class AppEnvironment {
         // expired clips, and shows nothing while App lock is on.
         QuickAccessApp.start(self, locked: { [settings] in settings.appLock },
                              hide: { $0.clip.isSensitive || $0.isExpired(at: nowMs()) })
+        watchBattery()
+        captureCover.start(settings)
         if settings.onboardingDone { startEngine() }
+    }
+
+    /// This device's battery level for the device lists of the others (PROTOCOL.md §13.3).
+    private func watchBattery() {
+        let device = UIDevice.current, node = model.node
+        device.isBatteryMonitoringEnabled = true
+        let report = {
+            let level = Int((device.batteryLevel * 100).rounded())
+            node.setBattery(level < 0 ? nil : BatteryStatus(level: min(100, level), charging: [.charging, .full].contains(device.batteryState)))
+        }
+        for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated(report) }
+        }
+        report()
     }
 
     func exportShareContext() {
@@ -148,6 +177,7 @@ final class AppEnvironment {
         guard !inBackground else { return }
         model.armCopyNewest()
         checkClipboard()
+        model.imageReader.active = true
     }
 
     func phaseChanged(_ phase: ScenePhase) {
@@ -157,14 +187,17 @@ final class AppEnvironment {
             pauseTask?.cancel()
             endBackgroundTask()
             guard started else { return }
+            model.checkPause()
             model.node.setPaused(settings.paused)
             model.node.nudge()
             model.refresh()
             model.armCopyNewest()
             checkClipboard()
+            model.imageReader.active = true
         case .background:
             setLockVisible(false)
             guard started else { return }
+            model.imageReader.active = false
             exportShareContext()
             // The share extension can borrow the remote route. Keep it briefly when leaving the UI.
             let needsRemoteGrace = settings.remoteEnabled && (model.tailnet.isRunning || model.tailnetSigningIn)
@@ -431,10 +464,30 @@ final class AppEnvironment {
     }
 
     func copy(_ item: ClipItem) {
-        model.copy(item)
+        copy { [model] in model.copy(item) }
+    }
+
+    /// Runs one of the ways to copy to this clipboard and confirms it.
+    func copy(_ run: () -> Void) {
+        run()
         clipboard.markSeen()
         pendingClipboard = nil
         show(Toast(text: String(localized: "Copied"), symbol: "checkmark.circle.fill", tint: Brand.online))
+    }
+
+    /// Copies several texts together; the model says how many (DESIGN.md §8.2).
+    func copyTogether(_ items: [ClipItem]) {
+        model.copyTogether(items)
+        clipboard.markSeen()
+        pendingClipboard = nil
+    }
+
+    /// Undo after "Copied from …" (DESIGN.md §8.3).
+    func undoReplaced() {
+        guard model.undoReplaced() else { return }
+        clipboard.markSeen()
+        pendingClipboard = nil
+        show(Toast(text: String(localized: "Your earlier copy is back"), symbol: "checkmark.circle.fill", tint: Brand.online))
     }
 
     // MARK: Verification codes (PROTOCOL.md §6.7)
@@ -468,6 +521,7 @@ final class AppEnvironment {
     /// may run while Nearclip is in the background with syncing asleep: the connection wakes for it, waits up to 6 s for
     /// a device, sends, and goes back to sleep.
     func forwardCode(_ code: String) async {
+        model.checkPause()
         guard settings.onboardingDone, !settings.paused, !model.otherMembers.isEmpty else { return }
         if let last = lastForwarded, last.code == code, Date().timeIntervalSince(last.at) < 300 { return }
         lastForwarded = (code, Date())
@@ -476,8 +530,9 @@ final class AppEnvironment {
 
     /// "Send Text to My Devices" (DESIGN.md §7.4): the text goes out as a new copy from this device, the same way.
     func forwardText(_ text: String) async {
+        model.checkPause()
         guard settings.onboardingDone, !settings.paused, !model.otherMembers.isEmpty else { return }
-        await forward { self.model.localCopy(text: text) }
+        await forward { self.model.keepingClipboard { self.model.localCopy(text: text) } }
     }
 
     private func forward(_ send: () -> Bool) async {
@@ -504,7 +559,7 @@ final class AppEnvironment {
         withAnimation(.spring(duration: 0.35)) { toast = t }
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.2))
+            try? await Task.sleep(for: .seconds(t.undo ? 5 : 2.2))
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.25)) { self?.toast = nil }
         }
@@ -532,10 +587,12 @@ final class IOSClipboard: ClipboardWriter {
         lastKeyChange = UIPasteboard.general.changeCount
     }
 
+    var isKnown: Bool { UIPasteboard.general.changeCount == lastKeyChange && (lastKey != nil || lastFileKey != nil) }
+
     @discardableResult
-    func write(_ clip: Clip, blob: Data?) -> Bool {
+    func write(_ clip: Clip, blob: Data?, always: Bool) -> Bool {
         guard !clip.isExpired() else { return false }
-        let unchanged = UIPasteboard.general.changeCount == lastKeyChange
+        let unchanged = !always && UIPasteboard.general.changeCount == lastKeyChange
         if clip.isImage, let blob {
             let file = ContentKey.of(clip)
             if unchanged, file != nil, file == lastFileKey { return false }
@@ -580,13 +637,20 @@ final class PromptPresenter {
 
     func present(model: AppModel, prompt: PairPrompt) {
         presented?.dismiss(animated: false)
-        let host = UIHostingController(rootView: PairPromptSheet(model: model, prompt: prompt))
+        guard let top = Self.topViewController() else { return }
+        let content = PairPromptSheet(model: model, prompt: prompt)
+        let host = UIHostingController(rootView: ScrollView { content }.scrollBounceBehavior(.basedOnSize))
         if let sheet = host.sheetPresentationController {
-            sheet.detents = [.medium()]
+            // As tall as its content: merging names more devices, and small phones or large text need more than half
+            // of the screen.
+            let width = min(top.view.bounds.width, 540)
+            sheet.detents = [.custom { context in
+                let needed = UIHostingController(rootView: content).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                return min(needed, context.maximumDetentValue)
+            }]
             sheet.prefersGrabberVisible = true
         }
         host.isModalInPresentation = true
-        guard let top = Self.topViewController() else { return }
         top.present(host, animated: true)
         presented = host
         observeDismissal(model)
@@ -638,6 +702,52 @@ final class LockCover {
         w.isHidden = true
         window = nil
         w.windowScene?.windows.first { $0 !== w && !$0.isHidden }?.makeKey()
+    }
+}
+
+/// "Hide Nearclip in screen sharing": iOS cannot leave an app out of a recording, so while the screen is recorded or
+/// mirrored a cover hides the content (DESIGN.md §8.8).
+@MainActor
+final class CaptureCover {
+    private var window: UIWindow?
+    private var settings: AppSettings?
+
+    func start(_ settings: AppSettings) {
+        self.settings = settings
+        for name in [UIScreen.capturedDidChangeNotification, UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.update() }
+            }
+        }
+        observe()
+    }
+
+    private func observe() {
+        withObservationTracking {
+            _ = settings?.hideInCapture
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.update()
+                self?.observe()
+            }
+        }
+    }
+
+    private func update() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        guard let scene, settings?.hideInCapture == true, scene.screen.isCaptured else {
+            window?.isHidden = true
+            window = nil
+            return
+        }
+        guard window == nil else { return }
+        let w = UIWindow(windowScene: scene)
+        w.rootViewController = UIHostingController(rootView: ContentUnavailableView {
+            Label("Hidden while the screen is shared", systemImage: "eye.slash")
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)))
+        w.windowLevel = .alert + 2
+        w.isHidden = false
+        window = w
     }
 }
 

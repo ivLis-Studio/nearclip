@@ -14,9 +14,22 @@ struct SettingsView: View {
             Form {
                 Section {
                     Toggle("Pause syncing", isOn: Binding(get: { settings.paused }, set: { model.setPaused($0) }))
+                    if settings.paused {
+                        Menu {
+                            PauseChoices(model: model)
+                        } label: {
+                            HStack {
+                                if model.pauseEnd != nil { Text(verbatim: model.pausedText) } else { Text("Until I turn it back on") }
+                                Spacer()
+                                Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                            }
+                        }
+                        .accessibilityIdentifier("settings.pauseLength")
+                    }
                     Toggle("Copy incoming clips automatically", isOn: $settings.autoApply)
                     Toggle("Sync images", isOn: Binding(get: { settings.syncImages }, set: { model.setSyncImages($0) }))
                     CopiedFilesToggles(model: model)
+                    LinkAndPhotoToggles(model: model)
                 } header: {
                     Text("Sync")
                 } footer: {
@@ -25,6 +38,7 @@ struct SettingsView: View {
                 Section {
                     SensitiveToggle(model: model)
                     AppLockSettings(model: model)
+                    HideInCaptureToggle(model: model)
                 }
                 if model.remoteAvailable { RemoteSection(model: model) }
                 CodeSection()
@@ -65,6 +79,7 @@ struct SettingsView: View {
                     }
                     Button("Clear History…", role: .destructive) { confirmClear = true }
                         .disabled(model.items.isEmpty)
+                    ImageSearchToggle(model: model)
                 } header: {
                     Text("History")
                 } footer: {

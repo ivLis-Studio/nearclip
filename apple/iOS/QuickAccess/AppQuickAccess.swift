@@ -38,6 +38,7 @@ extension AppEnvironment {
     func sendTextFromShortcut(_ text: String) async throws {
         guard !text.isEmpty else { throw QuickAccessError.nothingToSend }
         guard settings.onboardingDone, !model.otherMembers.isEmpty else { throw QuickAccessError.noDevices }
+        model.checkPause()
         guard !settings.paused else { throw QuickAccessError.paused }
         await forwardText(text)
     }

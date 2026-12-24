@@ -19,14 +19,37 @@ enum MacSystem {
         return buf.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     }
 
-    static var hasInternalBattery: Bool {
+    static var hasInternalBattery: Bool { battery != nil }
+
+    /// Level and charging state of the built-in battery; nil on a Mac without one.
+    static var battery: BatteryStatus? {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return false }
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         for ps in list {
             if let d = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any],
-               d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType { return true }
+               d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType {
+                let level = d[kIOPSCurrentCapacityKey] as? Int ?? 0, full = d[kIOPSMaxCapacityKey] as? Int ?? 100
+                return BatteryStatus(level: min(100, max(0, level * 100 / max(1, full))),
+                                     charging: d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue)
+            }
         }
-        return false
+        return nil
+    }
+
+    /// Calls back on the main thread whenever the battery level or the power source changes.
+    static func watchBattery(_ changed: @escaping @MainActor () -> Void) {
+        let context = Unmanaged.passRetained(Callback(run: changed)).toOpaque()
+        guard let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let callback = Unmanaged<Callback>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { callback.run() }
+        }, context)?.takeRetainedValue() else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+    }
+
+    private final class Callback {
+        let run: @MainActor () -> Void
+        init(run: @escaping @MainActor () -> Void) { self.run = run }
     }
 
     /// "MacBook (Mac15,7)" or "Mac (Mac14,13)" — the prefix drives the laptop/desktop glyph on other devices.

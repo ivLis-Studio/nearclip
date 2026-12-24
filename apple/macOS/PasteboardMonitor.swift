@@ -128,8 +128,9 @@ final class PasteboardMonitor: ClipboardWriter {
 
     private func rawImage() -> RawImage? {
         if let png = pb.data(forType: .png) { return .png(png) }
-        if let raw = pb.data(forType: .tiff) ?? pb.data(forType: NSPasteboard.PasteboardType("public.heic")) { return .bitmap(raw) }
+        // Before TIFF: macOS offers one for every JPEG on the pasteboard, many times its size.
         if let jpeg = pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")) { return .jpeg(jpeg) }
+        if let raw = pb.data(forType: .tiff) ?? pb.data(forType: NSPasteboard.PasteboardType("public.heic")) { return .bitmap(raw) }
         return nil
     }
 
@@ -193,11 +194,13 @@ final class PasteboardMonitor: ClipboardWriter {
 
     // MARK: ClipboardWriter
 
+    var isKnown: Bool { pb.changeCount == lastKeyChange && (lastKey != nil || lastFileKey != nil) }
+
     @discardableResult
-    func write(_ clip: Clip, blob: Data?) -> Bool {
+    func write(_ clip: Clip, blob: Data?, always: Bool) -> Bool {
         guard !clip.isExpired() else { return false }
         // Already there (copied on this Mac too, or brought by Universal Clipboard): not written again.
-        let unchanged = pb.changeCount == lastKeyChange
+        let unchanged = !always && pb.changeCount == lastKeyChange
         let textKey = clip.isText ? clip.text.map(ContentKey.text) : nil
         let fileKey = clip.isImage ? ContentKey.of(clip) : nil
         if unchanged, (textKey != nil && textKey == lastKey) || (fileKey != nil && fileKey == lastFileKey) { return false }

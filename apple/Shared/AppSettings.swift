@@ -29,6 +29,15 @@ final class AppSettings {
     /// "Send copied files" (computers) and "Receive copied files automatically" (PROTOCOL.md §12.7).
     var sendCopiedFiles: Bool { didSet { defaults.set(sendCopiedFiles, forKey: "sendCopiedFiles") } }
     var receiveCopiedFiles: Bool { didSet { defaults.set(receiveCopiedFiles, forKey: "receiveCopiedFiles") } }
+    /// When a timed pause ends (Unix ms); 0 while a pause lasts until the user resumes (DESIGN.md §8.4).
+    var pausedUntil: Double { didSet { defaults.set(pausedUntil, forKey: "pausedUntil") } }
+    /// "Open links from my devices", "Remove location from photos" and "Remove tracking from links" (PROTOCOL.md §13).
+    var openLinks: Bool { didSet { defaults.set(openLinks, forKey: "openLinks") } }
+    var removePhotoLocation: Bool { didSet { defaults.set(removePhotoLocation, forKey: "removePhotoLocation") } }
+    var cleanLinks: Bool { didSet { defaults.set(cleanLinks, forKey: "cleanLinks") } }
+    /// "Search text in images" and "Hide Nearclip in screen sharing" (DESIGN.md §8.6, §8.8).
+    var searchImages: Bool { didSet { defaults.set(searchImages, forKey: "searchImages") } }
+    var hideInCapture: Bool { didSet { defaults.set(hideInCapture, forKey: "hideInCapture") } }
 
     static let defaultIgnoredApps = [
         "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
@@ -53,7 +62,8 @@ final class AppSettings {
             "copyLatestOnOpen": true, "hotKeyCode": 9, "hotKeyModifiers": 4352, // ⌃⌘V (controlKey | cmdKey)
             "ignoredApps": Self.defaultIgnoredApps, "remoteEnabled": false,
             "detectSensitive": true, "appLock": false, "lockAfter": 300, "sendCopiedFiles": true,
-            "receiveCopiedFiles": receiveCopiedFilesDefault,
+            "receiveCopiedFiles": receiveCopiedFilesDefault, "pausedUntil": 0, "openLinks": true,
+            "removePhotoLocation": true, "cleanLinks": false, "searchImages": true, "hideInCapture": false,
         ])
         autoApply = defaults.bool(forKey: "autoApply")
         syncImages = defaults.bool(forKey: "syncImages")
@@ -73,6 +83,12 @@ final class AppSettings {
         lockAfter = defaults.integer(forKey: "lockAfter")
         sendCopiedFiles = defaults.bool(forKey: "sendCopiedFiles")
         receiveCopiedFiles = defaults.bool(forKey: "receiveCopiedFiles")
+        pausedUntil = defaults.double(forKey: "pausedUntil")
+        openLinks = defaults.bool(forKey: "openLinks")
+        removePhotoLocation = defaults.bool(forKey: "removePhotoLocation")
+        cleanLinks = defaults.bool(forKey: "cleanLinks")
+        searchImages = defaults.bool(forKey: "searchImages")
+        hideInCapture = defaults.bool(forKey: "hideInCapture")
     }
 }
 
