@@ -21,8 +21,9 @@ internal sealed class SettingsPages
     StackPanel? _members;
     StackPanel? _remote;
     TextBlock? _address, _firewallState, _clipCount, _pinCount, _storageFiles, _storageImages;
-    Button? _firewallButton, _leaveButton, _clearButton, _deleteFiles;
-    SettingsCard? _firewallCard, _selfCard;
+    Button? _firewallButton, _leaveButton, _clearButton, _deleteFiles, _checkButton;
+    SettingsCard? _firewallCard, _selfCard, _pauseCard;
+    ToggleSwitch? _pause;
     InfoBar? _restartBar;
 
     static AppHost Host => AppHost.Current;
@@ -46,9 +47,10 @@ internal sealed class SettingsPages
 
     public void OnModelChanged(string page, ModelChange change)
     {
-        if (page == "devices" && (change & (ModelChange.Members | ModelChange.Online | ModelChange.Network | ModelChange.Identity | ModelChange.Settings)) != 0)
+        if (page == "devices" && (change & (ModelChange.Members | ModelChange.Online | ModelChange.Network | ModelChange.Identity | ModelChange.Settings | ModelChange.Battery)) != 0)
             RefreshDevices();
         if (page == "general" && (change & (ModelChange.Remote | ModelChange.Settings)) != 0) RefreshRemote();
+        if (page == "general" && change.HasFlag(ModelChange.Settings)) RefreshPause();
         if (page == "history" && (change & (ModelChange.History | ModelChange.Transfers)) != 0) RefreshCounts();
     }
 
@@ -67,7 +69,7 @@ internal sealed class SettingsPages
         new() { Glyph = glyph, Header = header, Description = description, Content = content };
 
     /// <summary>"On ◯" toggle like Windows Settings (label left of the switch).</summary>
-    static FrameworkElement Toggle(bool value, Action<bool> changed, string name, bool enabled = true)
+    static StackPanel Toggle(bool value, Action<bool> changed, string name, bool enabled = true)
     {
         var label = new TextBlock { Text = Loc.S(value ? "On" : "Off"), VerticalAlignment = VerticalAlignment.Center, Style = St("TextSecondary") };
         var sw = new ToggleSwitch { IsOn = value, OnContent = "", OffContent = "", MinWidth = 0, IsEnabled = enabled };
@@ -110,7 +112,12 @@ internal sealed class SettingsPages
         p.Children.Add(Card("\uE7F4", Loc.S("Gen_Name"), Loc.S("Gen_NameBody"), name));
 
         p.Children.Add(Section(Loc.S("Gen_Sync")));
-        p.Children.Add(Card("\uE769", Loc.S("PauseSyncing"), Loc.S("Gen_PauseBody"), Toggle(S.Paused, Model.SetPaused, Loc.S("PauseSyncing"))));
+        // The switch also follows a pause that ends by itself; only the user pauses or resumes with it.
+        var pause = Toggle(S.Paused, on => { if (on != S.Paused) Model.SetPaused(on); }, Loc.S("PauseSyncing"));
+        _pause = pause.Children.OfType<ToggleSwitch>().First();
+        _pauseCard = Card("\uE769", Loc.S("PauseSyncing"), "", pause);
+        p.Children.Add(_pauseCard);
+        RefreshPause();
         p.Children.Add(Card("\uE8C8", Loc.S("Gen_AutoApply"), Loc.S("Gen_AutoApplyBody"),
             Toggle(S.AutoApply, v => { S.AutoApply = v; Model.SaveSettings(); }, Loc.S("Gen_AutoApply"))));
         p.Children.Add(Card("\uE91B", Loc.S("Gen_SyncImages"), Loc.S("Gen_SyncImagesBody"), Toggle(S.SyncImages, Model.SetSyncImages, Loc.S("Gen_SyncImages"))));
@@ -119,6 +126,12 @@ internal sealed class SettingsPages
             Toggle(S.SendCopiedFiles, v => { S.SendCopiedFiles = v; Model.SaveSettings(); }, Loc.S("SendFiles_Title"))));
         p.Children.Add(Card("\uE896", Loc.S("ReceiveFiles_Title"), Loc.S("ReceiveFiles_Body"),
             Toggle(S.ReceiveCopiedFiles, Model.SetReceiveCopiedFiles, Loc.S("ReceiveFiles_Title"))));
+        // Links and photos (DESIGN.md §8.1, §8.8).
+        p.Children.Add(Card("\uE8A7", Loc.S("SettingOpenLinks"), Loc.S("SettingOpenLinksInfo"), Toggle(S.OpenLinks, Model.SetOpenLinks, Loc.S("SettingOpenLinks"))));
+        p.Children.Add(Card("\uE707", Loc.S("SettingPhotoLocation"), Loc.S("SettingPhotoLocationInfo"),
+            Toggle(S.RemovePhotoLocation, Model.SetRemovePhotoLocation, Loc.S("SettingPhotoLocation"))));
+        p.Children.Add(Card("\uE71B", Loc.S("SettingCleanLinks"), Loc.S("SettingCleanLinksInfo"),
+            Toggle(S.CleanLinks, v => { S.CleanLinks = v; Model.SaveSettings(); }, Loc.S("SettingCleanLinks"))));
 
         if (Model.RemoteAvailable)
         {
@@ -222,6 +235,14 @@ internal sealed class SettingsPages
             card.Description = ok ? Loc.S("Gen_ShortcutBody") : Loc.S("Gen_ShortcutTaken");
         };
         return card;
+    }
+
+    /// <summary>A pause that ends by itself says when (DESIGN.md §8.4).</summary>
+    void RefreshPause()
+    {
+        if (_pause is null || _pauseCard is null) return;
+        _pause.IsOn = S.Paused;
+        _pauseCard.Description = Model.IsPausedForAWhile ? Model.PausedText : Loc.S("Gen_PauseBody");
     }
 
     /// <summary>Remote-connection status and actions (DESIGN.md §4.7).</summary>
@@ -336,6 +357,9 @@ internal sealed class SettingsPages
         p.Children.Add(header);
         _members = new StackPanel { Spacing = 4 };
         p.Children.Add(_members);
+        _checkButton = new Button { Content = Loc.S("CheckTitle"), Margin = new Thickness(0, 8, 0, 0) };
+        _checkButton.Click += (_, _) => _ = CheckConnectionAsync();
+        p.Children.Add(_checkButton);
 
         p.Children.Add(Section(Loc.S("Advanced")));
         _leaveButton = new Button { Content = Loc.S("Dev_LeaveButton") };
@@ -362,7 +386,7 @@ internal sealed class SettingsPages
         if (_address is not null)
         {
             var addr = Model.Addresses.FirstOrDefault();
-            _address.Text = addr is not null && Model.Port > 0 ? Loc.F("Add_Address", addr, Model.Port) : (S.Paused ? Loc.S("Status_Paused") : "—");
+            _address.Text = addr is not null && Model.Port > 0 ? Loc.F("Add_Address", addr, Model.Port) : (S.Paused ? Model.PausedText : "—");
         }
         _members.Children.Clear();
         var others = Model.OtherMembers.OrderBy(m => Model.IsOnline(m.Id) ? 0 : 1).ThenBy(m => m.AddedAt).ToList();
@@ -378,7 +402,14 @@ internal sealed class SettingsPages
             _members.Children.Add(link);
         }
         if (_leaveButton is not null) _leaveButton.IsEnabled = others.Count > 0;
+        if (_checkButton is not null) _checkButton.IsEnabled = others.Count > 0;
     }
+
+    Task CheckConnectionAsync() => ConnectionCheckDialog.ShowAsync(_window.DialogRoot, ((FrameworkElement)_window.Content).ActualTheme, () =>
+    {
+        _window.Navigate("general");
+        _window.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _remote?.StartBringIntoView());
+    });
 
     FrameworkElement MemberRow(MemberRecord m)
     {
@@ -402,6 +433,14 @@ internal sealed class SettingsPages
         status.Children.Add(new TextBlock { Text = statusText, FontSize = 12, Style = St(repair is not null ? "TextWarning" : "TextSecondary") });
         if (online && Model.Route(m.Id) == PeerRoute.Remote)
             status.Children.Add(new FontIcon { Glyph = "\uE774", FontSize = 11, Style = St("IconOnline"), VerticalAlignment = VerticalAlignment.Center });
+        // Its battery (DESIGN.md §8.7).
+        var battery = online && repair is null ? Model.Batteries.GetValueOrDefault(m.Id) : null;
+        if (battery is not null)
+        {
+            status.Children.Add(new TextBlock { Text = "· " + battery.Level + "%", FontSize = 12, Style = St("TextSecondary") });
+            status.Children.Add(new FontIcon { Glyph = Format.BatteryGlyph(battery), FontSize = 14, Style = St("IconSecondary"), VerticalAlignment = VerticalAlignment.Center });
+            statusText += ", " + Format.BatteryText(battery);
+        }
         text.Children.Add(status);
         if (repair is not null)
         {
@@ -446,6 +485,12 @@ internal sealed class SettingsPages
                 Model.Node.SetPolicy(m.Id, new SyncPolicy(send.IsOn, receive.IsOn, images.IsOn, codes.IsOn));
         };
         menu.Items.Add(sync);
+        if (!online)
+        {
+            var check = new MenuFlyoutItem { Text = Loc.S("CheckTitle"), Icon = new FontIcon { Glyph = "\uE9D9" } };
+            check.Click += (_, _) => _ = CheckConnectionAsync();
+            menu.Items.Add(check);
+        }
         var remove = new MenuFlyoutItem { Text = Loc.S("Remove_Ellipsis"), Icon = new FontIcon { Glyph = "\uE738" } };
         remove.Click += async (_, _) =>
         {
@@ -486,6 +531,8 @@ internal sealed class SettingsPages
         // Sensitive text and App lock (DESIGN.md §7.3).
         p.Children.Add(Card("\uED1A", Loc.S("Detect_Title"), Loc.S("Detect_Body"),
             Toggle(S.DetectSensitive, v => { S.DetectSensitive = v; Model.SaveSettings(); }, Loc.S("Detect_Title"))));
+        p.Children.Add(Card("\uE7F4", Loc.S("SettingHideCapture"), Loc.S("SettingHideCaptureInfo"),
+            Toggle(S.HideInCapture, Host.SetHideInCapture, Loc.S("SettingHideCapture"))));
         p.Children.Add(AppLockCards());
         p.Children.Add(Section(Loc.S("Priv_PasswordManagers")));
         p.Children.Add(Card("\uE8D7", Loc.S("Priv_Skip"), Loc.S("Priv_SkipBody"), Toggle(true, _ => { }, Loc.S("Priv_Skip"), enabled: false)));
@@ -601,6 +648,8 @@ internal sealed class SettingsPages
         keep.SelectionChanged += (_, _) => Model.SetRetention(days[Math.Max(0, keep.SelectedIndex)]);
         p.Children.Add(Section(Loc.S("Page_History")));
         p.Children.Add(Card("\uE81C", Loc.S("Hist_Keep"), Loc.S("Hist_KeepBody"), keep));
+        p.Children.Add(Card("\uE721", Loc.S("SettingImageSearch"), Loc.S("SettingImageSearchInfo"),
+            Toggle(S.SearchImages, Model.SetSearchImages, Loc.S("SettingImageSearch"))));
         _clipCount = new TextBlock { Style = St("TextSecondary") };
         _pinCount = new TextBlock { Style = St("TextSecondary") };
         p.Children.Add(Card("\uE8C8", Loc.S("Hist_Clips"), "", _clipCount));

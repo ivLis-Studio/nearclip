@@ -57,6 +57,11 @@ internal sealed class ClipboardService
     /// <summary>The announced image will not be sent (unreadable, or replaced by a newer copy).</summary>
     public Action<string?> ImageCancelled { get; set; } = _ => { };
     public event Action<CopiedContent>? Copied;
+    /// <summary>The clipboard holds something else than before, whether Nearclip copied it, read it or skipped it.</summary>
+    public event Action? Changed;
+    /// <summary>Whether the last write replaced what Nearclip had last read or written: false when something was there that it
+    /// skipped or had not looked at yet.</summary>
+    public bool ReplacedKnownContent { get; private set; }
 
     public ClipboardService(MessageWindow window, DispatcherQueue ui)
     {
@@ -309,13 +314,16 @@ internal sealed class ClipboardService
 
     void Remember(string? key, uint seq)
     {
+        if (key is null || key != _lastKey) Changed?.Invoke();
         _lastKey = key;
         _lastKeySeq = seq;
     }
 
     /// <summary>Writes a clip to the clipboard, marked so Nearclip never picks it up again. Returns false when nothing
     /// was written: the clipboard already holds the same content, or it could not be opened.</summary>
-    public async Task<bool> WriteAsync(Clip clip, byte[]? blob)
+    /// <param name="always">Writes it even when the same content is there: the user chose it, and the same text can be there
+    /// with or without its formats.</param>
+    public async Task<bool> WriteAsync(Clip clip, byte[]? blob, bool always = false)
     {
         if (clip.IsExpired(Clock.NowMs())) return false;
         byte[]? dib = null;
@@ -337,7 +345,7 @@ internal sealed class ClipboardService
         {
             key = ContentKey.Text(clip.Text ?? "");
         }
-        if (key is not null && key == _lastKey && Native.GetClipboardSequenceNumber() == _lastKeySeq)
+        if (!always && key is not null && key == _lastKey && Native.GetClipboardSequenceNumber() == _lastKeySeq)
         {
             Log.Write("clipboard: already holds this clip, not written again");
             return false;
@@ -347,6 +355,7 @@ internal sealed class ClipboardService
             Log.Write("clipboard: could not open for writing");
             return false;
         }
+        ReplacedKnownContent = _lastKey is not null && Native.GetClipboardSequenceNumber() == _lastKeySeq;
         try
         {
             Native.EmptyClipboard();
@@ -388,7 +397,7 @@ internal sealed class ClipboardService
     }
 
     /// <summary>Text recognized on this device (Copy text), marked as Nearclip's own write so it is not sent.</summary>
-    public Task<bool> WriteTextAsync(string text) => WriteAsync(new Clip(Ids.New(), Clock.NowMs(), "", "text", Text: text), null);
+    public Task<bool> WriteTextAsync(string text) => WriteAsync(new Clip(Ids.New(), Clock.NowMs(), "", "text", Text: text), null, always: true);
 
     /// <summary>A copied batch from another computer as files (CF_HDROP, copy), marked as Nearclip's own write so it is
     /// not sent back (PROTOCOL.md §12.7).</summary>

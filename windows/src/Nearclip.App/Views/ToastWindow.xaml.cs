@@ -17,10 +17,11 @@ namespace Nearclip.App.Views;
 /// <summary>"Copied from iPhone": small borderless window above the tray, 2.5 s, hover keeps it, click opens history.
 /// For a large image it first shows "Receiving an image from iPhone…" with a progress bar (PROTOCOL.md §6.6) and turns
 /// into "Copied from iPhone" in place when the image is in. A verification code from a phone (§6.7) asks "Copy it?"
-/// with Copy and Not now, and waits for an answer.</summary>
+/// with Copy and Not now, and waits for an answer. When a clip replaced something that is still in the history, Undo puts
+/// it back (DESIGN.md §8.3) and the toast stays 5 s.</summary>
 public sealed partial class ToastWindow : Window
 {
-    enum Kind { None, Copied, Received, Transfer, Failed, Code }
+    enum Kind { None, Copied, Received, Transfer, Failed, Code, Restored, Opened }
 
     readonly DispatcherTimerLike _timer;
     bool _hover;
@@ -30,6 +31,8 @@ public sealed partial class ToastWindow : Window
     string? _dismissedTransfer;
     /// <summary>The code being offered.</summary>
     StoredClip? _code;
+    /// <summary>The clip whose arrival can be undone here.</summary>
+    StoredClip? _undo;
 
     /// <summary>A code waits for an answer: notices do not push it away (a newer code replaces it).</summary>
     bool CodeWaiting => _kind == Kind.Code && AppWindow.IsVisible;
@@ -51,6 +54,10 @@ public sealed partial class ToastWindow : Window
         WindowHelper.SetCorner(this, Native.DWMWCP_ROUND);
         ElementCompositionPreview.SetIsTranslationEnabled(Root, true);
         _timer = new DispatcherTimerLike(TimeSpan.FromSeconds(2.5), HideIfIdle);
+        UndoButton.Content = Loc.S("ClipboardUndo");
+        AutomationProperties.SetName(UndoButton, Loc.Raw("ClipboardUndo"));
+        // The offer ends with the next copy.
+        AppHost.Current.Model.Changed += _ => { if (_undo is { } sc && !AppHost.Current.Model.CanUndo(sc)) OfferUndo(null); };
     }
 
     /// <summary>A clip from another device was copied to the clipboard.</summary>
@@ -165,6 +172,11 @@ public sealed partial class ToastWindow : Window
     void NotNow_Click(object sender, RoutedEventArgs e)
     {
         _code = null;
+        Dismiss();
+    }
+
+    void Dismiss()
+    {
         _timer.Stop();
         _kind = Kind.None;
         AppWindow.Hide();
@@ -172,6 +184,7 @@ public sealed partial class ToastWindow : Window
 
     void SetCodeLayout(bool code)
     {
+        OfferUndo(null);
         CodePanel.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
         TitleText.MaxLines = code ? 2 : 1;
         TitleText.TextWrapping = code ? TextWrapping.WrapWholeWords : TextWrapping.NoWrap;
@@ -182,21 +195,72 @@ public sealed partial class ToastWindow : Window
         ThumbBorder.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>The height the content needs at the toast's width (the code offer's title can wrap).</summary>
-    double MeasureHeight()
+    /// <summary>The height the content needs at the toast's width (the title can wrap).</summary>
+    double MeasureHeight(double width = ToastWidth)
     {
-        Root.Measure(new Windows.Foundation.Size(ToastWidth, double.PositiveInfinity));
-        return Math.Max(62, Math.Ceiling(Root.DesiredSize.Height));
+        const int border = 2; // the window has a thin one
+        Root.Measure(new Windows.Foundation.Size(width - 2 * border, double.PositiveInfinity));
+        return Math.Max(62, Math.Ceiling(Root.DesiredSize.Height) + border);
+    }
+
+    void OfferUndo(StoredClip? sc)
+    {
+        _undo = sc;
+        UndoButton.Visibility = sc is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>The title may go on in a second line: beside the button, or for a sentence.</summary>
+    void AllowTwoLines()
+    {
+        TitleText.MaxLines = 2;
+        TitleText.TextWrapping = TextWrapping.Wrap;
+    }
+
+    async void Undo_Click(object sender, RoutedEventArgs e)
+    {
+        OfferUndo(null);
+        if (!await AppHost.Current.Model.UndoReplacedAsync())
+        {
+            Dismiss();
+            return;
+        }
+        if (CodeWaiting) return;
+        SetCodeLayout(false);
+        SetIcon("\uE73E", warning: false);
+        TitleText.Text = Loc.S("ClipboardRestored");
+        AllowTwoLines();
+        PreviewText.Visibility = Visibility.Collapsed;
+        ProgressRow.Visibility = Visibility.Collapsed;
+        ThumbBorder.Visibility = Visibility.Collapsed;
+        _kind = Kind.Restored;
+        Present(TitleText.Text, TimeSpan.FromSeconds(2.5), MeasureHeight());
+        Narration.Say(TitleText, TitleText.Text);
+    }
+
+    /// <summary>A link that another device sent opened here (DESIGN.md §8.1).</summary>
+    internal void ShowOpened(string from, Uri link)
+    {
+        if (CodeWaiting) return;
+        var model = AppHost.Current.Model;
+        SetCodeLayout(false);
+        SetIcon(model.DeviceGlyphOf(from), warning: false);
+        TitleText.Text = Loc.F("OpenedFrom", model.DeviceNameOf(from));
+        PreviewText.Text = link.Host;
+        PreviewText.Visibility = model.IsLocked ? Visibility.Collapsed : Visibility.Visible;
+        ProgressRow.Visibility = Visibility.Collapsed;
+        ThumbBorder.Visibility = Visibility.Collapsed;
+        _kind = Kind.Opened;
+        _transferId = null;
+        Present(TitleText.Text, TimeSpan.FromSeconds(2.5));
+        Narration.Say(TitleText, TitleText.Text);
     }
 
     /// <summary>No image is arriving any more (and nothing else took the toast over).</summary>
     internal void HideTransfer()
     {
         if (_kind != Kind.Transfer) return;
-        _timer.Stop();
-        _kind = Kind.None;
         _transferId = null;
-        AppWindow.Hide();
+        Dismiss();
     }
 
     void ShowClip(StoredClip sc, string title, string detail, Kind kind)
@@ -216,7 +280,18 @@ public sealed partial class ToastWindow : Window
         if (image) _ = LoadThumb(sc);
         _kind = kind;
         _transferId = null;
-        Present(detail.Length > 0 ? title + ". " + detail : title, TimeSpan.FromSeconds(2.5));
+        var name = detail.Length > 0 ? title + ". " + detail : title;
+        if (kind == Kind.Copied && model.CanUndo(sc))
+        {
+            OfferUndo(sc);
+            AllowTwoLines();
+            var width = UndoWidth * Math.Min(WindowHelper.TextScale, 1.4);
+            Present(name, TimeSpan.FromSeconds(5), MeasureHeight(width), width);
+            name += ". " + Loc.S("ClipboardUndo");
+        }
+        else Present(name, TimeSpan.FromSeconds(2.5));
+        // The toast never takes the focus.
+        Narration.Say(TitleText, name);
     }
 
     void SetIcon(string glyph, bool warning)
@@ -237,13 +312,15 @@ public sealed partial class ToastWindow : Window
     }
 
     const double ToastWidth = 340;
+    /// <summary>With the Undo button.</summary>
+    const double UndoWidth = 420;
 
-    void Present(string accessibleName, TimeSpan? hideAfter, double height = 62)
+    void Present(string accessibleName, TimeSpan? hideAfter, double height = 62, double width = ToastWidth)
     {
         AutomationProperties.SetName(Root, accessibleName);
         var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
         var area = WindowHelper.WorkAreaAtCursor();
-        int w = (int)(ToastWidth * scale), h = (int)(height * scale), gap = (int)(12 * scale);
+        int w = (int)(width * scale), h = (int)(height * scale), gap = (int)(12 * scale);
         AppWindow.MoveAndResize(new RectInt32(area.Right - w - gap, area.Bottom - h - gap, w, h));
         if (!AppWindow.IsVisible)
         {
@@ -297,10 +374,9 @@ public sealed partial class ToastWindow : Window
             if (!IsWithin(e.OriginalSource as DependencyObject, CodeButtons)) CopyCode();
             return;
         }
+        if (IsWithin(e.OriginalSource as DependencyObject, UndoButton)) return;
         if (_kind == Kind.Transfer) _dismissedTransfer = _transferId;
-        _timer.Stop();
-        _kind = Kind.None;
-        AppWindow.Hide();
+        Dismiss();
         AppHost.Current.ToastClicked();
     }
 

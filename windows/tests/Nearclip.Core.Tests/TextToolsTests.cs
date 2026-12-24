@@ -82,6 +82,9 @@ public sealed class TextToolsTests
         Assert.Empty(TextTools.Actions("http://😀😀", day));
         Assert.Equal("2026-12-31T15:00", Assert.Single(TextTools.Actions("12월 31일(😀😀😀) 오후 3시", day)).Value);
         Assert.Empty(TextTools.Actions("\u017fep 5", day));
+        // English dates are read as ASCII: a long s is no letter there.
+        Assert.Equal("2026-12-31", Assert.Single(TextTools.Actions("\u017fDec 31", day)).Value);
+        Assert.Equal("2027-08-01", Assert.Single(TextTools.Actions("Aug 1\u017ft 10:00", day)).Value);
         var culture = CultureInfo.CurrentCulture;
         try
         {

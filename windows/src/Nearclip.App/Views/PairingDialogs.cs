@@ -38,23 +38,31 @@ internal sealed class PairingDialogs
         };
     }
 
-    static StackPanel Centered(params UIElement[] children)
+    /// <summary>Scrolls when the window is too small for it, so that the buttons of the dialog stay in view.</summary>
+    static ScrollViewer Centered(params UIElement[] children)
     {
         var s = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 300 };
         foreach (var c in children) s.Children.Add(c);
-        return s;
+        return new ScrollViewer { Content = s, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 
     static TextBlock Heading(string text) => new()
     {
         Text = text, FontSize = 20, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center,
-        HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords,
+        HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap,
     };
 
     static TextBlock Body(string text) => new()
     {
         Text = text, FontSize = 14, Style = St("TextSecondary"), TextAlignment = TextAlignment.Center,
-        HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords, MaxWidth = 340,
+        HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 340,
+    };
+
+    /// <summary>Under the code when groups merge: members that are away and follow later (PROTOCOL.md §5.3).</summary>
+    public static TextBlock? WaitingLine(PairPrompt p) => p.Waiting is not { Count: > 0 } names ? null : new TextBlock
+    {
+        Text = Loc.F("Pair_MergeWaiting", string.Join(", ", names)), FontSize = 12, Style = St("TextSecondary"), TextAlignment = TextAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap,
     };
 
     static FrameworkElement BigIcon(string glyph, string style, double size = 52) => new FontIcon
@@ -161,7 +169,8 @@ internal sealed class PairingDialogs
         _promptShown = p;
         var d = NewDialog();
         _prompt = d;
-        d.Content = Centered(DeviceBadge(p.Platform), Heading(PromptTitle(p.Name, p.Merge)), Body(PromptBody(p.Name, p.Merge)), CodeDigits(p.Code));
+        UIElement[] content = [DeviceBadge(p.Platform), Heading(PromptTitle(p.Name, p.Merge)), Body(PromptBody(p.Name, p.Merge)), CodeDigits(p.Code)];
+        d.Content = Centered(WaitingLine(p) is { } waiting ? [.. content, waiting] : content);
         d.PrimaryButtonText = Loc.S(p.Merge ? "Pair_Merge" : "Add");
         d.CloseButtonText = Loc.S("Decline");
         d.DefaultButton = p.Merge ? ContentDialogButton.None : ContentDialogButton.Primary;

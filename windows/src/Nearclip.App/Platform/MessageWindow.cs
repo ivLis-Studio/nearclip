@@ -16,6 +16,10 @@ internal sealed class MessageWindow : IDisposable
     public event Action<int>? HotKey;
     public event Action? TaskbarCreated;
     public event Action? SettingsChanged;
+    /// <summary>The battery level, the power supply or battery saver changed.</summary>
+    public event Action? PowerChanged;
+    /// <summary>The PC woke from sleep.</summary>
+    public event Action? Woke;
     public event Action<uint, IntPtr, IntPtr>? Message;
     /// <summary>Command line forwarded by a later launch (see <see cref="Program"/>).</summary>
     public event Action<IReadOnlyList<string>>? CommandLine;
@@ -53,6 +57,10 @@ internal sealed class MessageWindow : IDisposable
                 case Native.WM_SETTINGCHANGE:
                 case Native.WM_THEMECHANGED:
                     SettingsChanged?.Invoke();
+                    break;
+                case Native.WM_POWERBROADCAST:
+                    if (wParam == Native.PBT_APMPOWERSTATUSCHANGE) PowerChanged?.Invoke();
+                    else if (wParam == Native.PBT_APMRESUMEAUTOMATIC) Woke?.Invoke();
                     break;
                 case Native.WM_COPYDATA:
                     var data = Marshal.PtrToStructure<Native.COPYDATASTRUCT>(lParam);

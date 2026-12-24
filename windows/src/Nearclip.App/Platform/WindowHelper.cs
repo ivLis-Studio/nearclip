@@ -15,6 +15,9 @@ internal static class WindowHelper
 
     public static double Scale(Window w) => Native.Dpi(Hwnd(w)) / 96.0;
 
+    /// <summary>"Text size" in the accessibility settings of Windows: 1 to 2.25.</summary>
+    public static double TextScale => new Windows.UI.ViewManagement.UISettings().TextScaleFactor;
+
     public static void SetIcon(Window w) =>
         w.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Nearclip.ico"));
 
@@ -27,6 +30,8 @@ internal static class WindowHelper
     /// <summary>Applies the app theme (system / light / dark) to the window content, frame and caption buttons.</summary>
     public static void ApplyTheme(Window w, ElementTheme theme)
     {
+        // Every window comes by here before it shows.
+        CaptureGuard.Cover(Hwnd(w));
         if (w.Content is FrameworkElement root) root.RequestedTheme = theme;
         // The custom always-active Mica (toast, pair prompt) does not re-tint reliably while its window is hidden:
         // give it a fresh controller, which reads the new theme when it connects.
@@ -75,6 +80,22 @@ internal static class WindowHelper
         var pw = (int)Math.Min(width * scale, area.Width * 0.96);
         var ph = (int)Math.Min(height * scale, area.Height * 0.96);
         w.AppWindow.MoveAndResize(new RectInt32(area.Left + (area.Width - pw) / 2, area.Top + (area.Height - ph) / 2, pw, ph));
+    }
+
+    /// <summary>Makes a window as wide as asked and as high as its content needs at that width, and centers it. On a screen that is
+    /// too small for it, the content gets less and has to scroll.</summary>
+    public static void FitToContent(Window w, double width)
+    {
+        if (w.Content is not FrameworkElement content) return;
+        var scale = Scale(w);
+        // The window size includes its frame.
+        var frameWidth = Math.Max(0, w.AppWindow.Size.Width - w.AppWindow.ClientSize.Width) / scale;
+        var frameHeight = Math.Max(0, w.AppWindow.Size.Height - w.AppWindow.ClientSize.Height) / scale;
+        width = Math.Min(width, WorkAreaAtCursor().Width * 0.96 / scale - frameWidth);
+        content.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+        // One more, as the size in pixels is rounded down.
+        CenterOnScreen(w, width + frameWidth, Math.Ceiling(content.DesiredSize.Height) + frameHeight + 1);
+        content.InvalidateMeasure();
     }
 
     public static void BringToFront(Window w)

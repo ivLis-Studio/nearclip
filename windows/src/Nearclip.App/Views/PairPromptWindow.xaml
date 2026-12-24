@@ -9,14 +9,17 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid x:Name="TitleBar" Height="32" />
-        <StackPanel x:Name="Body" Grid.Row="1" Padding="26,0,26,8" VerticalAlignment="Center" Spacing="12" />
+        <!--  Only this part gives way on a small screen: the buttons always show  -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="Body" Padding="26,0,26,14" VerticalAlignment="Center" Spacing="12" />
+        </ScrollViewer>
         <Grid x:Name="Buttons" Grid.Row="2" Padding="24,16,24,20" ColumnSpacing="10" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="DeclineButton" HorizontalAlignment="Stretch" Click="Decline_Click" />
-            <Button x:Name="AddButton" Grid.Column="1" HorizontalAlignment="Stretch" Click="Add_Click" Style="{StaticResource AccentButtonStyle}" />
+            <Button x:Name="DeclineButton" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="Decline_Click" />
+            <Button x:Name="AddButton" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="Add_Click" Style="{StaticResource AccentButtonStyle}" />
         </Grid>
     </Grid>
 </Window>

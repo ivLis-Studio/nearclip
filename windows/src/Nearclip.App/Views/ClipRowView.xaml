@@ -99,6 +99,16 @@
                     <FontIcon FontFamily="{StaticResource Icons}" FontSize="12" Glyph="&#xE74D;" />
                 </Button>
             </StackPanel>
+            <!--  While items are being selected (DESIGN.md §8.2)  -->
+            <Grid x:Name="PickMark" Width="20" Height="20" Margin="0,0,6,0" Visibility="Collapsed">
+                <Ellipse Width="16" Height="16" Stroke="{ThemeResource ControlStrongStrokeColorDefaultBrush}" StrokeThickness="1" />
+                <FontIcon x:Name="PickGlyph"
+                          FontFamily="{StaticResource Icons}"
+                          FontSize="18"
+                          Foreground="{ThemeResource IrisBrush}"
+                          Glyph="&#xEC61;"
+                          Visibility="Collapsed" />
+            </Grid>
         </Grid>
     </Grid>
 </UserControl>

@@ -274,3 +274,54 @@ VM notes:
   `%LOCALAPPDATA%\Nearclip` holds test data now. The old 1.0.0.0 Store sideload was replaced by the test-signed 1.3.0.0
   package (its data was copied to `C:\dev\backup` first).
 
+## 1.6: PROTOCOL §5.3 and §13, DESIGN §8 (2026-12-24)
+
+Core (`src/Nearclip.Core`):
+
+- `NearclipNode.Links.cs` (§13.2), `NearclipNode.Status.cs` (battery §13.3, connection check §13.6), `NearclipNode.ImageText.cs`
+  (§13.4), `ImageLocation.cs` (§13.5), `TextTools.cs` (§13.7). `tests/…/MergeTests.cs` covers §5.3, `DeviceTests.cs` §13.
+- For the app: `CalendarEvent.cs` (.ics files), `RecognizedText.cs` (joins the words Windows recognizes and finds the line a search
+  matches), `TextTools.PlaceholderValues` and `MemberRecord.HasOlderAppThan`, all with tests in `AppTextTests.cs`.
+
+App (`src/Nearclip.App`):
+
+- New: `Model/AppModel.Actions.cs`, `Model/ConnectionCheck.cs`, `Model/ImageTextReader.cs`, `Views/ClipMenu.cs`,
+  `Views/QrWindow.cs`, `Views/ConnectionCheckDialog.cs`, `Platform/CaptureGuard.cs`, `Platform/Power.cs`.
+- The pairing prompt window measures its content instead of having fixed sizes (380 × 392 and 460 × 490). Only the part above
+  the buttons scrolls when the screen is too small.
+
+Decisions / interpretations:
+
+- Undo: ClipboardService raises `Changed` for everything new on the clipboard, also for what it skips, and `WriteAsync` notes
+  whether it replaced something known (`ReplacedKnownContent`: the sequence number of the last read or write).
+- The Undo toast never takes the focus. With the keyboard, Undo is in the history: Ctrl+Z while the search box is empty, or
+  the button above the list. Toasts are announced to screen readers.
+- Selecting: a click can reach the list as ItemClick, as Tapped or as both; both within 200 ms count once. Space selects while the
+  search box is empty, Ctrl+Space starts with the current item, Enter copies together. The bar stays at "0 selected" until Esc.
+- Enter presses a button that was reached with Tab. Before, it copied the current item.
+- "Copy together" uses CR LF between the texts, as other Windows programs do.
+- "The 200 newest" images are the 200 newest in the history, whether they have been read or not. Without a recognizer for the
+  user's languages nothing is stored, so that another device can read them.
+- Windows returns each Chinese or Japanese character as a word. They are joined without spaces, now in "Copy text" as well.
+- The medium date is the long date of the regional settings without its weekday and with a short month.
+- "Call with …" shows the number when a text has more than one.
+- A paused banner that says when syncing resumes leaves out "until you resume". More than an hour left means the clock was
+  set back, and syncing resumes.
+
+Verified on the Mac:
+
+- Unit tests, C# interop scenarios and the type check of the app (see the commands in README.md).
+- XAML against the WinUI metadata: elements, properties, enum values, resource keys and strings in all 7 languages.
+- The code of the model, the clipboard service, the item menu and the history window, unchanged, with stand-ins for WinUI and
+  Win32 and real engines on 127.0.0.1: undo, ways to copy, links, snippets, selecting with keys and clicks, pause, image text,
+  connection check.
+
+To look at on Windows, as none of it has been on a screen:
+
+- Pairing prompt: `--show prompt:<long name>` and `--show merge:<long name>`, German, text size 200 %, 100–200 % scaling.
+- Undo toast (420 wide) and the notices in the history; the selection bar in one and in two lines; check marks in the rows.
+- Ctrl+click, Shift+click and the menu key on a row; whether typing goes to the search after a click in the list.
+- QR window, connection check, snippet buttons at the cursor, dark mode and high contrast of all of these.
+- Hide in screen sharing in a real call or recording, menus included. Battery saver, waking from sleep during a timed pause,
+  the .ics file in Outlook and the Windows calendar, Windows.Media.Ocr in the background.
+

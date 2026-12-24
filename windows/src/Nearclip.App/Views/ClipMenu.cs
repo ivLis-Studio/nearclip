@@ -1,0 +1,125 @@
+using Microsoft.UI.Xaml.Controls;
+using Nearclip.App.Model;
+using Nearclip.Core;
+
+namespace Nearclip.App.Views;
+
+/// <summary>The menu of a history item, in the same order on every device (DESIGN.md §8.1).</summary>
+internal static class ClipMenu
+{
+    /// <summary>At most this many things to do with what a text says.</summary>
+    const int MaxTextActions = 3;
+
+    static AppHost Host => AppHost.Current;
+    static AppModel Model => AppHost.Current.Model;
+
+    /// <summary>The menu is put together when it opens: only then is the text looked through, and it offers the devices that are
+    /// connected at that moment.</summary>
+    public static MenuFlyout For(ClipItem item)
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(new MenuFlyoutItem()); // a menu without entries does not open
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            foreach (var entry in Entries(item)) menu.Items.Add(entry);
+        };
+        return menu;
+    }
+
+    static MenuFlyoutItem Entry(string text, string glyph, Action click, string shortcut = "")
+    {
+        var entry = new MenuFlyoutItem { Text = text, KeyboardAcceleratorTextOverride = shortcut };
+        if (glyph.Length > 0) entry.Icon = new FontIcon { Glyph = glyph };
+        entry.Click += (_, _) => click();
+        return entry;
+    }
+
+    static MenuFlyoutSubItem Submenu(string text, string glyph, IEnumerable<MenuFlyoutItem> entries)
+    {
+        var menu = new MenuFlyoutSubItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+        foreach (var entry in entries) menu.Items.Add(entry);
+        return menu;
+    }
+
+    static IEnumerable<MenuFlyoutItemBase> Entries(ClipItem item)
+    {
+        var clip = item.Clip.Clip;
+        yield return Entry(Loc.S("Copy"), "\uE8C8", () => Host.Flyout?.CopyItem(item));
+        if (clip.HasFormats)
+            yield return Entry(Loc.S("CopyPlain"), "\uE8D2", () => Host.Flyout?.CopyItem(item, () => Model.CopyPlainAsync(item)), "Shift+Enter");
+        if (item.Link is not null && TextTools.CleanLink(item.Text) is { } clean)
+            yield return Entry(Loc.S("CopyClean"), "\uE71B", () => Host.Flyout?.CopyItem(item, () => Model.CopyValueAsync(item, clean)));
+        if (item.Color is { } color)
+            yield return Submenu(Loc.S("CopyAs"), "\uE790", new[] { color.Hex, color.Rgb, color.Hsl }
+                .Select(value => Entry(value, "", () => Host.Flyout?.CopyItem(item, () => Model.CopyValueAsync(item, value)))));
+        if (item.Kind == ClipKind.Image && !item.Clip.LocalOnly)
+            // Recognizes the text on this PC and copies it here only (DESIGN.md §7.1).
+            yield return Entry(Loc.S("CopyText"), "\uE8D2", () => _ = Model.CopyTextAsync(item));
+        if (item.IsSensitive)
+        {
+            var masked = Model.IsMasked(item);
+            yield return Entry(Loc.S(masked ? "Show" : "Hide"), masked ? "\uE890" : "\uED1A", () => Model.ToggleReveal(item));
+        }
+        if (item.IsSnippet)
+            yield return Entry(Loc.S("Edit"), "\uE70F", () => Host.Flyout?.EditSnippet(item));
+        foreach (var action in TextActions(item).Take(MaxTextActions))
+            yield return action;
+        if (item.Link is { } link)
+        {
+            yield return Entry(Loc.S("OpenLink"), "\uE8A7", () => Host.OpenUrl(link));
+            var targets = Model.OpenTargets.ToList();
+            if (targets.Count > 0)
+                yield return Submenu(Loc.S("OpenOn"), "\uE774", targets.Select(device =>
+                    Entry(Model.DeviceNameOf(device.Id), "", () => _ = Model.OpenOnAsync(link.AbsoluteUri, device))));
+        }
+        if (Model.QrText(item) is { } text)
+            yield return Entry(Loc.S("ShowQr"), "\uED14", () => Host.ShowQr(text));
+        if (!clip.IsCode && !item.Clip.LocalOnly && !Model.Settings.Paused && Model.OtherMembers.Any())
+            yield return Submenu(Loc.S("Files_SendToDevice"), "\uE724", Model.OtherMembers.Select(peer =>
+                Entry(Model.DeviceNameOf(peer.Id), "", () => Model.SendTo(item, peer.Id))));
+        foreach (var (peer, sent) in item.Receipts)
+            if (Model.CanRetryClip(sent, peer))
+                yield return Entry(Loc.F("Clip_RetryTo", Model.DeviceNameOf(peer)), "", () => Model.RetryClip(sent));
+        if (item.CanPin || item.Pinned)
+            yield return Entry(Loc.S(item.Pinned ? "Unpin" : "Pin"), item.Pinned ? "\uE77A" : "\uE718", () => Model.TogglePin(item), "Ctrl+P");
+        if (Model.CanSelect(item))
+            yield return Entry(Loc.S("Select"), "\uE762", () => Host.Flyout?.Pick(item));
+        yield return new MenuFlyoutSeparator();
+        yield return Entry(Loc.S("DeleteEverywhere"), "\uE74D", () => Model.Delete(item), "Delete");
+    }
+
+    /// <summary>What can be done with the links, addresses, phone numbers and dates in a text (PROTOCOL.md §13.7). Only phones can
+    /// call, so a number goes to one of them.</summary>
+    static IEnumerable<MenuFlyoutItem> TextActions(ClipItem item)
+    {
+        if (item.Kind != ClipKind.Text || item.Clip.Clip.IsCode || Model.IsMasked(item)) yield break;
+        var actions = TextTools.Actions(item.Text, DateOnly.FromDateTime(DateTime.Now));
+        var numbers = actions.Count(a => a.Kind == "phone");
+        foreach (var action in actions)
+        {
+            var value = action.Value;
+            switch (action.Kind)
+            {
+                case "url" when Format.Link(value) is { } link:
+                    yield return Entry(Loc.F("ActionOpen", link.Host), "\uE774", () => Host.OpenUrl(link));
+                    break;
+                case "email" when Uri.TryCreate("mailto:" + value.Replace("%", "%25"), UriKind.Absolute, out var mail):
+                    yield return Entry(Loc.F("ActionEmail", value), "\uE715", () => Host.OpenUrl(mail));
+                    break;
+                case "address":
+                    yield return Entry(Loc.S("ActionMaps"), "\uE707",
+                        () => Host.OpenUrl(new Uri("https://www.google.com/maps/search/?api=1&query=" + Uri.EscapeDataString(value))));
+                    break;
+                case "date" when CalendarEvent.From(value, item.Text) is { } e:
+                    yield return Entry(Loc.F("ActionCalendar", Format.EventTime(e)), "\uE787", () => _ = AppModel.AddToCalendarAsync(e));
+                    break;
+                case "phone":
+                    foreach (var phone in Model.OpenTargets.Where(m => m.Platform is "android" or "ios").ToList())
+                        yield return Entry(Loc.F("ActionCallOn", Model.DeviceNameOf(phone.Id)) + (numbers > 1 ? " · " + value : ""), "\uE717",
+                            () => _ = Model.OpenOnAsync("tel:" + value, phone));
+                    break;
+            }
+        }
+    }
+}

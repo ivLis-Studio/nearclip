@@ -4,11 +4,13 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Nearclip.App.Controls;
 using Nearclip.App.Model;
 using Nearclip.App.Platform;
 using Nearclip.Core;
@@ -23,7 +25,7 @@ namespace Nearclip.App.Views;
 
 /// <summary>The Win+V-style history flyout (DESIGN.md §5 Windows): 360 × 520, Mica, above the tray, closes on deactivate.
 /// Items can be dragged out; text, pictures and files dropped on it are sent (DESIGN.md §7.1). With App lock on, nothing
-/// of the history shows until Windows Hello unlocks it (§7.3).</summary>
+/// of the history shows until Windows Hello unlocks it (§7.3). Several items can be selected and copied together (§8.2).</summary>
 public sealed partial class FlyoutWindow : Window
 {
     public const double LogicalWidth = 360, LogicalHeight = 520;
@@ -36,7 +38,7 @@ public sealed partial class FlyoutWindow : Window
     bool _openedByShortcut;
     bool _busy;
     DateTime _shownAt;
-    /// <summary>Windows Hello or the snippet editor is up: deactivation does not close the flyout.</summary>
+    /// <summary>Windows Hello, the snippet editor or a question is up: deactivation does not close the flyout.</summary>
     bool _keepOpen;
     /// <summary>A mouse button went down outside while the flyout was open: maybe a drag towards it.</summary>
     bool _watchingDrag;
@@ -73,6 +75,16 @@ public sealed partial class FlyoutWindow : Window
         ToolTipService.SetToolTip(MoreButton, Loc.S("More"));
         AutomationProperties.SetName(FooterAdd, Loc.S("AddDevice"));
         ToolTipService.SetToolTip(FooterAdd, Loc.S("AddDevice_Ellipsis"));
+        AutomationProperties.SetName(PickDelete, Loc.S("DeleteEverywhere"));
+        ToolTipService.SetToolTip(PickDelete, Loc.S("DeleteEverywhere"));
+        AutomationProperties.SetName(PickCancel, Loc.S("Cancel"));
+        ToolTipService.SetToolTip(PickCancel, Loc.S("Cancel"));
+        AutomationProperties.SetAcceleratorKey(UndoButton, "Ctrl+Z");
+        ToolTipService.SetToolTip(UndoButton, "Ctrl+Z");
+        foreach (var choice in PauseChoices()) MenuPause.Items.Add(choice);
+        foreach (var choice in PauseChoices()) _pauseMenu.Items.Add(choice);
+        List.AddHandler(UIElement.TappedEvent, new TappedEventHandler(List_Tapped), handledEventsToo: true);
+        List.ContextRequested += List_ContextRequested;
         ElementCompositionPreview.SetIsTranslationEnabled(Root, true);
         Model.Changed += OnModelChanged;
         Refresh();
@@ -88,6 +100,12 @@ public sealed partial class FlyoutWindow : Window
 
     void OnModelChanged(ModelChange change)
     {
+        if (change == ModelChange.ImageText)
+        {
+            // One image after the other is being read: the list is only built again when a search finds something else.
+            if (_query.Trim().Length > 0 && !_flat.ToHashSet().SetEquals(Model.Filtered(_filter, _query))) Refresh();
+            return;
+        }
         if (change.HasFlag(ModelChange.History) || change.HasFlag(ModelChange.Members) || change.HasFlag(ModelChange.Online) || change == ModelChange.All) Refresh();
         else UpdateChrome();
         if (change.HasFlag(ModelChange.Settings)) ApplyLock();
@@ -194,6 +212,7 @@ public sealed partial class FlyoutWindow : Window
         if (!AppWindow.IsVisible) return;
         AppWindow.Hide();
         DropOverlay.Visibility = Visibility.Collapsed;
+        EndPicking();
         Model.HistoryHidden();
     }
 
@@ -205,6 +224,7 @@ public sealed partial class FlyoutWindow : Window
         LockPanel.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
         foreach (var part in new FrameworkElement[] { Search, Filters, Banners, ListArea })
             part.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
+        if (locked) EndPicking();
     }
 
     async void Unlock_Click(object sender, RoutedEventArgs e) => await UnlockAsync();
@@ -248,6 +268,8 @@ public sealed partial class FlyoutWindow : Window
         List.ItemsSource = _cvs.View;
         var keep = _flat.FirstOrDefault(i => i.Id == selectedId) ?? _flat.FirstOrDefault();
         if (keep is not null) List.SelectedItem = keep;
+        // A new list starts at the top, which would lose the place of someone who is selecting.
+        if (keep is not null && Picking) List.ScrollIntoView(keep);
 
         var filtered = _query.Trim().Length > 0 || _filter != HistoryFilter.All;
         EmptyState.Visibility = _flat.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -258,6 +280,7 @@ public sealed partial class FlyoutWindow : Window
         EmptyAdd.Visibility = !filtered && !Model.OtherMembers.Any() ? Visibility.Visible : Visibility.Collapsed;
         EmptySnippet.Visibility = _filter == HistoryFilter.Pinned && _query.Trim().Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateChrome();
+        UpdatePicks();
     }
 
     void UpdateChrome()
@@ -271,11 +294,13 @@ public sealed partial class FlyoutWindow : Window
         var pauseLabel = Loc.S(paused ? "Resume" : "PauseSyncing");
         ToolTipService.SetToolTip(FooterPause, pauseLabel);
         AutomationProperties.SetName(FooterPause, pauseLabel);
-        MenuPause.Text = pauseLabel;
-        MenuPauseGlyph.Glyph = paused ? "\uE768" : "\uE769";
-        PausedBar.Title = Loc.S("Status_Paused");
-        PausedBar.Message = Loc.S("Paused_Body");
+        MenuPause.Visibility = paused ? Visibility.Collapsed : Visibility.Visible;
+        MenuResume.Visibility = paused ? Visibility.Visible : Visibility.Collapsed;
+        PausedBar.Title = Model.PausedText;
+        PausedBar.Message = Model.IsPausedForAWhile ? "" : Loc.S("Paused_Body");
         PausedBar.IsOpen = paused;
+        if (Model.Replaced is { } replaced) ReplacedBar.Message = Loc.F("ClipboardReplaced", replaced.Device);
+        ReplacedBar.IsOpen = Model.Replaced is not null;
         if (Model.Notice is { } n)
         {
             NoticeBar.Message = n.Text;
@@ -315,7 +340,8 @@ public sealed partial class FlyoutWindow : Window
                     StrokeThickness = 1.5,
                 });
             }
-            ToolTipService.SetToolTip(avatar, m.Name + " · " + (on ? Loc.S("Connected") : Format.LastSeen(Model.LastSeen.GetValueOrDefault(m.Id))));
+            var battery = on && Model.Batteries.TryGetValue(m.Id, out var b) ? $" · {b.Level}%" : "";
+            ToolTipService.SetToolTip(avatar, m.Name + " · " + (on ? Loc.S("Connected") : Format.LastSeen(Model.LastSeen.GetValueOrDefault(m.Id))) + battery);
             DeviceStack.Children.Add(avatar);
         }
         if (others.Count > 4)
@@ -345,7 +371,8 @@ public sealed partial class FlyoutWindow : Window
 
     // ------------------------------------------------------------------ actions
 
-    public async void CopyItem(ClipItem item)
+    /// <param name="copy">Another way to copy it (DESIGN.md §8.1); null: as it is.</param>
+    public async void CopyItem(ClipItem item, Func<Task>? copy = null)
     {
         if (_busy || Model.IsLocked) return;
         _busy = true;
@@ -355,25 +382,38 @@ public sealed partial class FlyoutWindow : Window
             var pill = ElementCompositionPreview.GetElementVisual(CopiedPill);
             CopiedPill.Opacity = 1;
             pill.Opacity = 1;
-            await Model.CopyAsync(item);
+            await (copy?.Invoke() ?? Model.CopyAsync(item));
             await Task.Delay(new Windows.UI.ViewManagement.UISettings().AnimationsEnabled ? 420 : 150);
             CopiedPill.Opacity = 0;
-            var paste = _openedByShortcut && Model.Settings.PasteAfterChoosing ? _previousForeground : IntPtr.Zero;
-            Hide();
-            if (paste != IntPtr.Zero) await Host.PasteIntoAsync(paste);
+            await CloseAndPasteAsync();
         }
         finally { _busy = false; }
     }
 
+    /// <summary>Closes the flyout after something was chosen, and pastes it when the user wants that.</summary>
+    async Task CloseAndPasteAsync()
+    {
+        var paste = PastesAfterChoosing ? _previousForeground : IntPtr.Zero;
+        Hide();
+        if (paste != IntPtr.Zero) await Host.PasteIntoAsync(paste);
+    }
+
+    bool PastesAfterChoosing => _openedByShortcut && Model.Settings.PasteAfterChoosing;
+
     void List_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is ClipItem item) CopyItem(item);
+        if (e.ClickedItem is not ClipItem item) return;
+        if (ClickSelects) ClickToPick(item, tapped: false);
+        else CopyItem(item);
     }
+
+    static bool Down(VirtualKey key) => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
 
     void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        var ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
-        var inSearch = FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox;
+        var ctrl = Down(VirtualKey.Control);
+        var focused = FocusManager.GetFocusedElement(Content.XamlRoot);
+        var inSearch = focused is TextBox;
         if (Model.IsLocked)
         {
             if (e.Key == VirtualKey.Escape) Hide();
@@ -383,9 +423,15 @@ public sealed partial class FlyoutWindow : Window
         }
         // The snippet editor (a dialog in this window) handles its own keys.
         if (_keepOpen) return;
+        // A button reached with Tab is pressed.
+        if (e.Key is VirtualKey.Enter or VirtualKey.Space && focused is ButtonBase { FocusState: FocusState.Keyboard }) return;
         var selected = List.SelectedItem as ClipItem;
         switch (e.Key)
         {
+            case VirtualKey.Escape when Picking:
+                EndPicking();
+                Search.Focus(FocusState.Programmatic);
+                break;
             case VirtualKey.Escape:
                 Hide();
                 break;
@@ -395,15 +441,31 @@ public sealed partial class FlyoutWindow : Window
             case VirtualKey.Up:
                 Move(-1);
                 break;
+            case VirtualKey.Enter when Picking:
+                CopyPicked();
+                break;
             case VirtualKey.Enter:
                 var target = selected ?? _flat.FirstOrDefault();
-                if (target is not null) CopyItem(target);
+                if (target is not null) CopyItem(target, Down(VirtualKey.Shift) ? () => Model.CopyPlainAsync(target) : null);
+                break;
+            case VirtualKey.Space when ctrl || (Picking && (!inSearch || _query.Length == 0)):
+                if (selected is not null) Pick(selected);
+                break;
+            case VirtualKey.A when ctrl && Picking && (!inSearch || _query.Length == 0):
+                PickAll();
+                break;
+            case VirtualKey.Z when ctrl && _query.Length == 0 && Model.Replaced is not null:
+                Undo();
                 break;
             case VirtualKey.F when ctrl:
                 Search.Focus(FocusState.Keyboard);
                 break;
             case VirtualKey.P when ctrl:
                 if (selected is not null) Model.TogglePin(selected);
+                break;
+            case VirtualKey.Delete when Picking && (ctrl || !inSearch || _query.Length == 0):
+            case VirtualKey.Back when Picking && ctrl:
+                DeletePicked();
                 break;
             case VirtualKey.Delete or VirtualKey.Back when ctrl:
                 if (selected is not null) Model.Delete(selected);
@@ -418,14 +480,22 @@ public sealed partial class FlyoutWindow : Window
                 CopyIndex(e.Key - VirtualKey.NumberPad1);
                 break;
             default:
+                // Typing goes to the search from the list, too, which has the focus after a click.
+                if (!ctrl && !Down(VirtualKey.Menu) && focused is ListViewItem && IsCharacter(e.Key)) Search.Focus(FocusState.Programmatic);
                 return;
         }
         e.Handled = true;
     }
 
+    /// <summary>Letters, digits and punctuation keys.</summary>
+    static bool IsCharacter(VirtualKey key) =>
+        key is >= VirtualKey.Number0 and <= VirtualKey.Number9 or >= VirtualKey.A and <= VirtualKey.Z or >= VirtualKey.NumberPad0 and <= VirtualKey.Divide ||
+        (int)key is >= 0xBA and <= 0xE2;
+
     void CopyIndex(int i)
     {
-        if (i >= 0 && i < _flat.Count) CopyItem(_flat[i]);
+        // The numbers do not show while items are being selected.
+        if (!Picking && i >= 0 && i < _flat.Count) CopyItem(_flat[i]);
     }
 
     void Search_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
@@ -450,7 +520,36 @@ public sealed partial class FlyoutWindow : Window
         Host.ShowAddDevice();
     }
 
-    void Pause_Click(object sender, RoutedEventArgs e) => Model.SetPaused(!Model.Settings.Paused);
+    // ------------------------------------------------------------------ pausing (DESIGN.md §8.4)
+
+    readonly MenuFlyout _pauseMenu = new() { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
+
+    static IEnumerable<MenuFlyoutItem> PauseChoices()
+    {
+        foreach (var (text, time) in AppModel.PauseChoices)
+        {
+            var choice = new MenuFlyoutItem { Text = text };
+            choice.Click += (_, _) => Model.PauseFor(time);
+            yield return choice;
+        }
+    }
+
+    void FooterPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Settings.Paused) Model.SetPaused(false);
+        else _pauseMenu.ShowAt(FooterPause);
+    }
+
+    void Resume_Click(object sender, RoutedEventArgs e) => Model.SetPaused(false);
+
+    // ------------------------------------------------------------------ putting back what was overwritten (DESIGN.md §8.3)
+
+    void Undo_Click(object sender, RoutedEventArgs e) => Undo();
+
+    async void Undo()
+    {
+        if (await Model.UndoReplacedAsync()) Model.Show(Loc.S("ClipboardRestored"), NoticeTone.Success);
+    }
 
     void Settings_Click(object sender, RoutedEventArgs e)
     {
@@ -466,6 +565,192 @@ public sealed partial class FlyoutWindow : Window
 
     void Quit_Click(object sender, RoutedEventArgs e) => Host.Quit();
 
+    // ------------------------------------------------------------------ several items at once (DESIGN.md §8.2)
+
+    /// <summary>The items being selected, by the ids of their clips and in the order they were chosen; null: not selecting. The
+    /// selection of the list stays what the arrow keys move.</summary>
+    List<string>? _picks;
+    (ClipItem? Item, bool Tapped, long At) _lastClick;
+
+    public bool Picking => _picks is not null;
+
+    public bool IsPicked(ClipItem item) => _picks is { } picks && item.Ids.Any(picks.Contains);
+
+    /// <summary>Clicks select with Ctrl or Shift, and all of them once something is being selected.</summary>
+    bool ClickSelects => Picking || Down(VirtualKey.Control) || Down(VirtualKey.Shift);
+
+    void List_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (!ClickSelects) return;
+        for (var node = e.OriginalSource as DependencyObject; node is not null and not ButtonBase; node = VisualTreeHelper.GetParent(node))
+            if (node is ListViewItem { Content: ClipItem item })
+            {
+                ClickToPick(item, tapped: true);
+                return;
+            }
+    }
+
+    /// <summary>A click can arrive as Tapped, as ItemClick (the only one a screen reader causes) or as both, which count
+    /// once.</summary>
+    void ClickToPick(ClipItem item, bool tapped)
+    {
+        var now = Environment.TickCount64;
+        var repeated = _lastClick.Item == item && _lastClick.Tapped != tapped && now - _lastClick.At < 200;
+        _lastClick = repeated ? default : (item, tapped, now);
+        if (repeated) return;
+        if (Down(VirtualKey.Shift)) PickUpTo(item);
+        else Pick(item);
+        // Ctrl+click also takes the list's own selection away, which the arrow keys start from.
+        DispatcherQueue.TryEnqueue(() => { if (_flat.Contains(item)) List.SelectedItem = item; });
+    }
+
+    /// <summary>Selects an item or takes it out again; the first one starts selecting.</summary>
+    public void Pick(ClipItem item)
+    {
+        if (Model.IsLocked || !Model.CanSelect(item)) return;
+        _picks ??= [];
+        if (_picks.RemoveAll(item.Ids.Contains) == 0) _picks.Add(item.Id);
+        UpdatePicks();
+    }
+
+    /// <summary>Shift+click: everything from the last selected item, or from the current one, to this one.</summary>
+    void PickUpTo(ClipItem item)
+    {
+        var to = _flat.IndexOf(item);
+        var from = _picks is { Count: > 0 } ? _flat.FindIndex(i => i.Ids.Contains(_picks[^1])) : List.SelectedItem is ClipItem current ? _flat.IndexOf(current) : to;
+        if (Model.IsLocked || to < 0) return;
+        if (from < 0) from = to;
+        for (var i = from; ; i += Math.Sign(to - from))
+        {
+            AddPick(_flat[i]);
+            if (i == to) break;
+        }
+        UpdatePicks();
+    }
+
+    void PickAll()
+    {
+        foreach (var item in _flat) AddPick(item);
+        UpdatePicks();
+    }
+
+    void AddPick(ClipItem item)
+    {
+        if (!Model.CanSelect(item) || IsPicked(item)) return;
+        (_picks ??= []).Add(item.Id);
+    }
+
+    void EndPicking()
+    {
+        if (!Picking) return;
+        _picks = null;
+        UpdatePicks();
+    }
+
+    /// <summary>The selected items in the order they were chosen, without those that are gone or hidden again.</summary>
+    List<ClipItem> Picked()
+    {
+        var items = new Dictionary<string, ClipItem>();
+        foreach (var item in Model.Items)
+            foreach (var id in item.Ids) items[id] = item;
+        return (_picks ?? []).Select(items.GetValueOrDefault).OfType<ClipItem>().Distinct().Where(Model.CanSelect).ToList();
+    }
+
+    /// <summary>The bar in place of the footer, and the check marks of the rows that are built.</summary>
+    void UpdatePicks()
+    {
+        Footer.Visibility = Picking ? Visibility.Collapsed : Visibility.Visible;
+        PickBar.Visibility = Picking ? Visibility.Visible : Visibility.Collapsed;
+        if (Picking)
+        {
+            var items = Picked();
+            var count = Loc.F("SelectedCount", items.Count);
+            if (PickCount.Text != count)
+            {
+                PickCount.Text = count;
+                Narration.Say(PickCount, count);
+            }
+            PickCopy.IsEnabled = items.Any(i => i.Clip.Clip.IsText);
+            PickDelete.IsEnabled = items.Count > 0;
+            LayOutPickBar();
+        }
+        if (List.ItemsPanelRoot is not ItemsStackPanel panel) return;
+        for (var i = Math.Max(0, panel.FirstCacheIndex); i <= panel.LastCacheIndex; i++)
+            if (List.ContainerFromIndex(i) is ListViewItem { ContentTemplateRoot: ClipRowView row }) row.ShowPick();
+    }
+
+    /// <summary>"Copy together" gets a line of its own when it does not fit beside the rest (large text, long words).</summary>
+    void LayOutPickBar()
+    {
+        Place(ownLine: false);
+        PickBar.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        if (Root.ActualWidth > 0 && PickBar.DesiredSize.Width > Root.ActualWidth) Place(ownLine: true);
+        PickBar.InvalidateMeasure();
+
+        void Place(bool ownLine)
+        {
+            Grid.SetRow(PickCopy, ownLine ? 1 : 0);
+            Grid.SetColumn(PickCopy, ownLine ? 0 : 1);
+            Grid.SetColumnSpan(PickCopy, ownLine ? 4 : 1);
+            PickCopy.Margin = new Thickness(0, 0, ownLine ? 8 : 0, ownLine ? 4 : 0);
+        }
+    }
+
+    void PickCopy_Click(object sender, RoutedEventArgs e) => CopyPicked();
+
+    async void CopyPicked()
+    {
+        if (_busy || Model.IsLocked) return;
+        _busy = true;
+        try
+        {
+            if (!await Model.CopyTogetherAsync(Picked())) return;
+            EndPicking();
+            Search.Focus(FocusState.Programmatic);
+            // Otherwise it stays open to say how many were copied.
+            if (PastesAfterChoosing) await CloseAndPasteAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    void PickDelete_Click(object sender, RoutedEventArgs e) => DeletePicked();
+
+    async void DeletePicked()
+    {
+        var items = Picked();
+        if (items.Count == 0 || _keepOpen) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            RequestedTheme = ((FrameworkElement)Content).ActualTheme,
+            Content = new TextBlock { Text = Loc.F("DeleteSelectedTitle", items.Count), TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = Loc.S("Delete"),
+            CloseButtonText = Loc.S("Cancel"),
+            DefaultButton = ContentDialogButton.Close,
+        };
+        _keepOpen = true;
+        ContentDialogResult result;
+        try { result = await dialog.ShowAsync(); }
+        finally { _keepOpen = false; }
+        if (result != ContentDialogResult.Primary || Model.IsLocked) return;
+        Model.Delete(items);
+        EndPicking();
+    }
+
+    void PickCancel_Click(object sender, RoutedEventArgs e)
+    {
+        EndPicking();
+        Search.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>The menu key on a row. The menu belongs to the row's content, which does not have the focus.</summary>
+    void List_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        if (e.TryGetPosition(sender, out _) || e.OriginalSource is not ListViewItem { ContentTemplateRoot: ClipRowView { ContextFlyout: { } menu } row }) return;
+        menu.ShowAt(row);
+        e.Handled = true;
+    }
+
     // ------------------------------------------------------------------ snippets (DESIGN.md §7.1)
 
     void NewSnippet_Click(object sender, RoutedEventArgs e) => _ = EditSnippetAsync(null);
@@ -478,16 +763,20 @@ public sealed partial class FlyoutWindow : Window
         var box = new TextBox
         {
             Text = item?.Text ?? "", PlaceholderText = Loc.S("Snippet_Placeholder"), AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap, MinHeight = 120, MaxHeight = 220, MaxLength = 100_000,
+            TextWrapping = TextWrapping.Wrap, MinHeight = 100, MaxHeight = 180, MaxLength = 100_000,
         };
         ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
         AutomationProperties.SetName(box, Loc.S("NewSnippet"));
+        var content = new StackPanel { Spacing = 8 };
+        content.Children.Add(box);
+        content.Children.Add(new TextBlock { Text = Loc.S("InsertLabel"), FontSize = 12, Style = Themed.Style("TextSecondary"), TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(PlaceholderButtons(box));
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
             RequestedTheme = ((FrameworkElement)Content).ActualTheme,
             Title = Loc.S(item is null ? "NewSnippet" : "Edit"),
-            Content = box,
+            Content = content,
             PrimaryButtonText = Loc.S("Save"),
             CloseButtonText = Loc.S("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
@@ -503,6 +792,38 @@ public sealed partial class FlyoutWindow : Window
         var text = box.Text.Replace("\r\n", "\n").Replace('\r', '\n');
         var saved = item is null ? Model.SaveSnippet(text) : Model.EditSnippet(item, text);
         if (!saved) Model.Show(Loc.S("TooLarge"), NoticeTone.Warning);
+    }
+
+    /// <summary>"Fill in when copying" (DESIGN.md §8.5): each button puts its placeholder where the cursor is.</summary>
+    static Grid PlaceholderButtons(TextBox box)
+    {
+        var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+        (string Label, string Placeholder)[] buttons =
+        [
+            (Loc.S("InsertDate"), "{date}"), (Loc.S("InsertTime"), "{time}"), (Loc.S("InsertWeekday"), "{weekday}"), (Loc.S("InsertClipboard"), "{clipboard}"),
+        ];
+        for (var i = 0; i < 2; i++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            var (label, placeholder) = buttons[i];
+            var button = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            button.SetWrappingText(label);
+            button.Click += (_, _) =>
+            {
+                var at = box.SelectionStart;
+                box.SelectedText = placeholder;
+                box.Select(at + placeholder.Length, 0);
+                box.Focus(FocusState.Programmatic);
+            };
+            Grid.SetRow(button, i / 2);
+            Grid.SetColumn(button, i % 2);
+            grid.Children.Add(button);
+        }
+        return grid;
     }
 
     // ------------------------------------------------------------------ drag and drop (DESIGN.md §7.1)
@@ -540,7 +861,7 @@ public sealed partial class FlyoutWindow : Window
             e.Cancel = true;
             return;
         }
-        var c = item.Clip.Clip;
+        var c = Model.Filled(item.Clip.Clip);
         _draggingOut = true;
         e.Data.RequestedOperation = DataPackageOperation.Copy;
         if (c.IsText)

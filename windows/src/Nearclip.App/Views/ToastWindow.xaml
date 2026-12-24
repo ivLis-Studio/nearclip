@@ -13,6 +13,7 @@
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <Grid x:Name="IconGrid" Width="32" Height="32" VerticalAlignment="Center">
             <Ellipse x:Name="AccentCircle" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
@@ -49,5 +50,7 @@
                 <Image x:Name="Thumb" Stretch="UniformToFill" />
             </Grid>
         </Border>
+        <!-- Puts back what the new clip replaced (DESIGN.md §8.3) -->
+        <Button x:Name="UndoButton" Grid.Column="3" VerticalAlignment="Center" Click="Undo_Click" Visibility="Collapsed" />
     </Grid>
 </Window>

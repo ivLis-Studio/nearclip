@@ -283,7 +283,9 @@ public static partial class TextTools
     const string MonthNumber = "(1[0-2]|0?[1-9])";
     const string MonthName = @"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?" +
         @"|Nov(?:ember)?|Dec(?:ember)?)\.?";
-    const string Ordinal = @"(?:[s\u017f]t|nd|rd|th)?";
+    /// <summary>The reference reads English dates as ASCII, where no other letter counts as one.</summary>
+    const string AsciiLetter = "(?-i:[A-Za-z])";
+    const string Ordinal = "(?:st|nd|rd|th)?";
     const string YearAfter = "(?:,?[ ](20[0-9]{2})(?![0-9]))?";
 
     [GeneratedRegex(@"(?<![0-9])(20[0-9]{2})[ ]?[./-][ ]?" + MonthNumber + @"[ ]?[./-][ ]?" + Day + @"(?![0-9])\.?", RegexOptions.CultureInvariant, TimeLimit)]
@@ -292,10 +294,10 @@ public static partial class TextTools
     [GeneratedRegex(@"(?<![0-9])(?:(20[0-9]{2})[ ]?[년年][ ]?)?" + MonthNumber + "[ ]?[월月][ ]?" + Day + "[ ]?[일日号號]", RegexOptions.CultureInvariant, TimeLimit)]
     private static partial Regex DateEastAsian();
 
-    [GeneratedRegex("(?<!" + Letter + ")" + MonthName + "[ ]" + Day + Ordinal + "(?![0-9])" + YearAfter, NoCase, TimeLimit)]
+    [GeneratedRegex("(?<!" + AsciiLetter + ")" + MonthName + "[ ]" + Day + Ordinal + "(?![0-9])" + YearAfter, NoCase, TimeLimit)]
     private static partial Regex DateMonthFirst();
 
-    [GeneratedRegex("(?<![0-9])" + Day + Ordinal + "[ ]" + MonthName + "(?!" + Letter + ")" + YearAfter, NoCase, TimeLimit)]
+    [GeneratedRegex("(?<![0-9])" + Day + Ordinal + "[ ]" + MonthName + "(?!" + AsciiLetter + ")" + YearAfter, NoCase, TimeLimit)]
     private static partial Regex DateDayFirst();
 
     /// <summary>A time right behind a date.</summary>
