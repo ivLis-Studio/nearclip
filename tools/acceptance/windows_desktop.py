@@ -1,6 +1,6 @@
 """The Windows desktop for windows_ci.py: windows and screenshots, UI Automation, real mouse and keyboard input, the clipboard,
-and the display settings a test changes. Needs comtypes and Pillow."""
-import ctypes, sys, threading, time, winreg
+programs to paste into, and the display settings a test changes. Needs comtypes and Pillow."""
+import ctypes, http.server, json, os, struct, subprocess, sys, threading, time, winreg
 from ctypes import wintypes as w
 
 sys.coinit_flags = 0  # UI Automation clients belong in the multithreaded apartment.
@@ -12,6 +12,7 @@ from comtypes.gen import UIAutomationClient as uia
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
 
 _EnumProc = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
@@ -24,7 +25,8 @@ def _declare(lib, result, *signatures):
 
 
 _declare(user32, w.BOOL, ("SetProcessDpiAwarenessContext", w.LPVOID), ("IsWindowVisible", w.HWND), ("EnumWindows", _EnumProc, w.LPARAM),
-         ("SetCursorPos", w.INT, w.INT), ("PostMessageW", w.HWND, w.UINT, w.WPARAM, w.LPARAM), ("OpenClipboard", w.HWND), ("CloseClipboard",), ("EmptyClipboard",),
+         ("EnumChildWindows", w.HWND, _EnumProc, w.LPARAM),
+         ("PostMessageW", w.HWND, w.UINT, w.WPARAM, w.LPARAM), ("OpenClipboard", w.HWND), ("CloseClipboard",), ("EmptyClipboard",),
          ("SystemParametersInfoW", w.UINT, w.UINT, w.LPVOID, w.UINT), ("EnumDisplaySettingsW", w.LPCWSTR, w.DWORD, w.LPVOID))
 _declare(user32, w.HWND, ("GetForegroundWindow",), ("WindowFromPoint", w.POINT), ("GetAncestor", w.HWND, w.UINT), ("FindWindowW", w.LPCWSTR, w.LPCWSTR),
          ("CreateWindowExW", w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, w.INT, w.INT, w.INT, w.INT, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID))
@@ -34,12 +36,20 @@ _declare(user32, w.UINT, ("GetDpiForWindow", w.HWND), ("SendInput", w.UINT, w.LP
 _declare(user32, w.LONG, ("ChangeDisplaySettingsW", w.LPVOID, w.DWORD), ("QueryDisplayConfig", w.UINT, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID),
          ("GetDisplayConfigBufferSizes", w.UINT, w.LPVOID, w.LPVOID), ("DisplayConfigGetDeviceInfo", w.LPVOID), ("DisplayConfigSetDeviceInfo", w.LPVOID))
 _declare(user32, w.INT, ("GetWindowTextW", w.HWND, w.LPWSTR, w.INT), ("GetClassNameW", w.HWND, w.LPWSTR, w.INT),
-         ("GetClipboardFormatNameW", w.UINT, w.LPWSTR, w.INT))
+         ("GetClipboardFormatNameW", w.UINT, w.LPWSTR, w.INT), ("GetSystemMetrics", w.INT))
 _declare(user32, w.DWORD, ("GetWindowThreadProcessId", w.HWND, w.LPDWORD), ("GetClipboardSequenceNumber",))
+_declare(user32, ctypes.c_ssize_t, ("SendMessageW", w.HWND, w.UINT, ctypes.c_size_t, w.LPVOID))
+_declare(user32, w.SHORT, ("GetAsyncKeyState", w.INT))
 _declare(kernel32, w.HANDLE, ("GlobalAlloc", w.UINT, ctypes.c_size_t))
+_declare(kernel32, w.HANDLE, ("GetCurrentProcess",))
 _declare(kernel32, w.LPVOID, ("GlobalLock", w.HANDLE))
-_declare(kernel32, w.BOOL, ("GlobalUnlock", w.HANDLE))
+_declare(kernel32, w.BOOL, ("GlobalUnlock", w.HANDLE), ("GetExitCodeProcess", w.HANDLE, w.LPDWORD), ("TerminateProcess", w.HANDLE, w.UINT))
+_declare(kernel32, w.DWORD, ("WaitForSingleObject", w.HANDLE, w.DWORD))
 _declare(kernel32, ctypes.c_size_t, ("GlobalSize", w.HANDLE))
+_declare(advapi32, w.BOOL, ("OpenProcessToken", w.HANDLE, w.DWORD, w.LPVOID), ("ConvertStringSidToSidW", w.LPCWSTR, w.LPVOID),
+         ("CreateRestrictedToken", w.HANDLE, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.LPVOID, w.DWORD, w.LPVOID, w.LPVOID),
+         ("SetTokenInformation", w.HANDLE, w.INT, w.LPVOID, w.DWORD),
+         ("CreateProcessAsUserW", w.HANDLE, w.LPCWSTR, w.LPVOID, w.LPVOID, w.LPVOID, w.BOOL, w.DWORD, w.LPVOID, w.LPCWSTR, w.LPVOID, w.LPVOID))
 _declare(dwmapi, ctypes.c_long, ("DwmGetWindowAttribute", w.HWND, w.DWORD, w.LPVOID, w.DWORD))
 
 # Physical pixels everywhere, like the app.
@@ -114,6 +124,10 @@ def windows(process=None):
 
 def window_at(x, y):
     return Window(user32.GetAncestor(user32.WindowFromPoint(w.POINT(x, y)), 2))
+
+
+def in_front():
+    return Window(user32.GetForegroundWindow())
 
 
 def picture(rect=None):
@@ -201,8 +215,10 @@ class _Input(ctypes.Structure):
 
 
 KEYS = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "space": 0x20, "back": 0x08, "menu": 0x5D,
-        "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "pageup": 0x21, "pagedown": 0x22, "end": 0x23, "home": 0x24, "delete": 0x2E}
-_EXTENDED = {0x5B, 0x5D, *range(0x21, 0x29), 0x2E}
+        "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "pageup": 0x21, "pagedown": 0x22, "end": 0x23, "home": 0x24, "delete": 0x2E,
+        "insert": 0x2D, "plus": 0xBB, "minus": 0xBD}
+_EXTENDED = {0x5B, 0x5D, *range(0x21, 0x29), 0x2D, 0x2E}
+_MODIFIERS = {"ctrl", "alt", "shift", "win"}
 
 
 def _send(*events):
@@ -211,17 +227,28 @@ def _send(*events):
 
 
 def _press(code, up=False):
+    if not up:
+        _note(next((name for name in KEYS if KEYS[name] == code), chr(code)))
     _send(_Input(1, _Union(key=_Key(code, user32.MapVirtualKeyW(code, 0), (2 if up else 0) | (1 if code in _EXTENDED else 0), 0, None))))
 
 
-def keys(*chords, pause=0.12):
-    """keys("ctrl+a", "delete")"""
+def keys(*chords, pause=0.12, lead=0.03):
+    """keys("ctrl+a", "delete"). Ctrl goes down a moment before the letter, as it does with people. "ctrl+v+v" holds it for both."""
     for chord in chords:
-        codes = [KEYS.get(key) or ord(key.upper()) for key in chord.split("+")]
-        for code in codes:
+        names = chord.split("+")
+        held = [KEYS[name] for name in names if name in _MODIFIERS]
+        for code in held:
             _press(code)
-        time.sleep(0.03)
-        for code in reversed(codes):
+        if held:
+            time.sleep(lead)
+        for i, name in enumerate(name for name in names if name not in _MODIFIERS):
+            if i:
+                time.sleep(pause)
+            code = KEYS.get(name) or ord(name.upper())
+            _press(code)
+            time.sleep(0.03)
+            _press(code, up=True)
+        for code in reversed(held):
             _press(code, up=True)
         time.sleep(pause)
 
@@ -233,9 +260,12 @@ def type_text(text):
 
 
 def move(x, y):
-    user32.SetCursorPos(x, y)
-    # Nothing but a real movement tells a window that the pointer is over it.
-    _send(_Input(0, _Union(mouse=_Mouse(1, 0, 0, 1, 0, None))), _Input(0, _Union(mouse=_Mouse(-1, 0, 0, 1, 0, None))))
+    """Two steps like those of a real mouse, the second one to this point. SetCursorPos, or a step that is taken back at once, does not tell a
+    window that the pointer is over it."""
+    for near in (x - 1 if x else 1, x):
+        across, down = (at * 65536 // user32.GetSystemMetrics(side) + 1 for side, at in enumerate((near, y)))
+        _send(_Input(0, _Union(mouse=_Mouse(across, down, 0, 0x8001, 0, None))))
+        time.sleep(0.015)
 
 
 def click(x, y, button="left", holding=""):
@@ -245,12 +275,39 @@ def click(x, y, button="left", holding=""):
     time.sleep(0.08)
     for code in held:
         _press(code)
+    _note("click")
     _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, down, 0, None))))
-    time.sleep(0.05)
+    time.sleep(0.09)  # as long as a finger takes
     _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, up, 0, None))))
     time.sleep(0.05)
     for code in reversed(held):
         _press(code, up=True)
+
+
+def drag(start, end, before_drop=lambda: None):
+    """Presses the left button, moves in small steps like a hand, and lets go."""
+    move(*start)
+    time.sleep(0.2)
+    _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, 2, 0, None))))
+    try:
+        for step in range(1, 26):
+            time.sleep(0.02)
+            move(*(a + (b - a) * step // 25 for a, b in zip(start, end)))
+        time.sleep(0.2)
+        before_drop()
+    finally:
+        _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, 4, 0, None))))
+    time.sleep(0.3)
+
+
+def let_go():
+    """No key and no button is down any more, whatever came in between."""
+    for code in (0x10, 0x11, 0x12, 0x5B):
+        if user32.GetAsyncKeyState(code) < 0:
+            _press(code, up=True)
+    for code, up in ((1, 4), (2, 16)):
+        if user32.GetAsyncKeyState(code) < 0:
+            _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, up, 0, None))))
 
 
 def scroll(x, y, notches):
@@ -261,6 +318,10 @@ def scroll(x, y, notches):
 
 # ---------------------------------------------------------------------- clipboard
 
+# How password managers mark what other programs should leave alone.
+PRIVATE = "ExcludeClipboardContentFromMonitorProcessing"
+
+
 class Clipboard:
     """The clipboard as another program sees it. What it writes belongs to a window of its own, as a real copy does."""
 
@@ -269,6 +330,7 @@ class Clipboard:
         threading.Thread(target=self._window, args=(created,), daemon=True).start()
         created.wait(10)
         self._html = user32.RegisterClipboardFormatW("HTML Format")
+        self._private = user32.RegisterClipboardFormatW(PRIVATE)
 
     def _window(self, created):
         self._owner = user32.CreateWindowExW(0, "STATIC", "Copied here", 0, 0, 0, 0, 0, None, None, None, None)
@@ -305,13 +367,32 @@ class Clipboard:
         finally:
             user32.CloseClipboard()
 
-    def copy(self, text, html=None):
+    def copy(self, text, html=None, private=False):
         self._open()
         try:
             user32.EmptyClipboard()
             self._put(13, (text + "\0").encode("utf-16-le"))
             if html is not None:
                 self._put(self._html, _cf_html(html))
+            if private:
+                self._put(self._private, bytes(4))
+        finally:
+            user32.CloseClipboard()
+
+    def clear(self):
+        self._open()
+        try:
+            user32.EmptyClipboard()
+        finally:
+            user32.CloseClipboard()
+
+    def copy_files(self, *paths):
+        """Like Copy in File Explorer."""
+        self._open()
+        try:
+            user32.EmptyClipboard()
+            names = "".join(f"{path}\0" for path in paths) + "\0"
+            self._put(15, struct.pack("<Iiiii", 20, 0, 0, 0, 1) + names.encode("utf-16-le"))
         finally:
             user32.CloseClipboard()
 
@@ -331,6 +412,220 @@ def _cf_html(html):
     fragment = start + len(before)
     end = fragment + len(html.encode())
     return (head.format(start, end + len(after), fragment, end) + before + html + after + "\0").encode()
+
+
+class ClipboardReader:
+    """A program that reads the clipboard every time it changes, as clipboard managers do."""
+
+    def __enter__(self):
+        self._over = threading.Event()
+        self._thread = threading.Thread(target=self._read, args=(Clipboard(),), daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._over.set()
+        self._thread.join()
+
+    def _read(self, clipboard):
+        known = user32.GetClipboardSequenceNumber()
+        while not self._over.wait(0.03):
+            if user32.GetClipboardSequenceNumber() != known:
+                clipboard.text()
+                known = user32.GetClipboardSequenceNumber()
+
+
+class Timeline:
+    """When keys and buttons went down and when the clipboard changed, in milliseconds. An app that takes what is promised does not show."""
+    now = None
+
+    def __enter__(self):
+        self._events, self._over = [], False
+        Timeline.now = self
+        self._thread = threading.Thread(target=self._watch, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._over, Timeline.now = True, None
+        self._thread.join()
+
+    def _watch(self):
+        known = user32.GetClipboardSequenceNumber()
+        while not self._over:
+            number = user32.GetClipboardSequenceNumber()
+            if number != known:
+                self.note(f"+{number - known}")
+                known = number
+            time.sleep(0.001)
+
+    def note(self, what):
+        self._events.append((time.perf_counter(), what))
+
+    def __str__(self):
+        start = self._events[0][0] if self._events else 0
+        return " ".join(f"{what}@{(at - start) * 1000:.0f}" for at, what in self._events)
+
+
+def _note(what):
+    if Timeline.now:
+        Timeline.now.note(what)
+
+
+# ---------------------------------------------------------------------- a program with fewer rights
+
+class _Label(ctypes.Structure):
+    _fields_ = [("sid", w.LPVOID), ("attributes", w.DWORD)]
+
+
+class UserProcess:
+    """A program with the rights of a normal user, used like one of subprocess.Popen. This script has those of an administrator, and so has
+    everything else that it starts."""
+
+    def __init__(self, command, env):
+        token, limited, level, created = w.HANDLE(), w.HANDLE(), w.LPVOID(), (ctypes.c_uint64 * 3)()
+        startup = (w.DWORD * 26)(104)  # a STARTUPINFOW with nothing but its size
+        variables = "".join(f"{name}={value}\0" for name, value in env.items()) + "\0"
+        if not (advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x8B, ctypes.byref(token))  # to query, copy, change and assign it
+                and advapi32.CreateRestrictedToken(token, 0, 0, None, 0, None, 0, None, ctypes.byref(limited))
+                # The medium integrity level, that of everything started from the taskbar. TokenIntegrityLevel is 25.
+                and advapi32.ConvertStringSidToSidW("S-1-16-8192", ctypes.byref(level))
+                and advapi32.SetTokenInformation(limited, 25, ctypes.byref(_Label(level, 0x20)), ctypes.sizeof(_Label) + 12)
+                and advapi32.CreateProcessAsUserW(limited, None, ctypes.create_unicode_buffer(subprocess.list2cmdline(command)), None, None, False,
+                                                  0x08000400,  # CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT
+                                                  ctypes.create_string_buffer(variables.encode("utf-16-le")), None, startup, created)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        self._handle, self.pid = created[0], created[2] & 0xFFFFFFFF
+
+    def poll(self):
+        code = w.DWORD()
+        kernel32.GetExitCodeProcess(self._handle, ctypes.byref(code))
+        return None if code.value == 259 else code.value  # STILL_ACTIVE
+
+    def wait(self, timeout):
+        if kernel32.WaitForSingleObject(self._handle, int(timeout * 1000)):
+            raise subprocess.TimeoutExpired("this program", timeout)
+        return self.poll()
+
+    def kill(self):
+        kernel32.TerminateProcess(self._handle, 1)
+
+
+# ---------------------------------------------------------------------- programs to paste into
+
+class Notepad:
+    """Windows Notepad, empty and in front."""
+
+    def __enter__(self):
+        subprocess.Popen(["notepad.exe"])
+        self.window = wait("Notepad", lambda: next((x for x in windows() if x.kind == "Notepad"), None), 20)
+        time.sleep(1.5)
+        self.focus()
+        # It can open what was in it the last time.
+        keys("ctrl+a", "delete")
+        return self
+
+    def __exit__(self, *_):
+        subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+        time.sleep(0.5)
+
+    def focus(self):
+        left, top, right, bottom = self.window.rect
+        click(left + (right - left) // 4, (top + bottom) // 2)
+        wait("Notepad in front", lambda: self.in_front)
+
+    in_front = property(lambda self: in_front().handle == self.window.handle)
+
+    def paste_from_menu(self):
+        """A right click, and a click on Paste. Returns where these were."""
+        left, top, right, bottom = self.window.rect
+        place = left + (right - left) // 4, (top + bottom) // 2
+        click(*place, "right")
+        paste = wait("Paste in the menu", lambda: next((e for x in windows(self.window.process) for e in elements(x) if e.kind == "MenuItem" and e.name.startswith("Paste")), None))
+        time.sleep(0.7)
+        click(*paste.center)
+        time.sleep(0.5)
+        return place, paste.center
+
+    def text(self):
+        """What is written in it, with \\n between the lines."""
+        fields = []
+
+        def each(handle, _):
+            # The first one in newer versions.
+            if Window(handle).kind in ("RichEditD2DPT", "Edit"):
+                fields.append(handle)
+            return True
+
+        user32.EnumChildWindows(self.window.handle, _EnumProc(each), 0)
+        length = user32.SendMessageW(fields[0], 14, 0, None)  # WM_GETTEXTLENGTH
+        text = ctypes.create_unicode_buffer(length + 1)
+        user32.SendMessageW(fields[0], 13, length + 1, text)  # WM_GETTEXT
+        return text.value.replace("\r\n", "\n").replace("\r", "\n")
+
+
+class Form:
+    """A page in Edge with three fields and one for longer texts, which tells what is in them. One has the focus, also after a click anywhere.
+    reads: it looks at what is pasted itself, before the browser puts it into the field, as many pages do."""
+
+    PAGE = """<!doctype html><meta charset=utf-8><title>Nearclip form</title>
+<style>body{font:22px sans-serif;margin:40px} input,textarea{display:block;width:80%;margin:12px 0 28px;padding:8px;font-size:22px}</style>
+Name <input id=a> Phone <input id=b> Address <input id=c> Notes <textarea id=d rows=3></textarea>
+<script>
+let count = 0;
+const pasted = [], tell = () => fetch("/", {method: "POST", body: JSON.stringify({count: ++count, fields: [a, b, c, d].map(field => field.value), pasted})});
+onmousedown = e => { e.preventDefault(); FIRST.focus(); };
+oninput = tell;
+if (READS) addEventListener("paste", e => { pasted.push(e.clipboardData.getData("text/plain")); tell(); });
+FIRST.focus();
+tell();
+</script>"""
+
+    def __init__(self, first="a", reads=False, settled=True):
+        self.first, self.reads, self.settled = first, reads, settled
+
+    def __enter__(self):
+        self.state = None
+        form = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("content-type", "text/html")
+                self.end_headers()
+                self.wfile.write(form.PAGE.replace("FIRST", form.first).replace("READS", str(form.reads).lower()).encode())
+
+            def do_POST(self):
+                state = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                # Two of them can overtake each other.
+                if form.state is None or state["count"] > form.state["count"]:
+                    form.state = state
+                self.send_response(204)
+                self.end_headers()
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        edge = os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe")
+        subprocess.Popen([edge, "--no-first-run", "--new-window", f"http://127.0.0.1:{self._server.server_port}/"])
+        wait("page in Edge", lambda: self.state, 60)
+        self.window = wait("window of Edge", lambda: next((x for x in windows() if "Nearclip form" in x.title), None))
+        time.sleep(3 if self.settled else 0.2)
+        left, top, right, bottom = self.window.rect
+        click((left + right) // 2, top + (bottom - top) * 2 // 3)
+        wait("Edge in front", lambda: self.in_front)
+        return self
+
+    def __exit__(self, *_):
+        subprocess.run(["taskkill", "/f", "/im", "msedge.exe"], capture_output=True)
+        self._server.shutdown()
+        time.sleep(0.5)
+
+    in_front = property(lambda self: in_front().handle == self.window.handle)
+    fields = property(lambda self: self.state["fields"])
+    pasted = property(lambda self: self.state["pasted"])
 
 
 # ---------------------------------------------------------------------- display settings

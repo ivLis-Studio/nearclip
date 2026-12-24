@@ -24,6 +24,26 @@ else:
     print('Using headless CoreSimulator; this toolchain has no Simulator.app',flush=True)
 subprocess.run(['xcrun','simctl','bootstatus',args.sim,'-b'],check=True,timeout=600)
 subprocess.run(['xcrun','simctl','install',args.sim,target+'/Build/Products/Debug-iphonesimulator/NearclipShareHarness.app'],check=True)
+# testWhatIsNewIn17: a picture of a QR code, and a backup of a computer that is not in the group.
+qr=os.path.join(tempfile.mkdtemp(),'qr.png')
+subprocess.run(['xcrun','swift','-'],input='''
+import AppKit
+import CoreImage
+let filter = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data("https://example.com/menu".utf8)])!
+let code = filter.outputImage!.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
+let sheet = code.composited(over: CIImage(color: .white).cropped(to: code.extent.insetBy(dx: -60, dy: -60)))
+try NSBitmapImageRep(ciImage: sheet).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "%s"))
+'''%qr,text=True,check=True,timeout=120)
+backup=os.path.join(tempfile.mkdtemp(),'Old computer.nearclip')
+old=Peer('swift',shlex.quote(str(cli))+' --platform win','Old computer')
+try:
+    old.send(cmd='send_text',text='Copied long ago')
+    old.send(cmd='snippet',text='From the old computer')
+    old.expect('snippet',lambda e:e.get('ev')=='snippet')
+    old.send(cmd='backup',path=backup,password='correct horse')
+    made=old.expect('backup',lambda e:e.get('ev')=='backup',timeout=60)
+    assert made.get('clips')==2,made
+finally:old.quit()
 # Issue the short-lived pairing ticket only after compilation and simulator boot have completed.
 peer=Peer('swift',shlex.quote(str(cli))+' --platform win','CI Windows PC')
 try:
@@ -41,21 +61,45 @@ try:
                 time.sleep(3);peer.send(cmd='send_text',text='Copied on the computer meanwhile');return
             time.sleep(.2)
     threading.Thread(target=answer,daemon=True).start()
+    # testWhatIsNewIn17 asks for its items when it starts; before, they would push those of testPhoneFeatures off the screen. Later
+    # it asks for a file.
+    note,story,doomed='Goes into a folder','https://example.com/story','Delete this later';clip_ids={}
+    letter=os.path.join(tempfile.mkdtemp(),'From the computer.txt');Path(letter).write_text('A file from the computer')
+    def asked(text):
+        while peer.proc.poll() is None:
+            for e in list(peer.events):
+                if e.get('ev')=='clip' and e.get('text')==text:return e
+            time.sleep(.2)
+    def seventeen():
+        if not asked('testWhatIsNewIn17'):return
+        peer.send(cmd='send_text',text=note,app='Notes for Windows')
+        peer.send(cmd='send_text',text=story)
+        peer.send(cmd='send_image',path=qr,mime='image/png')
+        peer.send(cmd='send_text',text=doomed)
+        while not {note,story,doomed}<=clip_ids.keys():
+            before=len(peer.events);peer.send(cmd='list');time.sleep(.5)
+            for e in peer.events[before:]:
+                if e.get('ev')=='history':clip_ids.update((c['text'],c['id']) for c in e['clips'] if c.get('text'))
+        peer.send(cmd='title',id=clip_ids[story],title='A Story Worth Reading')
+        wish=asked('testWhatIsNewIn17 file')
+        if wish:peer.send(cmd='send_file',path=letter,peer=wish['src'])
+    threading.Thread(target=seventeen,daemon=True).start()
     peer.send(cmd='ticket');link=local_uri(peer.expect('ticket',lambda e:e.get('ev')=='ticket')['uri'])
     message='Nearclip simulator send validation'
     share_url='https://nearclip.invalid/share-acceptance/'+str(uuid.uuid4())
     share_text='Text from the native share-sheet host '+str(uuid.uuid4())
-    env=dict(os.environ,TEST_RUNNER_NC_PAIR_LINK=link,TEST_RUNNER_NC_SEND_TEXT=message,TEST_RUNNER_NC_LANG='en',TEST_RUNNER_NC_SHARE_URL=share_url,TEST_RUNNER_NC_SHARE_TEXT=share_text,TEST_RUNNER_NC_CI='1')
+    env=dict(os.environ,TEST_RUNNER_NC_PAIR_LINK=link,TEST_RUNNER_NC_SEND_TEXT=message,TEST_RUNNER_NC_LANG='en',TEST_RUNNER_NC_SHARE_URL=share_url,TEST_RUNNER_NC_SHARE_TEXT=share_text,TEST_RUNNER_NC_BACKUP=backup,TEST_RUNNER_NC_CI='1')
     target=os.environ.get('RUNNER_TEMP',tempfile.gettempdir())+'/ios-tests'
     command=['xcodebuild','test-without-building','-project',str(ROOT/'apple/Nearclip.xcodeproj'),'-scheme','NearclipiOS',
         '-configuration','Debug','-destination','platform=iOS Simulator,id='+args.sim,'-derivedDataPath',target,
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testOnboardingPairSyncAndSend',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testPhoneFeatures',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testShareFromNativeHost',
+        '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn17',
         '-parallel-testing-enabled','NO','-maximum-concurrent-test-simulator-destinations','1',
         '-test-timeouts-enabled','YES','-default-test-execution-time-allowance','300','-maximum-test-execution-time-allowance','600',
         'CODE_SIGNING_ALLOWED=YES','CODE_SIGN_IDENTITY=-']
-    subprocess.run(command,env=env,check=True,timeout=1200)
+    subprocess.run(command,env=env,check=True,timeout=1800)
     peer.expect('pairing test clip from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')=='Hello from Nearclip! This is a test clip.',timeout=15)
     peer.expect('text sent from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')==message,timeout=15)
     peer.expect('items copied together',lambda e:e.get('ev')=='clip' and e.get('text')==dinner+'\n'+article,timeout=15)
@@ -64,6 +108,12 @@ try:
     peer.expect('URL shared through UIKit',lambda e:e.get('ev')=='clip' and e.get('text')==share_url,timeout=15)
     peer.expect('text shared through UIKit',lambda e:e.get('ev')=='clip' and e.get('text')==share_text,timeout=15)
     peer.expect('image shared through UIKit',lambda e:e.get('ev')=='clip' and e.get('kind')=='image',timeout=15)
+    peer.expect('deletion after Undo was not used',lambda e:e.get('ev')=='deleted' and e.get('id')==clip_ids[doomed],timeout=15)
+    assert peer.expect('folder from the simulator',lambda e:e.get('ev')=='folder' and e.get('id')==clip_ids[note],timeout=15)['name']=='Recipes'
+    rules=peer.expect('rule from the simulator',lambda e:e.get('ev')=='rules' and any(r.get('device')==peer.id for r in e.get('items',[])),timeout=15)
+    assert 'file' not in next(r for r in rules['items'] if r['device']==peer.id)['kinds'],rules
+    peer.expect('pinned item of the restored backup',lambda e:e.get('ev')=='clip' and e.get('text')=='From the old computer',timeout=15)
+    assert not any(e.get('ev')=='clip' and e.get('text')=='Copied long ago' for e in peer.events), 'a restored item that is not pinned left the phone'
     assert not any(e.get('ev')=='clip' and e.get('text')==history_text for e in peer.events), 'history copy was sent back to the paired device'
     print('PASS simulator UI, persisted per-device controls, URL/text/image share extension and real peer delivery',flush=True)
 finally:

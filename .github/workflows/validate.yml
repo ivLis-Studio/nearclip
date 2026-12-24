@@ -105,10 +105,45 @@ jobs:
             ${{ runner.temp }}/ios-attachments/**
             /tmp/nearclip-ios-shots/*.png
             /tmp/nearclip-share-debug.log
+  mac-ui:
+    # The real app on the desktop of the runner, worked with keys and mouse in TextEdit, Preview, Safari and Chrome.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tailnet/go.mod
+          cache-dependency-path: tailnet/go.sum
+      - uses: actions/cache@v4
+        id: bridge
+        with:
+          path: apple/NearclipKit/Binaries/NCTailnet.xcframework
+          key: apple-bridge-${{ runner.arch }}-${{ hashFiles('tailnet/go.mod', 'tailnet/go.sum', 'tailnet/capi/**', 'tailnet/bridge/**', 'tailnet/include/**', 'tailnet/build.sh') }}
+      - if: steps.bridge.outputs.cache-hit != 'true'
+        run: tailnet/build.sh apple
+      - if: steps.bridge.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: apple/NearclipKit/Binaries/NCTailnet.xcframework
+          key: apple-bridge-${{ runner.arch }}-${{ hashFiles('tailnet/go.mod', 'tailnet/go.sum', 'tailnet/capi/**', 'tailnet/bridge/**', 'tailnet/include/**', 'tailnet/build.sh') }}
+      - run: command -v xcodegen || brew install xcodegen
+      - run: xcodegen generate --spec apple/project.yml
+      - name: Build the app and work it on the desktop
+        run: python3 -u tools/acceptance/mac_ci.py --shots "$RUNNER_TEMP/mac-shots"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Mac-screenshots-${{ matrix.os }}
+          path: ${{ runner.temp }}/mac-shots
   windows-ui:
     # The real app on the desktop of the runner, worked with mouse and keyboard and paired with peers on the same machine.
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v5
@@ -153,3 +188,54 @@ jobs:
         with:
           name: Microsoft-Store-MSIX
           path: ${{ runner.temp }}/store/*.msixbundle
+  android:
+    # The oldest Android that Nearclip runs on, and the newest.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 26, target: default }
+          - { api: 36, target: google_apis }
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tailnet/go.mod
+          cache-dependency-path: tailnet/go.sum
+      - name: Install the pinned Android NDK using the runner SDK
+        shell: bash
+        env:
+          ANDROID_NDK_VERSION: 30.0.16248370 # also in release.yml
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [[ ! -d "$sdk/ndk/$ANDROID_NDK_VERSION" ]]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" "ndk;$ANDROID_NDK_VERSION"
+          fi
+          echo "ANDROID_NDK_HOME=$sdk/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - run: tailnet/build.sh android
+      - run: android/gradlew -p android --no-daemon :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/acceptance/android_ci.sh android-results
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Android-${{ matrix.api }}
+          path: android-results
