@@ -50,16 +50,24 @@ final class NearclipFlowTests: XCTestCase {
         tap(button, until: { !button.exists }, line: line)
     }
 
+    private func turn(_ control: XCUIElement, on: Bool, line: UInt = #line) {
+        let wanted = on ? "1" : "0"
+        XCTAssertTrue(control.waitForExistence(timeout: 10), "there is no switch", line: line)
+        for _ in 0..<4 {
+            if control.value as? String == wanted { return }
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            if became("value == '\(wanted)'", control, timeout: 6) { return }
+        }
+        XCTFail("the switch does not move", line: line)
+    }
+
     private func openPairingLink(_ link: String, includeHistory: Bool = false) {
         open(link)
         let history = app.switches["pair.importHistory"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 10))
         XCTAssertEqual(history.value as? String, "0")
-        if includeHistory {
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            XCTAssertEqual(history.value as? String, "1")
-        }
-        app.buttons["pair.confirmLink"].tap()
+        if includeHistory { turn(history, on: true) }
+        close("pair.confirmLink")
     }
 
     private func open(_ link: String) {
@@ -88,35 +96,28 @@ final class NearclipFlowTests: XCTestCase {
         let start = app.buttons["onboarding.next"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         shot("01-welcome")
-        start.tap()
-        XCTAssertTrue(app.staticTexts["onboarding.network.title"].waitForExistence(timeout: 5))
+        tap(start) { app.staticTexts["onboarding.network.title"].exists }
         shot("02-network")
-        start.tap()
+        tap(start) { app.staticTexts["onboarding.codes.title"].exists }
         app.tap() // lets the interruption monitor handle a local-network alert, if any
         XCTAssertTrue(app.staticTexts["onboarding.codes.title"].waitForExistence(timeout: 5))
         shot("03-codes")
-        app.buttons["onboarding.codes.guide"].tap()
-        XCTAssertTrue(app.staticTexts["codes.guide.title"].waitForExistence(timeout: 5))
+        tap(app.buttons["onboarding.codes.guide"]) { app.staticTexts["codes.guide.title"].exists }
         shot("03b-codes-guide")
-        app.buttons["codes.guide.done"].tap()
-        start.tap()
-        XCTAssertTrue(app.buttons["onboarding.later"].waitForExistence(timeout: 5))
+        close("codes.guide.done")
+        tap(start) { app.buttons["onboarding.later"].exists }
         shot("04-add-devices")
-        app.buttons["onboarding.later"].tap()
-        XCTAssertTrue(app.buttons["home.addDevice"].waitForExistence(timeout: 5))
+        tap(app.buttons["onboarding.later"]) { app.buttons["home.addDevice"].exists }
         shot("05-home-empty")
 
         openPairingLink(link, includeHistory: true)
         let connected = app.staticTexts["join.success"]
         XCTAssertTrue(connected.waitForExistence(timeout: 30))
         shot("05-joined")
-        let sample = app.buttons["join.test.send"]
-        XCTAssertTrue(sample.waitForExistence(timeout: 5))
-        sample.tap()
         let sent = app.staticTexts["join.test.status"]
-        XCTAssertTrue(sent.waitForExistence(timeout: 8))
+        tap(app.buttons["join.test.send"]) { sent.exists }
         XCTAssertTrue(sent.label.contains("Test clip sent") || sent.label.contains("테스트 클립을 보냈어요"))
-        app.buttons["join.done"].tap()
+        close("join.done")
         tapIfExists(app.buttons["sheet.done"])
         // Catch-up brings the history of the other devices.
         XCTAssertTrue(app.buttons.matching(identifier: "clip.row").firstMatch.waitForExistence(timeout: 20))
@@ -148,17 +149,12 @@ final class NearclipFlowTests: XCTestCase {
             let send = app.switches["policy.send"]
             tap(peer) { send.exists }
             XCTAssertEqual(send.value as? String, "1")
-            send.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: send)
-            XCTAssertEqual(XCTWaiter().wait(for: [disabled], timeout: 5), .completed)
+            turn(send, on: false)
             shot("09b-device-policy")
             close("policy.done")
             tap(peer) { send.exists }
             XCTAssertEqual(app.switches["policy.send"].value as? String, "0")
-            let restored = app.switches["policy.send"]
-            restored.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: restored)
-            XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed)
+            turn(send, on: true)
             close("policy.done")
         }
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -247,7 +243,7 @@ final class NearclipFlowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Show QR code"].waitForExistence(timeout: 5))
         sleep(1)
         shot("73-qr")
-        app.buttons["sheet.done"].tap()
+        close("sheet.done")
 
         // The system's event editor, filled in.
         choose("Add to calendar", in: date, picture: "74-date-menu")
@@ -259,13 +255,14 @@ final class NearclipFlowTests: XCTestCase {
         tapIfExists(app.buttons["Discard Changes"], timeout: 3)
 
         // What the computer copies next takes the place of this copy, and Undo brings it back.
-        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        XCTAssertTrue(became("hittable == true", date), "the event editor stays")
         date.tap()
         openMenu(of: link)
         let openOn = app.buttons["Open on…"]
         XCTAssertTrue(openOn.waitForExistence(timeout: 5), "the computer is not offered")
-        openOn.tap()
-        app.buttons["CI Windows PC"].firstMatch.tap()
+        let computer = app.buttons["CI Windows PC"].firstMatch
+        tap(openOn) { computer.exists }
+        tap(computer) { !computer.exists }
         let undo = app.buttons["toast.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 20), "no Undo after a copy from the computer")
         shot("76-undo")
@@ -276,47 +273,43 @@ final class NearclipFlowTests: XCTestCase {
         // A snippet that fills in the date.
         app.buttons["Pinned"].firstMatch.tap()
         sleep(1)
-        app.buttons["history.newSnippet"].firstMatch.tap()
         let editor = app.textViews["snippet.text"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        tap(app.buttons["history.newSnippet"].firstMatch) { editor.exists }
         editor.tap()
         editor.typeText("See you on ")
         app.buttons["snippet.insert.date"].tap()
-        XCTAssertEqual(editor.value as? String, "See you on {date}")
+        XCTAssertTrue(became("value == 'See you on {date}'", editor), editor.value as? String ?? "")
         shot("77-snippet")
-        app.buttons["snippet.save"].tap()
+        close("snippet.save")
         XCTAssertTrue(row("See you on {date}").waitForExistence(timeout: 5))
         app.buttons["All"].firstMatch.tap()
 
         // Battery, and the connection check.
-        app.buttons["home.devices"].tap()
-        XCTAssertTrue(app.collectionViews["devices.list"].waitForExistence(timeout: 5))
+        tap(app.buttons["home.devices"]) { app.collectionViews["devices.list"].exists }
         XCTAssertTrue(app.staticTexts["Charging, 64%"].waitForExistence(timeout: 10) || app.otherElements["Charging, 64%"].exists)
-        app.buttons["devices.check"].tap()
+        tap(app.buttons["devices.check"]) { app.buttons["check.done"].exists }
         XCTAssertTrue(app.staticTexts["CI Windows PC"].waitForExistence(timeout: 15))
         sleep(2)
         shot("78-check")
-        app.buttons["check.done"].tap()
+        close("check.done")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // Settings: a pause of 15 minutes, and back.
-        app.buttons["home.settings"].tap()
         let pause = app.switches["Pause syncing"]
-        XCTAssertTrue(pause.waitForExistence(timeout: 5))
-        pause.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let length = app.buttons["settings.pauseLength"]
-        XCTAssertTrue(length.waitForExistence(timeout: 5))
-        length.tap()
-        app.buttons["For 15 minutes"].tap()
+        tap(app.buttons["home.settings"]) { pause.exists }
+        turn(pause, on: true)
+        let length = app.buttons["settings.pauseLength"], quarter = app.buttons["For 15 minutes"]
+        tap(length) { quarter.exists }
+        tap(quarter) { !quarter.exists }
         let timed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'resumes at'"), object: length)
-        XCTAssertEqual(XCTWaiter().wait(for: [timed], timeout: 5), .completed, length.label)
+        XCTAssertEqual(XCTWaiter().wait(for: [timed], timeout: 10), .completed, length.label)
         shot("79-paused")
-        pause.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        turn(pause, on: false)
         app.swipeUp()
         shot("80-settings")
         app.swipeUp()
         shot("81-settings-history")
-        app.buttons["sheet.done"].tap()
+        close("sheet.done")
     }
 
     /// A single look at an element can take several seconds on a busy machine.
@@ -453,8 +446,7 @@ final class NearclipFlowTests: XCTestCase {
         tap(app.buttons["home.devices"]) { peer.exists }
         let files = app.switches["rule.file"]
         tap(peer) { files.exists }
-        files.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        XCTAssertTrue(became("value == '0'", files))
+        turn(files, on: false)
         shot("95-rule")
         close("policy.done")
         XCTAssertTrue(became("label == 'Text, Links, Images, Verification codes'", app.staticTexts["device.rule"]))
