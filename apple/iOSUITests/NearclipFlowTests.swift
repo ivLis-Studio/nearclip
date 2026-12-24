@@ -151,6 +151,139 @@ final class NearclipFlowTests: XCTestCase {
         shot("11-add-device")
     }
 
+    private func row(_ text: String, without other: String = "\u{0}") -> XCUIElement {
+        app.buttons.matching(identifier: "clip.row")
+            .matching(NSPredicate(format: "label CONTAINS %@ AND NOT label CONTAINS %@", text, other)).firstMatch
+    }
+
+    private var toast: XCUIElement { app.descendants(matching: .any)["toast"] }
+
+    /// The animation of an open context menu never counts as finished, so XCTest waits a minute at every step with one. This
+    /// test waits for the elements it needs itself.
+    private func stopWaitingForAnimations() {
+        guard let process = NSClassFromString("XCUIApplicationProcess") else { return }
+        if let m = class_getInstanceMethod(process, Selector(("waitForQuiescenceIncludingAnimationsIdle:"))) {
+            let skip: @convention(block) (AnyObject, Bool) -> Void = { _, _ in }
+            method_setImplementation(m, imp_implementationWithBlock(skip))
+        }
+        if let m = class_getInstanceMethod(process, Selector(("waitForQuiescenceIncludingAnimationsIdle:isPreEvent:"))) {
+            let skip: @convention(block) (AnyObject, Bool, Bool) -> Void = { _, _, _ in }
+            method_setImplementation(m, imp_implementationWithBlock(skip))
+        }
+    }
+
+    /// Opens the menu of an item and chooses an entry; `name` keeps a picture of the menu.
+    private func choose(_ title: String, in row: XCUIElement, picture name: String? = nil) {
+        row.press(forDuration: 1.2)
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "no \(title) in the menu")
+        sleep(1)
+        if let name { shot(name) }
+        for _ in 0..<3 where !entry.isHittable { app.buttons["Copy"].firstMatch.swipeUp() }
+        entry.tap()
+        sleep(1)
+    }
+
+    /// What is new in 1.6 (DESIGN.md §8), on the app that testOnboardingPairSyncAndSend has paired. The peer of
+    /// tools/acceptance/ios_ci.py sent a link and a text with a date, and answers an opened link with a copy of its own.
+    func testPhoneFeatures() throws {
+        executionTimeAllowance = 600
+        app.launchArguments = language()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        stopWaitingForAnimations()
+        // Not the row with both, once they were copied together.
+        let link = row("example.com", without: "Dinner"), date = row("Dinner on December 31", without: "example.com")
+        XCTAssertTrue(link.waitForExistence(timeout: 20))
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+
+        // Several items at once.
+        choose("Select", in: date)
+        let together = app.buttons["pick.copy"]
+        XCTAssertTrue(together.waitForExistence(timeout: 5))
+        link.tap()
+        shot("70-select")
+        together.tap()
+        XCTAssertTrue(toast.waitForExistence(timeout: 5))
+        XCTAssertTrue(toast.label.contains("Copied together: 2"), toast.label)
+        shot("71-copied-together")
+
+        // A link as a QR code, and on the computer.
+        choose("Show QR code", in: link, picture: "72-link-menu")
+        XCTAssertTrue(app.navigationBars["Show QR code"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("73-qr")
+        app.buttons["sheet.done"].tap()
+
+        // The system's event editor, filled in.
+        choose("Add to calendar", in: date, picture: "74-date-menu")
+        let title = app.textFields.matching(NSPredicate(format: "value CONTAINS %@", "Dinner on December 31")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "the event editor did not open")
+        shot("75-event")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tapIfExists(app.buttons["Discard Changes"], timeout: 3)
+
+        // What the computer copies next takes the place of this copy, and Undo brings it back.
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        date.tap()
+        link.press(forDuration: 1.2)
+        let openOn = app.buttons["Open on…"]
+        XCTAssertTrue(openOn.waitForExistence(timeout: 5), "the computer is not offered")
+        openOn.tap()
+        app.buttons["CI Windows PC"].firstMatch.tap()
+        let undo = app.buttons["toast.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 20), "no Undo after a copy from the computer")
+        shot("76-undo")
+        undo.tap()
+        let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'earlier copy'"), object: toast)
+        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 5), .completed)
+
+        // A snippet that fills in the date.
+        app.buttons["Pinned"].firstMatch.tap()
+        sleep(1)
+        app.buttons["history.newSnippet"].firstMatch.tap()
+        let editor = app.textViews["snippet.text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap()
+        editor.typeText("See you on ")
+        app.buttons["snippet.insert.date"].tap()
+        XCTAssertEqual(editor.value as? String, "See you on {date}")
+        shot("77-snippet")
+        app.buttons["snippet.save"].tap()
+        XCTAssertTrue(row("See you on {date}").waitForExistence(timeout: 5))
+        app.buttons["All"].firstMatch.tap()
+
+        // Battery, and the connection check.
+        app.buttons["home.devices"].tap()
+        XCTAssertTrue(app.collectionViews["devices.list"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Charging, 64%"].waitForExistence(timeout: 10) || app.otherElements["Charging, 64%"].exists)
+        app.buttons["devices.check"].tap()
+        XCTAssertTrue(app.staticTexts["CI Windows PC"].waitForExistence(timeout: 15))
+        sleep(2)
+        shot("78-check")
+        app.buttons["check.done"].tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // Settings: a pause of 15 minutes, and back.
+        app.buttons["home.settings"].tap()
+        let pause = app.switches["Pause syncing"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        let length = app.buttons["settings.pauseLength"]
+        XCTAssertTrue(length.waitForExistence(timeout: 5))
+        length.tap()
+        app.buttons["For 15 minutes"].tap()
+        let timed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'resumes at'"), object: length)
+        XCTAssertEqual(XCTWaiter().wait(for: [timed], timeout: 5), .completed, length.label)
+        shot("79-paused")
+        pause.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.swipeUp()
+        shot("80-settings")
+        app.swipeUp()
+        shot("81-settings-history")
+        app.buttons["sheet.done"].tap()
+    }
+
     /// Exercises the real system share extension, hosted by Safari, against the same paired CLI peer.
     func testShareFromSafari() throws {
         let url = try XCTUnwrap(ProcessInfo.processInfo.environment["NC_SHARE_URL"])

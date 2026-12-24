@@ -4,15 +4,24 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import studio.ivlis.nearclip.R
+import studio.ivlis.nearclip.core.engine.OpenUrl
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.TextAction
 import studio.ivlis.nearclip.runtime.InstantCapture
 import studio.ivlis.nearclip.runtime.SendOutcome
 import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 object Actions {
     fun share(context: Context, clip: Clip, file: File?) {
@@ -33,6 +42,53 @@ object Actions {
         true
     } catch (_: Exception) {
         false
+    }
+
+    /**
+     * Opens a link another device sent (DESIGN §8.1): a web link in the browser, a number in the dialer, which does not call by
+     * itself. Null for everything else, whatever the engine let through.
+     */
+    fun linkIntent(url: String): Intent? = when {
+        // Browsers register for the scheme in lower case.
+        OpenUrl.isLink(url) -> Intent(Intent.ACTION_VIEW, url.toUri().normalizeScheme()).addCategory(Intent.CATEGORY_BROWSABLE)
+        OpenUrl.isCall(url) -> dial(url.substringAfter(':'))
+        else -> null
+    }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    private fun dial(number: String) = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))
+
+    /** Does what a text offers (DESIGN §8.1): dial, write a mail, look at a map, open a link or prepare a calendar event. */
+    fun perform(context: Context, action: TextAction, text: String): Boolean {
+        val intent = when (action.kind) {
+            TextAction.Kind.PHONE -> dial(action.value)
+            TextAction.Kind.EMAIL -> Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", action.value, null))
+            TextAction.Kind.ADDRESS -> Intent(Intent.ACTION_VIEW, ("geo:0,0?q=" + Uri.encode(action.value)).toUri())
+            TextAction.Kind.URL -> return openLink(context, action.value)
+            TextAction.Kind.DATE -> newEvent(action.value, text)
+        }
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            // Phones without a maps app still have a browser.
+            action.kind == TextAction.Kind.ADDRESS && openLink(context, "https://www.google.com/maps/search/?api=1&query=" + Uri.encode(action.value))
+        }
+    }
+
+    /** A new event at a date found in [text], titled with its first line: an hour long, or all day without a time. The user saves it. */
+    internal fun newEvent(value: String, text: String): Intent {
+        val date = LocalDate.parse(value.take(10))
+        val time = if (value.length > 10) LocalTime.parse(value.drop(11)) else null
+        val zone = ZoneId.systemDefault()
+        // Some calendars read the start of an all-day event in local time and others in UTC: at this moment it is that day in both.
+        val begin: Instant = if (time != null) date.atTime(time).atZone(zone).toInstant()
+        else maxOf(date.atStartOfDay(zone).toInstant(), date.atStartOfDay(ZoneOffset.UTC).toInstant())
+        val title = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        return Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.Events.TITLE, Format.shortened(title, 80))
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin.toEpochMilli())
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, begin.toEpochMilli() + 60 * 60_000L)
+            .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, time == null)
     }
 
     /**

@@ -144,6 +144,8 @@ public struct StoredClip: Codable, Hashable, Identifiable, Sendable {
     public var pinTs: Int64?
     /// Why the addressed recipient did not take this manual clip (§12.3): `policy`, `images` or another value.
     public var refused: String?
+    /// Text recognized in an image, for searching (§13.4). nil: not read yet; empty: read, nothing usable in it.
+    public var imageText: String?
     /// `html`/`rtf` are kept in a side file on disk (in memory they are always present).
     var formatFile: Bool?
 
@@ -172,6 +174,8 @@ public struct PairPrompt: Hashable, Sendable {
     public var platform: String
     public var code: String
     public var merge = false
+    /// Merging: names of this group's members that are away and follow when they reconnect (PROTOCOL.md §5.3).
+    public var waiting: [String] = []
 }
 
 /// `nearclip://pair?…` (PROTOCOL.md §5.1).
@@ -276,6 +280,48 @@ public struct StorageUsage: Equatable, Sendable {
     public var imageBytes: Int64
 }
 
+/// What became of a link sent to another device (PROTOCOL.md §13.2).
+public enum OpenResult: String, Sendable {
+    case opened
+    /// The user has to tap a notification there first.
+    case tap
+    /// The device does not open this link, or none from here.
+    case refused
+    /// The system there could not open it, or no answer came.
+    case failed
+}
+
+/// Another device asks this one to open a link. The engine has checked it; the app answers with `answerOpen` (§13.2).
+public struct OpenRequest: Hashable, Identifiable, Sendable {
+    public var id, url, from: String
+}
+
+/// Battery level in percent (§13.3).
+public struct BatteryStatus: Hashable, Sendable {
+    public var level: Int
+    public var charging: Bool
+    public init(level: Int, charging: Bool) { self.level = level; self.charging = charging }
+}
+
+/// How a device is connected, or why it is not (§13.6).
+public struct ConnectionCheck: Hashable, Identifiable, Sendable {
+    public enum State: String, Sendable {
+        case connected
+        /// Follows a merge the next time it connects.
+        case waiting
+        /// Uses another key: it needs pairing again.
+        case pairing
+        /// Seen on this network, but no connection opens.
+        case blocked
+        case missing
+    }
+
+    public var id: String
+    public var state: State
+    /// Set when connected.
+    public var route: PeerRoute?
+}
+
 public enum NodeEvent: Sendable {
     case fileTransfersChanged
     /// Every file of a copied batch arrived (§12.7).
@@ -304,6 +350,10 @@ public enum NodeEvent: Sendable {
     case nearbyChanged([NearbyDevice])
     case left(reason: String)
     case tooLarge(kind: String)
+    /// Another device wants a link opened here (§13.2): open it and call `answerOpen`.
+    case openRequest(OpenRequest)
+    /// Battery level of a connected device (§13.3); nil when it is no longer known.
+    case peerStatus(String, BatteryStatus?)
     /// The embedded Tailscale node changed state (remote connection).
     case tailnetChanged(TailnetStatus)
     case log(String)
@@ -328,5 +378,9 @@ public struct NodeSnapshot: Sendable {
     public var tailnet: TailnetStatus
     /// Members that need pairing again (§12.8): id → `rekey` or `mismatch`.
     public var repair: [String: String]
+    /// Battery levels of connected members that have a battery (§13.3).
+    public var batteries: [String: BatteryStatus]
+    /// Members that still have to follow a merge (§5.3).
+    public var waiting: Set<String>
 }
 

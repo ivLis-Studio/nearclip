@@ -94,6 +94,7 @@ public sealed partial class NearclipNode
             uint index = 0;
             for (var offset = 0; offset < blob.Length; offset += Wire.ChunkSize, index++)
                 s.SendChunk(c.Id, index, blob.AsSpan(offset, Math.Min(Wire.ChunkSize, blob.Length - offset)));
+            if (stored is not null) SendImageText([stored], s);
         }
         else
         {
@@ -166,7 +167,7 @@ public sealed partial class NearclipNode
 
     internal void SessionChunk(PeerSession s, string clipId, uint index, ReadOnlyMemory<byte> data)
     {
-        if (s.Retired || HandleFileChunk(s, clipId, index, data) || s.SkipBlobs.Contains(clipId) || !s.PendingBlobs.TryGetValue(clipId, out var p)) return;
+        if (s.Retired || s.Handover is not null || HandleFileChunk(s, clipId, index, data) || s.SkipBlobs.Contains(clipId) || !s.PendingBlobs.TryGetValue(clipId, out var p)) return;
         var size = p.Clip.Size ?? 0;
         if (index != p.Next || data.Length == 0 || data.Length > Wire.ChunkSize || p.Data.Length + data.Length > size)
         {
@@ -380,11 +381,12 @@ public sealed partial class NearclipNode
     {
         var now = Now();
         var gid = GroupId;
-        // clear1 peers get every entry's age (§12.2), pin1 peers its pin state (§12.4).
+        // clear1 peers get every entry's age (§12.2), pin1 peers its pin state (§12.4), imgtext1 peers hear which images were read (§13.4).
         InvEntry Entry(StoredClip c) => new(c.Id, c.OrderingTs,
             s.SupportsClear ? now - Math.Min(c.OrderingTs, now) : null,
             s.SupportsPins && c.PinTs > 0 ? c.Pinned : null,
-            s.SupportsPins && c.PinTs > 0 ? c.PinTs : null);
+            s.SupportsPins && c.PinTs > 0 ? c.PinTs : null,
+            s.SupportsImageText && c.ImageText is not null ? true : null);
         var eligible = _store.History.Where(c => c.GroupId == gid && !c.LocalOnly && CanSend(c.Clip, s)).ToList();
         var regular = eligible.Where(c => c.OrderingTs >= now - 7 * Wire.DayMs).Take(200).ToList();
         var clips = regular.Select(Entry).ToList();
@@ -406,7 +408,7 @@ public sealed partial class NearclipNode
 
     static List<InvEntry> ReadInventory(JsonElement o) =>
         Arr(o, "clips").Where(x => x.ValueKind == JsonValueKind.Object && Guid.TryParseExact(Str(x, "id"), "D", out _))
-            .Select(x => new InvEntry(Ids.Norm(Str(x, "id")), Long(x, "ts") ?? 0, Long(x, "ageMs"), Bool(x, "pinned"), Long(x, "pinTs")))
+            .Select(x => new InvEntry(Ids.Norm(Str(x, "id")), Long(x, "ts") ?? 0, Long(x, "ageMs"), Bool(x, "pinned"), Long(x, "pinTs"), Bool(x, "txt")))
             .ToList();
 
     void HandleInventory(JsonElement o, PeerSession s)
@@ -442,6 +444,8 @@ public sealed partial class NearclipNode
             .Distinct()
             .ToList();
         if (want.Count > 0) s.SendJson(Want(want));
+        // The peer has these images and no text for them (§13.4).
+        SendImageText(advertised.Where(x => x.Read != true).Select(x => x.Id).Distinct().Select(_store.Get).OfType<StoredClip>(), s);
     }
 
     void HandleWant(JsonElement o, PeerSession s)
@@ -506,6 +510,7 @@ public sealed partial class NearclipNode
         foreach (var (id, s) in _online.ToList()) if (!removed.Contains(id) && s != source && s.SupportsRekey) s.SendJson(message);
         SetGroupKey(key);
         MergeMembers(members, source);
+        PrunePrevious();
         _store.SaveNow();
         foreach (var s in _sessions.ToList()) { s.Retired = true; s.Bye("rekey"); }
         RefreshAdvertisement();
@@ -545,6 +550,7 @@ public sealed partial class NearclipNode
         if (changed.Count > 0)
         {
             _store.SaveSoon();
+            PrunePrevious();
             foreach (var r in changed.Where(r => r.Removed))
                 if (_online.TryGetValue(r.Id, out var s)) s.Bye("removed");
             foreach (var (pid, s) in _online.ToList())
@@ -558,11 +564,10 @@ public sealed partial class NearclipNode
         if (mustLeave) Leave("removed", announce: false);
     }
 
-    void SwitchGroup(string id, byte[] key)
+    void SwitchGroup(string id, byte[] key, PreviousGroup? leaving = null)
     {
-        var old = _store.State.GroupId;
         _o.SecretStore.Save(key, "group-key-" + id);
-        if (old != id) _o.SecretStore.Delete("group-key-" + old);
+        KeepPrevious(id, leaving);
         _store.State.GroupId = id;
         DiscardInactiveTransfers();
         _store.State.JoinedAt = Now();
@@ -588,6 +593,7 @@ public sealed partial class NearclipNode
             s.Detached = true;
             s.Bye(reason == "removed" ? "shutdown" : "leaving");
         }
+        foreach (var id in _online.Keys.ToList()) ForgetSession(id);
         _online.Clear();
         _dialing.Clear();
         _backoff.Clear();
@@ -656,15 +662,11 @@ public sealed partial class NearclipNode
         return true;
     }
 
-    // Offline members still belong to the group. Only a known peer may request a repair.
-    bool HasPeers => _store.Members.Values.Any(m => m.Id != DeviceId && !m.Removed);
-    internal bool NeedsInvite(string id) => HasPeers && _store.Members.GetValueOrDefault(id) is not { Removed: false };
-
     public void ConfirmOffer(string code) => Q.Post(() =>
     {
         if (_joinSession is not { Phase: PeerSession.SessionPhase.ConfirmOffer, IsClosing: false } s ||
             s.Sas != code || !_joining) return;
-        if (s.OfferedGroup != GroupId || !NeedsInvite(s.PeerId!) || !RosterMatches(s.LocalGroup) || (s.Merging && !ValidMerge(s))) { s.Fail(NearclipException.Remote("group_conflict")); return; }
+        if (s.OfferedGroup != GroupId || !RosterMatches(s) || (s.Merging && !ValidMerge(s))) { s.Fail(NearclipException.Remote("group_changed")); return; }
         s.OnPairResult = null;
         _joining = false;
         _joinSession = null;
@@ -678,15 +680,16 @@ public sealed partial class NearclipNode
             s.Close();
             return;
         }
-        if (s.ReceivedOffer && (_joining || (HasPeers && !ValidMerge(s))))
+        if (s.ReceivedOffer && (_joining || !CanAccept(s)))
         {
-            s.SendJson(Error("group_conflict"), thenClose: true);
+            s.SendJson(Error(_joining ? "busy" : "group_changed"), thenClose: true);
             return;
         }
         var rec = s.PeerRecord;
         var name = !string.IsNullOrEmpty(rec?.Name) ? rec!.Name : s.PeerName ?? "";
         var pf = !string.IsNullOrEmpty(rec?.Platform) ? rec!.Platform : s.PeerPlatform ?? "";
-        Emit(new NodeEvent.PairPromptShown(new PairPrompt(pid, s.Merging ? MergeNames(s) : name, pf, s.Sas ?? "", s.Merging)));
+        Emit(new NodeEvent.PairPromptShown(new PairPrompt(pid, s.Merging ? MergeNames(s) : name, pf, s.Sas ?? "", s.Merging,
+            s.Merging ? WaitingNames(s) : null)));
     }
 
     internal void InviterAccept(PeerSession s)
@@ -700,8 +703,15 @@ public sealed partial class NearclipNode
         var existing = _store.Members.GetValueOrDefault(pid);
         rec = rec with { Id = pid, AddedAt = now, UpdatedAt = Math.Max(now, (existing?.UpdatedAt ?? 0) + 1), Removed = false };
         var added = new List<MemberRecord> { rec };
-        if (s.Merging)
-            added.AddRange(s.OtherGroup.Where(m => m.Id != pid).Select(m => m with { AddedAt = now, UpdatedAt = Math.Max(m.UpdatedAt, now) }));
+        if (s.Merging) added.AddRange(s.OtherGroup.Where(m => m.Id != pid).Select(Incoming));
+        MemberRecord Incoming(MemberRecord m)
+        {
+            var known = _store.Members.GetValueOrDefault(m.Id);
+            // Listed in both groups: the device may be in this one, so the token it uses here stays (§5.3).
+            if (known is { Removed: false })
+                return (m.UpdatedAt > known.UpdatedAt ? m : known) with { HistoryToken = known.HistoryToken, AddedAt = known.AddedAt };
+            return m with { AddedAt = now, UpdatedAt = Math.Max(Math.Max(m.UpdatedAt, now), (known?.UpdatedAt ?? 0) + 1) };
+        }
         foreach (var m in added)
         {
             _store.Members[m.Id] = m;
@@ -720,7 +730,18 @@ public sealed partial class NearclipNode
         Emit(MembersEvent());
         if (s.OfferedGroup != null && s.DialedEndpoint is { } ep) _store.State.Endpoints[pid] = [ep];
         Emit(new NodeEvent.Paired(GroupId, pid, rec.Name, rec.Platform, s.OfferedGroup != null));
-        if (s.OfferedGroup != null) DialMember(pid, DialCandidates(pid));
+        if (s.OfferedGroup != null) DialNow(pid);
+    }
+
+    /// <summary>Dials a member whose address was just learned. An attempt at an old address may still be waiting for its
+    /// timeout.</summary>
+    void DialNow(string pid)
+    {
+        foreach (var old in _sessions.Where(x => x.Role == PeerSession.SessionRole.Client && x.Mode == PeerSession.SessionMode.Member &&
+                     x.ExpectedPeerId == pid && !x.IsMember).ToList()) old.Close();
+        _dialing.Remove(pid);
+        _backoff.Remove(pid);
+        DialMember(pid, DialCandidates(pid));
     }
 
     internal void JoinerGotCode(PeerSession s) =>
@@ -806,8 +827,8 @@ public sealed partial class NearclipNode
         _joining = false;
         if (!Guid.TryParseExact(accept.GroupId, "D", out _)) { Emit(new NodeEvent.PairFailed("protocol", null)); s.Close(); return; }
         var inviter = accept.Device.Id;
-        if (NeedsInvite(inviter) || (accept.GroupId != GroupId && _store.Members.Values.Any(m =>
-                !m.Removed && m.Id != DeviceId && m.Id != inviter)))
+        // Only 1.5.0 accepts a request that would cut off this device's others; newer versions turn it into an offer (§5.3).
+        if (accept.GroupId != GroupId && HasOthers(inviter))
         {
             Emit(new NodeEvent.PairFailed("group_conflict", accept.Device.Name));
             return;
@@ -817,6 +838,7 @@ public sealed partial class NearclipNode
             o.Detached = true;
             o.Bye("leaving");
         }
+        foreach (var id in _online.Keys.ToList()) ForgetSession(id);
         _online.Clear();
         _dialing.Clear();
         _backoff.Clear();

@@ -680,6 +680,86 @@
           }
         }
       }
+    },
+    "Not received · Image sync is off on %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "받지 않음 · %@에서 이미지 동기화가 꺼져 있어요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未接收 · %@ 已关闭图片同步"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未受信 · %@で画像の同期がオフになっています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未接收 · %@ 的圖片同步已關閉"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recibido · La sincronización de imágenes está desactivada en %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht empfangen · Bildsynchronisierung ist auf %@ aus"
+          }
+        }
+      }
+    },
+    "Not received · %@ turned off receiving from this device": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "받지 않음 · %@에서 이 기기의 항목 받기를 꺼 두었어요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未接收 · %@ 已关闭接收此设备的内容"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未受信 · %@でこのデバイスからの受信がオフになっています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未接收 · %@ 已關閉接收這台裝置的內容"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recibido · %@ desactivó la recepción desde este dispositivo"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht empfangen · %@ hat den Empfang von diesem Gerät ausgeschaltet"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -1,0 +1,14 @@
+• Open a link on another device: choose “Open on…” and it appears in that device’s browser.
+• Search finds the text in images. It is read on your own devices.
+• Undo puts your clipboard back when a copy from another device replaced it.
+• Select several items to copy them together or delete them.
+• Call, email, open a map or add an event straight from copied text.
+• Snippets fill in today’s date, the time or your last copied text.
+• Copy as plain text, without link tracking, or a color as HEX, RGB or HSL.
+• Show text or a link as a QR code for a phone without Nearclip.
+• Check connection finds out why a device isn’t connected.
+• Battery levels in your device list.
+• Pause for 15 minutes or an hour. Syncing resumes by itself.
+• Copied photos are sent without the place they were taken.
+• Hide Nearclip in screen sharing and recordings.
+• Merging two groups now works while a device is away, and the connection request on the Mac shows its buttons again. Please update all your devices.

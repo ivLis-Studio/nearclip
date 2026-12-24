@@ -40,6 +40,10 @@ data class EngineConfig(
     val receiveCopiedFiles: Boolean = true,
     /** A complete copied batch goes to this device's clipboard (computers and the CLI); phones keep it in their file list (§12.7). */
     val pastesCopiedFiles: Boolean = true,
+    /** How long a device may take to answer a link it was sent (PROTOCOL §13.2). */
+    val openTimeoutMs: Long = 5_000,
+    /** A connection check reports after this long when a member is still missing (PROTOCOL §13.6). */
+    val checkTimeoutMs: Long = 6_000,
 ) {
     companion object {
         const val DEFAULT_PORT = 45821

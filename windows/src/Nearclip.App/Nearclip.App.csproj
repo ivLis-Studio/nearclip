@@ -69,14 +69,15 @@
       <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' == 'Microsoft.Windows.AI.MachineLearning'" />
     </ItemGroup>
   </Target>
-  <!-- Embedded Tailscale node (tailnet/build.sh windows): nctailnet.dll next to Nearclip.exe. -->
-  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-arm64'">
+  <!-- Embedded Tailscale node (tailnet/build.sh windows): nctailnet.dll next to Nearclip.exe. For tests,
+       -p:NearclipTailnet=false leaves it out; the app then does not offer Remote connection. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-arm64' and '$(NearclipTailnet)' != 'false'">
     <None Include="..\..\native\win-arm64\nctailnet.dll" Link="nctailnet.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(NearclipTailnet)' != 'false'">
     <None Include="..\..\native\win-x64\nctailnet.dll" Link="nctailnet.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="CheckTailnetLibrary" BeforeTargets="Build" Condition="'$(RuntimeIdentifier)' != ''">
+  <Target Name="CheckTailnetLibrary" BeforeTargets="Build" Condition="'$(RuntimeIdentifier)' != '' and '$(NearclipTailnet)' != 'false'">
     <Error Condition="!Exists('..\..\native\$(RuntimeIdentifier)\nctailnet.dll')" Text="Missing native\$(RuntimeIdentifier)\nctailnet.dll — run tailnet/build.sh windows first." />
   </Target>
   <!-- Licenses of everything inside nctailnet.dll (tailnet/build.sh notices); Settings › About opens it. -->

@@ -79,13 +79,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toast.onClick = { [weak self] in self?.panel.show(anchor: self?.status.anchorView) }
         model.onActivity = { [weak self] in self?.status.pulse() }
         model.onPairPrompt = { [weak self] prompt in self?.windows.showPairPrompt(prompt) }
+        // Links other devices send (PROTOCOL.md §13.2); the engine lets only web links through to a computer.
+        model.openLink = { url in
+            guard ["http", "https"].contains(url.scheme?.lowercased()) else { return false }
+            return (try? await NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())) != nil
+        }
+        model.onLinkOpened = { [weak self] url, device in self?.toast.opened(url, from: device) }
         hotKey.onPress = { [weak self] in self?.panel.toggle(anchor: nil) }
         registerHotKey()
         model.start()
         monitor.start()
+        node.setBattery(MacSystem.battery)
+        MacSystem.watchBattery { node.setBattery(MacSystem.battery) }
+        model.imageReader.active = true
+        watchCapture()
         // Reconnect quickly after the Mac wakes up or the network changes.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.model.checkPause()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.model.node.nudge() }
             }
         }
@@ -154,6 +165,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = hotKey.register(keyCode: settings.hotKeyCode, modifiers: settings.hotKeyModifiers)
     }
 
+    /// "Hide Nearclip in screen sharing" applies to every window, also to sheets and alerts opened later (DESIGN.md §8.8).
+    /// The menu bar icon stays visible.
+    private func watchCapture() {
+        observeChanges { [weak self] in self?.applyCapture() }
+        NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyCapture() }
+        }
+    }
+
+    private func applyCapture() {
+        for window in NSApp.windows where String(describing: type(of: window)) != "NSStatusBarWindow" { window.hideInCapture(settings) }
+    }
+
     /// Files copied on another computer arrive ready to paste: exported to a folder of the app's own and put on the
     /// clipboard as files (PROTOCOL.md §12.7). Only the newest batch is kept there.
     private func pasteFiles(_ batch: FileBatch) {
@@ -199,6 +223,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model?.node.stop()
+    }
+}
+
+extension NSWindow {
+    /// Leaves the window out of screen sharing, recordings and screenshots when the user wants that (DESIGN.md §8.8). New
+    /// windows call it themselves, so that they never show up first.
+    @MainActor
+    func hideInCapture(_ settings: AppSettings) {
+        let wanted: SharingType = settings.hideInCapture ? .none : .readOnly
+        if sharingType != wanted { sharingType = wanted }
     }
 }
 

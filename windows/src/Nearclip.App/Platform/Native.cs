@@ -18,6 +18,9 @@ internal static partial class Native
     public const int WM_DPICHANGED = 0x02E0;
     public const int WM_THEMECHANGED = 0x031A;
     public const int WM_COPYDATA = 0x004A;
+    public const int WM_POWERBROADCAST = 0x0218;
+    public const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
+    public const int PBT_APMRESUMEAUTOMATIC = 0x0012;
     public const uint SMTO_ABORTIFHUNG = 0x0002;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -56,7 +59,7 @@ internal static partial class Native
 
     public const uint MOD_ALT = 0x0001, MOD_CONTROL = 0x0002, MOD_SHIFT = 0x0004, MOD_WIN = 0x0008, MOD_NOREPEAT = 0x4000;
 
-    public const uint MF_STRING = 0x0000, MF_SEPARATOR = 0x0800, MF_GRAYED = 0x0001, MF_DISABLED = 0x0002, MF_CHECKED = 0x0008;
+    public const uint MF_STRING = 0x0000, MF_SEPARATOR = 0x0800, MF_GRAYED = 0x0001, MF_DISABLED = 0x0002, MF_CHECKED = 0x0008, MF_POPUP = 0x0010;
     public const uint TPM_RIGHTBUTTON = 0x0002, TPM_RETURNCMD = 0x0100, TPM_BOTTOMALIGN = 0x0020, TPM_RIGHTALIGN = 0x0008, TPM_NONOTIFY = 0x0080;
 
     public delegate IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
@@ -268,6 +271,20 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
     [DllImport("user32.dll")] public static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
 
+    public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hWnd, int idObject, int idChild, uint thread, uint time);
+    public delegate bool WindowProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProc proc, uint processId, uint threadId, uint flags);
+    [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(WindowProc proc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
+
+    public const uint EVENT_OBJECT_SHOW = 0x8002, WINEVENT_OUTOFCONTEXT = 0;
+    public const uint GA_ROOT = 2;
+    public const uint WDA_NONE = 0, WDA_MONITOR = 0x01, WDA_EXCLUDEFROMCAPTURE = 0x11;
+
     public const uint MONITOR_DEFAULTTONEAREST = 2;
     public const uint IMAGE_ICON = 1;
     public const uint LR_LOADFROMFILE = 0x10;
@@ -296,9 +313,22 @@ internal static partial class Native
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateEvent(IntPtr attrs, bool manualReset, bool initialState, string? name);
     [DllImport("kernel32.dll")] public static extern bool SetEvent(IntPtr hEvent);
+    [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern int GetUserDefaultLocaleName([Out] char[] localeName, int size);
     [DllImport("ole32.dll")] public static extern int CoWaitForMultipleObjects(uint flags, uint timeout, uint count, IntPtr[] handles, out uint index);
 
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public uint BatteryLifeTime;
+        public uint BatteryFullLifeTime;
+    }
 
     // gdi32 -------------------------------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run the simulator onboarding/pair/send UI flow against a real localhost peer."""
-import argparse, os, shlex, subprocess, sys, tempfile, uuid
+import argparse, os, shlex, subprocess, sys, tempfile, threading, time, uuid
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
@@ -29,6 +29,18 @@ peer=Peer('swift',shlex.quote(str(cli))+' --platform win','CI Windows PC')
 try:
     history_text='History from the paired computer'
     peer.send(cmd='send_text',text=history_text)
+    # testPhoneFeatures: a link, a date and a battery level, and an own copy after the phone opened the link here.
+    article='https://example.com/article?id=7&utm_source=share'
+    dinner='Dinner on December 31, 2027 at 7:30 PM, call 415-555-0132'
+    peer.send(cmd='send_text',text=article)
+    peer.send(cmd='send_text',text=dinner)
+    peer.send(cmd='battery',level=64,charging=True)
+    def answer():
+        while peer.proc.poll() is None:
+            if any(e.get('ev')=='open_request' for e in list(peer.events)):
+                time.sleep(3);peer.send(cmd='send_text',text='Copied on the computer meanwhile');return
+            time.sleep(.2)
+    threading.Thread(target=answer,daemon=True).start()
     peer.send(cmd='ticket');link=local_uri(peer.expect('ticket',lambda e:e.get('ev')=='ticket')['uri'])
     message='Nearclip simulator send validation'
     share_url='https://nearclip.invalid/share-acceptance/'+str(uuid.uuid4())
@@ -38,13 +50,17 @@ try:
     command=['xcodebuild','test-without-building','-project',str(ROOT/'apple/Nearclip.xcodeproj'),'-scheme','NearclipiOS',
         '-configuration','Debug','-destination','platform=iOS Simulator,id='+args.sim,'-derivedDataPath',target,
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testOnboardingPairSyncAndSend',
+        '-only-testing:NearclipiOSUITests/NearclipFlowTests/testPhoneFeatures',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testShareFromNativeHost',
         '-parallel-testing-enabled','NO','-maximum-concurrent-test-simulator-destinations','1',
-        '-test-timeouts-enabled','YES','-maximum-test-execution-time-allowance','300',
+        '-test-timeouts-enabled','YES','-default-test-execution-time-allowance','300','-maximum-test-execution-time-allowance','600',
         'CODE_SIGNING_ALLOWED=YES','CODE_SIGN_IDENTITY=-']
     subprocess.run(command,env=env,check=True,timeout=1200)
     peer.expect('pairing test clip from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')=='Hello from Nearclip! This is a test clip.',timeout=15)
     peer.expect('text sent from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')==message,timeout=15)
+    peer.expect('items copied together',lambda e:e.get('ev')=='clip' and e.get('text')==dinner+'\n'+article,timeout=15)
+    assert peer.expect('link opened on the computer',lambda e:e.get('ev')=='open_request',timeout=15)['url']==article
+    peer.expect('snippet from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')=='See you on {date}',timeout=15)
     peer.expect('URL shared through UIKit',lambda e:e.get('ev')=='clip' and e.get('text')==share_url,timeout=15)
     peer.expect('text shared through UIKit',lambda e:e.get('ev')=='clip' and e.get('text')==share_text,timeout=15)
     peer.expect('image shared through UIKit',lambda e:e.get('ev')=='clip' and e.get('kind')=='image',timeout=15)

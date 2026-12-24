@@ -62,10 +62,14 @@ private struct GeneralSettings: View {
                 Text("Your other devices see this name.").foregroundStyle(.secondary)
             }
             Section("Sync") {
-                Toggle("Pause syncing", isOn: Binding(get: { settings.paused }, set: { model.setPaused($0) }))
+                Toggle(isOn: Binding(get: { settings.paused }, set: { model.setPaused($0) })) {
+                    Text("Pause syncing")
+                    if model.pauseEnd != nil { Text(verbatim: model.pausedText) }
+                }
                 Toggle("Copy incoming clips automatically", isOn: $settings.autoApply)
                 Toggle("Sync images", isOn: Binding(get: { settings.syncImages }, set: { model.setSyncImages($0) }))
                 CopiedFilesToggles(model: model)
+                LinkAndPhotoToggles(model: model)
             }
             if model.remoteAvailable { RemoteSection(model: model) }
             Section("Mac") {
@@ -205,6 +209,7 @@ struct DeviceRow: View {
                         } else {
                             Text(verbatim: model.connectionText(member.id))
                         }
+                        if let battery = model.batteries[member.id] { BatteryLabel(battery: battery) }
                         if model.route(member.id) == .remote {
                             Image(systemName: "globe").font(.system(size: 10, weight: .semibold))
                         }
@@ -233,6 +238,7 @@ private struct DevicesSettings: View {
     @State private var confirmRemove: MemberRecord?
     @State private var syncMember: MemberRecord?
     @State private var confirmLeave = false
+    @State private var checking = false
 
     var body: some View {
         Form {
@@ -276,6 +282,7 @@ private struct DevicesSettings: View {
                     }
                         .contextMenu {
                             Button("Sync settings…") { syncMember = m }
+                            if !model.isOnline(m.id) { Button("Check connection") { checking = true } }
                             Button("Remove…", role: .destructive) { confirmRemove = m }
                         }
                         .swipeActions {
@@ -294,6 +301,9 @@ private struct DevicesSettings: View {
                             .buttonStyle(.link)
                     }
                     Spacer()
+                    Button("Check connection") { checking = true }
+                        .disabled(model.otherMembers.isEmpty)
+                        .accessibilityIdentifier("devices.check")
                     Button {
                         windows.showAddDevice()
                     } label: {
@@ -322,6 +332,10 @@ private struct DevicesSettings: View {
         }
         .formStyle(.grouped)
         .sheet(item: $syncMember) { DeviceSyncSettings(model: model, member: $0) }
+        .sheet(isPresented: $checking) {
+            ConnectionCheckView(model: model, openSettings: { MacSystem.openPrivacyPane("Privacy_LocalNetwork") },
+                                pairAgain: { windows.showAddDevice() })
+        }
         .alert(item: $confirmRemove) { m in
             Alert(title: Text("Remove ‘\(m.name)’?"),
                   message: Text("It will stop syncing. Encryption keys will change. Devices that are offline or running an older version must be paired again."),
@@ -348,6 +362,7 @@ private struct PrivacySettings: View {
         Form {
             Section {
                 SensitiveToggle(model: model)
+                HideInCaptureToggle(model: model)
             }
             Section {
                 AppLockSettings(model: model)
@@ -504,6 +519,7 @@ private struct HistorySettings: View {
             } footer: {
                 Text("Pinned clips are kept until you unpin them. History keeps at most 1,000 clips.").foregroundStyle(.secondary)
             }
+            Section { ImageSearchToggle(model: model) }
             StorageSection(model: model)
             Section {
                 HStack {

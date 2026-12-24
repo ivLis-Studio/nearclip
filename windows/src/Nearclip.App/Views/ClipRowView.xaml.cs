@@ -6,12 +6,14 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Nearclip.App.Model;
+using Nearclip.Core;
 
 namespace Nearclip.App.Views;
 
 /// <summary>One history row (DESIGN.md §4.4): leading glyph / thumbnail / swatch, two-line title, source · time caption,
 /// pin indicator, Ctrl+N hint or hover actions. Sensitive text is masked until shown and counts down to its deletion;
-/// snippets carry a tag (DESIGN.md §7.1).</summary>
+/// snippets carry a tag (DESIGN.md §7.1). An image found by its text shows the line that matches (§8.6), and while items are
+/// being selected every row has a check mark (§8.2).</summary>
 public sealed partial class ClipRowView : UserControl
 {
     public static readonly DependencyProperty ItemProperty =
@@ -23,6 +25,8 @@ public sealed partial class ClipRowView : UserControl
     Microsoft.UI.Dispatching.DispatcherQueueTimer? _countdown;
     ClipItem? _countdownItem;
     long _countdownExpires;
+    bool _picking;
+    string _name = "";
 
     public ClipRowView()
     {
@@ -50,11 +54,12 @@ public sealed partial class ClipRowView : UserControl
         TitleMain.FontWeight = FontWeights.Normal;
         TitleMain.Text = "";
         TitleExtra.Text = "";
+        while (Title.Inlines.Count > 2) Title.Inlines.RemoveAt(2);
         GlyphTile.Style = Controls.Themed.Style("TileSubtle");
         Glyph.Style = Controls.Themed.Style("IconSecondary");
         Countdown.Visibility = Visibility.Collapsed;
         _countdown?.Stop();
-        var masked = item.IsSensitive && !Model.IsRevealed(item);
+        var masked = Model.IsMasked(item);
         string accessible;
         switch (masked ? (ClipKind?)null : item.Kind)
         {
@@ -70,12 +75,19 @@ public sealed partial class ClipRowView : UserControl
             case ClipKind.Image:
             {
                 Glyph.Glyph = "\uE91B";
+                _ = LoadThumbnail(item);
+                if (item.Found is { } found)
+                {
+                    TitleMain.Text = accessible = Loc.F("FoundInImage", Loc.KeepAllWords(found));
+                    Title.MaxLines = 2;
+                    break;
+                }
                 var size = (c.W ?? 0) > 0 && (c.H ?? 0) > 0 ? (c.W!.Value, c.H!.Value) : PixelSize(sc.Id);
                 var dims = size is { } s ? $" · {s.W}×{s.H}" : "";
                 TitleMain.Text = Loc.S("Kind_Image");
                 TitleExtra.Text = dims + " · " + Format.Bytes(c.Size ?? 0);
+                Title.MaxLines = 1;
                 accessible = Loc.S("Kind_Image");
-                _ = LoadThumbnail(item);
                 break;
             }
             case ClipKind.Link:
@@ -87,7 +99,7 @@ public sealed partial class ClipRowView : UserControl
                 TitleMain.Text = u.Host;
                 TitleMain.FontWeight = FontWeights.SemiBold;
                 var path = u.PathAndQuery.Length > 1 ? Uri.UnescapeDataString(u.PathAndQuery) : "";
-                TitleExtra.Text = path;
+                SetText(TitleExtra, path, item.IsSnippet);
                 Title.MaxLines = 1;
                 accessible = u.Host + path;
                 break;
@@ -96,17 +108,19 @@ public sealed partial class ClipRowView : UserControl
             {
                 GlyphTile.Visibility = Visibility.Collapsed;
                 Swatch.Visibility = Visibility.Visible;
-                Swatch.Background = Format.ColorFromHex(item.Text) is { } col ? new SolidColorBrush(col) : null;
-                TitleMain.Text = item.Text.Trim().ToUpperInvariant();
-                Title.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+                var color = item.Color!;
+                Swatch.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(color.A, color.R, color.G, color.B));
                 accessible = item.Text.Trim();
+                TitleMain.Text = accessible.StartsWith('#') ? accessible.ToUpperInvariant() : accessible;
+                Title.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+                Title.MaxLines = 1;
                 break;
             }
             default:
             {
                 Glyph.Glyph = "\uE8E4";
                 var preview = Format.Preview(item.Text);
-                TitleMain.Text = preview.Length == 0 ? " " : Loc.KeepAllWords(preview);
+                SetText(TitleMain, preview.Length == 0 ? " " : Loc.KeepAllWords(preview), item.IsSnippet);
                 Title.MaxLines = 2;
                 if (item.LooksLikeCode)
                 {
@@ -117,7 +131,6 @@ public sealed partial class ClipRowView : UserControl
                 break;
             }
         }
-        if (masked || (item.Kind != ClipKind.Link && item.Kind != ClipKind.Text)) Title.MaxLines = 1;
         if (item.IsSensitive && sc.ExpiresAt is { } expires)
         {
             Countdown.Text = Format.DeletedIn(expires);
@@ -143,7 +156,7 @@ public sealed partial class ClipRowView : UserControl
         var revealLabel = Loc.S(masked ? "Show" : "Hide");
         ToolTipService.SetToolTip(RevealButton, revealLabel);
         AutomationProperties.SetName(RevealButton, revealLabel);
-        AutomationProperties.SetName(this, Loc.F("Row_Accessible", accessible, source, when));
+        _name = Loc.F("Row_Accessible", accessible, source, when);
         ReceiptLabels.Children.Clear();
         var statuses = new List<string>();
         foreach (var (peer, sent) in item.Receipts)
@@ -157,8 +170,44 @@ public sealed partial class ClipRowView : UserControl
                 Style = Controls.Themed.Style(sent.Refused is not null && sent.Delivered != true ? "TextWarning" : "TextSecondary"),
             });
         }
-        if (statuses.Count > 0) AutomationProperties.SetName(this, AutomationProperties.GetName(this) + " · " + string.Join(" · ", statuses));
-        ContextFlyout = BuildMenu(item);
+        if (statuses.Count > 0) _name += " · " + string.Join(" · ", statuses);
+        ShowPick();
+    }
+
+    /// <summary>Fills a run of the title. The placeholders of a snippet show in the accent color (DESIGN.md §8.5): they and what
+    /// follows them become runs of their own.</summary>
+    void SetText(Run run, string text, bool snippet)
+    {
+        var end = 0;
+        void AddRest(string rest)
+        {
+            var next = new Run { Text = rest };
+            if (ReferenceEquals(run, TitleExtra)) next.Foreground = TitleExtra.Foreground;
+            Title.Inlines.Add(next);
+        }
+        foreach (var (start, length) in snippet ? TextTools.Placeholders(text) : [])
+        {
+            if (end == 0) run.Text = text[..start];
+            else if (start > end) AddRest(text[end..start]);
+            Title.Inlines.Add(new Run { Text = text.Substring(start, length), Foreground = SnippetTagText.Foreground });
+            end = start + length;
+        }
+        if (end == 0) run.Text = text;
+        else if (end < text.Length) AddRest(text[end..]);
+    }
+
+    /// <summary>While items are being selected, a check mark takes the place of the shortcut number and the buttons.</summary>
+    public void ShowPick()
+    {
+        if (Item is not { } item) return;
+        var flyout = AppHost.Current.Flyout;
+        _picking = flyout is { Picking: true };
+        var picked = _picking && flyout!.IsPicked(item);
+        PickMark.Visibility = _picking && Model.CanSelect(item) ? Visibility.Visible : Visibility.Collapsed;
+        PickGlyph.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        if (_picking) HoverActions.Visibility = Visibility.Collapsed;
+        Shortcut.Visibility = _picking || HoverActions.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        AutomationProperties.SetName(this, picked ? "✓ " + _name : _name);
     }
 
     void StartCountdown(ClipItem item, long expires)
@@ -197,73 +246,9 @@ public sealed partial class ClipRowView : UserControl
         GlyphTile.Visibility = Visibility.Collapsed;
     }
 
-    MenuFlyout BuildMenu(ClipItem item)
-    {
-        var menu = new MenuFlyout();
-        var copy = new MenuFlyoutItem { Text = Loc.S("Copy"), Icon = new FontIcon { Glyph = "\uE8C8" } };
-        copy.Click += (_, _) => AppHost.Current.Flyout?.CopyItem(item);
-        menu.Items.Add(copy);
-        if (item.IsSensitive)
-        {
-            var revealed = Model.IsRevealed(item);
-            var reveal = new MenuFlyoutItem { Text = Loc.S(revealed ? "Hide" : "Show"), Icon = new FontIcon { Glyph = revealed ? "\uED1A" : "\uE890" } };
-            reveal.Click += (_, _) => Model.ToggleReveal(item);
-            menu.Items.Add(reveal);
-        }
-        if (item.Kind == ClipKind.Image && !item.Clip.LocalOnly)
-        {
-            // Recognizes the text on this PC and copies it here only (DESIGN.md §7.1).
-            var copyText = new MenuFlyoutItem { Text = Loc.S("CopyText"), Icon = new FontIcon { Glyph = "\uE8D2" } };
-            copyText.Click += async (_, _) => await Model.CopyTextAsync(item);
-            menu.Items.Add(copyText);
-        }
-        if (item.IsSnippet)
-        {
-            var edit = new MenuFlyoutItem { Text = Loc.S("Edit"), Icon = new FontIcon { Glyph = "\uE70F" } };
-            edit.Click += (_, _) => AppHost.Current.Flyout?.EditSnippet(item);
-            menu.Items.Add(edit);
-        }
-        if (!item.Clip.Clip.IsCode && !item.Clip.LocalOnly && !Model.Settings.Paused && Model.OtherMembers.Any())
-        {
-            var send = new MenuFlyoutSubItem { Text = Loc.S("Files_SendToDevice"), Icon = new FontIcon { Glyph = "\uE724" } };
-            foreach (var peer in Model.OtherMembers)
-            {
-                var target = new MenuFlyoutItem { Text = peer.Name };
-                target.Click += (_, _) => Model.SendTo(item, peer.Id);
-                send.Items.Add(target);
-            }
-            menu.Items.Add(send);
-        }
-        foreach (var (peer, sent) in item.Receipts)
-        {
-            if (!Model.CanRetryClip(sent, peer)) continue;
-            var retry = new MenuFlyoutItem { Text = Loc.F("Clip_RetryTo", Model.DeviceNameOf(peer)) };
-            retry.Click += (_, _) => Model.RetryClip(sent);
-            menu.Items.Add(retry);
-        }
-        if (item.Link is { } link)
-        {
-            var open = new MenuFlyoutItem { Text = Loc.S("OpenLink"), Icon = new FontIcon { Glyph = "\uE8A7" } };
-            open.Click += (_, _) => AppHost.Current.OpenUrl(link);
-            menu.Items.Add(open);
-        }
-        if (item.CanPin || item.Pinned)
-        {
-            var pin = new MenuFlyoutItem { Text = Loc.S(item.Pinned ? "Unpin" : "Pin"), Icon = new FontIcon { Glyph = item.Pinned ? "\uE77A" : "\uE718" } };
-            pin.KeyboardAcceleratorTextOverride = "Ctrl+P";
-            pin.Click += (_, _) => Model.TogglePin(item);
-            menu.Items.Add(pin);
-        }
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var delete = new MenuFlyoutItem { Text = Loc.S("DeleteEverywhere"), Icon = new FontIcon { Glyph = "\uE74D" } };
-        delete.KeyboardAcceleratorTextOverride = "Delete";
-        delete.Click += (_, _) => Model.Delete(item);
-        menu.Items.Add(delete);
-        return menu;
-    }
-
     void Root_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
+        if (_picking) return;
         HoverActions.Visibility = Visibility.Visible;
         Shortcut.Visibility = Visibility.Collapsed;
     }
@@ -271,7 +256,7 @@ public sealed partial class ClipRowView : UserControl
     void Root_PointerExited(object sender, PointerRoutedEventArgs e)
     {
         HoverActions.Visibility = Visibility.Collapsed;
-        Shortcut.Visibility = Visibility.Visible;
+        Shortcut.Visibility = _picking ? Visibility.Collapsed : Visibility.Visible;
     }
 
     void PinButton_Click(object sender, RoutedEventArgs e)

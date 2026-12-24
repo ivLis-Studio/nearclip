@@ -2,6 +2,8 @@ package studio.ivlis.nearclip.ui.devices
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,17 +44,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import studio.ivlis.nearclip.R
+import studio.ivlis.nearclip.core.engine.Battery
 import studio.ivlis.nearclip.core.engine.Repair
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.model.MemberRecord
@@ -80,12 +88,15 @@ fun DevicesScreen(
     onOpenSettings: () -> Unit = {},
     /** A device that needs pairing again (PROTOCOL §12.8): opens Add device. */
     onPairAgain: () -> Unit = {},
+    /** App lock engaged: nothing opens over the lock screen. */
+    locked: Boolean = false,
 ) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var renaming by rememberSaveable { mutableStateOf(false) }
     var removeId by rememberSaveable { mutableStateOf<String?>(null) }
     var policyId by rememberSaveable { mutableStateOf<String?>(null) }
     var leaving by rememberSaveable { mutableStateOf(false) }
+    var checking by rememberSaveable { mutableStateOf(false) }
     val rt = studio.ivlis.nearclip.runtime.Nearclip.get(LocalContext.current)
     policyId?.let { id ->
         var policy by remember(id) { mutableStateOf(rt.engine.policyFor(id)) }
@@ -127,8 +138,15 @@ fun DevicesScreen(
                     SettingsGroup {
                         for (m in others) {
                             DeviceRow(m, m.id in snapshot.online, snapshot.routes[m.id], snapshot.lastSeen[m.id], now, onRemove = { removeId = m.id }, onPolicy = { policyId = m.id },
-                                repair = snapshot.repair[m.id], onPairAgain = onPairAgain)
+                                repair = snapshot.repair[m.id], onPairAgain = onPairAgain, battery = snapshot.batteries[m.id], onCheck = { checking = true })
                         }
+                    }
+                }
+                item("check") {
+                    TextButton(onClick = { checking = true }, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
+                        Sym(R.drawable.ic_network_check, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.check_title))
                     }
                 }
                 if (suggestRemote && others.any { it.id !in snapshot.online }) {
@@ -182,6 +200,7 @@ fun DevicesScreen(
         }
     }
 
+    if (checking && !locked) ConnectionCheckSheet(rt, onPairAgain = onPairAgain, onOpenSettings = onOpenSettings, onDismiss = { checking = false })
     if (renaming) {
         RenameDialog(snapshot.me?.name ?: snapshot.deviceName, onDismiss = { renaming = false }, onSave = { onRename(it); renaming = false })
     }
@@ -257,7 +276,7 @@ private fun ThisDeviceCard(name: String, onRename: () -> Unit) {
 @Composable
 private fun DeviceRow(
     m: MemberRecord, online: Boolean, route: PeerRoute?, lastSeen: Long?, now: Long, onRemove: () -> Unit, onPolicy: () -> Unit,
-    repair: String? = null, onPairAgain: () -> Unit = {},
+    repair: String? = null, onPairAgain: () -> Unit = {}, battery: Battery? = null, onCheck: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -277,6 +296,7 @@ private fun DeviceRow(
                 IconButton(onClick = { menu = true }) { Sym(R.drawable.ic_more_vert, stringResource(R.string.more_actions)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.sync_settings)) }, onClick = { menu = false; onPolicy() })
+                    if (!online) DropdownMenuItem(text = { Text(stringResource(R.string.check_title)) }, onClick = { menu = false; onCheck() })
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.remove_device), color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Sym(R.drawable.ic_link_off, null, tint = MaterialTheme.colorScheme.error) },
@@ -290,34 +310,17 @@ private fun DeviceRow(
         },
         subtitle = {
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${model} · ",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (repair != null) {
-                        Sym(R.drawable.ic_error, null, Modifier.size(14.dp), tint = Brand.Warning)
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Text(
-                        status,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = when {
-                            repair != null -> Brand.Warning
-                            online -> Brand.OnlineText
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                    )
-                    if (online && route == PeerRoute.REMOTE) {
-                        Spacer(Modifier.width(4.dp))
-                        Sym(R.drawable.ic_public, null, Modifier.size(14.dp), tint = Brand.OnlineText)
-                    }
-                }
+                StatusLine(
+                    model, status,
+                    color = when {
+                        repair != null -> Brand.Warning
+                        online -> Brand.OnlineText
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    repair = repair != null,
+                    remote = online && route == PeerRoute.REMOTE,
+                    battery = battery.takeIf { online },
+                )
                 if (repair != null) {
                     // It missed a key change or uses another key: it has to be paired again (DESIGN §7.2).
                     Text(
@@ -352,6 +355,39 @@ private fun SettingsRow(
                 if (summary != null) Text(summary) else subtitle()
             }
             trailing()
+        }
+    }
+}
+
+/** "MacBook Pro · Connected · Same network · 82%" (DESIGN §8.7). What does not fit goes to the next line. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatusLine(model: String, status: String, color: Color, repair: Boolean, remote: Boolean, battery: Battery?) {
+    val style = MaterialTheme.typography.bodyMedium
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // The symbols grow with the letters.
+    val symbol = Modifier.size(with(LocalDensity.current) { 14.sp.toDp() })
+    FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+        Text("$model · ", style = style, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (repair) {
+                Sym(R.drawable.ic_error, null, symbol, tint = color)
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(status, Modifier.weight(1f, fill = false), style = style, color = color)
+            if (remote) {
+                Spacer(Modifier.width(4.dp))
+                Sym(R.drawable.ic_public, null, symbol, tint = color)
+            }
+            if (battery != null) Text(" · ", Modifier.align(Alignment.Bottom), style = style, color = muted)
+        }
+        if (battery != null) {
+            val spoken = stringResource(if (battery.charging) R.string.battery_charging else R.string.battery_a11y, battery.level.toString())
+            Row(Modifier.clearAndSetSemantics { contentDescription = spoken }, verticalAlignment = Alignment.CenterVertically) {
+                Sym(if (battery.charging) R.drawable.ic_battery_charging_full else R.drawable.ic_battery_full, null, symbol, tint = muted)
+                Spacer(Modifier.width(2.dp))
+                Text(Format.percent(LocalContext.current, battery.level), style = style, color = muted)
+            }
         }
     }
 }

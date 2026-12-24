@@ -13,6 +13,7 @@ var port = 0;
 string? tailnetDir = null;
 string? tailnetControl = null;
 var platform = "cli";
+var appVersion = "1.4.0";
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
@@ -24,6 +25,7 @@ for (var i = 0; i < args.Length; i++)
         case "--tailnet-control" when i + 1 < args.Length: tailnetControl = args[++i]; break;
         // Demo flag, like the Swift CLI: look like that kind of device.
         case "--platform" when i + 1 < args.Length: platform = args[++i]; break;
+        case "--app-version" when i + 1 < args.Length: appVersion = args[++i]; break;
         default: Usage(); break;
     }
 }
@@ -101,7 +103,7 @@ try
         StateDirectory = Path.GetFullPath(stateDir!),
         DeviceName = name,
         Platform = platform,
-        AppVersion = "1.4.0",
+        AppVersion = appVersion,
         Model = "dotnet",
         Port = port,
         SecretStore = new FileSecretStore(Path.Combine(Path.GetFullPath(stateDir!), "secrets")),
@@ -122,6 +124,10 @@ void EmitTailnet(TailnetStatus st) => Emit(w =>
     w.WriteString("ev", "tailnet"); w.WriteString("state", st.State); w.WriteString("ip", st.Ip ?? ""); w.WriteNumber("peers", st.Peers.Count);
 });
 var lastTailnet = "";
+// How this peer answers when it is asked to open a link (PROTOCOL.md §9, section 13 additions).
+var openAnswer = OpenResult.Opened;
+// Images whose recognized text was reported, so that other changes of the clip do not report it again.
+var imagesRead = node.Snapshot().History.Where(c => c.ImageText is not null).Select(c => c.Id).ToHashSet();
 
 /// <summary>Decrypted copies of a completed copied batch, in --state (PROTOCOL.md §9 <c>file_batch</c>).</summary>
 List<(FileTransfer File, string Path)> ExportBatch(string batch, IReadOnlyList<FileTransfer> files)
@@ -160,10 +166,11 @@ node.Event += ev =>
             Emit(w => { w.WriteString("ev", "ticket"); w.WriteString("uri", t.Ticket.Uri); });
             break;
         case NodeEvent.PairCode c:
-            Emit(w => { w.WriteString("ev", "pair_sas"); w.WriteString("sas", c.Code); w.WriteBoolean("confirmOffer", c.ConfirmOffer); });
+            Emit(w => { w.WriteString("ev", "pair_sas"); w.WriteString("sas", c.Code); w.WriteBoolean("confirmOffer", c.ConfirmOffer); w.WriteBoolean("merge", c.Merge); });
             break;
         case NodeEvent.PairPromptShown p:
-            Emit(w => { w.WriteString("ev", "pair_prompt"); w.WriteString("peer", p.Prompt.PeerId); w.WriteString("name", p.Prompt.Name); w.WriteString("sas", p.Prompt.Code); });
+            Emit(w => { w.WriteString("ev", "pair_prompt"); w.WriteString("peer", p.Prompt.PeerId); w.WriteString("name", p.Prompt.Name); w.WriteString("sas", p.Prompt.Code);
+                w.WriteStartArray("waiting"); foreach (var n in p.Prompt.Waiting ?? []) w.WriteStringValue(n); w.WriteEndArray(); });
             break;
         case NodeEvent.Paired p:
             Emit(w => { w.WriteString("ev", "paired"); w.WriteString("group", p.GroupId); w.WriteString("peer", p.PeerId); });
@@ -180,6 +187,21 @@ node.Event += ev =>
             break;
         case NodeEvent.PeerDown d:
             Emit(w => { w.WriteString("ev", "peer_down"); w.WriteString("id", d.Id); });
+            break;
+        case NodeEvent.PeerStatus p:
+            Emit(w =>
+            {
+                w.WriteString("ev", "peer_status"); w.WriteString("id", p.Id);
+                if (p.Battery is { } battery) { w.WriteNumber("battery", battery.Level); w.WriteBoolean("charging", battery.Charging); }
+                else w.WriteNull("battery");
+            });
+            break;
+        case NodeEvent.OpenRequest r:
+            Emit(w => { w.WriteString("ev", "open_request"); w.WriteString("from", r.From); w.WriteString("url", r.Url); });
+            node.AnswerOpen(r.Id, openAnswer);
+            break;
+        case NodeEvent.ClipUpdated { Clip: { ImageText: { } imageText } read } when imagesRead.Add(read.Id):
+            Emit(w => { w.WriteString("ev", "image_text"); w.WriteString("id", read.Id); w.WriteString("text", imageText); });
             break;
         case NodeEvent.ClipAdded { Local: false } a:
             Emit(w => { w.WriteString("ev", "clip"); w.WriteBoolean("apply", a.Apply); WriteClip(w, a.Clip.Clip, a.Live, a.Clip.Pinned); });
@@ -263,6 +285,32 @@ void Handle(string cmd, JsonElement o)
 {
     switch (cmd)
     {
+        case "open":
+            if (WireJson.Str(o, "peer") is { } openOn && WireJson.Str(o, "url") is { } url) _ = OpenAsync(url, openOn);
+            else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "open needs peer and url"); });
+            break;
+        case "open_answer":
+            openAnswer = WireJson.ReadOpenResult(WireJson.Str(o, "result"));
+            break;
+        case "open_links":
+            node.SetOpensLinks(WireJson.Bool(o, "on") ?? true);
+            break;
+        case "battery":
+            node.SetBattery((int?)WireJson.Long(o, "level"), WireJson.Bool(o, "charging") ?? false);
+            break;
+        case "image_text":
+            if (WireJson.Str(o, "id") is not { } imageId || WireJson.Str(o, "text") is not { } recognized || !node.StoreImageText(recognized, imageId))
+                Log("image_text: no such image, or it has a result already");
+            break;
+        case "photo_location":
+            node.SetRemovesPhotoLocation(WireJson.Bool(o, "remove") ?? true);
+            break;
+        case "check":
+            _ = CheckAsync();
+            break;
+        case "text_tools":
+            RunTextTool(o);
+            break;
         case "ticket":
             node.CreateTicket();
             break;
@@ -470,6 +518,7 @@ void Handle(string cmd, JsonElement o)
                     WriteClip(w, c.Clip, null, c.Pinned);
                     if (c.Delivered == true) w.WriteBoolean("delivered", true);
                     if (c.Refused is not null) w.WriteString("refused", c.Refused);
+                    if (c.ImageText is not null) w.WriteString("imageText", c.ImageText);
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
@@ -517,6 +566,76 @@ while (stdin.ReadLine() is { } line)
 }
 Quit();
 return 0;
+
+async Task OpenAsync(string url, string peer)
+{
+    var result = await node.OpenLinkAsync(url, peer);
+    Emit(w => { w.WriteString("ev", "open_result"); w.WriteString("result", WireJson.OpenResultName(result)); });
+}
+
+async Task CheckAsync()
+{
+    var members = await node.CheckConnectionsAsync();
+    Emit(w =>
+    {
+        w.WriteString("ev", "check");
+        w.WriteStartArray("members");
+        foreach (var m in members)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", m.Id);
+            w.WriteString("state", m.State.ToString().ToLowerInvariant());
+            if (m.Route is { } route) w.WriteString("route", route == PeerRoute.Remote ? "remote" : "lan");
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    });
+}
+
+void RunTextTool(JsonElement o)
+{
+    var fn = WireJson.Str(o, "fn");
+    var text = WireJson.Str(o, "text") ?? "";
+    Action<Utf8JsonWriter>? result = null;
+    switch (fn)
+    {
+        case "link":
+            result = w => w.WriteStringValue(TextTools.CleanLink(text));
+            break;
+        case "color":
+            var color = TextTools.Color(text);
+            result = w =>
+            {
+                if (color is null) { w.WriteNullValue(); return; }
+                w.WriteStartObject();
+                w.WriteString("hex", color.Hex); w.WriteString("rgb", color.Rgb); w.WriteString("hsl", color.Hsl);
+                w.WriteEndObject();
+            };
+            break;
+        case "fill":
+            var values = new Dictionary<string, string>();
+            if (WireJson.Prop(o, "values") is { ValueKind: JsonValueKind.Object } given)
+                foreach (var p in given.EnumerateObject())
+                    if (p.Value.ValueKind == JsonValueKind.String) values[p.Name] = p.Value.GetString()!;
+            result = w => w.WriteStringValue(TextTools.Fill(text, values));
+            break;
+        case "actions" when DateOnly.TryParseExact(WireJson.Str(o, "today"), "yyyy-MM-dd", out var today):
+            result = w =>
+            {
+                w.WriteStartArray();
+                foreach (var action in TextTools.Actions(text, today))
+                {
+                    w.WriteStartObject();
+                    w.WriteString("kind", action.Kind); w.WriteString("value", action.Value);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            };
+            break;
+    }
+    if (result is null) Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "text_tools needs fn (link, color, fill or actions) and its fields"); });
+    else Emit(w => { w.WriteString("ev", "text_tools"); w.WritePropertyName("out"); result(w); });
+}
 
 static void Usage()
 {

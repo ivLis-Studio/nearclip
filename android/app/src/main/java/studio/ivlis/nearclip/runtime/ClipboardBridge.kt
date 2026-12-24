@@ -35,6 +35,12 @@ class ClipboardBridge(private val context: Context) {
     /** Timestamp of the current clip without reading its content (no "pasted from clipboard" toast). */
     fun stamp(): Long? = try { cm.primaryClipDescription?.timestamp } catch (_: Exception) { null }
 
+    /**
+     * Nearclip's own mark on the clipboard: the id of the clip it wrote, or "" for something copied elsewhere. Null while Android
+     * hides the clipboard. Like [stamp], this does not read the content.
+     */
+    fun mark(): String? = try { cm.primaryClipDescription?.let { it.extras?.getString(EXTRA_ORIGIN) ?: "" } } catch (_: Exception) { null }
+
     fun read(): Content? {
         val clip = try { cm.primaryClip } catch (_: Exception) { null } ?: return null
         if (clip.itemCount == 0) return null

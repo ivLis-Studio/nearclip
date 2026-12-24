@@ -122,6 +122,16 @@ extension NearclipNode {
         }
     }
 
+    /// What `{clipboard}` stands for in a snippet (§13.7): the newest text of the current group that is neither a snippet, a
+    /// code nor sensitive.
+    public func newestText() -> String? {
+        queue.sync {
+            store.history.first {
+                $0.groupId == store.state.groupId && $0.clip.isText && !$0.clip.isSnippet && !$0.clip.isCode && !$0.clip.isSensitive
+            }?.clip.text
+        }
+    }
+
     // MARK: Storage (§12.9)
 
     /// Received files kept on this device and images in its history. Local only.

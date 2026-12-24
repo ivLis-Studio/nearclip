@@ -322,15 +322,23 @@ jobs:
           MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
           MS_CLIENT_SECRET: ${{ secrets.MS_CLIENT_SECRET }}
           SUBMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.submit }}
+          PYTHONUTF8: '1'
         run: |
           msstore reconfigure --tenantId $env:MS_TENANT_ID --sellerId $env:MS_SELLER_ID --clientId $env:MS_CLIENT_ID --clientSecret $env:MS_CLIENT_SECRET
           if ($LASTEXITCODE) { throw "Partner Center configuration failed" }
           $bundles = @(Get-ChildItem "$env:RUNNER_TEMP/store" -Filter *.msixbundle)
           if ($bundles.Count -ne 1) { throw "Expected one Store bundle" }
           $bundle = $bundles[0]
-          if ($env:SUBMIT -eq 'true') { msstore publish $bundle.FullName -id $env:MICROSOFT_STORE_ID }
-          else { msstore publish $bundle.FullName -id $env:MICROSOFT_STORE_ID --noCommit }
+          msstore publish $bundle.FullName -id $env:MICROSOFT_STORE_ID --noCommit
           if ($LASTEXITCODE) { throw "Microsoft Store upload failed" }
+          # The package is what matters: old release notes in the listing do not stop the release.
+          python tools/release/microsoft_notes.py --version $env:VERSION --app $env:MICROSOFT_STORE_ID
+          if ($LASTEXITCODE) { Write-Output "::warning::What's new was not updated in the Microsoft Store listing" }
+          if ($env:SUBMIT -eq 'true') {
+            msstore submission publish $env:MICROSOFT_STORE_ID
+            if ($LASTEXITCODE) { throw "Microsoft Store submission failed" }
+          }
+          exit 0
 
   github-release:
     if: ${{ !inputs.selected_only }}

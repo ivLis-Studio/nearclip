@@ -19,8 +19,20 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.DragAndDropPermissions
 import android.view.View
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,10 +51,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.withTranslation
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.SensitiveText
+import studio.ivlis.nearclip.core.model.TextTools
 import kotlin.math.min
 
 /** The masked title of a sensitive item (DESIGN §7.1); unknown kinds are generic. */
@@ -65,27 +80,66 @@ fun sensitiveCountdown(clip: Clip, now: Long): String {
     else stringResource(R.string.sensitive_deleted_in, ((left + 59_999) / 60_000).toInt())
 }
 
-/** "New snippet" / "Edit" (DESIGN §7.1). */
+/**
+ * The line of an image's text that has [query], shortened around it (DESIGN §8.6). Null when the text does not have it.
+ */
+fun foundLine(text: String, query: String): String? {
+    val line = text.lineSequence().firstOrNull { it.contains(query, ignoreCase = true) } ?: return null
+    val at = line.indexOf(query, ignoreCase = true)
+    val from = line.offsetByCodePoints(at, -minOf(16, line.codePointCount(0, at)))
+    val end = at + query.length
+    val to = line.offsetByCodePoints(end, minOf(40, line.codePointCount(end, line.length)))
+    return (if (from > 0) "…" else "") + line.substring(from, to).trim() + (if (to < line.length) "…" else "")
+}
+
+/** The buttons of the snippet editor: a label, and the placeholder it types (DESIGN §8.5). */
+private val PLACEHOLDERS = listOf(
+    R.string.insert_date to TextTools.DATE, R.string.insert_time to TextTools.TIME,
+    R.string.insert_weekday to TextTools.WEEKDAY, R.string.insert_clipboard to TextTools.CLIPBOARD,
+)
+
+/** "New snippet" / "Edit" (DESIGN §7.1, §8.5). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SnippetEditor(initial: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     // Editing starts with the cursor after the text.
     var value by remember { mutableStateOf(TextFieldValue(initial ?: "", TextRange((initial ?: "").length))) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+
+    /** Types at the cursor, or over what is selected. */
+    fun insert(placeholder: String) {
+        val at = value.selection.min
+        val token = "{$placeholder}"
+        value = TextFieldValue(value.text.replaceRange(at, value.selection.max, token), TextRange(at + token.length))
+        focus.requestFocus()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
+        // Above the keyboard: with large letters it fills what is left there, and Save must stay in reach.
+        modifier = Modifier
+            .safeDrawingPadding()
+            .padding(vertical = 16.dp),
+        properties = DialogProperties(decorFitsSystemWindows = false),
         title = { Text(stringResource(if (initial == null) R.string.new_snippet else R.string.action_edit)) },
         text = {
-            OutlinedTextField(
-                value = value,
-                onValueChange = { value = it },
-                placeholder = { Text(stringResource(R.string.snippet_placeholder)) },
-                minLines = 3,
-                maxLines = 8,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focus),
-            )
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    placeholder = { Text(stringResource(R.string.snippet_placeholder)) },
+                    minLines = 3,
+                    maxLines = 8,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focus),
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(stringResource(R.string.insert_label), style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((label, placeholder) in PLACEHOLDERS) AssistChip(onClick = { insert(placeholder) }, label = { Text(stringResource(label)) })
+                }
+            }
         },
         confirmButton = {
             TextButton(onClick = { onSave(value.text) }, enabled = value.text.isNotBlank() && value.text != initial) { Text(stringResource(R.string.save)) }

@@ -7,6 +7,7 @@ import studio.ivlis.nearclip.core.crypto.Hex
 import studio.ivlis.nearclip.core.crypto.readU32
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.proto.Plain
 import studio.ivlis.nearclip.core.proto.SecureChannel
 import studio.ivlis.nearclip.core.proto.Wire
@@ -70,6 +71,8 @@ internal class MemberSession(
     val viaTailnet: Boolean = false,
     /** The session runs over the tailnet (PROTOCOL §10.3). */
     val remote: Boolean = false,
+    /** Set when the peer still uses this group, which this device merged out of. The session only hands over the new one (§5.3). */
+    val handover: Group? = null,
 ) {
     private class Out(val plain: ByteArray, val final: Boolean)
     private class BlobJob(val clipId: String, val file: File, val size: Long)
@@ -95,6 +98,13 @@ internal class MemberSession(
     var supportsRefusals = false
     var supportsPins = false
     var supportsFileClip = false
+    /** PROTOCOL §13.1: open1, status1, imgtext1. */
+    var supportsOpen = false
+    var supportsStatus = false
+    var supportsImageText = false
+    /** The battery level sent last on this session, and when (PROTOCOL §13.3). */
+    var batterySent: Battery? = null
+    var batterySentAt = 0L
     var registered = false
     val requested = HashSet<String>()
 
@@ -222,6 +232,7 @@ internal class MemberSession(
                     if (!more) {
                         cur.close()
                         cursor = null
+                        engine.onBlobSent(this, cur.job.clipId)
                     }
                 }
             }

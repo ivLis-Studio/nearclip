@@ -46,6 +46,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import studio.ivlis.nearclip.R
+import studio.ivlis.nearclip.core.engine.OpenResult
 import studio.ivlis.nearclip.core.engine.StorageUsage
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.runtime.CodeForwarding
@@ -93,6 +94,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     val pending by runtime.pendingDeletes.collectAsStateWithLifecycle()
     val pairing by runtime.pairing.collectAsStateWithLifecycle()
     val incoming by runtime.incoming.collectAsStateWithLifecycle()
+    val replaced by runtime.replaced.collectAsStateWithLifecycle()
     val lockState by runtime.lock.locked.collectAsStateWithLifecycle()
     // App lock covers history, devices and settings (DESIGN §7.3); onboarding comes first.
     val locked = lockState && settings.onboardingDone
@@ -154,7 +156,11 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     LaunchedEffect(Unit) {
         runtime.messages.collect { m ->
             when (m) {
-                is UiMessage.CopiedFrom -> show(resources.getString(R.string.copied_from, m.name))
+                is UiMessage.CopiedFrom -> show(
+                    resources.getString(R.string.copied_from, m.name),
+                    if (m.undo) resources.getString(R.string.clipboard_undo) else null,
+                ) { runtime.undoReplaced() }
+                UiMessage.Restored -> show(resources.getString(R.string.clipboard_restored))
                 is UiMessage.Send -> show(Actions.sendMessage(context, m.outcome))
                 is UiMessage.Deleted -> show(
                     resources.getQuantityString(R.plurals.deleted_clips, m.ids.size, m.ids.size),
@@ -166,6 +172,21 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                     resources.getString(R.string.transfer_failed) + " · " + resources.getString(R.string.transfer_failed_body, m.name),
                 )
                 is UiMessage.CodeArrived -> codeOffer = m
+                is UiMessage.OpenedOn -> show(
+                    resources.getString(
+                        when (m.result) {
+                            OpenResult.OPENED -> R.string.open_on_done
+                            OpenResult.TAP -> R.string.open_on_tap
+                            OpenResult.REFUSED -> R.string.open_on_refused
+                            OpenResult.FAILED -> R.string.open_on_failed
+                        },
+                        m.name,
+                    ),
+                )
+                is UiMessage.CopiedTogether -> show(
+                    resources.getString(R.string.copied_together, m.texts.toString()) +
+                        if (m.imagesLeftOut) " · " + resources.getString(R.string.images_left_out) else "",
+                )
             }
         }
     }
@@ -302,6 +323,15 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                     }
                 },
                 locked = locked,
+                filled = { runtime.filled(it) },
+                onCopyPlain = { runtime.applyToClipboard(it, announce = false, plain = true) },
+                onCopyMade = { clip, text -> runtime.copyMade(text, clip) },
+                onPerform = { action, clip -> Actions.perform(context, action, clip.text.orEmpty()) },
+                onOpenOn = { url, peer -> runtime.openOn(url, peer) },
+                onCopyTogether = { runtime.copyTogether(it) },
+                onDeleteSelected = { runtime.engine.delete(it) },
+                replaced = replaced,
+                onUndoReplaced = { runtime.undoReplaced() },
             )
         }
         composable(Routes.TRANSFERS) { FileTransferScreen(snapshot, runtime.engine) { nav.popBackStack() } }
@@ -316,6 +346,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 suggestRemote = runtime.remoteAvailable && !settings.remoteEnabled,
                 onOpenSettings = { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } },
                 onPairAgain = { addDeviceOpen = true },
+                locked = locked,
             )
         }
         composable(Routes.SETTINGS) {
@@ -329,7 +360,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             SettingsScreen(
                 settings = settings,
                 actions = SettingsActions(
-                    setPaused = { runtime.setPaused(it) },
+                    setPaused = { paused, forMs -> runtime.setPaused(paused, forMs) },
                     update = { runtime.settings.update(it) },
                     setStayConnected = { runtime.setStayConnected(it) },
                     clearHistory = { runtime.engine.clearHistory() },
@@ -373,6 +404,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 codesCommand = CodeForwarding.adbCommand(context),
                 storage = storage,
                 lockAvailable = { runtime.lock.available() },
+                locked = locked,
             )
         }
         composable(Routes.LICENSES) { LicensesScreen(onBack = { nav.popBackStack() }) }

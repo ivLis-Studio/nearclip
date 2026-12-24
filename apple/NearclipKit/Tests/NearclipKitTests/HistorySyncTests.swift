@@ -50,41 +50,7 @@ extension Peer {
 }
 
 /// PROTOCOL.md §12 between real nodes over loopback.
-final class HistorySyncTests: XCTestCase {
-    private var peers: [Peer] = []
-
-    override func tearDown() {
-        for p in peers { p.node.stop(); try? FileManager.default.removeItem(at: p.dir) }
-        peers = []
-    }
-
-    private func peer(_ name: String, clock: FakeClock? = nil, repairGrace: Int64? = nil) throws -> Peer {
-        let p = try Peer(name) { config in
-            if let clock { config.clock = { clock.now } }
-            if let repairGrace { config.repairGrace = repairGrace }
-        }
-        peers.append(p)
-        p.node.start()
-        return p
-    }
-
-    private func pair(_ inviter: Peer, _ joiner: Peer) {
-        _ = inviter.listening
-        inviter.mark(); joiner.mark()
-        var invite = inviter.node.createTicket().invite
-        invite.hosts = ["127.0.0.1"]
-        joiner.node.join(invite: invite)
-        joiner.wait("\(joiner.name) joined") { if case .peerUp(let m, _) = $0, m.id == inviter.node.deviceId { return true }; return nil }
-        inviter.wait("\(joiner.name) up") { if case .peerUp(let m, _) = $0, m.id == joiner.node.deviceId { return true }; return nil }
-    }
-
-    private func arrived(_ p: Peer, _ id: String, _ what: String = "clip") -> (StoredClip, Bool, Bool)? {
-        p.wait(what) { e -> (StoredClip, Bool, Bool)? in
-            if case .clipAdded(let sc, let live, let apply, false) = e, sc.id == id { return (sc, live, apply) }
-            return nil
-        }
-    }
-
+final class HistorySyncTests: PeerTestCase {
     // MARK: §12.2 Clearing history
 
     func testClearReachesAnOfflinePeerKeepsPinsAndSurvivesRestart() throws {

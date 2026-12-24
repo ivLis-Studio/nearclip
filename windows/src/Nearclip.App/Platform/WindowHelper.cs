@@ -15,22 +15,28 @@ internal static class WindowHelper
 
     public static double Scale(Window w) => Native.Dpi(Hwnd(w)) / 96.0;
 
+    /// <summary>"Text size" in the accessibility settings of Windows: 1 to 2.25.</summary>
+    public static double TextScale => new Windows.UI.ViewManagement.UISettings().TextScaleFactor;
+
+    /// <summary>Windows get larger with the text size, up to a point.</summary>
+    public static double Growth => Math.Min(TextScale, 1.5);
+
     public static void SetIcon(Window w) =>
         w.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Nearclip.ico"));
 
-    public static void UseBackdrop(Window w, bool preferMica = true)
-    {
-        if (preferMica && MicaController.IsSupported()) w.SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
-        else if (DesktopAcrylicController.IsSupported()) w.SystemBackdrop = new DesktopAcrylicBackdrop();
-    }
+    static SystemBackdrop? NewBackdrop() => MicaController.IsSupported() ? new MicaBackdrop { Kind = MicaKind.Base }
+        : DesktopAcrylicController.IsSupported() ? new DesktopAcrylicBackdrop() : null;
 
-    /// <summary>Applies the app theme (system / light / dark) to the window content, frame and caption buttons.</summary>
+    /// <summary>Applies the app theme (system / light / dark) to the window content, backdrop, frame and caption buttons.</summary>
     public static void ApplyTheme(Window w, ElementTheme theme)
     {
+        // Every window comes by here before it shows.
+        CaptureGuard.Cover(Hwnd(w));
         if (w.Content is FrameworkElement root) root.RequestedTheme = theme;
-        // The custom always-active Mica (toast, pair prompt) does not re-tint reliably while its window is hidden:
-        // give it a fresh controller, which reads the new theme when it connects.
+        // The backdrop of a hidden window keeps its colors and fades to the new ones when the window shows, a white flash in
+        // dark mode. A fresh one starts with the theme it finds when it connects.
         if (w.SystemBackdrop is Nearclip.App.Controls.ActiveMicaBackdrop) w.SystemBackdrop = new Nearclip.App.Controls.ActiveMicaBackdrop();
+        else if (!w.AppWindow.IsVisible) w.SystemBackdrop = NewBackdrop();
         var dark = theme == ElementTheme.Dark || (theme == ElementTheme.Default && !SystemTheme.AppsAreLight);
         var value = dark ? 1 : 0;
         Native.DwmSetWindowAttribute(Hwnd(w), Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref value, sizeof(int));
@@ -75,6 +81,27 @@ internal static class WindowHelper
         var pw = (int)Math.Min(width * scale, area.Width * 0.96);
         var ph = (int)Math.Min(height * scale, area.Height * 0.96);
         w.AppWindow.MoveAndResize(new RectInt32(area.Left + (area.Width - pw) / 2, area.Top + (area.Height - ph) / 2, pw, ph));
+    }
+
+    /// <summary>What the frame adds to the content of a window. Most of it is invisible: the edges one can grab.</summary>
+    public static Windows.Foundation.Size Frame(Window w)
+    {
+        var scale = Scale(w);
+        return new(Math.Max(0, w.AppWindow.Size.Width - w.AppWindow.ClientSize.Width) / scale,
+            Math.Max(0, w.AppWindow.Size.Height - w.AppWindow.ClientSize.Height) / scale);
+    }
+
+    /// <summary>Makes a window as wide as asked and as high as its content needs at that width, and centers it. On a screen that is
+    /// too small for it, the content gets less and has to scroll.</summary>
+    public static void FitToContent(Window w, double width)
+    {
+        if (w.Content is not FrameworkElement content) return;
+        var frame = Frame(w);
+        width = Math.Min(width, WorkAreaAtCursor().Width * 0.96 / Scale(w) - frame.Width);
+        content.Measure(new Windows.Foundation.Size(width, double.PositiveInfinity));
+        // One more, as the size in pixels is rounded down.
+        CenterOnScreen(w, width + frame.Width, Math.Ceiling(content.DesiredSize.Height) + frame.Height + 1);
+        content.InvalidateMeasure();
     }
 
     public static void BringToFront(Window w)

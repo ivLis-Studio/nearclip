@@ -25,6 +25,8 @@ internal sealed class AppHost
     AddDeviceWindow? _addDevice;
     OnboardingWindow? _onboarding;
     PairPromptWindow? _promptWindow;
+    QrWindow? _qr;
+    readonly DispatcherQueueTimer _minute;
     bool _quitting;
 
     public DispatcherQueue Dispatcher { get; }
@@ -83,7 +85,9 @@ internal sealed class AppHost
             ImageCancelled = id => Model?.CancelImage(id),
         };
         _clipboard.Copied += c => Model.LocalCopy(c);
-        Model.WriteClipboard = (clip, blob) => _clipboard.WriteAsync(clip, blob);
+        _clipboard.Changed += Model.ClipboardChanged;
+        Model.WriteClipboard = (clip, blob, always) => _clipboard.WriteAsync(clip, blob, always);
+        Model.ReplacedKnownContent = () => _clipboard.ReplacedKnownContent;
         Model.WriteText = text => _clipboard.WriteTextAsync(text);
         Model.WriteFiles = (batch, paths) => _clipboard.WriteFiles(batch, paths);
         Model.OnReceive = ShowToast;
@@ -96,6 +100,9 @@ internal sealed class AppHost
         Model.OnTransferFailed = t => Toast()?.ShowFailed(t);
         // A code waits for an answer, so it shows even with arrival notices off.
         Model.OnCode = sc => Toast(force: true)?.ShowCode(sc);
+        // The browser can take a moment to start.
+        Model.OpenLink = link => Task.Run(() => Open(link));
+        Model.OnLinkOpened = (from, link) => Toast()?.ShowOpened(from, link);
         Model.OnActivity = () => _tray?.Pulse();
         Model.OnPairPrompt = ShowPairPrompt;
         Model.Changed += OnModelChanged;
@@ -105,6 +112,11 @@ internal sealed class AppHost
         _hotkey = new HotKeyService(_messages);
         _hotkey.Pressed += () => Flyout?.ShowFromShortcut();
         _messages.SettingsChanged += () => { if (Settings.Theme == "system") ApplyTheme(); };
+        _messages.PowerChanged += UpdatePower;
+        _messages.Woke += OnMinute;
+        _minute = dispatcher.CreateTimer();
+        _minute.Interval = TimeSpan.FromMinutes(1);
+        _minute.Tick += (_, _) => OnMinute();
         // Wi-Fi changes, VPN up/down, wake from sleep: redial at once (PROTOCOL.md §4.5, §10.4).
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (_, _) => OnNetworkChanged();
         System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += (_, _) => OnNetworkChanged();
@@ -129,14 +141,31 @@ internal sealed class AppHost
         Node.NetworkChanged();
     }
 
+    /// <summary>Every minute and when the PC wakes: the battery, and a pause that may be over.</summary>
+    void OnMinute()
+    {
+        UpdatePower();
+        Model.CheckPause();
+    }
+
+    void UpdatePower()
+    {
+        var power = PowerState.Read();
+        Node.SetBattery(power.Level, power.Charging);
+        Model.ImageReader.Allow(Settings.SearchImages && !power.BatterySaver);
+    }
+
     public void Start(string[] args)
     {
         Log.Write($"Nearclip {AppVersion} starting ({string.Join(' ', args)})");
         if (!PackageInfo.IsPackaged) RegisterLinkProtocol(); // the Store edition declares nearclip: in its manifest
         _hotkey.Register(Settings.HotKeyModifiers, Settings.HotKeyKey);
+        CaptureGuard.Set(Settings.HideInCapture, _messages.Handle);
         Flyout = new FlyoutWindow();
         ApplyTheme();
         Model.Start();
+        UpdatePower();
+        _minute.Start();
         UpdateTray();
         if (!Settings.LoginItemInitialized)
         {
@@ -249,7 +278,10 @@ internal sealed class AppHost
                 if (sc is not null) ShowToast(sc, force: true);
                 break;
             case "prompt":
-                ShowPairPrompt(new PairPrompt("00000000-0000-4000-8000-000000000000", parts.Length > 1 ? parts[1] : "Pixel 9", "android", "231291"), preview: true);
+            case "merge":
+                var merge = parts[0] == "merge";
+                ShowPairPrompt(new PairPrompt("00000000-0000-4000-8000-000000000000", parts.Length > 1 ? parts[1] : "Pixel 9", "android", "231291",
+                    merge, merge ? new[] { "Galaxy S25" } : null), preview: true);
                 break;
         }
     }
@@ -258,8 +290,27 @@ internal sealed class AppHost
 
     public void ApplyTheme()
     {
-        foreach (var w in new Window?[] { Flyout, _toast, _fileTransfers, _settingsWindow, _addDevice, _onboarding, _promptWindow })
+        foreach (var w in new Window?[] { Flyout, _toast, _fileTransfers, _settingsWindow, _addDevice, _onboarding, _promptWindow, _qr })
             if (w is not null) WindowHelper.ApplyTheme(w, Theme);
+    }
+
+    /// <summary>"Hide Nearclip in screen sharing" (DESIGN.md §8.8), at once for every window.</summary>
+    public void SetHideInCapture(bool on)
+    {
+        Settings.HideInCapture = on;
+        Settings.Save();
+        CaptureGuard.Set(on, _messages.Handle);
+    }
+
+    /// <summary>A text or link as a QR code (DESIGN.md §8.1).</summary>
+    public void ShowQr(string text)
+    {
+        _qr?.Dismiss();
+        var window = new QrWindow(text);
+        window.Closed += (_, _) => { if (_qr == window) _qr = null; };
+        _qr = window;
+        WindowHelper.ApplyTheme(window, Theme);
+        window.Present();
     }
 
     public void ShowSettings(string page)
@@ -338,6 +389,9 @@ internal sealed class AppHost
         if (Flyout is { IsOpen: false }) Flyout.ToggleNearTray(_tray.Bounds());
     }
 
+    /// <summary>The history opened or closed, in the corner where the toasts are.</summary>
+    public void HistoryMoved() => _toast?.HistoryMoved();
+
     /// <summary>Inviter side of code pairing: a dialog in the Add-device window, or a small always-on-top window.</summary>
     void ShowPairPrompt(PairPrompt prompt) => ShowPairPrompt(prompt, preview: false);
 
@@ -356,31 +410,36 @@ internal sealed class AppHost
     {
         Flyout?.Hide();
         var paused = Settings.Paused;
+        const uint pause = 10;
+        var choices = AppModel.PauseChoices;
         var choice = _tray.ShowMenu(x, y,
         [
-            (0, Loc.Plain(Model.StatusLine), false, false),
-            (0, null, true, false),
-            (1, Loc.Raw("Menu_Open"), true, false),
-            (2, Loc.Raw("AddDevice_Ellipsis"), true, false),
-            (3, Loc.Raw("PauseSyncing"), true, paused),
-            (0, null, true, false),
-            (6, Loc.Raw("Files_Title"), true, false),
-            (4, Loc.Raw("Settings_Ellipsis"), true, false),
-            (5, Loc.Raw("Quit"), true, false),
+            new(0, Loc.Plain(Model.StatusLine), Enabled: false),
+            new(0, null),
+            new(1, Loc.Raw("Menu_Open")),
+            new(2, Loc.Raw("AddDevice_Ellipsis")),
+            paused ? new(3, Loc.Raw("Resume"))
+                : new(0, Loc.Raw("PauseSyncing"), Submenu: choices.Select((c, i) => new TrayIcon.MenuItem(pause + (uint)i, Loc.Plain(c.Text))).ToList()),
+            new(0, null),
+            new(6, Loc.Raw("Files_Title")),
+            new(4, Loc.Raw("Settings_Ellipsis")),
+            new(5, Loc.Raw("Quit")),
         ]);
         switch (choice)
         {
             case 1: Flyout?.ToggleNearTray(_tray.Bounds()); break;
             case 2: ShowAddDevice(); break;
-            case 3: Model.SetPaused(!paused); break;
+            case 3: Model.SetPaused(false); break;
             case 4: ShowSettings("general"); break;
             case 5: Quit(); break;
             case 6: ShowTransfers(); break;
+            case >= pause: Model.PauseFor(choices[choice - pause].Time); break;
         }
     }
 
     void OnModelChanged(ModelChange change)
     {
+        if (change.HasFlag(ModelChange.Settings)) UpdatePower(); // "Search text in images" may be on or off now
         if (change.HasFlag(ModelChange.Online) || change.HasFlag(ModelChange.Members) || change.HasFlag(ModelChange.Settings) || change == ModelChange.All)
             UpdateTray();
         if (change.HasFlag(ModelChange.Prompt) && Model.PairPrompt is null) _promptWindow?.Dismissed();
@@ -416,10 +475,20 @@ internal sealed class AppHost
         Quit();
     }
 
-    public void OpenUrl(Uri uri)
+    public void OpenUrl(Uri uri) => Open(uri);
+
+    static bool Open(Uri uri)
     {
-        try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
-        catch (Exception e) { Log.Write("open link failed: " + e.Message); }
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Write("open link failed: " + e.Message);
+            return false;
+        }
     }
 
     /// <summary>"Paste after choosing": brings back the app the user was in and presses Ctrl+V there.</summary>

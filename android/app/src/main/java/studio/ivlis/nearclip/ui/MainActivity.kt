@@ -32,6 +32,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         runtime = Nearclip.get(this)
+        followHideCapture(runtime.settings)
         if (savedInstanceState == null) handleIntent(intent)
         // With App lock on, the recent-apps preview does not show history either (Android 13+).
         if (Build.VERSION.SDK_INT >= 33) lifecycleScope.launch {

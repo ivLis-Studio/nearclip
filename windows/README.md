@@ -12,7 +12,7 @@ windows/
   src/Nearclip.Core/                net10.0, no Windows APIs: crypto, framing, sessions, sync engine, store, pairing URI
   src/Nearclip.Cli/                 net10.0 console peer for tools/interop (PROTOCOL.md §9)
   src/Nearclip.App/                 WinUI 3 app (net10.0-windows10.0.22621.0, unpackaged, self-contained, x64 + ARM64)
-  tests/Nearclip.Core.Tests/        xUnit v3: every spec/test-vectors.json value + real loopback scenarios
+  tests/Nearclip.Core.Tests/        xUnit v3: the vectors in spec/ + real loopback scenarios
   native/win-{x64,arm64}/           nctailnet.dll, the embedded Tailscale node (tailnet/build.sh windows; gitignored)
   scripts/vm/                       UI helpers used for screenshots in the Parallels test VM
   NOTES.md                          worklog: decisions, VM workflow, verification history
@@ -24,7 +24,7 @@ Requires the .NET 10 SDK.
 
 ```sh
 cd windows
-dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj   # 148 tests
+dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj   # 263 tests
 dotnet run --project tests/Nearclip.Core.Tests                               # the same, where dotnet test is unavailable
 dotnet build Nearclip.slnx                                                   # Core + CLI + tests (the app is skipped for Any CPU)
 dotnet build src/Nearclip.Cli/Nearclip.Cli.csproj -c Release
@@ -50,7 +50,12 @@ The 1.4 additions (PROTOCOL.md §12) are there too: `clear`, `pin`, `snippet`, `
 `<name>.zip`), `accept_batch`, `usage`, `detect`, `send_text` with `html`/`rtf` (the CLI always runs the
 sensitive-text detector), the `file_batch` event (the batch is exported to `<state>/batches/<batch>/`) and the new
 fields of `clip`, `history` and `members`. Copied files are received automatically, and the repair grace is 0 so
-`members` reports `repair` at once. `--platform <name>` sets the platform the peer announces (default `cli`).
+`members` reports `repair` at once. `--platform <name>` sets the platform the peer announces (default `cli`) and
+`--app-version <version>` its Nearclip version (default 1.4.0).
+
+For 1.6 (PROTOCOL.md §13) it has `open`, `open_answer`, `open_links`, `battery`, `image_text`, `photo_location`, `check` and
+`text_tools`, and reports `open_result`, `open_request`, `peer_status`, `image_text` and `check`. It opens nothing itself: it
+answers requests the way `open_answer` says.
 
 ## Build, run and publish the app (Windows 10 1809+ / Windows 11)
 
@@ -59,7 +64,7 @@ Only the .NET 10 SDK is required — the XAML compiler and the Windows SDK proje
 The app also needs `native\win-x64\nctailnet.dll` and `native\win-arm64\nctailnet.dll` (remote connection), built on a Mac
 with `tailnet/build.sh windows` (Go + llvm-mingw). The build copies the one for its RID next to Nearclip.exe together
 with `tailnet/notices/THIRD_PARTY_NOTICES.txt` (Settings › About › View license texts), and stops with a message when the
-DLL is missing.
+DLL is missing. For tests, `-p:NearclipTailnet=false` leaves it out: the app then does not offer Remote connection.
 
 ```powershell
 cd windows
@@ -80,8 +85,8 @@ WM_COPYDATA to its hidden window) and exits.
 |---|---|
 | `nearclip://pair?…` | pair with the device that showed this QR link (also registered as the `nearclip:` URL handler) |
 | `--background` | start in the notification area only (used by "Open at login") |
-| `--show <surface>` | open a surface: `flyout`, `shortcut`, `add`, `add:address`, `settings` or `settings:<general, devices, privacy, history, about>`, `transfers`, `onboarding:<0, 1, 2>`, and the screenshot previews `toast` and `prompt:<name>` |
-| `--theme <light, dark, system>`, `--lang <en-US, ko-KR, system>` | theme now; language at the next start (`--lang` is applied at startup) |
+| `--show <surface>` | open a surface: `flyout`, `shortcut`, `add`, `add:address`, `settings` or `settings:<general, devices, privacy, history, about>`, `transfers`, `onboarding:<0, 1, 2>`, and the previews `toast`, `prompt:<name>` and `merge:<name>` (the prompt for merging two groups while a device is away) |
+| `--theme <light, dark, system>`, `--lang <en-US, ko-KR, ja-JP, zh-Hans, zh-Hant, es-ES, de-DE, system>` | theme now; language at the next start (`--lang` is applied at startup) |
 | `--login <on, off>` | turn Open at login on or off (the Run key; the startup task in the Microsoft Store edition) |
 | `--quit` | quit the running instance (sends `bye` and withdraws the DNS-SD advertisement) |
 | `--debug-lock [off]`, `--debug-send-to <name or id> <text>`, `--debug-copy-text` | Debug builds only, for the test VM: the locked surfaces without Windows Hello, a text with a delivery receipt to one device, Copy text on the newest image |
@@ -93,7 +98,8 @@ if taken), `NEARCLIP_TAILNET_CONTROL` (a test Tailscale control server; Debug bu
 `<id>.fmt`, tombstones; the group key is encrypted with DPAPI for the current user), `tailnet\` (the embedded node's keys
 and state), `logs\nearclip.log`. Copied files received from another computer are put on the clipboard from
 `%TEMP%\Nearclip\Clipboard\<batch>` (Store edition: the package's temporary folder, which File Explorer can read); exports
-older than ten minutes are removed when another batch arrives, and older than a day at start.
+older than ten minutes are removed when another batch arrives, and older than a day at start. A calendar event goes to the
+user's calendar app as an .ics file in `Calendar` next to it, which is removed with the next event and at start.
 
 **Windows Firewall.** The first time Nearclip listens, Windows asks whether to allow it. If that prompt is dismissed,
 Windows adds block rules and other devices cannot connect to this PC (this PC can still connect out). Onboarding,
@@ -172,21 +178,52 @@ Upload folder with `promo/out/store/import/nearclip-listing`.
 * **App lock** (`Platform/AppLock.cs`): Windows Hello through UserConsentVerifier, with the prompt parented to the app window
   (UserConsentVerifierInterop.RequestVerificationForWindowAsync); without Windows Hello the switch is disabled.
   **Copy text** (`Platform/TextRecognition.cs`): Windows.Media.Ocr in the user's profile languages, images larger than
-  OcrEngine.MaxImageDimension scaled down first. **Drag and drop**: history rows drag out as text (with HTML and RTF), a
+  OcrEngine.MaxImageDimension scaled down first. **Search in images** (`Model/ImageTextReader.cs`) uses the same
+  recognizer on a background thread: one image at a time, newest first, only the 200 newest, and not on battery saver.
+  **Drag and drop**: history rows drag out as text (with HTML and RTF), a
   bitmap or files, and text, pictures or files dropped on the flyout are sent like a copy.
 * **Discovery** (`Platform/DnsSdDiscovery.cs`): advertises with DnsServiceRegister (mDNS) and browses with the Windows
   DNS-SD association-endpoint watcher; both work unpackaged. TXT updates are serialized (one register/deregister in
   flight).
 * **Tray** (Shell_NotifyIcon, light/dark glyph, pulse on send/receive, dimmed while paused), **flyout** (360 × 520 Mica,
   anchored above the tray, closes on deactivation), **hotkey** (RegisterHotKey, Win+Alt+V by default),
-  **toast** (borderless always-on-top Mica window, 2.5 s, hover keeps it, click opens history),
+  **toast** (borderless always-on-top Mica window, 2.5 s, 5 s with Undo, hover keeps it, click opens history),
   **Settings** (NavigationView + Windows 11 settings cards), **Add device** (QR with the app glyph and countdown,
   Nearby list, connect by address, paste a link, numeric-comparison dialogs for both roles), **Onboarding**
   (welcome, quick setup: firewall, shortcut, open at login; add devices), **open at login** (HKCU Run).
-* **Localization**: `Strings/en-US` and `Strings/ko-KR` `Resources.resw` (Korean wording from apple/tools/ko.json). Korean
-  text uses keep-all line breaking (word joiners between Hangul characters), like the Apple apps.
+* **Item menu** (`Views/ClipMenu.cs`): put together when it opens, so a text is only looked through for links, phone numbers,
+  addresses and dates (`Nearclip.Core/TextTools.cs`) when someone asks. What the entries do is in
+  `Model/AppModel.Actions.cs`, which also remembers what a clip from another device replaced on the clipboard (Undo).
+* **Connection check** (`Model/ConnectionCheck.cs`, `Views/ConnectionCheckDialog.cs`): pause, network, firewall and what the
+  engine finds for every device, with a button where one helps.
+* **Hide in screen sharing** (`Platform/CaptureGuard.cs`): SetWindowDisplayAffinity on every window of the process. A
+  WinEvent hook catches those that open later, menus and tooltips included. Before Windows 10 2004 they show as black areas.
+* **Battery and sleep**: `Platform/Power.cs` reads GetSystemPowerStatus every minute and on WM_POWERBROADCAST. Waking up
+  also ends a timed pause that is over.
+* **Localization**: `Strings/<language>/Resources.resw` in English, Korean, Japanese, Simplified and Traditional Chinese,
+  Spanish and German. Korean text uses keep-all line breaking (word joiners between Hangul characters), like the Apple apps.
+  Dates and times in snippets and menus follow the regional settings of Windows, whatever language the app is in.
 * **Theming**: light, dark and high contrast follow the Windows setting or the app's own choice. Brushes in code come
   from keyed ThemeResource styles (`Controls/Themed.cs`), never from `Application.Current.Resources` directly.
+
+## The app on a hosted runner
+
+The job `windows-ui` of `.github/workflows/validate.yml` builds the x64 Debug app and works it on the desktop of a GitHub
+runner (Windows Server 2025): `tools/acceptance/windows_ci.py` starts it with a data folder of its own, pairs it with C# CLI
+peers on 127.0.0.1, uses real mouse and keyboard input and the real clipboard, and finds the controls with UI Automation. It
+covers pairing and merging, toasts and Undo, the history with its menus, keys and selection, pausing (also from the
+notification area), the settings, the connection check, snippets, search in images, hiding from capture and the locked
+history, in several languages, light, dark, a contrast theme, 200 % text size and 150 % scaling. The artifact
+`Windows-screenshots` has a picture and a list of the controls for every step, and the log of the app.
+
+```powershell
+pip install comtypes pillow
+python tools\acceptance\windows_ci.py --shots C:\shots                      # everything, about 10 minutes
+python tools\acceptance\windows_ci.py --shots C:\shots --only pairing,toasts # these steps (most need pairing first)
+```
+
+It moves the mouse, writes to the clipboard and changes the resolution, text size, scaling, contrast theme and the firewall
+rule of that build, so run it on a machine for tests.
 
 ## Testing in a VM (how the screenshots were made)
 
@@ -200,9 +237,10 @@ Screenshots of every surface in English/Korean × light/dark are in ../docs/scre
 * "Paste after choosing" (sending Ctrl+V to the previous app) is off by default and is not covered by the VM tests.
 * Ignoring apps matches the executable name of the clipboard owner; apps that copy through a helper process are not
   matched. Password managers that set the exclusion formats are always skipped.
-* Pairing screens were exercised in an ARM64 VM at 200 % scale; x64 was build-verified (not run).
 * The Windows Hello prompt itself is untested (the test VM has no Windows Hello; the locked surfaces were checked with
-  `--debug-lock`), and dragging rows in and out of the flyout was not tried with real mouse input.
+  `--debug-lock`), and dragging rows in and out of the flyout was not tried with real mouse input: the hosted runner starts the
+  app as an administrator, and no drag began there.
+* The surfaces new in 1.6 were seen on the hosted runner only, not on a PC (NOTES.md says what that leaves open).
 * Remote connection was verified in the ARM64 VM against a throwaway control server (Devices showed the Mac as
   *Connected · Remote*, its clip reached the clipboard). Against the real Tailscale service and on x64 it is untested.
 * The unpackaged app has no MSIX/Store identity: no Start-menu tile is created by the build; use the published folder

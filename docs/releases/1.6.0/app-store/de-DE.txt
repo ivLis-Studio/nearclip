@@ -1,0 +1,14 @@
+• Links auf einem anderen Gerät öffnen: Wähle „Öffnen auf …“, und der Link erscheint dort im Browser.
+• Die Suche findet Text in Bildern. Gelesen wird er nur auf deinen Geräten.
+• „Rückgängig“ holt deine Zwischenablage zurück, wenn eine Kopie von einem anderen Gerät sie ersetzt hat.
+• Mehrere Einträge auswählen, zusammen kopieren oder löschen.
+• Direkt aus kopiertem Text anrufen, mailen, Karten öffnen oder einen Termin anlegen.
+• Textbausteine füllen Datum, Uhrzeit oder den zuletzt kopierten Text selbst aus.
+• Ohne Formatierung oder Link-Tracking kopieren und Farben in HEX, RGB oder HSL umwandeln.
+• Text oder Links als QR-Code zeigen, auch für Telefone ohne Nearclip.
+• „Verbindung prüfen“ findet heraus, warum ein Gerät nicht verbunden ist.
+• Akkustand in der Geräteliste.
+• 15 Minuten oder 1 Stunde pausieren. Danach geht es von selbst weiter.
+• Kopierte Fotos werden ohne Aufnahmeort gesendet.
+• Nearclip bei Bildschirmfreigabe und Aufnahmen ausblenden.
+• Zwei Gruppen lassen sich jetzt auch zusammenführen, wenn ein Gerät nicht verbunden ist, und die Verbindungsanfrage auf dem Mac zeigt ihre Tasten wieder vollständig. Bitte aktualisiere alle Geräte.

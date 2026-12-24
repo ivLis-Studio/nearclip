@@ -21,6 +21,12 @@ final class PanelState {
     var openToken = 0
     /// "New snippet" or Edit, shown over the list (DESIGN.md §7.1).
     var snippetEditor: SnippetEditing?
+    /// Items picked for "Copy together" or Delete, in the order they were picked; nil while not selecting (DESIGN.md §8.2).
+    private(set) var picked: [String]?
+    /// The bar asks before it deletes the picked items.
+    var confirmingDelete = false
+    /// Text shown as a QR code over the list (DESIGN.md §8.1).
+    var qrText: String?
 
     enum SnippetEditing: Equatable {
         case new
@@ -55,10 +61,50 @@ final class PanelState {
     }
 
     func flat(_ model: AppModel) -> [ClipItem] { sections(model).flatMap(\.items) }
+
+    // MARK: Several items at once
+
+    func togglePick(_ item: ClipItem, _ model: AppModel) {
+        guard model.canSelect(item) else { return }
+        var ids = picked ?? []
+        if let i = ids.firstIndex(of: item.id) { ids.remove(at: i) } else { ids.append(item.id) }
+        picked = ids
+        confirmingDelete = false
+        selection = item.id
+    }
+
+    /// Adds everything from the last picked item to this one.
+    func extendPick(to item: ClipItem, _ model: AppModel) {
+        let flat = flat(model)
+        guard let from = flat.firstIndex(where: { $0.id == (picked?.last ?? selection) }),
+              let to = flat.firstIndex(where: { $0.id == item.id }) else { return togglePick(item, model) }
+        pick(from <= to ? Array(flat[from...to]) : flat[to...from].reversed(), model)
+        selection = item.id
+    }
+
+    func pick(_ items: [ClipItem], _ model: AppModel) {
+        var ids = picked ?? []
+        for item in items where model.canSelect(item) && !ids.contains(item.id) { ids.append(item.id) }
+        picked = ids
+        confirmingDelete = false
+    }
+
+    func endPicking() {
+        picked = nil
+        confirmingDelete = false
+    }
+
+    /// The picked items that are still in the history, in the order they were picked.
+    func pickedItems(_ model: AppModel) -> [ClipItem] {
+        guard let picked else { return [] }
+        let items = Dictionary(model.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return picked.compactMap { items[$0] }.filter(model.canSelect)
+    }
 }
 
 struct PanelActions {
-    var copy: (ClipItem) -> Void
+    var menu: ClipMenuActions
+    var copyTogether: () -> Void
     var addDevice: () -> Void
     var transfers: () -> Void
     var settings: (SettingsPage) -> Void
@@ -95,7 +141,18 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         p.animationBehavior = .utilityWindow
         p.delegate = self
         let actions = PanelActions(
-            copy: { [weak self] item in self?.copy(item) },
+            menu: ClipMenuActions(
+                copy: { [weak self] item in self?.copy(item) },
+                copyOther: { [weak self] run in self?.copy(run) },
+                edit: { [weak self] item in self?.state.snippetEditor = .edit(item) },
+                showQR: { [weak self] item in self?.state.qrText = self?.model.qrText(item) },
+                select: { [weak self] item in
+                    guard let self else { return }
+                    self.state.togglePick(item, self.model)
+                },
+                open: { NSWorkspace.shared.open($0) },
+                addEvent: { CalendarFile.open($0) }),
+            copyTogether: { [weak self] in self?.copyTogether() },
             addDevice: { [weak self] in self?.hide(); self?.windows.showAddDevice() },
             transfers: { [weak self] in self?.hide(); self?.windows.showTransfers() },
             settings: { [weak self] page in self?.hide(); self?.windows.showSettings(page) },
@@ -150,6 +207,8 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         state.query = ""
         state.previewId = nil
         state.snippetEditor = nil
+        state.qrText = nil
+        state.endPicking()
         state.openToken += 1
         state.selection = state.flat(model).first?.id
         position(anchor)
@@ -165,6 +224,8 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         guard panel.isVisible else { return }
         panel.orderOut(nil)
         state.snippetEditor = nil
+        state.qrText = nil
+        state.endPicking()
         model.noteHidden()
         removeKeyMonitor()
     }
@@ -236,11 +297,20 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
             if state.snippetEditor != nil { state.snippetEditor = nil } else { hide() }
             return true
         }
+        if state.qrText != nil {
+            guard Int(e.keyCode) == kVK_Escape else { return !flags.contains(.command) }
+            state.qrText = nil
+            return true
+        }
+        if state.picked != nil, handlePicking(e, flags) { return true }
         switch Int(e.keyCode) {
         case kVK_DownArrow: move(1); return true
         case kVK_UpArrow: move(-1); return true
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            if let item = selectedItem { copy(item) }
+            guard let item = selectedItem else { return true }
+            // ⇧↩ leaves out the formats (DESIGN.md §8.1).
+            let formatted = item.clip.clip.html != nil || item.clip.clip.rtf != nil
+            if flags == .shift && formatted { copy { [model] in model.copyPlain(item) } } else { copy(item) }
             return true
         case kVK_Escape:
             if state.previewId != nil { state.previewId = nil } else if !state.query.isEmpty { state.query = "" } else { hide() }
@@ -281,6 +351,26 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         return flat.first { $0.id == state.selection } ?? flat.first
     }
 
+    /// Keys while items are being picked: Space picks the item under the selection, ⌘A all of them, ↩ copies them
+    /// together, ⌘⌫ asks to delete them and Escape ends it. Everything else works as usual.
+    private func handlePicking(_ e: NSEvent, _ flags: NSEvent.ModifierFlags) -> Bool {
+        switch Int(e.keyCode) {
+        case kVK_Escape:
+            if state.confirmingDelete { state.confirmingDelete = false } else { state.endPicking() }
+        case kVK_Space where flags.isEmpty && state.query.isEmpty:
+            if let item = selectedItem { state.togglePick(item, model) }
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if !state.confirmingDelete { copyTogether() }
+        case kVK_Delete where flags == .command:
+            state.confirmingDelete = !state.pickedItems(model).isEmpty
+        case kVK_ANSI_A where flags == .command:
+            state.pick(state.flat(model), model)
+        default:
+            return false
+        }
+        return true
+    }
+
     private func move(_ delta: Int) {
         let flat = state.flat(model)
         guard !flat.isEmpty else { return }
@@ -290,8 +380,29 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
     }
 
     private func copy(_ item: ClipItem) {
-        model.copy(item)
+        copy { [model] in model.copy(item) }
+    }
+
+    /// Runs one of the ways to copy, then gets out of the way.
+    private func copy(_ run: () -> Void) {
+        run()
         hide()
+        pasteIfWanted()
+    }
+
+    /// The panel stays, so that the notice about what was copied can be read.
+    private func copyTogether() {
+        let items = state.pickedItems(model)
+        guard items.contains(where: { $0.clip.clip.isText }) else { return }
+        model.copyTogether(items)
+        state.endPicking()
+        if model.settings.pasteAfterChoosing {
+            hide()
+            pasteIfWanted()
+        }
+    }
+
+    private func pasteIfWanted() {
         #if !APPSTORE // the Mac App Store build is sandboxed and cannot send ⌘V to another app
         if model.settings.pasteAfterChoosing && MacSystem.isAccessibilityTrusted {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { MacSystem.pasteIntoFrontApp() }

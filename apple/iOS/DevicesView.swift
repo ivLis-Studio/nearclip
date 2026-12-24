@@ -10,6 +10,7 @@ struct DevicesView: View {
     @State private var confirmRemove: MemberRecord?
     @State private var confirmLeave = false
     @State private var syncMember: MemberRecord?
+    @State private var checking = false
 
     var body: some View {
         if embedded {
@@ -52,14 +53,9 @@ struct DevicesView: View {
                             deviceIcon(DeviceStyle.symbol(platform: m.platform, model: m.model), online: online)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: m.name).font(.body.weight(.medium))
-                                HStack(spacing: 5) {
-                                    Circle().fill(online ? Brand.online : (repair ? Brand.warning : Color.secondary.opacity(0.5))).frame(width: 7, height: 7)
-                                    if !repair { Text(verbatim: model.connectionText(m.id)) }
-                                    if model.route(m.id) == .remote { Image(systemName: "globe") }
-                                    Text(verbatim: "· " + DeviceStyle.platformName(m.platform, model: m.model))
-                                }
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                status(m, online: online, repair: repair)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                                 // Missed a key rotation, or uses another key (PROTOCOL.md §12.8).
                                 RepairNote(model: model, member: m) { env.showAddDevice = true }
                             }
@@ -70,6 +66,7 @@ struct DevicesView: View {
                         }
                         .contextMenu {
                             Button("Sync settings…", systemImage: "arrow.triangle.2.circlepath") { syncMember = m }
+                            if !online { Button("Check connection", systemImage: "stethoscope") { checking = true } }
                             Button("Remove…", systemImage: "minus.circle", role: .destructive) { confirmRemove = m }
                         }
                     }
@@ -79,6 +76,12 @@ struct DevicesView: View {
                         Label("Add Device", systemImage: "plus.circle.fill")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(Brand.iris)
+                    }
+                    if !model.otherMembers.isEmpty {
+                        Button { checking = true } label: {
+                            Label("Check connection", systemImage: "stethoscope").foregroundStyle(Brand.iris)
+                        }
+                        .accessibilityIdentifier("devices.check")
                     }
                 } header: {
                     Text("My devices")
@@ -100,6 +103,11 @@ struct DevicesView: View {
                 }
             }
             .sheet(item: $syncMember) { DeviceSyncSettings(model: model, member: $0) }
+            .sheet(isPresented: $checking) {
+                ConnectionCheckView(model: model,
+                                    openSettings: { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } },
+                                    pairAgain: { env.showAddDevice = true })
+            }
             .navigationTitle("Devices")
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("devices.list")
@@ -115,6 +123,32 @@ struct DevicesView: View {
             } message: {
                 Text("Your other devices will no longer sync with this one. You can add it again at any time.")
             }
+    }
+
+    /// "Connected · Same network · 82% · Windows PC", in two lines where one is too short for it.
+    private func status(_ m: MemberRecord, online: Bool, repair: Bool) -> some View {
+        let model = env.model
+        let battery = model.batteries[m.id]
+        let platform = DeviceStyle.platformName(m.platform, model: m.model)
+        let connection = HStack(spacing: 5) {
+            Circle().fill(online ? Brand.online : (repair ? Brand.warning : Color.secondary.opacity(0.5))).frame(width: 7, height: 7)
+            if !repair { Text(verbatim: model.connectionText(m.id)) }
+            if model.route(m.id) == .remote { Image(systemName: "globe") }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 5) {
+                connection
+                if let battery { BatteryLabel(battery: battery) }
+                Text(verbatim: "· " + platform)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                connection
+                HStack(spacing: 5) {
+                    if let battery { BatteryLabel(battery: battery, follows: false) }
+                    Text(verbatim: (battery == nil ? "" : "· ") + platform)
+                }
+            }
+        }
     }
 
     private func deviceIcon(_ symbol: String, online: Bool) -> some View {

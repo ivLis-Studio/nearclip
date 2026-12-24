@@ -334,7 +334,17 @@ struct PairPromptSheet: View {
             (prompt.merge ? Text(prompt.name + "\n" + String(localized: "Check the code. Only new copies will sync.")) : Text("Make sure ‘\(prompt.name)’ shows this code."))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
             CodeDigitsView(code: prompt.code)
+            if !prompt.waiting.isEmpty {
+                Label {
+                    Text("‘\(prompt.waiting.joined(separator: ", "))’ will join by itself the next time it connects.")
+                } icon: {
+                    Image(systemName: "clock")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
             HStack(spacing: 12) {
                 Button {
                     model.answerPrompt(false)

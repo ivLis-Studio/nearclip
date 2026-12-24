@@ -11,6 +11,9 @@ class ClipGroups private constructor(val clips: List<Clip>, private val ids: Map
     /** Every clip id behind a row. */
     fun idsOf(clip: Clip): Set<String> = ids[clip.id] ?: setOf(clip.id)
 
+    /** The row that shows the clip [id], which may be an older copy of the same content by now. */
+    fun rowOf(id: String): Clip? = clips.firstOrNull { it.id == id } ?: clips.firstOrNull { id in idsOf(it) }
+
     fun receiptsOf(clip: Clip): List<Clip> = receipts[clip.id].orEmpty()
 
     companion object {
@@ -42,6 +45,8 @@ class ClipGroups private constructor(val clips: List<Clip>, private val ids: Map
                 }
                 ids[i].add(c.id)
                 if (c.pinned && !clips[i].pinned) clips[i] = clips[i].copy(pinned = true)
+                // The same picture says the same (DESIGN §8.6).
+                if (c.imageText != null && clips[i].imageText == null) clips[i] = clips[i].copy(imageText = c.imageText)
             }
             return ClipGroups(
                 clips, clips.indices.associate { clips[it].id to ids[it] },

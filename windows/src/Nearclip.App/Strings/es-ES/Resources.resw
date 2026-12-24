@@ -35,7 +35,7 @@
   <data name="Kind_Image" xml:space="preserve"><value>Imagen</value></data>
   <data name="TooLarge" xml:space="preserve"><value>Demasiado grande para sincronizar</value></data>
   <data name="Fail_InviteHere" xml:space="preserve"><value>Se han conservado las conexiones. En el dispositivo nuevo, escanea el código QR de este dispositivo o selecciónalo en la lista de dispositivos cercanos.</value></data>
-  <data name="Fail_GroupConflict" xml:space="preserve"><value>Los grupos siguen separados. Actualiza Nearclip en todos los dispositivos, conéctalos e inténtalo de nuevo.</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>No se ha cambiado nada. El otro dispositivo tiene un Nearclip anterior. Actualízalo allí e inténtalo de nuevo.</value></data>
   <data name="Pair_MergeTitle" xml:space="preserve"><value>¿Unir los grupos de dispositivos?</value></data>
   <data name="Pair_MergeBody" xml:space="preserve"><value>Comprueba el código. Solo se sincronizará lo que copies a partir de ahora.</value></data>
   <data name="Pair_Merge" xml:space="preserve"><value>Unir</value></data>
@@ -363,4 +363,74 @@ Pega allí.</value></data>
   <data name="Storage_DeleteButton" xml:space="preserve"><value>Eliminar archivos recibidos…</value></data>
   <data name="Storage_DeleteConfirm" xml:space="preserve"><value>¿Eliminar todos los archivos recibidos de este dispositivo? Los demás dispositivos conservan los suyos.</value></data>
   <data name="Delete" xml:space="preserve"><value>Eliminar</value></data>
+  <data name="Fail_GroupChanged" xml:space="preserve"><value>Mientras tanto se ha añadido o quitado un dispositivo. Inténtalo de nuevo.</value></data>
+  <data name="Pair_MergeWaiting" xml:space="preserve"><value>“{0}” se unirá automáticamente la próxima vez que se conecte.</value></data>
+  <data name="CopyPlain" xml:space="preserve"><value>Copiar sin formato</value></data>
+  <data name="CopyClean" xml:space="preserve"><value>Copiar sin rastreo</value></data>
+  <data name="CopyAs" xml:space="preserve"><value>Copiar como</value></data>
+  <data name="ActionCall" xml:space="preserve"><value>Llamar al {0}</value></data>
+  <data name="ActionCallOn" xml:space="preserve"><value>Llamar con {0}</value></data>
+  <data name="ActionEmail" xml:space="preserve"><value>Escribir a {0}</value></data>
+  <data name="ActionMaps" xml:space="preserve"><value>Abrir en Mapas</value></data>
+  <data name="ActionOpen" xml:space="preserve"><value>Abrir {0}</value></data>
+  <data name="ActionCalendar" xml:space="preserve"><value>Añadir al calendario · {0}</value></data>
+  <data name="OpenOn" xml:space="preserve"><value>Abrir en…</value></data>
+  <data name="OpenOnDone" xml:space="preserve"><value>Abierto en {0}</value></data>
+  <data name="OpenOnTap" xml:space="preserve"><value>Toca la notificación en {0} para abrirlo</value></data>
+  <data name="OpenOnRefused" xml:space="preserve"><value>{0} no abre enlaces de otros dispositivos</value></data>
+  <data name="OpenOnFailed" xml:space="preserve"><value>No se pudo abrir en {0}</value></data>
+  <data name="OpenedFrom" xml:space="preserve"><value>Enlace de {0} abierto</value></data>
+  <data name="SettingOpenLinks" xml:space="preserve"><value>Abrir enlaces de mis dispositivos</value></data>
+  <data name="SettingOpenLinksInfo" xml:space="preserve"><value>Solo cuando eliges “Abrir en…” en otro dispositivo.</value></data>
+  <data name="ShowQr" xml:space="preserve"><value>Mostrar código QR</value></data>
+  <data name="QrHint" xml:space="preserve"><value>Escanéalo con la cámara de cualquier teléfono. No hace falta Nearclip.</value></data>
+  <data name="Select" xml:space="preserve"><value>Seleccionar</value></data>
+  <data name="SelectedCount" xml:space="preserve"><value>Seleccionados: {0}</value></data>
+  <data name="CopyTogether" xml:space="preserve"><value>Copiar juntos</value></data>
+  <data name="CopiedTogether" xml:space="preserve"><value>Copiados juntos: {0}</value></data>
+  <data name="ImagesLeftOut" xml:space="preserve"><value>Las imágenes se han omitido.</value></data>
+  <data name="DeleteSelectedTitle" xml:space="preserve"><value>¿Eliminar los elementos seleccionados de todos los dispositivos? ({0})</value></data>
+  <data name="ClipboardUndo" xml:space="preserve"><value>Deshacer</value></data>
+  <data name="ClipboardReplaced" xml:space="preserve"><value>{0} ha sustituido tu portapapeles</value></data>
+  <data name="ClipboardRestored" xml:space="preserve"><value>Tu copia anterior está de vuelta</value></data>
+  <data name="Pause15" xml:space="preserve"><value>Durante 15 minutos</value></data>
+  <data name="Pause60" xml:space="preserve"><value>Durante 1 hora</value></data>
+  <data name="PauseIndefinitely" xml:space="preserve"><value>Hasta que la reactive</value></data>
+  <data name="PausedUntil" xml:space="preserve"><value>En pausa · se reanuda a las {0}</value></data>
+  <data name="InsertLabel" xml:space="preserve"><value>Rellenar al copiar</value></data>
+  <data name="InsertDate" xml:space="preserve"><value>Fecha</value></data>
+  <data name="InsertTime" xml:space="preserve"><value>Hora</value></data>
+  <data name="InsertWeekday" xml:space="preserve"><value>Día de la semana</value></data>
+  <data name="InsertClipboard" xml:space="preserve"><value>Último texto copiado</value></data>
+  <data name="SettingImageSearch" xml:space="preserve"><value>Buscar texto en las imágenes</value></data>
+  <data name="SettingImageSearchInfo" xml:space="preserve"><value>Lee el texto de las imágenes copiadas en tus dispositivos. No se sube nada.</value></data>
+  <data name="FoundInImage" xml:space="preserve"><value>En la imagen: {0}</value></data>
+  <data name="BatteryA11y" xml:space="preserve"><value>Batería: {0} %</value></data>
+  <data name="BatteryCharging" xml:space="preserve"><value>Cargando, {0} %</value></data>
+  <data name="CheckTitle" xml:space="preserve"><value>Comprobar conexión</value></data>
+  <data name="CheckRunning" xml:space="preserve"><value>Comprobando…</value></data>
+  <data name="CheckAgain" xml:space="preserve"><value>Comprobar de nuevo</value></data>
+  <data name="CheckOk" xml:space="preserve"><value>Todo está bien</value></data>
+  <data name="CheckPaused" xml:space="preserve"><value>La sincronización está en pausa en este dispositivo</value></data>
+  <data name="CheckNoNetwork" xml:space="preserve"><value>Este dispositivo no está conectado a ninguna red</value></data>
+  <data name="CheckFirewall" xml:space="preserve"><value>El Firewall de Windows bloquea Nearclip</value></data>
+  <data name="CheckRepair" xml:space="preserve"><value>Hay que volver a vincular {0}</value></data>
+  <data name="CheckRepairInfo" xml:space="preserve"><value>No estaba conectado cuando se quitó un dispositivo, así que su clave está desactualizada.</value></data>
+  <data name="CheckUnreachable" xml:space="preserve"><value>{0} está en esta red, pero no responde</value></data>
+  <data name="CheckUnreachableInfo" xml:space="preserve"><value>Puede que un firewall o una red Wi‑Fi de invitados bloquee la conexión.</value></data>
+  <data name="CheckNotFound" xml:space="preserve"><value>No se ha encontrado {0}</value></data>
+  <data name="CheckNotFoundInfo" xml:space="preserve"><value>Abre Nearclip en él y conecta los dos dispositivos a la misma red Wi‑Fi.</value></data>
+  <data name="CheckNotFoundRemote" xml:space="preserve"><value>¿Están en redes distintas? Activa la conexión remota en los dos.</value></data>
+  <data name="CheckOldVersion" xml:space="preserve"><value>{0} tiene Nearclip {1}</value></data>
+  <data name="CheckOldVersionInfo" xml:space="preserve"><value>Actualízalo allí para usar todas las novedades.</value></data>
+  <data name="FixOpenSettings" xml:space="preserve"><value>Abrir Ajustes</value></data>
+  <data name="FixAllow" xml:space="preserve"><value>Permitir</value></data>
+  <data name="FixTurnOn" xml:space="preserve"><value>Activar</value></data>
+  <data name="FixPair" xml:space="preserve"><value>Volver a vincular</value></data>
+  <data name="SettingHideCapture" xml:space="preserve"><value>Ocultar Nearclip al compartir pantalla</value></data>
+  <data name="SettingHideCaptureInfo" xml:space="preserve"><value>Tus clips no aparecen en llamadas, grabaciones ni capturas.</value></data>
+  <data name="SettingPhotoLocation" xml:space="preserve"><value>Quitar la ubicación de las fotos</value></data>
+  <data name="SettingPhotoLocationInfo" xml:space="preserve"><value>Las fotos copiadas llegan a tus otros dispositivos sin el lugar donde se hicieron. Los archivos no cambian.</value></data>
+  <data name="SettingCleanLinks" xml:space="preserve"><value>Quitar el rastreo de los enlaces</value></data>
+  <data name="SettingCleanLinksInfo" xml:space="preserve"><value>Los enlaces que copies aquí llegan a tus otros dispositivos sin partes como utm_source o fbclid.</value></data>
 </root>

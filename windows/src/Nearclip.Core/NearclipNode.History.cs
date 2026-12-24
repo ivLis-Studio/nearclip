@@ -76,6 +76,11 @@ public sealed partial class NearclipNode
 
     // ================================================================ pins and snippets (§12.4)
 
+    /// <summary>The text for <c>{clipboard}</c> in a snippet (PROTOCOL.md §13.7): the newest one of the group that is neither a
+    /// snippet, a code nor sensitive.</summary>
+    public string? NewestText() => Q.Invoke(() => _store.History
+        .FirstOrDefault(c => c.GroupId == GroupId && c.Clip is { IsText: true, IsSnippet: false, IsCode: false, IsSensitive: false })?.Clip.Text);
+
     /// <summary>Pins or unpins a clip on every device that has it. Codes and sensitive text cannot be pinned.</summary>
     public void SetPinned(string id, bool pinned) => Q.Post(() =>
     {
@@ -160,13 +165,19 @@ public sealed partial class NearclipNode
         foreach (var m in _store.Members.Values)
         {
             if (m.Id == DeviceId || m.Removed || _online.ContainsKey(m.Id)) continue;
-            if (rekeyedAt > 0 && _store.State.SessionAt.GetValueOrDefault(m.Id) < rekeyedAt && now - rekeyedAt >= grace)
+            if (MissedRotation(m) && now - rekeyedAt >= grace)
                 states[m.Id] = "rekey";
-            else if (_discovered.TryGetValue(m.Id, out var d) && d.Gt.Length > 0 && d.Gt != GroupTag)
+            // A member that is about to be handed the new group does not need pairing again (§5.3).
+            else if (_discovered.TryGetValue(m.Id, out var d) && d.Gt.Length > 0 && !IsReachable(d))
                 states[m.Id] = "mismatch";
         }
         return states;
     }
+
+    /// <summary>This device installed a rotated key and <paramref name="m"/> has not been connected since: it still has the
+    /// old one.</summary>
+    bool MissedRotation(MemberRecord m) => _store.State.RekeyedAt > 0 && !m.Removed && !_online.ContainsKey(m.Id) &&
+        _store.State.SessionAt.GetValueOrDefault(m.Id) < _store.State.RekeyedAt;
 
     NodeEvent.MembersChanged MembersEvent()
     {

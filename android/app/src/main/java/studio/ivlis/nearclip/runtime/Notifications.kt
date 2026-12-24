@@ -16,7 +16,9 @@ import studio.ivlis.nearclip.core.engine.IncomingTransfer
 import studio.ivlis.nearclip.core.engine.PairPromptInfo
 import studio.ivlis.nearclip.core.engine.Sas
 import studio.ivlis.nearclip.service.NotificationActionReceiver
+import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.MainActivity
+import studio.ivlis.nearclip.ui.PauseActivity
 import studio.ivlis.nearclip.ui.Routes
 import studio.ivlis.nearclip.ui.SendActivity
 import java.util.Locale
@@ -26,11 +28,15 @@ object Notifications {
     const val CHANNEL_PAIRING = "pairing"
     const val CHANNEL_TRANSFERS = "incoming_images"
     const val CHANNEL_CODES = "codes"
+    const val CHANNEL_LINKS = "links"
     const val ID_SYNC = 7
     const val ID_PAIRING = 8
     const val ID_TRANSFER = 9
     const val ID_CODE = 10
     const val ID_CODES_HIDDEN = 11
+    const val ID_LINK = 12
+    private const val GROUP_LINKS = "links"
+    private const val LINK_MS = 10 * 60_000L
     private const val IRIS = 0xFF4C5BF5.toInt()
     /** The transfer notification currently shows progress (not "Copied from …" or a failure). */
     @Volatile private var transferProgressShown = false
@@ -61,6 +67,10 @@ object Notifications {
                     description = context.getString(R.string.channel_codes_description)
                     setShowBadge(false)
                 },
+                // A link the user just sent here from another device: it needs a tap, so it shows as a banner.
+                NotificationChannel(CHANNEL_LINKS, context.getString(R.string.open_channel), NotificationManager.IMPORTANCE_HIGH).apply {
+                    setShowBadge(false)
+                },
             ),
         )
     }
@@ -79,7 +89,7 @@ object Notifications {
         val others = snap.otherMembers
         val online = others.filter { it.id in snap.online }
         val title = when {
-            settings.paused -> context.getString(R.string.syncing_paused)
+            settings.paused -> Format.paused(context, settings)
             others.isEmpty() -> context.getString(R.string.notification_no_devices)
             online.isEmpty() -> context.getString(R.string.notification_looking)
             else -> context.resources.getQuantityString(R.plurals.connected_to_devices, online.size, online.size)
@@ -90,16 +100,14 @@ object Notifications {
             others.isNotEmpty() -> context.getString(R.string.notification_looking_text)
             else -> null
         }
-        val send = PendingIntent.getActivity(
-            context, 1, SendActivity.clipboardIntent(context),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val toggle = PendingIntent.getBroadcast(
-            context, 2,
-            Intent(context, NotificationActionReceiver::class.java)
-                .setAction(if (settings.paused) NotificationActionReceiver.ACTION_RESUME else NotificationActionReceiver.ACTION_PAUSE),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val send = PendingIntent.getActivity(context, 1, SendActivity.clipboardIntent(context), flags)
+        // Pausing asks for how long (DESIGN §8.4).
+        val toggle = if (settings.paused) {
+            PendingIntent.getBroadcast(context, 2, Intent(context, NotificationActionReceiver::class.java).setAction(NotificationActionReceiver.ACTION_RESUME), flags)
+        } else {
+            PendingIntent.getActivity(context, 2, PauseActivity.intent(context), flags)
+        }
         return NotificationCompat.Builder(context, CHANNEL_SYNC)
             .setSmallIcon(R.drawable.ic_stat_nearclip)
             .setColor(IRIS)
@@ -293,6 +301,50 @@ object Notifications {
 
     fun cancelCode(context: Context) {
         NotificationManagerCompat.from(context).cancel(ID_CODE)
+    }
+
+    // ---------------------------------------------------------------- links from other devices (PROTOCOL §13.2)
+
+    /**
+     * "Link from MacBook Pro · Tap to open", while Nearclip is not on screen: Android lets only a tap open something then. One per
+     * link, for ten minutes. False when it cannot be shown.
+     */
+    @SuppressLint("MissingPermission")
+    fun link(context: Context, requestId: String, name: String, open: Intent): Boolean {
+        val nm = NotificationManagerCompat.from(context)
+        if (!nm.areNotificationsEnabled()) return false
+        if (nm.getNotificationChannel(CHANNEL_LINKS)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val tap = PendingIntent.getActivity(context, requestId.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(context, CHANNEL_LINKS)
+            .setSmallIcon(R.drawable.ic_stat_nearclip)
+            .setColor(IRIS)
+            .setContentTitle(context.getString(R.string.open_from_title, name))
+            .setContentText(context.getString(R.string.open_from_tap))
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setTimeoutAfter(LINK_MS)
+            .setContentIntent(tap)
+            .setGroup(GROUP_LINKS)
+            .build()
+        // Several of them share one group, which has no text of its own; a tap on it while it is closed opens the newest link. A
+        // group that Android makes on its own would open Nearclip and throw all links away.
+        val group = NotificationCompat.Builder(context, CHANNEL_LINKS)
+            .setSmallIcon(R.drawable.ic_stat_nearclip)
+            .setColor(IRIS)
+            .setTimeoutAfter(LINK_MS)
+            .setContentIntent(tap)
+            .setGroup(GROUP_LINKS)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .build()
+        return try {
+            nm.notify(requestId, ID_LINK, n)
+            nm.notify(ID_LINK, group)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     /** Once: Android 15+ hid a code from Nearclip; the fix is in Settings. */

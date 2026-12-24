@@ -119,8 +119,11 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     func showPairPrompt(_ prompt: PairPrompt) {
         promptPanel?.orderOut(nil)
+        // The panel takes the size of its content, also when unlocking replaces the lock screen: a merge lists more
+        // devices than the request of a single one. A minimum size here would become the panel's size and cut it off.
         let host = NSHostingController(rootView: LockGate(model: model) { PairPromptView(model: model, prompt: prompt) }
-            .frame(minWidth: 320, minHeight: 200))
+            .frame(width: PairPromptView.width).frame(minHeight: 200).fixedSize())
+        host.sizingOptions = [.preferredContentSize]
         let p = NSPanel(contentViewController: host)
         p.styleMask = [.titled, .fullSizeContentView]
         p.titleVisibility = .hidden
@@ -131,6 +134,9 @@ final class WindowManager: NSObject, NSWindowDelegate {
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.hideInCapture(model.settings)
+        host.view.layoutSubtreeIfNeeded()
+        p.setContentSize(host.view.fittingSize)
         p.center()
         promptPanel = p
         NSApp.activate()
@@ -149,6 +155,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         w.setContentSize(size)
         w.isReleasedWhenClosed = false
         w.delegate = self
+        w.hideInCapture(model.settings)
         w.center()
         return w
     }

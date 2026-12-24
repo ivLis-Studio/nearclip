@@ -1,23 +1,40 @@
+using System.Collections;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text;
 using Microsoft.UI.Xaml.Media.Imaging;
 using QRCoder;
 
 namespace Nearclip.App.Controls;
 
-/// <summary>Renders a pairing QR code: dark Iris modules on white, error correction H (room for the glyph in the centre).</summary>
 internal static class QrCode
 {
+    /// <summary>A pairing QR code: dark Iris modules on white, error correction H (room for the glyph in the centre).</summary>
     public static WriteableBitmap Render(string text, int targetPixels)
     {
         using var generator = new QRCodeGenerator();
         using var data = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.H);
+        return Draw(data.ModuleMatrix, targetPixels, 0x2B, 0x33, 0x8C);
+    }
+
+    /// <summary>Any text, black on white, for a phone's camera (DESIGN.md §8.1). A long text needs many modules: it gets less error
+    /// correction, and the code grows beyond <paramref name="targetPixels"/> to keep them at <paramref name="modulePixels"/>, as far
+    /// as <paramref name="maxPixels"/> allows.</summary>
+    public static WriteableBitmap RenderText(string text, int targetPixels, int modulePixels, int maxPixels)
+    {
+        using var generator = new QRCodeGenerator();
+        var level = Encoding.UTF8.GetByteCount(text) > 400 ? QRCodeGenerator.ECCLevel.L : QRCodeGenerator.ECCLevel.M;
+        using var data = generator.CreateQrCode(text, level, forceUtf8: text.Any(c => c > '\x7f'));
         var matrix = data.ModuleMatrix;
+        return Draw(matrix, Math.Min(Math.Max(targetPixels, matrix.Count * modulePixels), maxPixels), 0, 0, 0);
+    }
+
+    static WriteableBitmap Draw(List<BitArray> matrix, int targetPixels, byte r, byte g, byte b)
+    {
         var count = matrix.Count;
         var module = Math.Max(2, targetPixels / count);
         var size = module * count;
         var px = new byte[size * size * 4];
         Array.Fill(px, (byte)255);
-        const byte r = 0x2B, g = 0x33, b = 0x8C;
         for (var y = 0; y < count; y++)
         {
             var row = matrix[y];

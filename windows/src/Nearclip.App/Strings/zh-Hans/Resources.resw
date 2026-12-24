@@ -35,7 +35,7 @@
   <data name="Kind_Image" xml:space="preserve"><value>图片</value></data>
   <data name="TooLarge" xml:space="preserve"><value>太大，无法同步</value></data>
   <data name="Fail_InviteHere" xml:space="preserve"><value>已保留现有连接。请在新设备上扫描此设备的二维码，或在附近设备列表中选择此设备。</value></data>
-  <data name="Fail_GroupConflict" xml:space="preserve"><value>两个群组保持不变。请更新所有设备上的 Nearclip，连接所有设备后重试。</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>没有任何更改。对方设备上的 Nearclip 版本较旧。请先在那台设备上更新，然后重试。</value></data>
   <data name="Pair_MergeTitle" xml:space="preserve"><value>合并设备组？</value></data>
   <data name="Pair_MergeBody" xml:space="preserve"><value>请核对验证码。仅同步新复制的内容。</value></data>
   <data name="Pair_Merge" xml:space="preserve"><value>合并</value></data>
@@ -363,4 +363,74 @@
   <data name="Storage_DeleteButton" xml:space="preserve"><value>删除收到的文件…</value></data>
   <data name="Storage_DeleteConfirm" xml:space="preserve"><value>要删除此设备上所有收到的文件吗？其他设备上的文件会保留。</value></data>
   <data name="Delete" xml:space="preserve"><value>删除</value></data>
+  <data name="Fail_GroupChanged" xml:space="preserve"><value>期间有设备被添加或移除。请重试。</value></data>
+  <data name="Pair_MergeWaiting" xml:space="preserve"><value>“{0}”下次连接时会自动加入。</value></data>
+  <data name="CopyPlain" xml:space="preserve"><value>复制为纯文本</value></data>
+  <data name="CopyClean" xml:space="preserve"><value>去除跟踪信息后复制</value></data>
+  <data name="CopyAs" xml:space="preserve"><value>复制为</value></data>
+  <data name="ActionCall" xml:space="preserve"><value>拨打 {0}</value></data>
+  <data name="ActionCallOn" xml:space="preserve"><value>用 {0} 拨打</value></data>
+  <data name="ActionEmail" xml:space="preserve"><value>发邮件给 {0}</value></data>
+  <data name="ActionMaps" xml:space="preserve"><value>在地图中打开</value></data>
+  <data name="ActionOpen" xml:space="preserve"><value>打开 {0}</value></data>
+  <data name="ActionCalendar" xml:space="preserve"><value>添加到日历 · {0}</value></data>
+  <data name="OpenOn" xml:space="preserve"><value>在其他设备上打开</value></data>
+  <data name="OpenOnDone" xml:space="preserve"><value>已在 {0} 上打开</value></data>
+  <data name="OpenOnTap" xml:space="preserve"><value>点按 {0} 上的通知即可打开</value></data>
+  <data name="OpenOnRefused" xml:space="preserve"><value>{0} 已关闭打开其他设备的链接</value></data>
+  <data name="OpenOnFailed" xml:space="preserve"><value>无法在 {0} 上打开</value></data>
+  <data name="OpenedFrom" xml:space="preserve"><value>已打开来自 {0} 的链接</value></data>
+  <data name="SettingOpenLinks" xml:space="preserve"><value>打开来自我的设备的链接</value></data>
+  <data name="SettingOpenLinksInfo" xml:space="preserve"><value>仅当你在另一台设备上选择“在其他设备上打开”时。</value></data>
+  <data name="ShowQr" xml:space="preserve"><value>显示二维码</value></data>
+  <data name="QrHint" xml:space="preserve"><value>用任意手机的相机扫描即可，对方无需安装 Nearclip。</value></data>
+  <data name="Select" xml:space="preserve"><value>选择</value></data>
+  <data name="SelectedCount" xml:space="preserve"><value>已选择 {0} 项</value></data>
+  <data name="CopyTogether" xml:space="preserve"><value>一起复制</value></data>
+  <data name="CopiedTogether" xml:space="preserve"><value>已一起复制 {0} 项</value></data>
+  <data name="ImagesLeftOut" xml:space="preserve"><value>图片未包含在内。</value></data>
+  <data name="DeleteSelectedTitle" xml:space="preserve"><value>要从所有设备删除所选的 {0} 项吗？</value></data>
+  <data name="ClipboardUndo" xml:space="preserve"><value>撤销</value></data>
+  <data name="ClipboardReplaced" xml:space="preserve"><value>{0} 替换了你的剪贴板</value></data>
+  <data name="ClipboardRestored" xml:space="preserve"><value>已恢复之前复制的内容</value></data>
+  <data name="Pause15" xml:space="preserve"><value>15 分钟</value></data>
+  <data name="Pause60" xml:space="preserve"><value>1 小时</value></data>
+  <data name="PauseIndefinitely" xml:space="preserve"><value>直到我重新开启</value></data>
+  <data name="PausedUntil" xml:space="preserve"><value>已暂停 · {0} 恢复</value></data>
+  <data name="InsertLabel" xml:space="preserve"><value>复制时自动填入</value></data>
+  <data name="InsertDate" xml:space="preserve"><value>日期</value></data>
+  <data name="InsertTime" xml:space="preserve"><value>时间</value></data>
+  <data name="InsertWeekday" xml:space="preserve"><value>星期</value></data>
+  <data name="InsertClipboard" xml:space="preserve"><value>最近复制的文字</value></data>
+  <data name="SettingImageSearch" xml:space="preserve"><value>搜索图片中的文字</value></data>
+  <data name="SettingImageSearchInfo" xml:space="preserve"><value>在你的设备上读取所复制图片中的文字，不会上传任何内容。</value></data>
+  <data name="FoundInImage" xml:space="preserve"><value>图片中：{0}</value></data>
+  <data name="BatteryA11y" xml:space="preserve"><value>电量 {0}%</value></data>
+  <data name="BatteryCharging" xml:space="preserve"><value>正在充电，{0}%</value></data>
+  <data name="CheckTitle" xml:space="preserve"><value>检查连接</value></data>
+  <data name="CheckRunning" xml:space="preserve"><value>正在检查…</value></data>
+  <data name="CheckAgain" xml:space="preserve"><value>重新检查</value></data>
+  <data name="CheckOk" xml:space="preserve"><value>一切正常</value></data>
+  <data name="CheckPaused" xml:space="preserve"><value>此设备已暂停同步</value></data>
+  <data name="CheckNoNetwork" xml:space="preserve"><value>此设备未连接网络</value></data>
+  <data name="CheckFirewall" xml:space="preserve"><value>Windows 防火墙阻止了 Nearclip</value></data>
+  <data name="CheckRepair" xml:space="preserve"><value>需要重新配对 {0}</value></data>
+  <data name="CheckRepairInfo" xml:space="preserve"><value>移除设备时它不在线，因此密钥已过期。</value></data>
+  <data name="CheckUnreachable" xml:space="preserve"><value>{0} 在此网络中，但没有响应</value></data>
+  <data name="CheckUnreachableInfo" xml:space="preserve"><value>防火墙或访客 Wi‑Fi 可能阻止了连接。</value></data>
+  <data name="CheckNotFound" xml:space="preserve"><value>找不到 {0}</value></data>
+  <data name="CheckNotFoundInfo" xml:space="preserve"><value>请在那台设备上打开 Nearclip，并将两台设备连接到同一 Wi‑Fi。</value></data>
+  <data name="CheckNotFoundRemote" xml:space="preserve"><value>不在同一网络？请在两台设备上都开启远程连接。</value></data>
+  <data name="CheckOldVersion" xml:space="preserve"><value>{0} 上的 Nearclip 版本为 {1}</value></data>
+  <data name="CheckOldVersionInfo" xml:space="preserve"><value>请在那台设备上更新，以使用全部新功能。</value></data>
+  <data name="FixOpenSettings" xml:space="preserve"><value>打开设置</value></data>
+  <data name="FixAllow" xml:space="preserve"><value>允许</value></data>
+  <data name="FixTurnOn" xml:space="preserve"><value>开启</value></data>
+  <data name="FixPair" xml:space="preserve"><value>重新配对</value></data>
+  <data name="SettingHideCapture" xml:space="preserve"><value>在屏幕共享中隐藏 Nearclip</value></data>
+  <data name="SettingHideCaptureInfo" xml:space="preserve"><value>通话、录屏和截图中不会出现你的内容。</value></data>
+  <data name="SettingPhotoLocation" xml:space="preserve"><value>移除照片中的位置信息</value></data>
+  <data name="SettingPhotoLocationInfo" xml:space="preserve"><value>复制的照片会在去除拍摄地点后发送到其他设备。文件保持不变。</value></data>
+  <data name="SettingCleanLinks" xml:space="preserve"><value>移除链接中的跟踪信息</value></data>
+  <data name="SettingCleanLinksInfo" xml:space="preserve"><value>在此复制的链接会去除 utm_source、fbclid 等部分后再发送到其他设备。</value></data>
 </root>

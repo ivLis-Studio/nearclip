@@ -37,13 +37,13 @@ https://github.com/user-attachments/assets/d8bc854c-e50d-4059-b01a-d28369d9fb0b
 
 <p align="center"><sub>39 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
-## New in 1.4
+## New in 1.6
 
-Files you copy in Finder or File Explorer paste on your other computer, formatting comes along, and pins and saved
-snippets follow you to every device. Card numbers, API keys and private keys are hidden and deleted everywhere after
-10 minutes, App lock guards your history, and Copy text reads the words in any image on the device itself. Drag and
-drop works in every history, iPhone gets a widget, a Control Center control and Shortcuts actions, Android a home-screen
-widget, and the apps speak Japanese, Chinese, Spanish and German too. See the [1.4 release notes](docs/releases/1.4.0.md).
+Open a link straight on another device, and put your clipboard back when a copy from another device replaced it. Search
+finds the words in your screenshots, several clips copy as one, and a phone number, address or date in a clip starts the
+call, the map or the calendar. Snippets fill in the date and time, links lose their tracking and photos their location,
+a QR code hands text to a phone without Nearclip, and the connection check says why a device is not connected. See the
+[1.6 release notes](docs/releases/1.6.0.md).
 
 ## Copy on one. Paste on any other.
 
@@ -95,9 +95,18 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
   *Receiving an image from iPhone…* with the size and a progress bar at once — in the toast on computers, as a card in
   the phone apps, as a quiet banner on Android in the background — and the same place turns into *Copied from iPhone*.
 - **One shared history** on every device: search, filters (Text · Links · Images · Pinned), drag and drop, delete
-  everywhere. **Pins and snippets** sync too: pin a clip or save a snippet once and it is on every device.
-- **Copy text** from any image, recognized on the device (Vision on Apple devices, Windows.Media.Ocr on Windows,
-  Tesseract on Android). Nothing is uploaded.
+  everywhere. **Pins and snippets** sync too: pin a clip or save a snippet once and it is on every device. Snippets fill in
+  today's date, the time, the weekday or your last copied text when you copy them.
+- **Text in images.** Search your history for the words in a screenshot, or copy the text out of any image. It is
+  recognized on your own devices (Vision on Apple devices, Windows.Media.Ocr on Windows, Tesseract on Android), which
+  share the result with each other. Nothing is uploaded.
+- **Open on another device.** Send a link straight to the browser of another device, or start a call on your phone from
+  a number on your computer. For a phone without Nearclip, show any text or link as a QR code.
+- **Undo.** When a copy from another device replaces what you had copied, one click puts yours back.
+- **More than copying.** Call a number, write an email, open a map or add a date to your calendar right from a clip. Pick
+  several clips and copy them as one. Copy without formatting, without link tracking, or a color as HEX, RGB or HSL.
+- **Connection check.** Finds out why a device is not connected and shows the button that fixes it. The device list shows
+  the battery of connected phones and laptops.
 - **Verification codes, where you type them.** When a text message (on Android, KakaoTalk too) brings a 4–8 digit code,
   the phone sends just the code to your other devices, which ask *“A verification code arrived from iPhone. Copy it?”*
   — nothing to tap on the phone, nothing pasted on its own. Android reads its messaging notifications (on by default;
@@ -114,7 +123,8 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
   and each device shows how it's connected: *Connected · Same network* or *Connected · Remote*.
 - **Private by design.** Items that password managers mark private are never synced (macOS
   `org.nspasteboard.ConcealedType`, Windows `ExcludeClipboardContentFromMonitorProcessing`, Android
-  `EXTRA_IS_SENSITIVE`), computers can ignore apps, and every device can pause.
+  `EXTRA_IS_SENSITIVE`), computers can ignore apps, and every device can pause, also for just 15 minutes or an hour.
+  Copied photos leave without the place they were taken, and Nearclip can stay out of screen sharing and recordings.
 - **Sensitive info, handled.** Card numbers, API keys, private keys and Korean registration numbers you copy are masked
   in history and deleted from every device after 10 minutes. **App lock** asks for Touch ID, Face ID, Windows Hello or
   the phone's screen lock before showing history.
@@ -276,8 +286,9 @@ only, no Visual Studio needed).
 | Kotlin engine | `cd android && ./gradlew :core:test` |
 | C# engine | `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj` |
 | Tailnet bridge (Go, against an in-process control server) | `cd tailnet && go test ./...` |
-| **Cross-implementation interop** (Swift × Kotlin × C#, 48 scenarios incl. remote and image progress) | `python3 tools/interop/run.py` |
+| **Cross-implementation interop** (Swift × Kotlin × C#, 225 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6) | `python3 tools/interop/run.py` |
 | iOS UI flow (onboarding → pair → catch-up → send; remote; licenses) | `xcodebuild test -scheme NearclipiOS …` (see `apple/iOSUITests`) |
+| Windows app on a desktop with mouse and keyboard (pairing, merging, every surface, screenshots; runs on Windows) | `python tools/acceptance/windows_ci.py --shots DIR` |
 | macOS acceptance demo (real app + simulated peers) | `python3 apple/tools/demo.py` |
 | Large-image progress in the real apps (a peer that sends slowly; screenshots) | `tools/acceptance/mac_transfer.py`, `windows_transfer.py`, `android_transfer.py`, `apple/tools/ios_transfer.py` |
 | Verification codes in the real apps (real SMS on the emulator, "Copy it?" on every platform) | `tools/acceptance/mac_code.py`, `windows_code.py`, `android_code.py`, `apple/tools/ios_code.py [--intent]` |
@@ -289,13 +300,20 @@ only, no Visual Studio needed).
 <details>
 <summary><b>What has been verified</b></summary>
 
-- **Engines**: Swift 18 tests, Kotlin 29 tests, C# 47 tests, Go bridge tests — every value in `spec/test-vectors.json`
-  and `spec/otp-vectors.json` plus real localhost pairing/sync scenarios and the tailnet dialing/discovery logic.
-- **Interop**: `tools/interop/run.py` passes **48/48** scenarios across Swift × Kotlin × C# (QR and code pairing in every
+- **Engines**: Swift 85 tests, Kotlin 83 tests, C# 263 tests, Go bridge tests: every value in `spec/` (protocol, verification
+  codes, links, colors, phone numbers, dates, photo locations) plus real localhost pairing/sync scenarios and the tailnet
+  dialing/discovery logic.
+- **Interop**: `tools/interop/run.py` passes **225/225** scenarios across Swift × Kotlin × C# (QR and code pairing in every
   direction, live text in Korean + emoji, multi-chunk images, delete everywhere, catch-up after restart, removal,
   re-adding a removed device, 3-hop mesh forwarding in every permutation, image progress for every ordered pair, and
   remote: every ordered pair pairs on the LAN, comes back with remote connection on, finds the other through the
-  tailnet and syncs both ways; a verification code keeps its mark across 3-hop forwarding).
+  tailnet and syncs both ways; a verification code keeps its mark across 3-hop forwarding). New with 1.6: merging two groups
+  while a member is away or was removed before, links opened on another device, battery levels, text in images, photos
+  without their location and the connection check. The scenarios from before 1.6 also run with a 1.5.0 device on one side.
+- **1.6 in the real apps**: every new feature in the Mac app with two simulated peers, in the iPhone simulator, on the Android 16
+  emulator, and in the Windows app on a hosted Windows desktop with mouse and keyboard. The Windows run covers pairing, merging
+  with a device that is away, undo, all menus, selecting, search in images and hiding from screen capture, in English, Korean and
+  German, in light, dark and contrast themes, with large text and at 150 % scaling.
 - **1.1 in the real apps**: a real text message on the Android 16 emulator reached a peer as just the code, with nothing
   tapped; a message without a code sent nothing; an English code that Android 16 hid was reported, and after the
   one-time allowance the next one went through. The Windows toast, the macOS capsule, the Android notification and
@@ -318,7 +336,7 @@ only, no Visual Studio needed).
   apps listed a peer that was not reachable over the LAN as *Connected · Remote* and received its clip. **Against the
   real Tailscale service**: the macOS app and the Android app signed in, listed each other as *Connected · Remote* after
   the LAN path was taken away, and synced both ways over a direct WireGuard path.
-- **Not verified yet**: real phones and a real Windows PC in this pass (verification codes from real SMS and KakaoTalk
+- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 and verification codes from real SMS and KakaoTalk
   on Samsung and Pixel phones among them); two genuinely different networks (NAT traversal
   across the internet and the DERP fallback); iPhone and Windows against the real Tailscale service; battery use.
 

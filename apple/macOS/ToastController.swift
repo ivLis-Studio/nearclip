@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The small, non-activating capsule under the menu bar. "Copied from iPhone" when a clip arrives; for a large image,
 /// "Receiving an image from iPhone…" with a progress bar first (PROTOCOL.md §6.6), which turns into "Copied from iPhone"
-/// in place when the image is in. A verification code from a phone (§6.7) asks "Copy it?" with Copy and Not Now.
+/// in place when the image is in. A verification code from a phone (§6.7) asks "Copy it?" with Copy and Not Now. When a
+/// clip took the place of something copied here, "Copied from …" has an Undo button (DESIGN.md §8.3).
 @MainActor
 final class ToastController {
     private enum Shown: Equatable {
@@ -14,6 +15,8 @@ final class ToastController {
         case failed(IncomingTransfer)
         case code(StoredClip)
         case files(FileBatch)
+        case restored
+        case opened(URL, from: String)
 
         var clip: StoredClip? {
             switch self {
@@ -27,6 +30,8 @@ final class ToastController {
             case (.copied(let x), .copied(let y)), (.received(let x), .received(let y)), (.code(let x), .code(let y)): return x == y
             case (.transfer(let x), .transfer(let y)), (.failed(let x), .failed(let y)): return x == y
             case (.files(let x), .files(let y)): return x.id == y.id
+            case (.restored, .restored): return true
+            case (.opened(let x, let a), .opened(let y, let b)): return x == y && a == b
             default: return false
             }
         }
@@ -49,7 +54,13 @@ final class ToastController {
     init(model: AppModel) { self.model = model }
 
     /// A clip from another device was copied to the clipboard.
-    func show(_ sc: StoredClip) { present(.copied(sc), hideAfter: 2.5) }
+    func show(_ sc: StoredClip) { present(.copied(sc), hideAfter: canUndo(sc) ? 5 : 2.5) }
+
+    /// Whether what this clip replaced can still be put back.
+    private func canUndo(_ sc: StoredClip) -> Bool { model.replaced?.by == sc.id }
+
+    /// A link another device sent was opened (PROTOCOL.md §13.2).
+    func opened(_ url: URL, from device: String) { present(.opened(url, from: device), hideAfter: 2.5) }
 
     /// An image that was shown arriving is in history but was not copied (auto-copy off, or an older clip).
     func received(_ sc: StoredClip) { present(.received(sc), hideAfter: 2.5) }
@@ -115,14 +126,16 @@ final class ToastController {
 
     private func makeView(_ s: Shown) -> ToastView {
         ToastView(content: content(s), epoch: epoch, onClick: { [weak self] in self?.clicked() },
-                  onCopy: { [weak self] in self?.copyShownCode() }, onDismiss: { [weak self] in self?.hide() })
+                  onCopy: { [weak self] in self?.copyShownCode() }, onUndo: { [weak self] in self?.undo() },
+                  onDismiss: { [weak self] in self?.hide() })
     }
 
     private func content(_ s: Shown) -> ToastContent {
         // App lock hides what arrived; sensitive text shows its masked title (DESIGN.md §7.1, §7.3).
         if model.locked, let sc = s.clip, !(sc.clip.isCode) {
             return ToastContent(id: sc.id, symbol: model.sourceSymbol(sc), tint: Brand.iris,
-                                title: String(localized: "New item from \(model.sourceName(sc))"), detail: "", progress: .none, image: false)
+                                title: String(localized: "New item from \(model.sourceName(sc))"), detail: "", progress: .none, image: false,
+                                undo: canUndo(sc))
         }
         switch s {
         case .copied(let sc):
@@ -156,6 +169,13 @@ final class ToastController {
             let detail = model.locked ? "" : (names.first ?? "") + (names.count > 1 ? " …" : "")
             return ToastContent(id: batch.id, symbol: model.deviceSymbol(batch.from), tint: Brand.iris, title: title,
                                 detail: detail, progress: .none, image: false)
+        case .restored:
+            return ToastContent(id: "restored", symbol: "checkmark", tint: Brand.online, title: String(localized: "Your earlier copy is back"),
+                                detail: "", progress: .none, image: false)
+        case .opened(let url, let from):
+            return ToastContent(id: "opened", symbol: model.deviceSymbol(from), tint: Brand.iris,
+                                title: String(localized: "Opened a link from \(model.deviceName(from))"),
+                                detail: model.locked ? "" : url.host() ?? "", progress: .none, image: false)
         }
     }
 
@@ -165,7 +185,7 @@ final class ToastController {
         let thumbnail = image ? Thumbnails.shared.cached(id: sc.id) : nil
         if image, thumbnail == nil { loadThumbnail(sc) }
         return ToastContent(id: sc.id, symbol: model.sourceSymbol(sc), tint: Brand.iris, title: title, detail: detail,
-                            progress: .none, image: image, thumbnail: thumbnail)
+                            progress: .none, image: image, thumbnail: thumbnail, undo: canUndo(sc))
     }
 
     private func loadThumbnail(_ sc: StoredClip) {
@@ -214,6 +234,12 @@ final class ToastController {
         present(.copied(sc), hideAfter: 1.8, always: true)
     }
 
+    /// Undo on "Copied from …": what was on the clipboard before comes back.
+    private func undo() {
+        guard model.undoReplaced() else { hide(); return }
+        present(.restored, hideAfter: 1.8)
+    }
+
     private func scheduleHide(after seconds: TimeInterval) {
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.hideIfIdle() }
@@ -259,6 +285,7 @@ final class ToastController {
         p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         p.isReleasedWhenClosed = false
+        p.hideInCapture(model.settings)
         return p
     }
 }
@@ -282,6 +309,8 @@ struct ToastContent: Equatable {
     var thumbnail: NSImage? = nil
     /// A verification code offered with Copy and Not Now.
     var code: String? = nil
+    /// Shows the Undo button.
+    var undo = false
 
     /// "3.1 / 8.4 MB": both in the unit of the total, so the numbers don't jump between units.
     static func progressText(_ received: Int, of total: Int) -> String {
@@ -298,6 +327,7 @@ struct ToastView: View {
     var epoch = 0
     var onClick: () -> Void = {}
     var onCopy: () -> Void = {}
+    var onUndo: () -> Void = {}
     var onDismiss: () -> Void = {}
 
     var body: some View {
@@ -310,7 +340,7 @@ struct ToastView: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onClick)
         .animation(.snappy(duration: 0.25), value: content.title)
-        .accessibilityElement(children: content.code == nil ? .combine : .contain)
+        .accessibilityElement(children: content.code == nil && !content.undo ? .combine : .contain)
         .accessibilityValue(content.accessibilityProgress)
         .id(epoch)
     }
@@ -400,6 +430,12 @@ struct ToastView: View {
                 .frame(width: 34, height: 34)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .animation(.easeOut(duration: 0.2), value: content.thumbnail != nil)
+            }
+            if content.undo {
+                Button("Undo", action: onUndo)
+                    .buttonStyle(ToastButtonStyle(prominent: false))
+                    .fixedSize()
+                    .accessibilityIdentifier("toast.undo")
             }
         }
     }

@@ -1,3 +1,4 @@
+import EventKitUI
 import NearclipKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -24,17 +25,33 @@ struct HomeView: View {
     @State private var dropTargeted = false
     /// Files dropped on the history, waiting for the user to pick where they go.
     @State private var droppedFiles: [URL]?
+    /// Items picked for "Copy together" or Delete, in that order; nil while not selecting (DESIGN.md §8.2).
+    @State private var picked: [String]?
+    @State private var confirmDelete = false
+    @State private var qrText: QRText?
+    @State private var event: EventDraft?
 
     private struct SnippetSheet: Identifiable {
         let id = UUID()
         var item: ClipItem?
     }
 
+    private struct QRText: Identifiable {
+        let id: String
+    }
+
     var body: some View {
         let model = env.model
         let items = model.items(filter: filter, query: query)
+        let pickedItems = pickedItems(model)
         NavigationStack(path: $env.path) {
             List {
+                if model.replaced != nil {
+                    Section {
+                        ReplacedNote(model: model) { env.undoReplaced() }
+                            .font(.subheadline)
+                    }
+                }
                 Section {
                     StatusCard(env: env)
                         .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
@@ -47,7 +64,9 @@ struct HomeView: View {
                 ForEach(sections(items), id: \.title) { section in
                     Section {
                         ForEach(section.items) { item in
-                            ClipRowView(env: env, item: item, onEdit: { snippet = SnippetSheet(item: item) })
+                            ClipRowView(env: env, item: item, picked: picked.map { $0.contains(item.id) },
+                                        foundText: model.foundInImage(item, query: query), actions: menuActions,
+                                        onTap: { if picked == nil { env.copy(item) } else { togglePick(item) } })
                         }
                     } header: {
                         HStack {
@@ -62,7 +81,10 @@ struct HomeView: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(.compact)
-            .navigationTitle("Nearclip")
+            // While the bar below changes its height, iOS does not draw the list behind it.
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .navigationTitle(picked == nil ? Text(verbatim: "Nearclip") : Text("\(String(pickedItems.count)) selected"))
+            .navigationBarTitleDisplayMode(picked == nil ? .automatic : .inline)
             .navigationDestination(for: AppRoute.self) { route in
                 switch route {
                 case .devices: DevicesView(env: env, embedded: true)
@@ -107,32 +129,18 @@ struct HomeView: View {
                 SnippetEditor(model: model, editing: s.item) { snippet = nil }
                     .presentationDetents([.medium, .large])
             }
+            .sheet(item: $qrText) { QRSheet(text: $0.id) }
+            .sheet(item: $event) { EventEditor(event: $0) { event = nil }.ignoresSafeArea() }
             .sheet(isPresented: $showTransfers) { FileTransferView(model: model) }
+            .confirmationDialog(Text("Delete the selected items from all devices? (\(String(pickedItems.count)))"),
+                                isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    model.delete(pickedItems)
+                    picked = nil
+                }
+            }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showTransfers = true } label: {
-                        Image(systemName: model.fileTransfers.contains { $0.status == .offered } ? "arrow.left.arrow.right.circle.fill" : "arrow.left.arrow.right.circle")
-                    }
-                    .accessibilityLabel(Text("Transfers"))
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        env.showAddDevice = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel(Text("Add Device"))
-                    .accessibilityIdentifier("home.addDevice")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        env.showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel(Text("Settings"))
-                    .accessibilityIdentifier("home.settings")
-                }
+                if picked != nil { pickToolbar(pickedItems) } else { toolbar }
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
@@ -145,11 +153,17 @@ struct HomeView: View {
                     if env.toast == nil, let t = env.model.shownTransfer {
                         TransferOverlay(transfer: t, name: env.model.deviceName(t.from), symbol: env.model.deviceSymbol(t.from))
                     }
-                    ToastOverlay(toast: env.toast)
-                    SendBar(env: env)
+                    if picked != nil { copyTogetherButton(pickedItems) } else { SendBar(env: env) }
+                }
+                // On top of the history: as part of the bar, it would move the whole screen when it comes and goes.
+                .background(alignment: .top) {
+                    ToastOverlay(toast: env.toast) { env.undoReplaced() }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .alignmentGuide(.top) { $0[.bottom] + 10 }
                 }
                 .animation(.spring(duration: 0.35), value: env.model.shownTransfer?.id)
                 .animation(.spring(duration: 0.4), value: env.codeOffer?.id)
+                .animation(.snappy, value: picked == nil)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 6)
             }
@@ -157,6 +171,83 @@ struct HomeView: View {
     }
 
     private struct DaySection { var title: String; var items: [ClipItem] }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button { showTransfers = true } label: {
+                Image(systemName: env.model.fileTransfers.contains { $0.status == .offered } ? "arrow.left.arrow.right.circle.fill" : "arrow.left.arrow.right.circle")
+            }
+            .accessibilityLabel(Text("Transfers"))
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                env.showAddDevice = true
+            } label: {
+                Image(systemName: "plus")
+            }
+            .accessibilityLabel(Text("Add Device"))
+            .accessibilityIdentifier("home.addDevice")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                env.showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .accessibilityLabel(Text("Settings"))
+            .accessibilityIdentifier("home.settings")
+        }
+    }
+
+    // MARK: Several items at once (DESIGN.md §8.2)
+
+    @ToolbarContentBuilder
+    private func pickToolbar(_ items: [ClipItem]) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button("Cancel") { picked = nil }.accessibilityIdentifier("pick.cancel")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
+                .disabled(items.isEmpty)
+                .accessibilityLabel(Text("Delete from All Devices"))
+                .accessibilityIdentifier("pick.delete")
+        }
+    }
+
+    private func copyTogetherButton(_ items: [ClipItem]) -> some View {
+        Button {
+            env.copyTogether(items)
+            picked = nil
+        } label: {
+            Label("Copy together", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .disabled(!items.contains { $0.clip.clip.isText })
+        .accessibilityIdentifier("pick.copy")
+    }
+
+    private func togglePick(_ item: ClipItem) {
+        guard env.model.canSelect(item) else { return }
+        var ids = picked ?? []
+        if let i = ids.firstIndex(of: item.id) { ids.remove(at: i) } else { ids.append(item.id) }
+        picked = ids
+    }
+
+    /// The picked items that are still in the history, in the order they were picked.
+    private func pickedItems(_ model: AppModel) -> [ClipItem] {
+        guard let picked, !picked.isEmpty else { return [] }
+        let items = Dictionary(model.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return picked.compactMap { items[$0] }.filter(model.canSelect)
+    }
+
+    private var menuActions: ClipMenuActions {
+        ClipMenuActions(copy: { env.copy($0) }, copyOther: { env.copy($0) }, edit: { snippet = SnippetSheet(item: $0) },
+                        showQR: { qrText = env.model.qrText($0).map(QRText.init) }, select: { togglePick($0) },
+                        open: { UIApplication.shared.open($0) }, addEvent: { event = $0 })
+    }
 
     private var newSnippetButton: some View {
         Button {
@@ -408,6 +499,7 @@ struct EmptyHistory: View {
 
 struct ToastOverlay: View {
     let toast: Toast?
+    var undo: () -> Void = {}
 
     var body: some View {
         if let t = toast {
@@ -416,13 +508,21 @@ struct ToastOverlay: View {
                 Text(verbatim: t.text)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
+                if t.undo {
+                    Button("Undo", action: undo)
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("toast.undo")
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
             .background(Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.15), radius: 12, y: 4))
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .id(t.id)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: t.undo ? .contain : .combine)
             .accessibilityIdentifier("toast")
             .sensoryFeedback(.success, trigger: t.id)
         }
@@ -502,17 +602,27 @@ struct TransferOverlay: View {
 struct ClipRowView: View {
     let env: AppEnvironment
     let item: ClipItem
-    var onEdit: () -> Void = {}
+    /// Whether this item is picked; nil while nothing is being picked.
+    let picked: Bool?
+    /// The line of the image's text that matches the search.
+    let foundText: String?
+    let actions: ClipMenuActions
+    let onTap: () -> Void
 
     var body: some View {
         let model = env.model
         let sc = item.clip
         let content = ClipContent.of(sc.clip)
         let masked = model.isMasked(item)
-        Button {
-            env.copy(item)
-        } label: {
+        Button(action: onTap) {
             HStack(spacing: 12) {
+                if let picked {
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(picked ? AnyShapeStyle(Brand.iris) : AnyShapeStyle(.tertiary))
+                        .opacity(model.canSelect(item) ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
                 leading(content, sc)
                     .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 4) {
@@ -548,6 +658,7 @@ struct ClipRowView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("clip.row")
+        .accessibilityAddTraits(picked == true ? .isSelected : [])
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
                 model.delete(item)
@@ -574,46 +685,11 @@ struct ClipRowView: View {
         }
         .onDrag { model.dragProvider(item) }
         .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { env.copy(item) }
-            if sc.clip.isSensitive {
-                Button(masked ? "Show" : "Hide", systemImage: masked ? "eye" : "eye.slash") { model.setRevealed(item, masked) }
-            }
-            if sc.clip.isSnippet {
-                Button("Edit", systemImage: "pencil", action: onEdit)
-            }
-            if sc.clip.isImage {
-                Button("Copy text", systemImage: "text.viewfinder") {
-                    model.copyText(from: item) { text, copied in
-                        env.show(Toast(text: text, symbol: copied ? "checkmark.circle.fill" : "text.viewfinder",
-                                       tint: copied ? Brand.online : Brand.iris))
-                    }
-                }
-            }
-            SendClipMenu(model: model, item: item)
-            RetryClipMenu(item: item, model: model)
-            if !masked { share(content, sc) }
-            if case .link(let url) = content {
-                Link(destination: url) { Label("Open Link", systemImage: "safari") }
-            }
-            if sc.clip.isPinnable {
-                Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
-            }
-            Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.delete(item) }
+            ClipMenu(model: model, item: item, actions: actions) { ShareClipLink(model: model, clip: sc) }
         } preview: {
             ClipPreview(env: env, item: item)
         }
-        .accessibilityHint(Text("Copies to the clipboard"))
-    }
-
-    @ViewBuilder
-    private func share(_ content: ClipContent, _ sc: StoredClip) -> some View {
-        if sc.clip.isImage, let img = UIImage(contentsOfFile: env.model.node.blobURL(for: sc.id).path) {
-            ShareLink(item: Image(uiImage: img), preview: SharePreview(Text("Image"), image: Image(uiImage: img))) {
-                Label("Share", systemImage: "square.and.arrow.up")
-            }
-        } else if let t = sc.clip.text {
-            ShareLink(item: t) { Label("Share", systemImage: "square.and.arrow.up") }
-        }
+        .accessibilityHint(picked == nil ? Text("Copies to the clipboard") : Text("Select"))
     }
 
     @ViewBuilder
@@ -630,7 +706,7 @@ struct ClipRowView: View {
             }
         case .link: tile("link", Brand.iris)
         case .color(let hex):
-            shape.fill(Format.colorFromHex(hex) ?? .gray)
+            shape.fill(Format.color(hex) ?? .gray)
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.12)))
                 .padding(5)
         case .text: tile("text.alignleft", Color.secondary)
@@ -647,7 +723,7 @@ struct ClipRowView: View {
     private func title(_ content: ClipContent, _ sc: StoredClip) -> some View {
         switch content {
         case .text(let t):
-            Text(verbatim: Format.preview(t, maxLines: 2))
+            (sc.clip.isSnippet ? Text(SnippetTokens.highlighted(Format.preview(t, maxLines: 2))) : Text(verbatim: Format.preview(t, maxLines: 2)))
                 .font(.body)
                 .lineLimit(2)
                 .foregroundStyle(.primary)
@@ -659,13 +735,93 @@ struct ClipRowView: View {
                 }
             }
         case .color(let hex):
-            Text(verbatim: hex.uppercased()).font(.body.monospaced())
+            Text(verbatim: Format.colorTitle(hex)).font(.body.monospaced()).lineLimit(1)
         case .image:
-            let dims = (sc.clip.w ?? 0) > 0 ? "\(sc.clip.w!)×\(sc.clip.h ?? 0) · " : ""
-            (Text("Image").font(.body) + Text(verbatim: "  " + dims + Format.bytes(sc.clip.size ?? 0)).font(.subheadline).foregroundColor(.secondary))
-                .lineLimit(1)
+            if let foundText {
+                Text("In the image: \(foundText)").font(.body).lineLimit(2)
+            } else {
+                let dims = (sc.clip.w ?? 0) > 0 ? "\(sc.clip.w!)×\(sc.clip.h ?? 0) · " : ""
+                (Text("Image").font(.body) + Text(verbatim: "  " + dims + Format.bytes(sc.clip.size ?? 0)).font(.subheadline).foregroundColor(.secondary))
+                    .lineLimit(1)
+            }
         }
     }
+}
+
+/// "Share" in the menu of an item; the image is only read when the menu opens.
+private struct ShareClipLink: View {
+    let model: AppModel
+    let clip: StoredClip
+
+    var body: some View {
+        if clip.clip.isImage, let img = UIImage(contentsOfFile: model.node.blobURL(for: clip.id).path) {
+            ShareLink(item: Image(uiImage: img), preview: SharePreview(Text("Image"), image: Image(uiImage: img))) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+        } else if let text = model.filled(clip.clip).text {
+            ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+        }
+    }
+}
+
+/// A text or link as a QR code, on a bright screen while it is open (DESIGN.md §8.1).
+private struct QRSheet: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var brightness: CGFloat?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                ClipQRCode(text: text, size: 300)
+                    .padding(20)
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .navigationTitle("Show QR code")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("sheet.done") } }
+        }
+        .onAppear {
+            guard let screen = Self.screen else { return }
+            brightness = screen.brightness
+            screen.brightness = 1
+        }
+        .onDisappear { if let brightness { Self.screen?.brightness = brightness } }
+    }
+
+    private static var screen: UIScreen? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen }
+}
+
+/// A new calendar event, filled in from a date in a text. The system's own editor saves it; Nearclip never reads the calendar.
+private struct EventEditor: UIViewControllerRepresentable {
+    let event: EventDraft
+    let onFinish: () -> Void
+
+    final class Coordinator: NSObject, EKEventEditViewDelegate {
+        let onFinish: () -> Void
+        init(_ onFinish: @escaping () -> Void) { self.onFinish = onFinish }
+        func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) { onFinish() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onFinish) }
+
+    func makeUIViewController(context: Context) -> EKEventEditViewController {
+        let store = EKEventStore()
+        let new = EKEvent(eventStore: store)
+        new.title = event.title
+        new.startDate = event.start
+        // The last day of an all-day event counts as part of it here.
+        new.endDate = event.allDay ? event.start : event.end
+        new.isAllDay = event.allDay
+        let editor = EKEventEditViewController()
+        editor.eventStore = store
+        editor.event = new
+        editor.editViewDelegate = context.coordinator
+        return editor
+    }
+
+    func updateUIViewController(_ controller: EKEventEditViewController, context: Context) {}
 }
 
 struct ClipPreview: View {

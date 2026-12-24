@@ -8,6 +8,8 @@ namespace Nearclip.App.Model;
 internal sealed class AppSettings
 {
     public bool Paused { get; set; }
+    /// <summary>When a timed pause ends, in Unix milliseconds; 0: when the user resumes (DESIGN.md §8.4).</summary>
+    public long PausedUntil { get; set; }
     public bool AutoApply { get; set; } = true;
     public bool SyncImages { get; set; } = true;
     public bool ShowToasts { get; set; } = true;
@@ -34,6 +36,16 @@ internal sealed class AppSettings
     public bool SendCopiedFiles { get; set; } = true;
     /// <summary>Batches copied on another computer up to 30 MB are taken without asking.</summary>
     public bool ReceiveCopiedFiles { get; set; } = true;
+    /// <summary>Links other devices send with "Open on…" open here (PROTOCOL.md §13.2).</summary>
+    public bool OpenLinks { get; set; } = true;
+    /// <summary>Photos copied here go without the place they were taken (PROTOCOL.md §13.5).</summary>
+    public bool RemovePhotoLocation { get; set; } = true;
+    /// <summary>Links copied here go without tracking parameters (PROTOCOL.md §13.7).</summary>
+    public bool CleanLinks { get; set; }
+    /// <summary>History search finds the text in images (PROTOCOL.md §13.4).</summary>
+    public bool SearchImages { get; set; } = true;
+    /// <summary>Nearclip's windows stay out of screen sharing and recordings (DESIGN.md §8.8).</summary>
+    public bool HideInCapture { get; set; }
 
     [JsonIgnore] public string? FilePath { get; private set; }
 

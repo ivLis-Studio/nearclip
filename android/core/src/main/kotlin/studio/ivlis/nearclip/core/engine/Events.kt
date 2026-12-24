@@ -8,7 +8,11 @@ import studio.ivlis.nearclip.core.tailnet.TailnetStatus
 
 data class TicketInfo(val uri: String, val expiresAt: Long, val hosts: List<String>, val port: Int)
 
-data class PairPromptInfo(val peerId: String, val name: String, val platform: String, val sas: String, val merge: Boolean = false)
+/** [waiting], when merging: names of this group's members that are away and follow when they reconnect (PROTOCOL §5.3). */
+data class PairPromptInfo(
+    val peerId: String, val name: String, val platform: String, val sas: String, val merge: Boolean = false,
+    val waiting: List<String> = emptyList(),
+)
 
 /** A device found with DNS-SD (fed in by the platform layer; the engine itself does not browse). */
 data class DiscoveredService(
@@ -33,6 +37,23 @@ data class StorageUsage(val files: Int, val fileBytes: Long, val images: Int, va
 object Repair {
     const val REKEY = "rekey"
     const val MISMATCH = "mismatch"
+}
+
+/** The battery of a device (PROTOCOL §13.3): [level] is 0–100. */
+data class Battery(val level: Int, val charging: Boolean)
+
+/** Where a member stands after a connection check (PROTOCOL §13.6); [route] while it is connected. */
+data class MemberCheck(val id: String, val state: State, val route: PeerRoute? = null) {
+    enum class State(val wire: String) {
+        CONNECTED("connected"),
+        /** Follows a merge when it connects (§5.3). */
+        WAITING("waiting"),
+        /** Needs pairing again (§12.8). */
+        PAIRING("pairing"),
+        /** On this network, but no connection opened. */
+        BLOCKED("blocked"),
+        MISSING("missing"),
+    }
 }
 
 /**
@@ -83,6 +104,12 @@ sealed class EngineEvent {
      * syncing is on, so a computer puts the files on its clipboard.
      */
     data class FileBatchReceived(val batch: String, val from: String, val apply: Boolean, val files: List<FileTransfer>) : EngineEvent()
+    /** A connected device asks to open a link here (PROTOCOL §13.2). The app answers with [NearclipEngine.answerOpen]. */
+    data class OpenRequest(val id: String, val url: String, val from: String) : EngineEvent()
+    /** A member told its battery level, or it is not known any more because the session closed (PROTOCOL §13.3). */
+    data class PeerStatus(val id: String, val battery: Battery?) : EngineEvent()
+    /** The recognized text of an image clip was stored, from here or from another device (PROTOCOL §13.4). */
+    data class ImageTextStored(val id: String, val text: String) : EngineEvent()
     data class MembersChanged(val members: List<MemberRecord>) : EngineEvent()
     data class Left(val reason: String) : EngineEvent()
     data class TooLarge(val kind: String) : EngineEvent()
@@ -120,6 +147,12 @@ data class EngineSnapshot(
     val clipReceiptPeers: Set<String> = emptySet(),
     /** Members that need pairing again, with the reason (PROTOCOL §12.8: [Repair.REKEY] or [Repair.MISMATCH]). */
     val repair: Map<String, String> = emptyMap(),
+    /** Members that were away during a merge and follow when they connect (PROTOCOL §5.3). */
+    val waiting: Set<String> = emptySet(),
+    /** Connected members that can be asked to open a link (PROTOCOL §13.2) and that this device sends to. */
+    val openPeers: Set<String> = emptySet(),
+    /** Battery of the connected members that have one (PROTOCOL §13.3). */
+    val batteries: Map<String, Battery> = emptyMap(),
 ) {
     val me: MemberRecord? get() = members.firstOrNull { it.id == deviceId }
     val otherMembers: List<MemberRecord> get() = members.filter { it.id != deviceId && !it.removed }

@@ -12,7 +12,7 @@
 
         <!--  QR code for phones  -->
         <StackPanel Padding="18,14,18,12" HorizontalAlignment="Center" VerticalAlignment="Top" Spacing="10">
-            <TextBlock HorizontalAlignment="Center" FontSize="15" FontWeight="SemiBold" Text="{m:Str Key=Add_ScanTitle}" />
+            <TextBlock HorizontalAlignment="Center" FontSize="15" FontWeight="SemiBold" Text="{m:Str Key=Add_ScanTitle}" TextAlignment="Center" TextWrapping="WrapWholeWords" />
             <Grid x:Name="QrHost" Width="210" Height="210" HorizontalAlignment="Center">
                 <Border Background="White" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="16" />
                 <Image x:Name="QrImage" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Fill" />

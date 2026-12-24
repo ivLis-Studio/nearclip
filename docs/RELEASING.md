@@ -14,8 +14,8 @@ windows/packaging/Package.appxmanifest (`1.4.0.0`). Write the notes:
 | File | Used for |
 |---|---|
 | docs/releases/<version>.md | GitHub release notes |
-| docs/releases/<version>/play/whatsnew-en-US, whatsnew-ko-KR | Google Play "What's new" (≤ 500 characters each) |
-| docs/releases/<version>/app-store/en-US.txt, ko.txt | App Store "What's New" for iOS and macOS |
+| docs/releases/<version>/play/whatsnew-<locale> | Google Play "What's new" (≤ 500 characters each), also used for the Microsoft Store |
+| docs/releases/<version>/app-store/<locale>.txt | App Store "What's New" for iOS and macOS. No other companies' platforms in there (guideline 2.3.10) |
 
 ## One-time setup: repository secrets
 
@@ -62,9 +62,14 @@ build directly. Avoid uploading an already used build number.
   the previous build, creates or reuses the App Store version, sets "What's New" and submits both platforms. Run it with
   `--dry-run` first to see what it would change.
 * **Microsoft Store** — publishes the direct-download zips, packs the Store MSIX bundle with windows/scripts/package-msix.ps1
-  and publishes it with the Microsoft Store CLI (`msstore publish`, `--noCommit` unless submitting).
+  and uploads it as a draft with the Microsoft Store CLI (`msstore publish --noCommit`). tools/release/microsoft_notes.py
+  then sets "What's new" in every listing language from docs/releases/<version>/play/whatsnew-*, and `msstore submission
+  publish` submits the draft when asked. If only the texts fail, the package is still released and the job shows a warning.
 
 Every job keeps its outputs as workflow artifacts, and the last job attaches the direct downloads to the draft GitHub release.
+
+Publishing that draft creates its tag. With `RELEASE_ON_TAG=true` this would start a second run that uploads the same build
+numbers again, so set the variable to `false` while publishing a release that was built by a manual run, and back afterwards.
 
 ## By hand
 

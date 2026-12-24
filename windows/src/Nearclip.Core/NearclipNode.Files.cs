@@ -113,6 +113,14 @@ public sealed partial class NearclipNode
         catch { _payloads.Delete(id); throw; }
     }
 
+    /// <summary>A copied image that is too large for a clip, sent as a file. Its location is removed like a clip's (PROTOCOL.md
+    /// §13.5); other files are never changed.</summary>
+    public string QueueImage(byte[] data, string name, string peer)
+    {
+        using var input = new MemoryStream(Q.Invoke(() => _removesPhotoLocation) ? ImageLocation.Remove(data) : data, writable: false);
+        return QueueFile(input, name, peer);
+    }
+
     SyncPolicy FilePolicy(string peer) => _store.State.Policies.GetValueOrDefault(peer) ?? new();
     bool FileMember(string peer) => _store.Members.GetValueOrDefault(peer) is { Removed: false };
 

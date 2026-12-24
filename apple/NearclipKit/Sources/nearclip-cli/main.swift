@@ -127,6 +127,10 @@ if node.snapshot().deviceName != name { node.rename(name) }
     return o
 }
 nonisolated(unsafe) var lastTailnet = ""
+/// How requests to open a link are answered (§13.2). Like the texts below, only used on `out`.
+nonisolated(unsafe) var openAnswer = OpenResult.opened
+/// Texts of images that were reported, to tell a new one from another change of the clip (§13.4).
+nonisolated(unsafe) var imageTexts = Dictionary(node.snapshot().history.compactMap { sc in sc.imageText.map { (sc.id, $0) } }, uniquingKeysWith: { a, _ in a })
 
 node.eventQueue = out
 node.onEvent = { ev in
@@ -138,7 +142,7 @@ node.onEvent = { ev in
     case .pairCode(let code, _, let confirm, let merge):
         emit(["ev": "pair_sas", "sas": code, "confirmOffer": confirm, "merge": merge])
     case .pairPrompt(let p):
-        emit(["ev": "pair_prompt", "peer": p.peerId, "name": p.name, "sas": p.code])
+        emit(["ev": "pair_prompt", "peer": p.peerId, "name": p.name, "sas": p.code, "waiting": p.waiting])
     case .paired(let g, let peer, _, _):
         emit(["ev": "paired", "group": g, "peer": peer])
     case .pairFailed(let reason):
@@ -177,6 +181,14 @@ node.onEvent = { ev in
             lastTailnet = key
             emit(tailnetJSON(st))
         }
+    case .openRequest(let r):
+        emit(["ev": "open_request", "from": r.from, "url": r.url])
+        node.answerOpen(r.id, openAnswer)
+    case .peerStatus(let id, let battery):
+        if let battery { emit(["ev": "peer_status", "id": id, "battery": battery.level, "charging": battery.charging]) }
+        else { emit(["ev": "peer_status", "id": id, "battery": NSNull()]) }
+    case .clipUpdated(let sc):
+        if let text = sc.imageText, imageTexts.updateValue(text, forKey: sc.id) != text { emit(["ev": "image_text", "id": sc.id, "text": text]) }
     case .log(let s):
         errlog(s)
     default:
@@ -265,6 +277,47 @@ func handle(_ cmd: String, _ o: [String: Any]) {
     case "detect":
         let kind = SensitiveText.detect(o["text"] as? String ?? "")
         out.async { emit(["ev": "detected", "kind": kind.map { $0 as Any } ?? NSNull()]) }
+    case "open":
+        guard let peer = o["peer"] as? String, let url = o["url"] as? String else {
+            out.async { emit(["ev": "error", "msg": "open needs peer and url"]) }
+            return
+        }
+        node.openLink(url, on: peer) { emit(["ev": "open_result", "result": $0.rawValue]) }
+    case "open_answer":
+        let answer = (o["result"] as? String).flatMap(OpenResult.init) ?? .opened
+        out.async { openAnswer = answer }
+    case "open_links":
+        node.setOpensLinks(o["on"] as? Bool ?? true)
+    case "battery":
+        node.setBattery((o["level"] as? Int).map { BatteryStatus(level: $0, charging: o["charging"] as? Bool ?? false) })
+    case "image_text":
+        if let id = o["id"] as? String, let t = o["text"] as? String { node.storeImageText(t, for: id) }
+    case "photo_location":
+        node.setRemovesPhotoLocation(o["remove"] as? Bool ?? true)
+    case "check":
+        node.checkConnections { found in
+            emit(["ev": "check", "members": found.map { c in
+                var m: [String: Any] = ["id": c.id, "state": c.state.rawValue]
+                if let r = c.route { m["route"] = r.rawValue }
+                return m
+            }])
+        }
+    case "text_tools":
+        let t = o["text"] as? String ?? ""
+        let result: Any?
+        switch o["fn"] as? String {
+        case "link": result = TextTools.cleanLink(t)
+        case "color": result = TextTools.color(t).map { ["hex": $0.hex, "rgb": $0.rgb, "hsl": $0.hsl] }
+        case "fill": result = TextTools.fill(t, values: o["values"] as? [String: String] ?? [:])
+        case "actions":
+            let day = (o["today"] as? String ?? "").split(separator: "-").compactMap { Int($0) }
+            let today = day.count == 3 ? DateComponents(year: day[0], month: day[1], day: day[2]) : DateComponents()
+            result = TextTools.actions(in: t, today: today).map { ["kind": $0.kind.rawValue, "value": $0.value] }
+        default:
+            out.async { emit(["ev": "error", "msg": "text_tools needs fn"]) }
+            return
+        }
+        out.async { emit(["ev": "text_tools", "out": result ?? NSNull()]) }
     case "send_image":
         guard let path = o["path"] as? String, let data = FileManager.default.contents(atPath: path) else {
             out.async { emit(["ev": "error", "msg": "cannot read image"]) }
@@ -323,6 +376,7 @@ func handle(_ cmd: String, _ o: [String: Any]) {
             var entry = storedJSON(sc, live: nil)
             if sc.delivered == true { entry["delivered"] = true }
             if let r = sc.refused { entry["refused"] = r }
+            if let t = sc.imageText { entry["imageText"] = t }
             return entry
         }
         out.async { emit(["ev": "history", "clips": clips]) }

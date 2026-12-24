@@ -24,7 +24,10 @@ import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.Group
+import studio.ivlis.nearclip.core.model.ImageLocation
+import studio.ivlis.nearclip.core.model.ImageText
 import studio.ivlis.nearclip.core.model.MemberRecord
+import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.SyncPolicy
 import studio.ivlis.nearclip.core.model.Tombstone
@@ -70,6 +73,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -85,7 +89,30 @@ class NearclipEngine(
 ) {
     private class Backoff(val next: Long, val delay: Long)
     private class Ticket(val secret: ByteArray, val expiresAt: Long, val info: TicketInfo) { var failures = 0 }
-    private class Creds(val id: String, val group: Group)
+    /** [group]: the current one, or with [handover] a group this device merged out of (PROTOCOL §5.3). */
+    private class Creds(val id: String, val group: Group, val handover: Boolean = false)
+
+    /** How to start pairing with a device (PROTOCOL §5.3). */
+    private enum class PairingStart {
+        /** Join its group. */
+        JOIN,
+        /** Ask to join, and say which devices would be lost by that, so it can turn the request into an offer. */
+        ASK,
+        /** Offer it a place in this group. */
+        OFFER,
+    }
+
+    /**
+     * What a device that wants to pair sent first (PROTOCOL §5.3). [local] and [other] are the active members of both sides
+     * without the other device. [rejoining]: the offer comes from this device's own group, whose current key it lacks.
+     */
+    private class Proposal(
+        val device: MemberRecord, val offer: Boolean, val rejoining: Boolean,
+        val local: List<MemberRecord>, val other: List<MemberRecord>,
+    ) {
+        /** This side has other devices too: both groups become the initiator's. */
+        val merging = offer && !rejoining && local.size > 1
+    }
 
     private class CodeInvite(val conn: Conn) {
         @Volatile var prompt: PairPromptInfo? = null
@@ -104,6 +131,9 @@ class NearclipEngine(
     data class JoinState(val kind: String, val peerName: String?, val sas: String?)
 
     private class PairAccept(val groupId: String, val key: ByteArray, val device: MemberRecord, val members: List<MemberRecord>)
+
+    /** A running connection check, and the members that turned out to use another key meanwhile (PROTOCOL §13.6). */
+    private class ConnectionCheck(val completion: (List<MemberCheck>) -> Unit) { val mismatched = HashSet<String>() }
 
     // ---- threads ----
     @Volatile private var engineThread: Thread? = null
@@ -132,6 +162,8 @@ class NearclipEngine(
     private val dialing = HashSet<String>()
     private val backoff = HashMap<String, Backoff>()
     private val discovered = LinkedHashMap<String, DiscoveredService>()
+    /** Handovers to a member that did not show up in the current group afterwards: how many, and when (wall clock). */
+    private val handovers = HashMap<String, Pair<Int, Long>>()
     private var ticket: Ticket? = null
     private var codeInvite: CodeInvite? = null
     private val codeAttempts = ArrayDeque<Long>()
@@ -144,6 +176,13 @@ class NearclipEngine(
     private val transfers = HashMap<String, Transfer>()
     /** Images this device announced and has not sent or cancelled yet. */
     private val announced = HashMap<String, Long>()
+    private val opens = OpenRequests(clock, takesCalls = config.platform == Platform.ANDROID || config.platform == Platform.IOS) { id, url, from ->
+        emit(EngineEvent.OpenRequest(id, url, from))
+    }
+    /** This device's battery, and what the connected members told about theirs (PROTOCOL §13.3). */
+    private var battery: Battery? = null
+    private val batteries = HashMap<String, Battery>()
+    private val checks = ArrayList<ConnectionCheck>()
     private var tickTask: ScheduledFuture<*>? = null
     private var saveTask: ScheduledFuture<*>? = null
     private var persistDirty = false
@@ -151,6 +190,10 @@ class NearclipEngine(
     private var retentionDays = config.retentionDays
     private var maxItems = config.maxItems
     private var syncImages = config.syncImages
+    /** "Search text in images" (PROTOCOL §13.4). */
+    private var readsImageText = true
+    /** "Remove location from photos" (PROTOCOL §13.5); read on the threads that send images. */
+    @Volatile private var removesPhotoLocation = true
     private var lastPrune = 0L
     private var localAddresses = config.localAddresses()
 
@@ -195,6 +238,7 @@ class NearclipEngine(
             st.members.clear()
             st.endpoints.clear()
             st.lastSeen.clear()
+            st.previous = emptyList()
             Group.create(now).also { st.groupId = it.id; st.groupKey = it.key; st.joinedAt = now }
         }
         for (c in Persistence.loadHistory(store)) if (index.put(c.id, c) == null) history.add(c)
@@ -255,13 +299,16 @@ class NearclipEngine(
 
     fun snapshot(): EngineSnapshot = call { buildSnapshot() }
 
-    /** Run on an I/O dispatcher. Only the journal and protocol messages use the engine thread. */
-    fun queueFile(input: InputStream, name: String, peer: String): String {
+    /**
+     * Run on an I/O dispatcher. Only the journal and protocol messages use the engine thread. [image]: a copied or shared image
+     * that is too large for a clip; it goes without its location like a clip would (PROTOCOL §13.5). Files are never changed.
+     */
+    fun queueFile(input: InputStream, name: String, peer: String, image: Boolean = false): String {
         val original = call {
             requireFileDestination(peer)
             group.id
         }
-        val (id, size, sha) = fileTransfers.stage(input)
+        val (id, size, sha) = if (image && removesPhotoLocation) stageWithoutLocation(input) else fileTransfers.stage(input)
         return try {
             call {
                 check(group.id == original) { "the paired group changed" }
@@ -271,6 +318,16 @@ class NearclipEngine(
         } catch (e: Exception) {
             fileTransfers.discardStage(id)
             throw e
+        }
+    }
+
+    private fun stageWithoutLocation(input: InputStream): Triple<String, Long, String> {
+        val copy = store.newTempFile()
+        try {
+            copy.outputStream().buffered().use { ImageLocation.copy(input, it) }
+            return copy.inputStream().use(fileTransfers::stage)
+        } finally {
+            copy.delete()
         }
     }
 
@@ -444,7 +501,10 @@ class NearclipEngine(
         return produce(c, live = false)
     }
 
-    /** Adds an image clip from encoded PNG/JPEG bytes. Heavy work (hashing, writing the blob) runs on the caller's thread. */
+    /**
+     * Adds an image clip from encoded PNG/JPEG bytes, without the place it was taken unless that setting is off (PROTOCOL §13.5).
+     * Heavy work (hashing, writing the blob) runs on the caller's thread.
+     */
     fun sendImage(bytes: ByteArray, mime: String, width: Int? = null, height: Int? = null, id: String? = null, recipient: String? = null, requestReceipt: Boolean = false): SendResult {
         // [id]: from announceImage (PROTOCOL §6.6). Never reuse an id that already names a blob here.
         val announcedId = normalizeId(id)
@@ -452,13 +512,14 @@ class NearclipEngine(
             if (announcedId != null) post { if (announced.remove(announcedId) != null) sendCancel(announcedId) }
             return SendResult(null, 0, paused = paused)
         }
+        val data = if (removesPhotoLocation) ImageLocation.remove(bytes) else bytes
         val normalizedMime = if (mime.lowercase() == "image/jpeg" || mime.lowercase() == "image/jpg") "image/jpeg" else "image/png"
         val draft = Clip(
-            id = newId(), ts = 0, src = deviceId, kind = ClipKind.IMAGE, mime = normalizedMime, size = bytes.size.toLong(),
-            sha = Hex.encode(Crypto.sha256(bytes)), w = width?.takeIf { it > 0 }, h = height?.takeIf { it > 0 }, groupId = "",
+            id = newId(), ts = 0, src = deviceId, kind = ClipKind.IMAGE, mime = normalizedMime, size = data.size.toLong(),
+            sha = Hex.encode(Crypto.sha256(data)), w = width?.takeIf { it > 0 }, h = height?.takeIf { it > 0 }, groupId = "",
         ).let { d -> if (announcedId != null && !blobFile(d.copy(id = announcedId)).exists()) d.copy(id = announcedId) else d }
         val fileName = Persistence.blobFileName(draft)
-        store.writeFile(fileName, bytes)
+        store.writeFile(fileName, data)
         return call {
             val wasAnnounced = announcedId != null && announced.remove(announcedId) != null
             if (paused) {
@@ -466,7 +527,7 @@ class NearclipEngine(
                 if (wasAnnounced) sendCancel(announcedId!!)
                 return@call SendResult(null, 0, paused = true)
             }
-            val tooLarge = bytes.size > Clip.MAX_IMAGE_BYTES
+            val tooLarge = data.size > Clip.MAX_IMAGE_BYTES
             if (tooLarge) {
                 emit(EngineEvent.TooLarge(ClipKind.IMAGE))
                 if (wasAnnounced) sendCancel(announcedId!!)
@@ -475,7 +536,7 @@ class NearclipEngine(
             var c = draft
             if (index.containsKey(c.id) || st.tombstones.containsKey(c.id)) {
                 c = c.copy(id = newId())
-                store.writeFile(Persistence.blobFileName(c), bytes)
+                store.writeFile(Persistence.blobFileName(c), data)
                 store.delete(fileName)
             }
             produce(
@@ -552,6 +613,7 @@ class NearclipEngine(
         val cur = st.members[pid] ?: return@post
         val r = cur.copy(removed = true, updatedAt = max(clock(), cur.updatedAt + 1))
         st.members[pid] = r
+        prunePrevious()
         for (s in sessions.toList()) if (s.peerId == pid) s.bye("removed")
         for ((opid, o) in online) if (opid != pid && !o.supportsRekey) o.sendJson(Msg.members(listOf(r)))
         st.endpoints.remove(pid)
@@ -583,6 +645,84 @@ class NearclipEngine(
     }
 
     fun setSyncImages(on: Boolean) = post { syncImages = on }
+
+    /** "Remove location from photos" (PROTOCOL §13.5), on by default. */
+    fun setRemovesPhotoLocation(on: Boolean) { removesPhotoLocation = on }
+
+    /**
+     * "Search text in images" (PROTOCOL §13.4), on by default. Off: results stored here are deleted, results from other devices
+     * are ignored, and sessions from now on do not offer imgtext1.
+     */
+    fun setReadsImageText(on: Boolean) = post {
+        if (readsImageText == on) return@post
+        readsImageText = on
+        if (!on) history.filter { it.imageText != null }.forEach { replaceClip(it.copy(imageText = null)) }
+    }
+
+    /** Images of the current group that are stored here and were not read yet, newest first (PROTOCOL §13.4). */
+    fun imagesWithoutText(limit: Int): List<Clip> = call {
+        if (!readsImageText) return@call emptyList()
+        history.asSequence()
+            .filter { it.isImage && it.groupId == group.id && it.imageText == null && store.hasFile(Persistence.blobFileName(it)) }
+            .take(limit).toList()
+    }
+
+    /** Stores what this device read in an image, and shares it (PROTOCOL §13.4). The first result of an image stays. */
+    fun storeImageText(text: String, id: String) {
+        val normalized = ImageText.normalize(text)
+        post { keepImageTexts(listOf(id.lowercase() to normalized), from = null) }
+    }
+
+    /** What {clipboard} in a snippet stands for (PROTOCOL §13.7). */
+    fun newestText(): String? = call {
+        history.firstOrNull { it.groupId == group.id && it.isText && !it.snippet && !it.isCode && !it.isSensitive }?.text
+    }
+
+    /** "Open links from my devices" (PROTOCOL §13.2), on by default. */
+    fun setOpensLinks(on: Boolean) = post { opens.opensLinks = on }
+
+    /** Whether [peer] is connected and can be asked to open a link. */
+    fun supportsOpen(peer: String): Boolean = call { online[peer]?.supportsOpen == true }
+
+    /**
+     * Asks a connected device to open a link (PROTOCOL §13.2). [completion] runs once, on the engine thread: with the device's
+     * answer, or [OpenResult.FAILED] when none came in time or its session closed.
+     */
+    fun openLink(url: String, on: String, completion: (OpenResult) -> Unit) = post {
+        val s = normalizeId(on)?.let { online[it] }
+        if (s == null || !s.supportsOpen || !filePolicy(s.peerId).send) {
+            completion(OpenResult.FAILED)
+            return@post
+        }
+        val id = opens.send(url, s, completion)
+        later(config.openTimeoutMs) { opens.expire(id) }
+    }
+
+    /** What became of an [EngineEvent.OpenRequest]. */
+    fun answerOpen(id: String, result: OpenResult) = post { opens.answer(id, result) { online[it]?.takeIf { s -> s.supportsOpen } } }
+
+    /** This device's battery in percent, or null without one (PROTOCOL §13.3). The engine decides when the others hear about it. */
+    fun setBattery(level: Int?, charging: Boolean = false) = post {
+        battery = level?.takeIf { it in 0..100 }?.let { Battery(it, charging) }
+        online.values.forEach(::sendBattery)
+    }
+
+    /**
+     * Forgets all back-off, dials every disconnected member at once and reports where each one stands (PROTOCOL §13.6): when all
+     * are connected, or after 6 s. [completion] runs on the engine thread.
+     */
+    fun checkConnections(completion: (List<MemberCheck>) -> Unit) = post {
+        val check = ConnectionCheck(completion)
+        checks.add(check)
+        if (!running || paused) {
+            finishCheck(check)
+            return@post
+        }
+        backoff.clear()
+        tick()
+        finishChecksWhenConnected()
+        if (check in checks) later(config.checkTimeoutMs) { finishCheck(check) }
+    }
 
     fun createTicket(): TicketInfo = call {
         val secret = Crypto.random(16)
@@ -634,8 +774,14 @@ class NearclipEngine(
         io.execute { runJoin(op, candidates) { conn -> codeHandshake(op, conn, me) } }
     }
 
-    private fun hasPeers() = st.members.values.any { !it.removed && it.id != deviceId }
-    private fun needsInvite(id: String) = hasPeers() && st.members[id]?.removed != false
+    private fun hasOthers(besides: String) = st.members.values.any { !it.removed && it.id != deviceId && it.id != besides }
+
+    private fun pairingStart(id: String): PairingStart {
+        val others = hasOthers(id)
+        val known = st.members[id]?.takeIf { !it.removed } ?: return if (others) PairingStart.OFFER else PairingStart.JOIN
+        if (missedRotation(known)) return PairingStart.OFFER
+        return if (others) PairingStart.ASK else PairingStart.JOIN
+    }
 
     fun confirmOffer(code: String) = post {
         join?.takeIf { it.sas == code }?.approval?.complete(true)
@@ -726,7 +872,7 @@ class NearclipEngine(
     fun onServiceDiscovered(d: DiscoveredService) = post {
         if (d.id == deviceId) return@post
         val prev = discovered.put(d.id, d)
-        if (d.groupTag == group.tag) {
+        if (isReachable(d)) {
             if (prev == null || prev.groupTag != d.groupTag) backoff.remove(d.id)
             considerDial(d)
         }
@@ -790,6 +936,11 @@ class NearclipEngine(
         try { exec.schedule({ s.close() }, ms, TimeUnit.MILLISECONDS) } catch (_: RejectedExecutionException) { s.close() }
     }
 
+    /** Runs [task] on the engine thread after [ms]. */
+    private fun later(ms: Long, task: () -> Unit) {
+        try { exec.schedule({ runTask(task) }, ms, TimeUnit.MILLISECONDS) } catch (_: RejectedExecutionException) {}
+    }
+
     private fun emit(e: EngineEvent) {
         try { listener?.invoke(e) } catch (_: Throwable) {}
         _events.tryEmit(e)
@@ -844,6 +995,9 @@ class NearclipEngine(
             filePolicy(item.peer).let { if (item.outgoing) it.send else it.receive }
         },
         repair = repairStates(clock()),
+        waiting = st.previous.flatMap { it.waiting }.filter { !online.containsKey(it) && handoverGroups(it).isNotEmpty() }.toSet(),
+        openPeers = online.values.filter { it.supportsOpen && filePolicy(it.peerId).send }.map { it.peerId }.toSet(),
+        batteries = HashMap(batteries),
     )
 
     /**
@@ -854,15 +1008,19 @@ class NearclipEngine(
         val out = HashMap<String, String>()
         for (m in st.members.values) {
             if (m.id == deviceId || m.removed || online.containsKey(m.id)) continue
-            val rekeyed = st.rekeyedAt
-            val tag = discovered[m.id]?.groupTag
+            val seen = discovered[m.id]?.takeIf { it.groupTag.isNotEmpty() && it.groupTag != group.tag }
             when {
-                !tag.isNullOrEmpty() && tag != group.tag -> out[m.id] = Repair.MISMATCH
-                rekeyed > 0 && (st.lastSession[m.id] ?: 0L) < rekeyed && now - rekeyed >= config.repairGraceMs -> out[m.id] = Repair.REKEY
+                // A member that is about to be handed the new group does not need pairing again (PROTOCOL §5.3).
+                seen != null -> if (!isReachable(seen)) out[m.id] = Repair.MISMATCH
+                missedRotation(m) && now - st.rekeyedAt >= config.repairGraceMs -> out[m.id] = Repair.REKEY
             }
         }
         return out
     }
+
+    /** This device installed a rotated key and [m] has not been connected since: it still has the old one. */
+    private fun missedRotation(m: MemberRecord) =
+        st.rekeyedAt > 0 && !m.removed && !online.containsKey(m.id) && (st.lastSession[m.id] ?: 0L) < st.rekeyedAt
 
     // ---- persistence ----
 
@@ -1145,7 +1303,7 @@ class NearclipEngine(
     /** All ways to reach a member: the discovered service, remembered endpoints and its tailnet node. */
     private fun dialCandidates(pid: String): List<DialCandidate> {
         val out = LinkedHashSet<Endpoint>()
-        discovered[pid]?.takeIf { it.groupTag == group.tag }?.endpoints?.let { out.addAll(it) }
+        discovered[pid]?.takeIf { isReachable(it) }?.endpoints?.let { out.addAll(it) }
         st.endpoints[pid]?.let { out.addAll(it) }
         if (tailnetStatus.isRunning) {
             val id8 = pid.replace("-", "").take(8)
@@ -1193,6 +1351,7 @@ class NearclipEngine(
         }
         expireTransfers(now)
         fileTransfers.tick(group.id) { session, peer -> filePeer(session) && filePolicy(peer).receive }
+        online.values.forEach(::sendBattery)
         val wall = System.currentTimeMillis()
         for (s in sessions.toList()) {
             if (s.closed) continue
@@ -1203,6 +1362,7 @@ class NearclipEngine(
             }
         }
         if (now - lastPrune >= 60_000 || now < lastPrune || history.any { it.isExpired(now) }) prune()
+        prunePrevious()
         if (!running || paused) return
         for (m in st.members.values.toList()) {
             if (m.id == deviceId || m.removed || busy(m.id)) continue
@@ -1219,14 +1379,15 @@ class NearclipEngine(
 
     private fun considerDial(d: DiscoveredService) {
         if (!running || paused || busy(d.id) || st.members[d.id]?.removed == true || d.endpoints.isEmpty()) return
-        if (deviceId < d.id) {
+        // A member still in a previous group does not recognize this device in discovery, so it will not dial first (§5.3).
+        if (deviceId < d.id || d.groupTag != group.tag) {
             dialMember(d.id, dialCandidates(d.id))
         } else {
             try {
                 exec.schedule({
                     runTask {
                         val d2 = discovered[d.id]
-                        if (d2 != null && d2.groupTag == group.tag && !busy(d.id) && running && !paused) dialMember(d.id, dialCandidates(d.id))
+                        if (d2 != null && isReachable(d2) && !busy(d.id) && running && !paused) dialMember(d.id, dialCandidates(d.id))
                     }
                 }, 3, TimeUnit.SECONDS)
             } catch (_: RejectedExecutionException) {
@@ -1234,27 +1395,33 @@ class NearclipEngine(
         }
     }
 
-    private fun dialMember(peerId: String?, targets: List<DialCandidate>) {
+    /** [handover]: dial with a previous group's key (PROTOCOL §5.3); by default when the member is seen advertising that group. */
+    private fun dialMember(peerId: String?, targets: List<DialCandidate>, handover: Group? = null) {
         if (!running || paused || targets.isEmpty()) return
+        var previous = handover
         if (peerId != null) {
             if (busy(peerId) || st.members[peerId]?.removed == true) return
             dialing.add(peerId)
+            if (previous == null) previous = handoverGroups(peerId).firstOrNull { it.tag == discovered[peerId]?.groupTag }
         }
-        val creds = Creds(deviceId, group)
+        val creds = Creds(deviceId, previous ?: group, handover = previous != null)
         try {
             io.execute {
                 var session: MemberSession? = null
+                var mismatch = false
                 try {
                     val (sock, cand) = Conn.race(targets, config.connectTimeoutMs, io)
                     session = clientMemberHandshake(Conn(sock), cand, creds)
                 } catch (e: HandshakeError) {
+                    mismatch = e.code == "group_mismatch"
                     log("dial ${peerId?.take(8) ?: targets.first().address}: ${e.code}")
                 } catch (e: Exception) {
                     log("dial ${peerId?.take(8) ?: targets.first().address}: ${e.message ?: e.javaClass.simpleName}")
                 }
                 post {
                     if (peerId != null) dialing.remove(peerId)
-                    if (session != null) attach(session)
+                    if (mismatch && peerId != null) checks.forEach { it.mismatched.add(peerId) }
+                    if (session != null) attach(session) else if (mismatch && peerId != null) dialPrevious(peerId, creds)
                 }
             }
         } catch (_: RejectedExecutionException) {
@@ -1282,7 +1449,8 @@ class NearclipEngine(
             val okm = Crypto.hkdf(z, creds.group.authKey, concat("nearclip-session".utf8, th), 64)
             conn.setReadTimeout(SESSION_READ_TIMEOUT_MS)
             return MemberSession(this, conn, SecureChannel.fromOkm(okm, isClient = true), pid, isClient = true,
-                clientId = creds.id, groupId = creds.group.id, dialed = cand.address, remote = cand.remote)
+                clientId = creds.id, groupId = creds.group.id, dialed = cand.address, remote = cand.remote,
+                handover = creds.group.takeIf { creds.handover })
         } catch (e: Exception) {
             conn.close()
             throw e
@@ -1290,14 +1458,22 @@ class NearclipEngine(
     }
 
     private fun attach(s: MemberSession) {
-        if (!running || paused || s.retired || s.groupId != group.id) {
+        if (!running || paused || s.retired || (s.handover == null && s.groupId != group.id)) {
             s.close()
             return
         }
         sessions.add(s)
+        // Whoever does not read images here does not get results either (PROTOCOL §13.1).
+        val features = if (readsImageText) Msg.FEATURES else Msg.FEATURES - Msg.IMAGE_TEXT
+        if (s.handover != null) {
+            // Only this device's own record: the peer must not mix the new group's members into its old list (§5.3).
+            s.sendJson(Msg.welcome(ownRecord, emptyList(), ownEndpoints(), features))
+            s.start()
+            return
+        }
         // Removal is decided after both welcomes are merged (PROTOCOL §4.3): a re-added device carries a newer
         // record of itself than a member that was offline while it was re-added.
-        s.sendJson(Msg.welcome(ownRecord, memberList(), ownEndpoints(), extended = true))
+        s.sendJson(Msg.welcome(ownRecord, memberList(), ownEndpoints(), features))
         s.start()
     }
 
@@ -1320,6 +1496,23 @@ class NearclipEngine(
             st.endpoints[pid] = list
             markPersist()
         }
+    }
+
+    /** The ways to reach the peer that its welcome and this connection show. */
+    private fun rememberEndpoints(s: MemberSession, welcome: JsonObject) {
+        val addrs = welcome.arr("addrs")?.objects()?.mapNotNull { Endpoint.fromJson(it) }.orEmpty()
+        val eps = ArrayList<Endpoint>()
+        val dialed = s.dialed
+        if (dialed != null) {
+            eps.add(dialed)
+        } else if (!s.viaTailnet) {
+            // Never remember the loopback address of connections relayed by the tailnet bridge (PROTOCOL §10.1).
+            val host = s.conn.remoteHost
+            val p = addrs.firstOrNull()?.port
+            if (host != null && p != null) runCatching { Endpoint(host, p) }.getOrNull()?.let { eps.add(it) }
+        }
+        eps.addAll(addrs)
+        rememberEndpoints(s.peerId, eps)
     }
 
     // ---- incoming connections ----
@@ -1356,7 +1549,11 @@ class NearclipEngine(
     }
 
     private fun serveMember(conn: Conn, hello: HelloFrame, pid: String, e: ByteArray, viaTailnet: Boolean) {
-        val creds = call { if (running && !paused) Creds(deviceId, group) else null } ?: run { conn.close(); return }
+        val creds = call {
+            if (!running || paused) return@call null
+            val previous = if (hello.groupTag == group.tag) null else handoverGroups(pid).firstOrNull { it.tag == hello.groupTag }
+            Creds(deviceId, previous ?: group, handover = previous != null)
+        } ?: run { conn.close(); return }
         if (hello.groupTag != creds.group.tag) { reject(conn, "group_mismatch"); return }
         val eph = P256.generate()
         val z = try { P256.ecdh(eph.private, e) } catch (_: Exception) { reject(conn, "bad_request"); return }
@@ -1368,7 +1565,7 @@ class NearclipEngine(
         conn.setReadTimeout(SESSION_READ_TIMEOUT_MS)
         val s = MemberSession(this, conn, SecureChannel.fromOkm(okm, isClient = false), pid, isClient = false,
             clientId = pid, groupId = creds.group.id, dialed = null, viaTailnet = viaTailnet,
-            remote = viaTailnet || TailnetAddress.contains(conn.remoteHost))
+            remote = viaTailnet || TailnetAddress.contains(conn.remoteHost), handover = creds.group.takeIf { creds.handover })
         post { attach(s) }
     }
 
@@ -1378,6 +1575,10 @@ class NearclipEngine(
 
     internal fun onSessionMessage(s: MemberSession, obj: JsonObject): BlobAssembly? = call {
         if (s.closed || s.retired) return@call null
+        if (s.handover != null) {
+            onHandoverMessage(s, s.handover, obj)
+            return@call null
+        }
         if (s.groupId != group.id) {
             s.close()
             return@call null
@@ -1426,6 +1627,10 @@ class NearclipEngine(
                         null
                     }
                     "incoming" -> { handleIncoming(s, obj); null }
+                    "open", "open_result", "status", "imgtext" -> {
+                        if (online[s.peerId] === s) handleDeviceMessage(s, t, obj)
+                        null
+                    }
                     "error" -> { log("peer ${s.shortPeer} error: ${obj.str("code")} ${obj.str("msg") ?: ""}"); null }
                     else -> null
                 }
@@ -1466,12 +1671,17 @@ class NearclipEngine(
     /** Reader thread: the session dropped an image transfer (bad chunk, checksum mismatch, too many at once). */
     internal fun onBlobDropped(s: MemberSession, clipId: String, reason: String) = post { dropTransfer(clipId, s, reason) }
 
+    /** Writer thread: the last chunk of an image is out. What the image says follows it (PROTOCOL §13.4). */
+    internal fun onBlobSent(s: MemberSession, clipId: String) = post { index[clipId]?.let { sendImageTexts(s, listOf(it)) } }
+
     internal fun onSessionClosed(s: MemberSession) = post {
         fileTransfers.disconnected(s)
+        opens.disconnected(s)
         sessions.remove(s)
         for (id in transfers.filterValues { s.sid in it.sessions }.keys.toList()) dropTransfer(id, s, "disconnected")
         if (online[s.peerId] === s) {
             online.remove(s.peerId)
+            forgetBattery(s.peerId)
             st.lastSeen[s.peerId] = clock()
             markPersist()
             emit(EngineEvent.PeerDown(s.peerId))
@@ -1509,20 +1719,11 @@ class NearclipEngine(
         s.supportsRefusals = "receipt2" in features
         s.supportsPins = "pin1" in features
         s.supportsFileClip = "fileclip1" in features
+        s.supportsOpen = "open1" in features
+        s.supportsStatus = "status1" in features
+        s.supportsImageText = Msg.IMAGE_TEXT in features
         s.welcomed = true
-        val addrs = obj.arr("addrs")?.objects()?.mapNotNull { Endpoint.fromJson(it) }.orEmpty()
-        val eps = ArrayList<Endpoint>()
-        val dialed = s.dialed
-        if (dialed != null) {
-            eps.add(dialed)
-        } else if (!s.viaTailnet) {
-            // Never remember the loopback address of connections relayed by the tailnet bridge (PROTOCOL §10.1).
-            val host = s.conn.remoteHost
-            val p = addrs.firstOrNull()?.port
-            if (host != null && p != null) runCatching { Endpoint(host, p) }.getOrNull()?.let { eps.add(it) }
-        }
-        eps.addAll(addrs)
-        rememberEndpoints(s.peerId, eps)
+        rememberEndpoints(s, obj)
         mergeMembers(parseMembers(obj) + device, s)
         if (s.closed || s.groupId != group.id) return
         if (st.members[s.peerId]?.removed == true) {
@@ -1531,9 +1732,11 @@ class NearclipEngine(
         }
         if (!registerOnline(s)) return
         backoff.remove(s.peerId)
+        sendBattery(s)
         flushPendingLive(s)
         sendInventory(s)
         fileTransfers.connected(s, group.id, filePolicy(s.peerId).send)
+        finishChecksWhenConnected()
     }
 
     private fun flushPendingLive(s: MemberSession) {
@@ -1547,6 +1750,7 @@ class NearclipEngine(
     }
 
     private fun registerOnline(s: MemberSession): Boolean {
+        followed(s.peerId)
         val existing = online[s.peerId]
         if (existing != null && existing !== s && !existing.closed) {
             // PROTOCOL §4.4: keep the session whose client has the smaller deviceId.
@@ -1580,37 +1784,50 @@ class NearclipEngine(
         }
         applyRekey(message, null)
     }
-    private fun roster() = memberList().filterNot { it.removed }
 
-    private fun validMerge(pid: String, local: List<MemberRecord>, other: List<MemberRecord>, moving: Boolean): Boolean =
-        local.size > 1 && other.size > 1 && other.any { it.id == pid } &&
+    /**
+     * Active members, this device included. A device that is pairing from another group ([besides]) does not count as one,
+     * whatever an old record here says (PROTOCOL §5.3).
+     */
+    private fun roster(besides: String? = null) = memberList().filter { !it.removed && it.id != besides }
+
+    /** This side's list is still what the two people were shown. */
+    private fun rosterMatches(pid: String, local: List<MemberRecord>): Boolean {
+        val now = roster(pid)
+        return now.size == local.size && local.all { m -> now.any { it.id == m.id && it.name == m.name } }
+    }
+
+    private fun validMerge(pid: String, local: List<MemberRecord>, other: List<MemberRecord>, tokens: Boolean): Boolean =
+        rosterMatches(pid, local) && other.any { it.id == pid } && other.none { it.id == deviceId } &&
             other.distinctBy { it.id }.size == other.size &&
-            other.all { !it.removed && it.id !in st.members && (moving || !it.historyToken.isNullOrBlank()) } &&
-            local.size == roster().size && local.all {
-                st.members[it.id]?.name == it.name && st.members[it.id]?.removed == false &&
-                    (!moving || it.id == deviceId || online[it.id]?.supportsMerge == true)
-            }
+            other.all { !it.removed && (!tokens || !it.historyToken.isNullOrBlank()) }
 
+    /** Whether this device can still take the offer it was shown. */
+    private fun canAccept(pid: String, p: Proposal) =
+        if (p.merging) validMerge(pid, p.local, p.other, tokens = false) else p.rejoining || !hasOthers(pid)
+
+    /** Moves this device into another group: one its user approved, or one a member of its group approved for all of them. */
     private fun installMerge(id: String, key: ByteArray, members: List<MemberRecord>, distribute: Boolean) {
+        val next = members.associateByTo(LinkedHashMap()) { it.id }
+        if (id == group.id || next.size != members.size || key.size != 32 || next[deviceId]?.removed != false) return
         val old = roster()
-        val next = members.associateBy { it.id }
-        if (id == group.id || next.size != members.size || key.size != 32 || members.count { !it.removed } <= old.size ||
-            old.any { next[it.id]?.removed != false || next[it.id]?.historyToken == null }) return
-        val previous = group.tag
-        switchGroup(Group(id, key, clock()))
+        val now = clock()
+        // Added to the old group while the approving device was away: they come along, for new copies only.
+        for (m in old) if (m.id !in next) {
+            next[m.id] = m.copy(historyToken = newId(), addedAt = now, updatedAt = max(now, m.updatedAt + 1))
+        }
+        val left = group
+        switchGroup(Group(id, key, now), leaving = PreviousGroup(left, now, old.map { it.id }.toSet(),
+            old.filter { it.id != deviceId && next[it.id]?.removed != true }.map { it.id }.toSet()))
         st.members.clear()
         st.members.putAll(next)
+        ensureOwnRecord()
+        prunePrevious()
         markPersist()
         writeNow()
         if (distribute) {
-            val message = buildJsonObject {
-                put("t", "group_merge")
-                put("previous", previous)
-                put("groupId", id)
-                put("key", B64u.encode(key))
-                putJsonArray("members") { members.forEach { add(it.toJson()) } }
-            }
-            for (m in old) if (m.id != deviceId) online[m.id]?.sendJson(message)
+            val message = Msg.groupMerge(left.tag, group, members)
+            for (m in old) online[m.id]?.takeIf { it.supportsMerge }?.sendJson(message)
         }
         for (s in sessions.toList()) { s.retired = true; s.bye("rekey") }
         dialing.clear()
@@ -1635,9 +1852,86 @@ class NearclipEngine(
         for ((id, s) in online) if (id !in removed && s !== source && s.supportsRekey) s.sendJson(obj)
         group = Group(group.id, key, group.createdAt)
         mergeMembers(members, source)
+        prunePrevious()
         for (s in sessions.toList()) { s.retired = true; s.bye("rekey") }
         backoff.clear()
         publish()
+    }
+
+    // ---- members that have not followed a merge yet (PROTOCOL §5.3) ----
+
+    /** Previous groups [id] may still be in, oldest first. */
+    private fun handoverGroups(id: String): List<Group> {
+        if (st.previous.isEmpty() || st.members[id]?.removed != false) return emptyList()
+        // It keeps coming back with the old key: it cannot take the new group, so stop trying for a while.
+        val (count, last) = handovers[id] ?: (0 to 0L)
+        if (count >= HANDOVER_LIMIT && System.currentTimeMillis() - last < HOUR) return emptyList()
+        return st.previous.filter { id in it.waiting }.map { it.group }
+    }
+
+    /** Advertised with this group's tag, or with a previous group's tag by a member that can still follow. */
+    private fun isReachable(d: DiscoveredService) = d.groupTag == group.tag || handoverGroups(d.id).any { it.tag == d.groupTag }
+
+    /** The member did not accept the key it was dialed with: it may still use a group this device merged out of. */
+    private fun dialPrevious(pid: String, tried: Creds) {
+        val groups = handoverGroups(pid)
+        val next = if (tried.handover) groups.indexOfFirst { it.id == tried.group.id } + 1 else 0
+        val previous = groups.getOrNull(next)
+        if (previous != null) {
+            dialMember(pid, dialCandidates(pid), previous)
+        } else if (st.members[pid]?.let { clock() - it.addedAt in 0 until SETTLING_MS } == true) {
+            // It was added a moment ago and may still be storing the group it was given.
+            try {
+                exec.schedule({ runTask { dialMember(pid, dialCandidates(pid)) } }, 1, TimeUnit.SECONDS)
+            } catch (_: RejectedExecutionException) {
+            }
+        }
+    }
+
+    private fun onHandoverMessage(s: MemberSession, from: Group, obj: JsonObject) {
+        when (obj.str("t")) {
+            "ping" -> s.sendJson(Msg.PONG)
+            "bye" -> s.close()
+            "welcome" -> if (!s.welcomed) {
+                s.welcomed = true
+                rememberEndpoints(s, obj)
+                val features = obj.arr("features")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                handOver(s, from, supported = "merge1" in features)
+            }
+        }
+    }
+
+    /** Gives a member that still uses a previous group the current one. It reconnects with the new key. */
+    private fun handOver(s: MemberSession, from: Group, supported: Boolean) {
+        val pid = s.peerId
+        if (handoverGroups(pid).none { it.id == from.id }) { s.bye("shutdown"); return }
+        handovers[pid] = ((handovers[pid]?.first ?: 0) + 1) to System.currentTimeMillis()
+        // Versions before 1.5 cannot change groups. They follow after an update.
+        if (!supported) { s.bye("shutdown"); return }
+        s.sendJson(Msg.groupMerge(from.tag, group, memberList()))
+        s.bye("rekey")
+        backoff[pid] = Backoff(clock() + 1_000, config.dialIntervalMs)
+    }
+
+    /** [id] is connected in the current group: nothing left to hand over. */
+    private fun followed(id: String) {
+        handovers.remove(id)
+        if (st.previous.none { id in it.waiting }) return
+        st.previous = st.previous.map { it.copy(waiting = it.waiting - id) }
+        markPersist()
+        prunePrevious()
+    }
+
+    /** Drops previous groups nobody waits in, expired ones, and at once those a removed device still knows the key of. */
+    private fun prunePrevious() {
+        if (st.previous.isEmpty()) return
+        val now = clock()
+        val kept = st.previous
+            .map { g -> g.copy(waiting = g.waiting.filter { st.members[it]?.removed == false }.toSet()) }
+            .filter { g -> g.waiting.isNotEmpty() && now - g.mergedAt <= PreviousGroup.LIFETIME_MS && g.members.none { st.members[it]?.removed == true } }
+        if (kept == st.previous) return
+        st.previous = kept
+        markPersist()
     }
 
     // ---- clips ----
@@ -1912,6 +2206,7 @@ class NearclipEngine(
                     put("pinned", c.pinned)
                     put("pinTs", c.pinTs)
                 }
+                if (s.supportsImageText && c.imageText != null) put("txt", true)
             }
         }
         // Tombstones of a clear stay out for clear1 peers: the marker clears there and keeps their pins (PROTOCOL §12.2).
@@ -1923,7 +2218,7 @@ class NearclipEngine(
         s.sendJson(Msg.inv(clips, dels, clear))
     }
 
-    private class InvEntry(val id: String, val ts: Long, val ageMs: Long?, val pinned: Boolean?, val pinTs: Long?)
+    private class InvEntry(val id: String, val ts: Long, val ageMs: Long?, val pinned: Boolean?, val pinTs: Long?, val hasText: Boolean)
 
     private fun handleInventory(s: MemberSession, obj: JsonObject) {
         // The clear marker comes before deletions and clips (PROTOCOL §12.2).
@@ -1935,11 +2230,13 @@ class NearclipEngine(
         val now = clock()
         val entries = obj.arr("clips")?.objects().orEmpty().mapNotNull { o ->
             val id = normalizeId(o.str("id")) ?: return@mapNotNull null
-            InvEntry(id, o.long("ts") ?: return@mapNotNull null, o.long("ageMs"), o.bool("pinned"), o.long("pinTs"))
+            InvEntry(id, o.long("ts") ?: return@mapNotNull null, o.long("ageMs"), o.bool("pinned"), o.long("pinTs"), o.bool("txt") == true)
         }
         // Pin state of the clips stored here (PROTOCOL §12.4).
         val pins = entries.mapNotNull { e -> if (e.pinned != null && e.pinTs != null && index.containsKey(e.id)) applyPin(e.id, e.pinned, e.pinTs) else null }
         if (pins.isNotEmpty()) sendPins(pins, exclude = s)
+        // Images the peer has not read and this device has (PROTOCOL §13.4).
+        sendImageTexts(s, entries.filter { !it.hasText }.mapNotNull { index[it.id] })
         if (ownRecord.historyToken != null && !s.supportsFreshHistory) return
         val cutoff = if (retentionDays > 0) now - retentionDays * DAY else 0L
         if (s.supportsClipReceipts) entries.forEach { entry -> index[entry.id]?.let { sendClipReceipt(s, it) } }
@@ -2069,6 +2366,95 @@ class NearclipEngine(
         }
     }
 
+    // ---- links, battery and text in images (PROTOCOL §13) ----
+
+    /** A message of §13 on the registered session. Only peers that advertised the feature send it. */
+    private fun handleDeviceMessage(s: MemberSession, type: String, obj: JsonObject) {
+        when (type) {
+            "open" -> if (s.supportsOpen) opens.handleRequest(s, obj, receives = filePolicy(s.peerId).receive)
+            "open_result" -> if (s.supportsOpen) opens.handleResult(s, obj)
+            "status" -> if (s.supportsStatus) {
+                val level = obj.long("battery")?.takeIf { it in 0..100 }?.toInt() ?: return
+                val told = Battery(level, obj.bool("charging") == true)
+                if (batteries.put(s.peerId, told) != told) emit(EngineEvent.PeerStatus(s.peerId, told))
+            }
+            "imgtext" -> if (s.supportsImageText) {
+                keepImageTexts(obj.arr("items")?.objects().orEmpty().take(IMAGE_TEXTS).mapNotNull { o ->
+                    val image = unreadImage(o.str("id")) ?: return@mapNotNull null
+                    val text = o.str("text")?.takeIf(ImageText::fits) ?: return@mapNotNull null
+                    image.id to ImageText.normalize(text)
+                }, from = s)
+            }
+        }
+    }
+
+    /**
+     * Tells a member this device's battery after the welcome, and again when charging changed or the level moved by 5, at most
+     * once a minute (PROTOCOL §13.3). [tick] sends a change that had to wait.
+     */
+    private fun sendBattery(s: MemberSession) {
+        val now = clock()
+        val own = battery ?: return
+        if (!s.supportsStatus) return
+        val last = s.batterySent
+        if (last != null) {
+            if (own.charging == last.charging && abs(own.level - last.level) < BATTERY_STEP) return
+            if (now - s.batterySentAt in 0 until BATTERY_INTERVAL_MS) return
+        }
+        s.batterySent = own
+        s.batterySentAt = now
+        s.sendJson(Msg.status(own))
+    }
+
+    private fun forgetBattery(id: String) {
+        if (batteries.remove(id) != null) emit(EngineEvent.PeerStatus(id, null))
+    }
+
+    /** An image of this group without a result. Everything else in an imgtext message is ignored (PROTOCOL §13.4). */
+    private fun unreadImage(id: String?): Clip? =
+        normalizeId(id)?.let { index[it] }?.takeIf { readsImageText && it.isImage && it.groupId == group.id && it.imageText == null }
+
+    /** Stores new results and passes them on. */
+    private fun keepImageTexts(items: List<Pair<String, String>>, from: MemberSession?) {
+        val stored = ArrayList<Clip>()
+        for ((id, text) in items) {
+            val updated = unreadImage(id)?.copy(imageText = text) ?: continue
+            replaceClip(updated)
+            stored.add(updated)
+            emit(EngineEvent.ImageTextStored(id, text))
+        }
+        for (s in online.values) if (s !== from) sendImageTexts(s, stored)
+    }
+
+    /** Sends the results of those [clips] that have one and that the peer may receive. */
+    private fun sendImageTexts(s: MemberSession, clips: List<Clip>) {
+        if (!s.supportsImageText || s.closed) return
+        val items = clips.filter { it.imageText != null && it.groupId == group.id && !it.localOnly && canSend(it, s) }
+        for (part in items.chunked(IMAGE_TEXTS)) s.sendJson(Msg.imageText(part))
+    }
+
+    // ---- connection check (PROTOCOL §13.6) ----
+
+    private fun finishChecksWhenConnected() {
+        if (checks.isEmpty() || roster(deviceId).any { !online.containsKey(it.id) }) return
+        checks.toList().forEach(::finishCheck)
+    }
+
+    private fun finishCheck(check: ConnectionCheck) {
+        if (!checks.remove(check)) return
+        val repair = repairStates(clock())
+        check.completion(roster(deviceId).map { m ->
+            val session = online[m.id]
+            when {
+                session != null -> MemberCheck(m.id, MemberCheck.State.CONNECTED, if (session.remote) PeerRoute.REMOTE else PeerRoute.LAN)
+                handoverGroups(m.id).isNotEmpty() -> MemberCheck(m.id, MemberCheck.State.WAITING)
+                m.id in repair || m.id in check.mismatched -> MemberCheck(m.id, MemberCheck.State.PAIRING)
+                discovered[m.id]?.groupTag == group.tag -> MemberCheck(m.id, MemberCheck.State.BLOCKED)
+                else -> MemberCheck(m.id, MemberCheck.State.MISSING)
+            }
+        })
+    }
+
     // ---- members ----
 
     private fun parseMembers(obj: JsonObject): List<MemberRecord> =
@@ -2090,6 +2476,7 @@ class NearclipEngine(
         }
         if (changed.isNotEmpty()) {
             markPersist()
+            prunePrevious()
             for (r in changed) if (r.removed) {
                 for (s in sessions.toList()) if (s.peerId == r.id) s.bye("removed")
                 st.endpoints.remove(r.id)
@@ -2100,7 +2487,14 @@ class NearclipEngine(
         if (mustLeave) leave("removed", announce = false)
     }
 
-    private fun switchGroup(g: Group) {
+    /**
+     * [leaving]: the group this device merges out of, kept so that its other members can follow (PROTOCOL §5.3). Without it,
+     * keys of earlier groups are dropped as well.
+     */
+    private fun switchGroup(g: Group, leaving: PreviousGroup? = null) {
+        st.previous = if (leaving == null) emptyList()
+            else (st.previous.filter { it.group.id != g.id && it.group.id != leaving.group.id } + leaving).takeLast(PreviousGroup.LIMIT)
+        handovers.clear()
         group = g
         fileTransfers.discardInactive(g.id)
         st.groupId = g.id
@@ -2117,6 +2511,7 @@ class NearclipEngine(
     private fun closeAllSessions(reason: String) {
         for (s in sessions.toList()) s.bye(reason)
         online.clear()
+        batteries.keys.toList().forEach(::forgetBattery)
         dialing.clear()
         backoff.clear()
     }
@@ -2163,11 +2558,21 @@ class NearclipEngine(
         }
     }
 
-    private fun parsePairRequest(plain: ByteArray, pid: String): MemberRecord? {
+    private fun parseRoster(obj: JsonObject): List<MemberRecord> = obj.arr("roster")?.objects()?.mapNotNull { MemberRecord.fromJson(it) }.orEmpty()
+
+    private fun parseProposal(plain: ByteArray, pid: String): Proposal? {
         if (plain.isEmpty() || plain[0] != Plain.TYPE_JSON) return null
         val obj = try { Wire.parseObject(plain, 1) } catch (_: Exception) { return null }
-        if (obj.str("t") != "pair_request") return null
-        return MemberRecord.fromJson(obj.obj("device"))?.copy(id = pid)
+        val t = obj.str("t")
+        if (t != "pair_offer" && t != "pair_request") return null
+        val device = MemberRecord.fromJson(obj.obj("device"))?.copy(id = pid) ?: return null
+        val roster = parseRoster(obj)
+        val theirs = obj.str("group")?.lowercase()
+        return call {
+            // A request that lists other devices of another group is an offer: joining here would cut them off (§5.3).
+            val offer = t == "pair_offer" || (theirs != null && theirs != group.id && roster.size > 1)
+            Proposal(device, offer, rejoining = offer && theirs == group.id, local = roster(pid), other = roster.filter { it.id != deviceId })
+        }
     }
 
     private fun servePairQr(conn: Conn, hello: HelloFrame, pid: String, e: ByteArray) {
@@ -2188,9 +2593,10 @@ class NearclipEngine(
             conn.close()
             return
         }
-        if (plain.isNotEmpty() && plain[0] == Plain.TYPE_JSON && Wire.parseObject(plain, 1).str("t") == "pair_offer") {
-            if (!call { hasPeers() }) {
-                conn.write(ch.seal(Plain.json(buildJsonObject { put("t", "error"); put("code", "invite_here") })))
+        val proposal = parseProposal(plain, pid) ?: run { conn.close(); return }
+        if (proposal.offer) {
+            if (!proposal.merging) {
+                conn.write(ch.seal(Plain.json(Msg.error("invite_here"))))
                 lingerClose(conn)
                 return
             }
@@ -2198,11 +2604,10 @@ class NearclipEngine(
                 if (currentTicketSecret()?.contentEquals(secret) != true) return@call null
                 reserveCodePairing(conn)?.also { ticket = null }
             } ?: run { conn.close(); return }
-            servePairDecision(conn, hello, pid, ci, ch, Sas.compute(th), plain)
+            servePairDecision(conn, hello, pid, ci, ch, Sas.compute(th), proposal)
             return
         }
-        val req = parsePairRequest(plain, pid) ?: run { conn.close(); return }
-        val accept = call { inviterAccept(pid, req, secret) } ?: run { conn.close(); return }
+        val accept = call { inviterAccept(pid, proposal.device, secret) } ?: run { conn.close(); return }
         conn.write(ch.seal(Plain.json(accept)))
         lingerClose(conn)
     }
@@ -2235,8 +2640,8 @@ class NearclipEngine(
             val th = Crypto.sha256(hello.raw, helloS, nc, ns)
             val sas = Sas.compute(th)
             val ch = SecureChannel.fromOkm(Crypto.hkdf(z, "nearclip-pair-code".utf8, th, 64), isClient = false)
-            val plain = ch.open(conn.read())
-            servePairDecision(conn, hello, pid, ci, ch, sas, plain)
+            val proposal = parseProposal(ch.open(conn.read()), pid) ?: throw HandshakeError("protocol")
+            servePairDecision(conn, hello, pid, ci, ch, sas, proposal)
         } catch (ex: Exception) {
             post { if (codeInvite === ci) codeInvite = null }
             conn.close()
@@ -2244,26 +2649,28 @@ class NearclipEngine(
         }
     }
 
-    private fun servePairDecision(conn: Conn, hello: HelloFrame, pid: String, ci: CodeInvite, ch: SecureChannel, sas: String, plain: ByteArray) {
+    private fun servePairDecision(conn: Conn, hello: HelloFrame, pid: String, ci: CodeInvite, ch: SecureChannel, sas: String, proposal: Proposal) {
         var timedOut = false
         var promptName: String? = hello.name
         try {
-            if (plain.isEmpty() || plain[0] != Plain.TYPE_JSON) throw HandshakeError("protocol")
-            val request = Wire.parseObject(plain, 1)
-            val offer = request.str("t") == "pair_offer"
-            if (!offer && request.str("t") != "pair_request") throw HandshakeError("protocol")
-            val local = call { roster() }
-            val other = request.arr("roster")?.mapNotNull { MemberRecord.fromJson(it as? JsonObject) }.orEmpty()
-            val merging = offer && local.size > 1
-            if (offer && call { join != null || (merging && !validMerge(pid, local, other, true)) }) {
-                conn.write(ch.seal(Plain.json(Msg.GROUP_CONFLICT)))
+            val offer = proposal.offer
+            val merging = proposal.merging
+            val local = proposal.local
+            val refusal = { if (join != null) "busy" else if (!running || paused || !canAccept(pid, proposal)) "group_changed" else null }
+            if (offer) call(refusal)?.let {
+                conn.write(ch.seal(Plain.json(Msg.error(it))))
                 return
             }
-            val req = MemberRecord.fromJson(request.obj("device"))?.copy(id = pid) ?: throw HandshakeError("protocol")
+            val req = proposal.device
             val name = req.name.ifBlank { hello.name ?: "" }
             val platform = req.platform.ifBlank { hello.platform ?: "" }
             promptName = name
-            val prompt = PairPromptInfo(pid, if (merging) (local + other).joinToString { it.name } else name, platform, sas, merging)
+            // Members that cannot be moved right now follow when they connect again (§5.3).
+            val waiting = if (!merging) emptyList() else call {
+                local.filter { it.id != deviceId && online[it.id]?.takeIf { s -> !s.closed }?.supportsMerge != true }.map { it.name }
+            }
+            val shown = if (merging) (local + proposal.other).distinctBy { it.id }.joinToString { it.name } else name
+            val prompt = PairPromptInfo(pid, shown, platform, sas, merging, waiting)
             val ours = call {
                 if (codeInvite === ci) {
                     ci.prompt = prompt
@@ -2294,29 +2701,35 @@ class NearclipEngine(
                 true -> if (offer) {
                     val incoming = if (merging) local.map { it.copy(historyToken = newId()) } else emptyList()
                     val op = JoinOp("offer", name, incoming.firstOrNull { it.id == deviceId }?.historyToken ?: newId())
-                    val record = call {
-                        if (join != null || !running || paused ||
-                            (if (merging) !validMerge(pid, local, other, true) else hasPeers())) return@call null
+                    val refused = call(refusal)
+                    val record = if (refused != null) null else call {
+                        if (join != null) return@call null
                         op.conn = conn
                         join = op
                         ownRecord.copy(removed = false, historyToken = op.historyToken)
                     }
                     if (record == null) {
-                        conn.write(ch.seal(Plain.json(Msg.GROUP_CONFLICT)))
+                        conn.write(ch.seal(Plain.json(Msg.error(refused ?: "busy"))))
                         return
                     }
                     try {
                         conn.write(ch.seal(Plain.json(Msg.pairRequest(record, roster = incoming))))
-                        val acceptedGroup = parsePairResult(reply.get(config.pairingDecisionMs, TimeUnit.MILLISECONDS), ch)
+                        val acceptedGroup = parsePairResult(openReply(reply.get(config.pairingDecisionMs, TimeUnit.MILLISECONDS), ch))
                         call {
-                            if (acceptedGroup.device.id != pid || join !== op) return@call
-                            if (!merging && !hasPeers()) completeJoin(op, acceptedGroup, null)
-                            else if (merging && validMerge(pid, local, other, true) &&
-                                acceptedGroup.members.filterNot { it.removed }.map { it.id }.toSet() == (local + other).map { it.id }.toSet() &&
-                                incoming.all { r -> acceptedGroup.members.any { it.id == r.id && it.historyToken == r.historyToken } }) {
+                            if (acceptedGroup.device.id != pid || join !== op || !canAccept(pid, proposal)) return@call
+                            if (!merging) {
+                                completeJoin(op, acceptedGroup, null)
+                                return@call
+                            }
+                            // Members in both lists keep the token the initiator's group knows them by.
+                            val shared = proposal.other.map { it.id }.toSet()
+                            if (acceptedGroup.members.filterNot { it.removed }.map { it.id }.toSet() == local.map { it.id }.toSet() + shared &&
+                                incoming.all { r -> r.id in shared || acceptedGroup.members.any { it.id == r.id && it.historyToken == r.historyToken } }) {
                                 val old = group.id
                                 installMerge(acceptedGroup.groupId, acceptedGroup.key, acceptedGroup.members, true)
                                 if (group.id != old) emit(EngineEvent.Paired(group.id, pid, req.name, req.platform, joined = false))
+                            } else {
+                                log("merge does not match what was approved")
                             }
                         }
                     } finally {
@@ -2353,7 +2766,12 @@ class NearclipEngine(
         val now = clock()
         val existing = st.members[pid]
         val r = rec.copy(id = pid, addedAt = now, updatedAt = max(now, (existing?.updatedAt ?: 0) + 1), removed = false)
-        val added = listOf(r) + incoming.filter { it.id != pid }.map { it.copy(addedAt = now, updatedAt = max(it.updatedAt, now)) }
+        val added = listOf(r) + incoming.filter { it.id != pid }.map { m ->
+            val known = st.members[m.id]
+            // Listed in both groups: the device may be in this one, so the token it uses here stays (PROTOCOL §5.3).
+            if (known?.removed == false) (if (m.updatedAt > known.updatedAt) m else known).copy(historyToken = known.historyToken, addedAt = known.addedAt)
+            else m.copy(addedAt = now, updatedAt = maxOf(m.updatedAt, now, (known?.updatedAt ?: 0) + 1))
+        }
         for (m in added) {
             st.members[m.id] = m
             st.lastSession[m.id] = now
@@ -2400,10 +2818,13 @@ class NearclipEngine(
         emit(EngineEvent.PairFailed(reason, op.peerName))
     }
 
-    private fun parsePairResult(frame: ByteArray, ch: SecureChannel): PairAccept {
+    private fun openReply(frame: ByteArray, ch: SecureChannel): JsonObject {
         val plain = try { ch.open(frame) } catch (e: IOException) { throw e } catch (e: Exception) { throw PairError("protocol") }
         if (plain.isEmpty() || plain[0] != Plain.TYPE_JSON) throw PairError("protocol")
-        val obj = try { Wire.parseObject(plain, 1) } catch (_: Exception) { throw PairError("protocol") }
+        return try { Wire.parseObject(plain, 1) } catch (_: Exception) { throw PairError("protocol") }
+    }
+
+    private fun parsePairResult(obj: JsonObject): PairAccept {
         when (obj.str("t")) {
             "pair_accept" -> {
                 val g = obj.obj("group") ?: throw PairError("protocol")
@@ -2470,53 +2891,57 @@ class NearclipEngine(
 
     private fun sendPairRequest(op: JoinOp, conn: Conn, ch: SecureChannel, pid: String, sas: String,
                                 me: MemberRecord, peerName: String, platform: String): PairAccept? {
-        val (offer, local) = call {
+        val (start, groupId, local) = call {
             if (join !== op) throw PairError("cancelled")
-            val offer = if (needsInvite(pid)) group.id else null
-            if (op.kind == "code" || offer != null) {
+            val start = pairingStart(pid)
+            if (op.kind == "code" || start == PairingStart.OFFER) {
                 op.sas = sas
                 emit(EngineEvent.PairSas(sas, peerName, platform))
             }
-            offer to roster()
+            Triple(start, group.id, roster(pid))
         }
-        val request = if (offer == null) Msg.pairRequest(me) else Msg.pairRequest(me.copy(historyToken = null), offer = true, roster = local)
+        val offer = start == PairingStart.OFFER
+        val request = if (start == PairingStart.JOIN) Msg.pairRequest(me)
+            else Msg.pairRequest(if (offer) me.copy(historyToken = null) else me, offer, local, groupId)
         conn.write(ch.seal(Plain.json(request)))
-        conn.setReadTimeout((config.pairingDecisionMs + 10_000).toInt())
-        if (offer == null) {
-            if (op.kind == "qr") conn.setReadTimeout(30_000)
-            return parsePairResult(conn.read(), ch).also { if (it.device.id != pid) throw PairError("wrong_device") }
-        }
+        // A scanned code needs no decision on the other device, unless that device turns the request into an offer.
+        conn.setReadTimeout(if (op.kind == "qr" && start == PairingStart.JOIN) 30_000 else (config.pairingDecisionMs + 10_000).toInt())
         val frame = try { conn.read() } catch (e: SocketTimeoutException) { throw e }
-            catch (_: IOException) { throw PairError("invite_here") }
-        val plain = ch.open(frame)
-        if (plain.isEmpty() || plain[0] != Plain.TYPE_JSON) throw PairError("protocol")
-        val reply = Wire.parseObject(plain, 1)
-        when (reply.str("t")) {
-            "pair_decline" -> throw PairError("declined")
-            "error" -> throw PairError(reply.str("code") ?: "error")
+            catch (e: IOException) { throw if (offer) PairError("invite_here") else e }
+        val reply = openReply(frame, ch)
+        if (reply.str("t") != "pair_request" || start == PairingStart.JOIN) {
+            if (offer && reply.str("t") == "pair_accept") throw PairError("protocol")
+            return parsePairResult(reply).also { if (it.device.id != pid) throw PairError("wrong_device") }
         }
-        val peer = parsePairRequest(plain, pid)?.takeIf { it.historyToken != null } ?: throw PairError("protocol")
-        val other = reply.arr("roster")?.mapNotNull { MemberRecord.fromJson(it as? JsonObject) }.orEmpty()
+        val peer = MemberRecord.fromJson(reply.obj("device"))?.copy(id = pid)?.takeIf { it.historyToken != null } ?: throw PairError("protocol")
+        val other = parseRoster(reply)
         val merging = other.isNotEmpty()
         val approval = CompletableFuture<Boolean>()
         call {
             if (join !== op) throw PairError("cancelled")
+            op.sas = sas
             op.approval = approval
-            if (merging && !validMerge(pid, local, other, false)) throw PairError("group_conflict")
-            val name = if (merging) (local + other).joinToString { it.name } else peer.name
+            if (merging && !validMerge(pid, local, other, tokens = true)) throw PairError("group_changed")
+            val name = if (merging) (local + other).distinctBy { it.id }.joinToString { it.name } else peer.name
             emit(EngineEvent.PairSas(sas, name, peer.platform, confirmOffer = true, merge = merging))
         }
         val confirmed = try { approval.get(config.pairingDecisionMs, TimeUnit.MILLISECONDS) }
             catch (_: TimeoutException) { throw PairError("timeout") }
         val accept = call {
             if (!confirmed || join !== op || op.cancelled) throw PairError("cancelled")
-            if (group.id != offer || !needsInvite(pid) || (merging && !validMerge(pid, local, other, false))) throw PairError("group_conflict")
+            if (group.id != groupId || !rosterMatches(pid, local) || (merging && !validMerge(pid, local, other, tokens = true))) throw PairError("group_changed")
             join = null
             op.endpoint?.let { st.endpoints[pid] = mutableListOf(it) }
             inviterAccept(pid, peer, null, initiated = true, incoming = other)
         } ?: throw PairError("io")
         conn.write(ch.seal(Plain.json(accept)))
-        post { if (group.id == offer) dialMember(pid, dialCandidates(pid)) }
+        post {
+            if (group.id != groupId) return@post
+            // An attempt at an old address may still be waiting for its timeout.
+            dialing.remove(pid)
+            backoff.remove(pid)
+            dialMember(pid, dialCandidates(pid))
+        }
         return null
     }
 
@@ -2525,8 +2950,8 @@ class NearclipEngine(
         join = null
         val now = clock()
         val inviter = accept.device.id
-        if (needsInvite(inviter) || (accept.groupId != group.id &&
-                st.members.values.any { !it.removed && it.id != deviceId && it.id != inviter })) {
+        // Only 1.5.0 accepts a request that would cut off this device's others; newer versions turn it into an offer (§5.3).
+        if (accept.groupId != group.id && hasOthers(inviter)) {
             emit(EngineEvent.PairFailed("group_conflict", accept.device.name))
             return
         }
@@ -2562,10 +2987,17 @@ class NearclipEngine(
         const val AUTOMATIC_TRANSFER_LIMIT = FileTransfers.AUTO_LIMIT
         const val DAY = 86_400_000L
         const val HOUR = 3_600_000L
+        private const val HANDOVER_LIMIT = 6
+        /** How long a device that was just added gets redialed every second when it does not know the group yet. */
+        private const val SETTLING_MS = 10_000L
         const val SESSION_READ_TIMEOUT_MS = 60_000
         /** A transfer that makes no progress for this long is reported as failed (PROTOCOL §6.6). */
         const val TRANSFER_TIMEOUT_MS = 60_000L
         /** Pin changes remembered for clips that are not stored yet (PROTOCOL §12.4). */
         private const val MAX_PENDING_PINS = 1000
+        /** Results in one imgtext message (PROTOCOL §13.4). */
+        private const val IMAGE_TEXTS = 50
+        private const val BATTERY_STEP = 5
+        private const val BATTERY_INTERVAL_MS = 60_000L
     }
 }

@@ -23,6 +23,12 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
+    <!-- PauseActivity: only its dialog shows, over whatever is on screen -->
+    <style name="Theme.Nearclip.DialogOnly" parent="Theme.Nearclip">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+    </style>
+
     <!-- A row of the home-screen widget -->
     <style name="NearclipWidgetRow">
         <item name="android:layout_width">match_parent</item>

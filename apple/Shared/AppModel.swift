@@ -35,8 +35,20 @@ struct Notice: Identifiable, Equatable {
 @MainActor
 protocol ClipboardWriter: AnyObject {
     /// Writes a clip to the system clipboard, marked so Nearclip does not pick it up again. False when nothing was
-    /// written because the clipboard already holds the same content.
-    @discardableResult func write(_ clip: Clip, blob: Data?) -> Bool
+    /// written because the clipboard already holds the same content. `always` writes it anyway: the user chose it, and
+    /// the same text can be there with or without its formats.
+    @discardableResult func write(_ clip: Clip, blob: Data?, always: Bool) -> Bool
+    /// Whether the clipboard still holds what Nearclip last read from it or wrote to it.
+    var isKnown: Bool { get }
+}
+
+/// What was on the clipboard until a clip from another device took its place (DESIGN.md §8.3).
+struct ReplacedClip: Equatable {
+    /// The history item that was there, and the one that took its place.
+    var earlier: String
+    var by: String
+    /// Name of the device the new one came from.
+    var device: String
 }
 
 /// The UI-facing state of the engine. Shared by the macOS and iOS apps.
@@ -63,6 +75,12 @@ final class AppModel {
     @ObservationIgnored var onCode: ((StoredClip) -> Void)?
     /// Every file of a batch copied on another computer arrived and should go to the clipboard (PROTOCOL.md §12.7).
     @ObservationIgnored var onFileBatch: ((FileBatch) -> Void)?
+    /// Opens a link another device sent (PROTOCOL.md §13.2); false when the system could not.
+    @ObservationIgnored var openLink: ((URL) async -> Bool)?
+    /// A link another device sent was opened: the link and the sending device.
+    @ObservationIgnored var onLinkOpened: ((URL, String) -> Void)?
+    /// iOS shows notices as its own toast.
+    @ObservationIgnored var onNotice: ((Notice) -> Void)?
     @ObservationIgnored private var offeredCodes = Set<String>()
 
     private(set) var deviceId: String
@@ -80,6 +98,8 @@ final class AppModel {
     private(set) var addresses: [String] = []
     /// Route of every connected device (same network / remote).
     private(set) var routes: [String: PeerRoute] = [:]
+    /// Battery levels of connected devices (PROTOCOL.md §13.3).
+    private(set) var batteries: [String: BatteryStatus] = [:]
     /// The embedded Tailscale node (remote connection).
     private(set) var tailnet: TailnetStatus = .off
     /// Devices that need pairing again (PROTOCOL.md §12.8): id → `rekey` or `mismatch`.
@@ -115,6 +135,13 @@ final class AppModel {
     @ObservationIgnored private var transfers: [String: IncomingTransfer] = [:]
     @ObservationIgnored private var transferOrder: [String] = []
     @ObservationIgnored private var visibleTransfers = Set<String>()
+    /// What the newest clip from another device replaced here, while it can be put back (DESIGN.md §8.3).
+    private(set) var replaced: ReplacedClip?
+    @ObservationIgnored private var replacedTask: Task<Void, Never>?
+    /// The history item this device's clipboard holds, as far as Nearclip knows.
+    @ObservationIgnored private var onClipboard: String?
+    @ObservationIgnored private var pauseTask: Task<Void, Never>?
+    @ObservationIgnored private(set) lazy var imageReader = ImageTextReader(model: self)
     /// Name of a device that just joined through this one (inviter side).
     var justJoined: String?
     @ObservationIgnored private var ticketDemand = 0
@@ -148,10 +175,14 @@ final class AppModel {
 
     func start(pausedForBackground: Bool = false) {
         node.setRetention(days: settings.retentionDays)
+        checkPause()
         node.setPaused(settings.paused || pausedForBackground)
         node.setRemoteEnabled(settings.remoteEnabled)
         node.setSyncImages(settings.syncImages)
         node.setAutoReceiveCopiedFiles(settings.receiveCopiedFiles)
+        node.setOpensLinks(settings.openLinks)
+        node.setRemovesPhotoLocation(settings.removePhotoLocation)
+        node.setReadsImageText(settings.searchImages)
         node.start()
     }
 
@@ -161,7 +192,7 @@ final class AppModel {
     }
 
     func send(_ item: ClipItem, to peer: String) {
-        let clip = item.clip.clip
+        let clip = filled(item.clip.clip)
         guard !clip.isCode else { return }
         if let text = clip.text { _ = sendText(text, to: peer) }
         else if let blob = node.blobData(for: clip.id) {
@@ -172,7 +203,7 @@ final class AppModel {
     @discardableResult
     func sendText(_ text: String, to peer: String) -> Bool {
         guard canTarget(peer),
-              node.sendText(text, recipients: [peer], requestReceipt: true, detectSensitive: settings.detectSensitive) != nil else { return false }
+              node.sendText(cleaned(text) ?? text, recipients: [peer], requestReceipt: true, detectSensitive: settings.detectSensitive) != nil else { return false }
         show(String(localized: "Queued for \(deviceName(peer))"), symbol: "paperplane")
         return true
     }
@@ -250,6 +281,7 @@ final class AppModel {
         port = snap.port
         addresses = snap.addresses
         routes = snap.routes
+        batteries = snap.batteries
         tailnet = snap.tailnet
         repair = snap.repair
     }
@@ -287,7 +319,7 @@ final class AppModel {
     }
 
     var statusLine: String {
-        if settings.paused { return String(localized: "Syncing paused") }
+        if settings.paused { return pausedText }
         let n = connectedCount
         if otherMembers.isEmpty { return String(localized: "No other devices yet") }
         if n == 0 { return String(localized: "Waiting for your devices") }
@@ -336,8 +368,16 @@ final class AppModel {
             if !isMasked(item), let t = clip.text, t.lowercased().contains(q) { return true }
             if sourceName(item.clip).lowercased().contains(q) { return true }
             if clip.isImage, String(localized: "Image").lowercased().contains(q) { return true }
-            return false
+            return foundInImage(item, query: q) != nil
         }
+    }
+
+    /// The line of an image's recognized text that matches a search (DESIGN.md §8.6).
+    func foundInImage(_ item: ClipItem, query: String) -> String? {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard settings.searchImages, !q.isEmpty, let text = item.clip.imageText,
+              let match = text.range(of: q, options: [.caseInsensitive, .widthInsensitive]) else { return nil }
+        return Format.excerpt(text, around: match)
     }
 
     private func rebuildItems() {
@@ -364,24 +404,49 @@ final class AppModel {
 
     /// Writes a history item to this device’s clipboard.
     func copy(_ item: ClipItem) {
-        let c = item.clip.clip
         guard !item.clip.isExpired(at: nowMs()) else { return }
-        if c.isCode { copyCode(item.clip); return }
-        let blob = c.isImage ? node.blobData(for: c.id) : nil
-        if c.isImage && blob == nil { return }
-        clipboard?.write(c, blob: blob)
+        if item.clip.clip.isCode { copyCode(item.clip) } else { put(item.clip) }
+    }
+
+    /// Writes a clip of the history to this device's clipboard only, a snippet with its tokens filled in.
+    @discardableResult
+    private func put(_ sc: StoredClip) -> Bool {
+        let blob = sc.clip.isImage ? node.blobData(for: sc.id) : nil
+        if sc.clip.isImage && blob == nil { return false }
+        clipboard?.write(filled(sc.clip), blob: blob, always: true)
+        noteOwnWrite(sc.id)
+        return true
+    }
+
+    /// The user put something on this clipboard from Nearclip: `id` when it is an item of the history.
+    private func noteOwnWrite(_ id: String?) {
         lastAppliedTs = nowMs()
         node.noteClipboardWritten()
+        noteClipboard(id)
+    }
+
+    /// The user's own copy is on the clipboard now: nothing is left to put back.
+    private func noteClipboard(_ id: String?) {
+        onClipboard = id
+        replaced = nil
     }
 
     /// Something was copied on this device.
     /// Returns false when it was not sent because it is the newest clip already (see `isNewest`).
     @discardableResult
     func localCopy(text: String, html: String? = nil, rtf: Data? = nil, requestReceipt: Bool = false) -> Bool {
+        noteClipboard(nil)
         guard !settings.paused else { return true }
-        guard !isNewest(ContentKey.text(text)) else { return false }
-        if let sc = node.sendText(text, requestReceipt: requestReceipt, html: html, rtf: rtf, detectSensitive: settings.detectSensitive) {
+        // A cleaned link goes without its formats, which still carry the original (PROTOCOL.md §13.7).
+        let clean = cleaned(text)
+        guard !isNewest(ContentKey.text(clean ?? text)) else {
+            noteClipboard(history.first?.id)
+            return false
+        }
+        if let sc = node.sendText(clean ?? text, requestReceipt: requestReceipt, html: clean == nil ? html : nil, rtf: clean == nil ? rtf : nil,
+                                  detectSensitive: settings.detectSensitive) {
             lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
+            noteClipboard(sc.id)
             onActivity?()
         }
         return true
@@ -395,11 +460,15 @@ final class AppModel {
     /// Returns false when it was not sent because it is the newest clip already (see `isNewest`).
     @discardableResult
     func localCopy(image: Data, mime: String, width: Int?, height: Int?, announced: String?, requestReceipt: Bool = false) -> Bool {
+        noteClipboard(nil)
         guard !settings.paused, settings.syncImages else {
             if let announced { node.cancelImage(announced) }
             return true
         }
+        // Compared and sent without the place a photo was taken (PROTOCOL.md §13.5).
+        let image = settings.removePhotoLocation ? ImageLocation.removed(from: image) : image
         guard !isNewest(image: image) else {
+            noteClipboard(history.first?.id)
             if let announced { node.cancelImage(announced) }
             return false
         }
@@ -410,6 +479,7 @@ final class AppModel {
         }
         if let sc = node.sendImage(image, mime: mime, width: width, height: height, id: announced, requestReceipt: requestReceipt) {
             lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
+            noteClipboard(sc.id)
             onActivity?()
         }
         return true
@@ -423,7 +493,10 @@ final class AppModel {
     }
 
     /// A file batch was put on this device's clipboard: copying the newest clip again sends it again.
-    func noteFilesOnClipboard() { lastFilesAt = nowMs() }
+    func noteFilesOnClipboard() {
+        lastFilesAt = nowMs()
+        noteClipboard(nil)
+    }
 
     /// `isNewest` for an image file (hashed only when the newest clip is an image of the same size).
     func isNewest(image: Data) -> Bool {
@@ -434,6 +507,7 @@ final class AppModel {
     /// An image was just copied here and is about to be encoded: lets the other devices show it arriving right away
     /// (PROTOCOL.md §6.6). Pass the id to `localCopy(image:…announced:)` or `cancelImage`.
     func announceImage() -> String? {
+        noteClipboard(nil)
         guard !settings.paused, settings.syncImages, connectedCount > 0 else { return nil }
         return node.announceImage()
     }
@@ -466,11 +540,42 @@ final class AppModel {
             guard !Task.isCancelled, let self, let c = self.catchUpCandidate, c.orderingTs > self.lastAppliedTs, !self.settings.paused else { return }
             let blob = c.clip.isImage ? self.node.blobData(for: c.id) : nil
             if c.clip.isImage && blob == nil { return }
-            let written = self.clipboard?.write(c.clip, blob: blob) ?? true
+            let written = self.apply(c, blob: blob)
             self.lastAppliedTs = c.orderingTs
             self.node.noteClipboardWritten()
             if written { self.onReceive?(c) }
         }
+    }
+
+    /// Writes a clip from another device to the clipboard and remembers what it replaced. False when it was there already.
+    private func apply(_ sc: StoredClip, blob: Data?) -> Bool {
+        let earlier = clipboard?.isKnown == true ? onClipboard : nil
+        let written = clipboard?.write(sc.clip, blob: blob, always: false) ?? true
+        onClipboard = sc.id
+        guard written else { return false }
+        replacedTask?.cancel()
+        guard let earlier, earlier != sc.id, let before = history.first(where: { $0.id == earlier }),
+              !before.clip.isCode, !before.isExpired(at: nowMs()) else {
+            replaced = nil
+            return true
+        }
+        replaced = ReplacedClip(earlier: earlier, by: sc.id, device: sourceName(sc))
+        replacedTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(120))
+            guard !Task.isCancelled else { return }
+            self?.replaced = nil
+        }
+        return true
+    }
+
+    /// "Undo": puts back what a clip from another device replaced, on this device only.
+    @discardableResult
+    func undoReplaced() -> Bool {
+        guard let earlier = replaced?.earlier, let sc = history.first(where: { $0.id == earlier }), !sc.isExpired(at: nowMs()) else {
+            replaced = nil
+            return false
+        }
+        return put(sc)
     }
 
     func togglePin(_ item: ClipItem) {
@@ -491,9 +596,8 @@ final class AppModel {
     /// "Copy" on a code offer: to this device's clipboard only.
     func copyCode(_ sc: StoredClip) {
         guard !sc.clip.isExpired() else { return }
-        clipboard?.write(sc.clip, blob: nil)
-        lastAppliedTs = nowMs()
-        node.noteClipboardWritten()
+        clipboard?.write(sc.clip, blob: nil, always: true)
+        noteOwnWrite(sc.id)
     }
 
     func delete(_ item: ClipItem) { node.delete(ids: item.ids) }
@@ -628,9 +732,8 @@ final class AppModel {
     /// Writes text to this device's clipboard only, marked as Nearclip's own write so it is not sent.
     func copyHere(_ text: String) {
         let clip = Clip(id: newNearclipId(), ts: nowMs(), src: deviceId, kind: "text", text: text)
-        clipboard?.write(clip, blob: nil)
-        lastAppliedTs = nowMs()
-        node.noteClipboardWritten()
+        clipboard?.write(clip, blob: nil, always: true)
+        noteOwnWrite(nil)
     }
 
     /// "Copy text" on an image: "Reading text…", then "Copied 3 lines" or "No text found" in place. \`done\` gets the
@@ -657,7 +760,7 @@ final class AppModel {
 
     /// An item dragged out of history into another app: its text, or the image as a file.
     func dragProvider(_ item: ClipItem) -> NSItemProvider {
-        let clip = item.clip.clip
+        let clip = filled(item.clip.clip)
         if let text = clip.text { return NSItemProvider(object: text as NSString) }
         let jpeg = clip.mime == "image/jpeg"
         let provider = NSItemProvider()
@@ -687,18 +790,28 @@ final class AppModel {
     /// Dropped on the history: sent like a new copy (DESIGN.md §7.1). Files go as a copied batch from a computer; a
     /// phone passes them to `chooseDevices`, which sends them to the devices the user picks.
     func send(_ dropped: Dropped, chooseDevices: (([URL]) -> Void)? = nil) {
-        switch dropped {
-        case .text(let text):
-            localCopy(text: text)
-        case .image(let data, let mime, let width, let height):
-            localCopy(image: data, mime: mime, width: width, height: height)
-        case .files(let urls):
-            if let chooseDevices { chooseDevices(urls) } else { sendCopiedFiles(urls) }
+        keepingClipboard {
+            switch dropped {
+            case .text(let text):
+                localCopy(text: text)
+            case .image(let data, let mime, let width, let height):
+                localCopy(image: data, mime: mime, width: width, height: height)
+            case .files(let urls):
+                if let chooseDevices { chooseDevices(urls) } else { sendCopiedFiles(urls) }
+            }
         }
+    }
+
+    /// Sends something like a copy that is not on this clipboard: dropped here, or handed over by a Shortcut.
+    func keepingClipboard<T>(_ send: () -> T) -> T {
+        let held = (onClipboard, replaced)
+        defer { (onClipboard, replaced) = held }
+        return send()
     }
 
     /// Files copied or dropped here: one batch to the connected computers (folders go as `<name>.zip`).
     func sendCopiedFiles(_ urls: [URL]) {
+        noteClipboard(nil)
         guard !settings.paused, settings.sendCopiedFiles, !urls.isEmpty else { return }
         let node = node
         Task {
@@ -790,10 +903,39 @@ final class AppModel {
     func remove(_ member: MemberRecord) { node.removeMember(member.id) }
     func leaveGroup() { node.leaveGroup() }
 
-    func setPaused(_ paused: Bool) {
+    /// `seconds`: resumes by itself after that time (DESIGN.md §8.4); nil pauses until the user resumes.
+    func setPaused(_ paused: Bool, for seconds: TimeInterval? = nil) {
+        settings.pausedUntil = paused ? seconds.map { (Date().timeIntervalSince1970 + $0) * 1000 } ?? 0 : 0
         settings.paused = paused
         node.setPaused(paused)
-        if paused { online = []; routes = [:] }
+        if paused { online = []; routes = [:]; batteries = [:] }
+        watchPause()
+    }
+
+    /// When a timed pause ends.
+    var pauseEnd: Date? {
+        settings.paused && settings.pausedUntil > 0 ? Date(timeIntervalSince1970: settings.pausedUntil / 1000) : nil
+    }
+
+    /// "Paused · resumes at 5:30 PM" or "Syncing paused".
+    var pausedText: String {
+        guard let end = pauseEnd else { return String(localized: "Syncing paused") }
+        return String(localized: "Paused · resumes at \(end.formatted(date: .omitted, time: .shortened))")
+    }
+
+    /// Resumes when a timed pause is over. Also called at launch, on wake and when the app opens.
+    func checkPause() {
+        if let end = pauseEnd, end <= Date() { setPaused(false) } else { watchPause() }
+    }
+
+    private func watchPause() {
+        pauseTask?.cancel()
+        guard let end = pauseEnd else { return }
+        pauseTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow) + 0.2))
+            guard !Task.isCancelled else { return }
+            self?.checkPause()
+        }
     }
 
     func setRetention(_ days: Int) {
@@ -810,6 +952,24 @@ final class AppModel {
     func setReceiveCopiedFiles(_ on: Bool) {
         settings.receiveCopiedFiles = on
         node.setAutoReceiveCopiedFiles(on)
+    }
+
+    func setOpenLinks(_ on: Bool) {
+        settings.openLinks = on
+        node.setOpensLinks(on)
+    }
+
+    func setRemovePhotoLocation(_ on: Bool) {
+        settings.removePhotoLocation = on
+        node.setRemovesPhotoLocation(on)
+    }
+
+    /// Off also deletes what was recognized on this device (DESIGN.md §8.6).
+    func setSearchImages(_ on: Bool) {
+        settings.searchImages = on
+        node.setReadsImageText(on)
+        refresh()
+        imageReader.update()
     }
 
     /// "Reconnect needed" and why (DESIGN.md §7.2).
@@ -980,7 +1140,8 @@ final class AppModel {
     static func failureText(_ reason: String) -> String {
         switch reason {
         case "invite_here": return String(localized: "Your devices are still connected. On the new device, scan this device’s QR code or select it in Nearby.")
-        case "group_conflict": return String(localized: "The groups were kept separate. Connect all devices, update Nearclip on each, and try again.")
+        case "group_conflict": return String(localized: "Nothing was changed. The other device has an older Nearclip. Update it there, then try again.")
+        case "group_changed": return String(localized: "A device was added or removed in the meantime. Please try again.")
         case "declined": return String(localized: "The other device declined.")
         case "no_ticket": return String(localized: "That code expired. Show a new one on the other device.")
         case "unreachable", "io":
@@ -996,7 +1157,9 @@ final class AppModel {
     // MARK: - Notices
 
     func show(_ text: String, symbol: String, tone: Notice.Tone = .info) {
-        notice = Notice(text: text, symbol: symbol, tone: tone)
+        let n = Notice(text: text, symbol: symbol, tone: tone)
+        notice = n
+        onNotice?(n)
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
@@ -1011,6 +1174,7 @@ final class AppModel {
         guard !history.contains(where: { $0.id == sc.id }) else { return }
         let i = history.firstIndex { $0.orderingTs <= sc.orderingTs } ?? history.count
         history.insert(sc, at: i)
+        if sc.clip.isImage { imageReader.update() }
     }
 
     private func handle(_ event: NodeEvent) {
@@ -1062,7 +1226,12 @@ final class AppModel {
         case .peerDown(let id):
             online.remove(id)
             routes[id] = nil
+            batteries[id] = nil
             lastSeen[id] = nowMs()
+        case .peerStatus(let id, let battery):
+            batteries[id] = battery
+        case .openRequest(let request):
+            openRequested(request)
         case .clipAdded(let sc, let live, let apply, let local):
             insert(sc)
             guard !local else { return }
@@ -1079,7 +1248,7 @@ final class AppModel {
                 if !sc.clip.isImage || blob != nil {
                     // Already on the clipboard (copied here too, or brought by another sync app): not written again
                     // and no toast, unless its progress was showing.
-                    let written = clipboard?.write(sc.clip, blob: blob) ?? true
+                    let written = self.apply(sc, blob: blob)
                     lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
                     if written || wasShown { onReceive?(sc) }
                     copied = true
@@ -1103,6 +1272,7 @@ final class AppModel {
             let set = Set(ids)
             history.removeAll { set.contains($0.id) }
             revealed.subtract(set)
+            if let r = replaced, set.contains(r.earlier) { replaced = nil }
         case .clipUpdated(let sc):
             if let i = history.firstIndex(where: { $0.id == sc.id }) { history[i] = sc }
         case .membersChanged(let list):
@@ -1113,6 +1283,7 @@ final class AppModel {
             refresh()
             online = []
             routes = [:]
+            batteries = [:]
             if reason == "removed" {
                 show(String(localized: "This device was removed from your devices."), symbol: "person.crop.circle.badge.xmark", tone: .warning)
             }
@@ -1193,10 +1364,13 @@ struct RecentFeed: Hashable, Sendable {
 
 /// "Copy text" on an image: recognized on this device with Vision (accurate, automatic language detection).
 enum TextRecognition {
-    /// The lines found in the image, in reading order; nil when the image cannot be read.
-    static func lines(in data: Data) -> [String]? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+    /// The lines found in the image, in reading order; nil when the image cannot be read. `maxPixels` scales larger
+    /// images down first.
+    static func lines(in data: Data, maxPixels: Int? = nil) -> [String]? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options = maxPixels.map { [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: $0,
+                                       kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary }
+        guard let image = options.map({ CGImageSourceCreateThumbnailAtIndex(source, 0, $0) }) ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true

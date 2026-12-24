@@ -11,7 +11,8 @@ using Nearclip.Core;
 namespace Nearclip.App.Views;
 
 /// <summary>Inviter side of code pairing when no Add-device window is open: a small always-on-top window
-/// "Add ‘Pixel 9’?" with the code and Decline / Add (DESIGN.md §4.2).</summary>
+/// "Add ‘Pixel 9’?" with the code and Decline / Add (DESIGN.md §4.2). It is as high as its content: names can be long, and
+/// languages and text sizes differ.</summary>
 public sealed partial class PairPromptWindow : Window
 {
     readonly PairPrompt _prompt;
@@ -36,16 +37,17 @@ public sealed partial class PairPromptWindow : Window
         Body.Children.Add(new TextBlock
         {
             Text = PairingDialogs.PromptTitle(prompt.Name, prompt.Merge), FontSize = 20, FontWeight = FontWeights.SemiBold,
-            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords,
+            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
         });
         Body.Children.Add(new TextBlock
         {
             Text = PairingDialogs.PromptBody(prompt.Name, prompt.Merge), FontSize = 14, Style = Themed.Style("TextSecondary"),
-            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords,
+            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
         });
         Body.Children.Add(PairingDialogs.CodeDigits(prompt.Code));
-        DeclineButton.Content = Loc.S("Decline");
-        AddButton.Content = Loc.S(prompt.Merge ? "Pair_Merge" : "Add");
+        if (PairingDialogs.WaitingLine(prompt) is { } waiting) Body.Children.Add(waiting);
+        DeclineButton.SetWrappingText(Loc.S("Decline"));
+        AddButton.SetWrappingText(Loc.S(prompt.Merge ? "Pair_Merge" : "Add"));
         AppHost.Current.Model.OnPaired += OnPaired;
         Closed += (_, _) =>
         {
@@ -66,11 +68,15 @@ public sealed partial class PairPromptWindow : Window
             e.Handled = true;
             Decline_Click(DeclineButton, new RoutedEventArgs());
         };
+        // Measured again once it is laid out on the screen.
+        Root.Loaded += (_, _) => Fit();
     }
+
+    void Fit() => WindowHelper.FitToContent(this, (_prompt.Merge ? 460 : 380) * WindowHelper.Growth);
 
     public void Present()
     {
-        WindowHelper.CenterOnScreen(this, _prompt.Merge ? 460 : 380, _prompt.Merge ? 490 : 392);
+        Fit();
         WindowHelper.BringToFront(this);
         (_prompt.Merge ? DeclineButton : AddButton).Focus(FocusState.Keyboard);
     }
@@ -96,7 +102,7 @@ public sealed partial class PairPromptWindow : Window
         Body.Children.Add(new TextBlock
         {
             Text = Loc.F("Pair_Joined", name), FontSize = 16, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center,
-            TextWrapping = TextWrapping.WrapWholeWords, HorizontalAlignment = HorizontalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center,
         });
         Buttons.Visibility = Visibility.Collapsed;
         _ = Task.Delay(1800).ContinueWith(_ => DispatcherQueue.TryEnqueue(Close));

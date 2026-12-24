@@ -20,11 +20,14 @@ internal sealed record Notice(string Text, NoticeTone Tone);
 internal enum ModelChange
 {
     None = 0, History = 1, Members = 2, Online = 4, Nearby = 8, Ticket = 16, Join = 32, Prompt = 64, Notice = 128,
-    Settings = 256, Network = 512, Identity = 1024, Remote = 2048, Transfers = 4096, All = 0x7FFF,
+    Settings = 256, Network = 512, Identity = 1024, Remote = 2048, Transfers = 4096, Battery = 8192,
+    /// <summary>Text recognized in images: only search shows it.</summary>
+    ImageText = 16384,
+    All = 0x7FFF,
 }
 
 /// <summary>The UI-facing state of the engine (port of apple/Shared/AppModel.swift). UI thread only.</summary>
-internal sealed class AppModel
+internal sealed partial class AppModel
 {
     readonly NearclipNode _node;
     readonly DispatcherQueue _ui;
@@ -36,8 +39,10 @@ internal sealed class AppModel
     public event Action<ModelChange>? Changed;
 
     /// <summary>Writes a clip to the system clipboard (marked so it is not picked up again). False when nothing was
-    /// written because the clipboard already holds the same content.</summary>
-    public Func<Clip, byte[]?, Task<bool>>? WriteClipboard { get; set; }
+    /// written because the clipboard already holds the same content; the last argument writes it even then.</summary>
+    public Func<Clip, byte[]?, bool, Task<bool>>? WriteClipboard { get; set; }
+    /// <summary>Whether the last write replaced something Nearclip had read or written itself (DESIGN.md §8.3).</summary>
+    public Func<bool>? ReplacedKnownContent { get; set; }
     /// <summary>Writes text recognized here (Copy text) to the clipboard, marked as Nearclip's own.</summary>
     public Func<string, Task<bool>>? WriteText { get; set; }
     /// <summary>Writes a received copied batch to the clipboard as files (PROTOCOL.md §12.7).</summary>
@@ -58,6 +63,10 @@ internal sealed class AppModel
     /// Codes are never copied on their own.</summary>
     public Action<StoredClip>? OnCode { get; set; }
     readonly HashSet<string> _offeredCodes = [];
+    /// <summary>Opens a web link in the default browser. False when Windows could not.</summary>
+    public Func<Uri, Task<bool>>? OpenLink { get; set; }
+    /// <summary>A link another device sent was opened: the id of the device and the link.</summary>
+    public Action<string, Uri>? OnLinkOpened { get; set; }
 
     public string DeviceId { get; }
     public string DeviceName { get; private set; } = "";
@@ -85,6 +94,8 @@ internal sealed class AppModel
     public string? JustJoined { get; private set; }
     /// <summary>Route of every connected device (same network / remote).</summary>
     public Dictionary<string, PeerRoute> Routes { get; private set; } = [];
+    /// <summary>Battery levels of connected devices (PROTOCOL.md §13.3).</summary>
+    public Dictionary<string, BatteryStatus> Batteries { get; private set; } = [];
     /// <summary>The embedded Tailscale node (remote connection).</summary>
     public TailnetStatus Tailnet { get; private set; } = TailnetStatus.Off;
     /// <summary>The Tailscale sign-in page was opened and the node is not running yet.</summary>
@@ -108,10 +119,19 @@ internal sealed class AppModel
         _noticeTimer.Interval = TimeSpan.FromSeconds(3.5);
         _noticeTimer.IsRepeating = false;
         _noticeTimer.Tick += (_, _) => { Notice = null; Raise(ModelChange.Notice); };
+        _replacedTimer = ui.CreateTimer();
+        _replacedTimer.Interval = TimeSpan.FromMinutes(2);
+        _replacedTimer.IsRepeating = false;
+        _replacedTimer.Tick += (_, _) => SetClipboard(_onClipboard);
+        _pauseTimer = ui.CreateTimer();
+        _pauseTimer.IsRepeating = false;
+        _pauseTimer.Tick += (_, _) => CheckPause();
+        ImageReader = new ImageTextReader(node);
         var snap = node.Snapshot();
         DeviceId = snap.DeviceId;
         Platform = snap.Platform;
         Apply(snap);
+        CheckPause();
         node.Event += e => _ui.TryEnqueue(() => Handle(e));
     }
 
@@ -120,15 +140,19 @@ internal sealed class AppModel
         _node.SetRetention(Settings.RetentionDays);
         _node.SetSyncImages(Settings.SyncImages);
         _node.SetAutoReceiveCopiedFiles(Settings.ReceiveCopiedFiles);
+        _node.SetOpensLinks(Settings.OpenLinks);
+        _node.SetRemovesPhotoLocation(Settings.RemovePhotoLocation);
+        _node.SetReadsImageText(Settings.SearchImages);
         _node.SetPaused(Settings.Paused);
         _node.SetRemoteEnabled(Settings.RemoteEnabled);
         _node.Start();
-        // Plaintext copies from earlier runs: clipboard exports older than a day, and every drag-out copy (no drop is
-        // running before the app is).
+        // Plaintext copies from earlier runs: clipboard exports older than a day, calendar files, and every drag-out copy
+        // (no drop is running before the app is).
         _ = Task.Run(() =>
         {
             CleanClipboardFolder();
-            DeleteDragFolder();
+            DeleteFolder(CalendarFolder());
+            DeleteFolder(DragRoot());
         });
     }
 
@@ -151,6 +175,7 @@ internal sealed class AppModel
         Port = snap.Port;
         Addresses = snap.Addresses.ToList();
         Routes = snap.Routes.ToDictionary();
+        Batteries = snap.Batteries.ToDictionary();
         Tailnet = snap.Tailnet;
         Repair = snap.Repair.ToDictionary();
         RebuildItems();
@@ -241,7 +266,7 @@ internal sealed class AppModel
     {
         get
         {
-            if (Settings.Paused) return Loc.S("Status_Paused");
+            if (Settings.Paused) return PausedText;
             if (!OtherMembers.Any()) return Loc.S("Status_NoDevices");
             var n = ConnectedCount;
             if (n == 0) return Loc.S("Status_Waiting");
@@ -280,9 +305,14 @@ internal sealed class AppModel
         return Items.Where(item =>
         {
             if (!item.Matches(filter)) return false;
+            item.Found = null;
             if (q.Length == 0) return true;
+            // The matching line shows in place of the image's size (DESIGN.md §8.6).
+            if (Settings.SearchImages && item.Kind == ClipKind.Image && item.Clip.ImageText is { } text)
+                item.Found = RecognizedText.Find(text, q);
+            if (item.Found is not null) return true;
             // Masked items match by what they show, so searching cannot reveal them.
-            var shown = item.IsSensitive && !IsRevealed(item) ? Format.SensitiveTitle(item.Clip.Clip) : item.Text;
+            var shown = IsMasked(item) ? Format.SensitiveTitle(item.Clip.Clip) : item.Text;
             if (shown.Contains(q, StringComparison.CurrentCultureIgnoreCase)) return true;
             if (SourceName(item.Clip).Contains(q, StringComparison.CurrentCultureIgnoreCase)) return true;
             return item.Kind == ClipKind.Image && Loc.S("Kind_Image").Contains(q, StringComparison.CurrentCultureIgnoreCase);
@@ -321,18 +351,18 @@ internal sealed class AppModel
         return key;
     }
 
-    /// <summary>The same content as the newest clip in history, if that one is recent: it is on the other devices
+    /// <summary>The newest clip in history when it holds the same content and is recent: it is on the other devices
     /// already, so copying it again here (or another sync app putting it back) is not a new clip (DESIGN.md §4.3). Copied
     /// files this PC sent or put on its clipboard since then replaced it there (PROTOCOL.md §12.7): then it is new again.</summary>
-    bool IsNewest(string key)
+    StoredClip? NewestIf(string key)
     {
         var newest = History.FirstOrDefault(c => !c.LocalOnly);
-        return newest is not null && Clock.NowMs() - newest.ReceivedAt < 10 * 60_000 && _filesAt <= newest.ReceivedAt && KeyOf(newest) == key;
+        return newest is not null && Clock.NowMs() - newest.ReceivedAt < 10 * 60_000 && _filesAt <= newest.ReceivedAt && KeyOf(newest) == key ? newest : null;
     }
 
     public bool SendTo(ClipItem item, string peer)
     {
-        var clip = item.Clip.Clip;
+        var clip = Filled(item.Clip.Clip);
         var policy = _node.PolicyFor(peer);
         if (Settings.Paused || item.Clip.LocalOnly || clip.IsCode || !policy.Permits(clip, true) ||
             _node.SupportsTargeting(peer) == false)
@@ -375,18 +405,6 @@ internal sealed class AppModel
         if (!_node.RetryClip(sc.Id)) Show(Loc.S("Clip_RetryFailed"), NoticeTone.Warning);
     }
 
-    /// <summary>Writes a history item to this PC's clipboard.</summary>
-    public async Task CopyAsync(ClipItem item)
-    {
-        var c = item.Clip.Clip;
-        if (item.Clip.IsExpired(Clock.NowMs())) return;
-        if (c.IsCode) { await CopyCodeAsync(item.Clip); return; }
-        var blob = c.IsImage ? _node.ReadBlob(c.Id) : null;
-        if (c.IsImage && blob is null) return;
-        if (WriteClipboard is { } write) await write(c, blob);
-        _node.NoteClipboardWritten();
-    }
-
     /// <summary>Offers a code from another device: when it arrives, or later (catch-up) while it can still be used.</summary>
     void OfferCode(StoredClip sc, bool live)
     {
@@ -394,14 +412,6 @@ internal sealed class AppModel
         if (!live && Clock.NowMs() - sc.Clip.Ts > 3 * 60_000) return;
         if (!_offeredCodes.Add(sc.Id)) return;
         OnCode?.Invoke(sc);
-    }
-
-    /// <summary>"Copy" on a code offer: to this PC's clipboard only.</summary>
-    public async Task CopyCodeAsync(StoredClip sc)
-    {
-        if (sc.Clip.IsExpired(Clock.NowMs())) return;
-        if (WriteClipboard is { } write) await write(sc.Clip, null);
-        _node.NoteClipboardWritten();
     }
 
     /// <summary>Something was copied on this PC.</summary>
@@ -412,46 +422,61 @@ internal sealed class AppModel
             if (content is CopiedContent.Image { Announced: { } a }) _node.CancelImage(a);
             return;
         }
+        SetClipboard(Send(content));
+    }
+
+    /// <summary>Sends a copy to the other devices. Returns the history item that holds it, if one does.</summary>
+    string? Send(CopiedContent content)
+    {
         switch (content)
         {
             case CopiedContent.Text t:
-                if (IsNewest(t.Key))
+                // A cleaned link goes without its formats, which still carry the original (PROTOCOL.md §13.7).
+                if (Cleaned(t.Value) is { } clean) t = new CopiedContent.Text(clean, ContentKey.Text(clean));
+                if (NewestIf(t.Key) is { } sameText)
                 {
                     Log.Write("clipboard: already the newest clip, not sent again");
-                    return;
+                    return sameText.Id;
                 }
                 if (System.Text.Encoding.UTF8.GetByteCount(t.Value) > Wire.MaxText)
                 {
-                    _node.AddLocalOnly("text", t.Value, null, null);
                     Show(Loc.S("TooLarge"), NoticeTone.Warning);
-                    return;
+                    return _node.AddLocalOnly("text", t.Value, null, null)?.Id;
                 }
-                if (_node.SendText(t.Value, html: t.Html, rtf: t.Rtf, detectSensitive: Settings.DetectSensitive) is not null) OnActivity?.Invoke();
-                break;
+                return Sent(_node.SendText(t.Value, html: t.Html, rtf: t.Rtf, detectSensitive: Settings.DetectSensitive));
             case CopiedContent.Files f:
                 if (Settings.SendCopiedFiles) _ = SendFilesAsync(f.Paths, f.CopiedAt);
-                break;
+                return null;
             case CopiedContent.Image img:
                 if (!Settings.SyncImages)
                 {
                     CancelImage(img.Announced);
-                    return;
+                    return null;
                 }
-                if (IsNewest("f:" + Hex.Encode(System.Security.Cryptography.SHA256.HashData(img.Data))))
+                // The newest clip has lost its location already, so the copy is compared without one (PROTOCOL.md §13.5).
+                if (Settings.RemovePhotoLocation) img = img with { Data = ImageLocation.Remove(img.Data) };
+                if (NewestIf("f:" + Hex.Encode(System.Security.Cryptography.SHA256.HashData(img.Data))) is { } sameImage)
                 {
                     CancelImage(img.Announced);
                     Log.Write("clipboard: already the newest clip, not sent again");
-                    return;
+                    return sameImage.Id;
                 }
                 if (img.Data.Length > NearclipNode.AutomaticTransferLimit)
                 {
                     CancelImage(img.Announced);
                     QueueLargeImage(img);
-                    return;
+                    return null;
                 }
-                if (_node.SendImage(img.Data, img.Mime, img.Width, img.Height, img.Announced) is not null) OnActivity?.Invoke();
-                break;
+                return Sent(_node.SendImage(img.Data, img.Mime, img.Width, img.Height, img.Announced));
+            default:
+                return null;
         }
+    }
+
+    string? Sent(StoredClip? sc)
+    {
+        if (sc is not null) OnActivity?.Invoke();
+        return sc?.Id;
     }
 
     /// <summary>An image was just copied here and is about to be encoded: lets the other devices show it arriving right
@@ -484,6 +509,9 @@ internal sealed class AppModel
 
     public bool IsRevealed(ClipItem item) => _revealed.Contains(item.Id);
 
+    /// <summary>Sensitive text that shows only what it is.</summary>
+    public bool IsMasked(ClipItem item) => item.IsSensitive && !IsRevealed(item);
+
     public void ToggleReveal(ClipItem item)
     {
         if (!_revealed.Remove(item.Id)) _revealed.Add(item.Id);
@@ -514,6 +542,8 @@ internal sealed class AppModel
 
     // ------------------------------------------------------------------ drag and drop (§7.1)
 
+    // What is dropped here is not on this PC's clipboard, so it does not change what "Undo" knows (§8.3).
+
     /// <summary>Text dropped on the history: sent like a new copy.</summary>
     public void SendDroppedText(string text, string? html)
     {
@@ -523,11 +553,15 @@ internal sealed class AppModel
             Show(Loc.S("TooLarge"), NoticeTone.Warning);
             return;
         }
-        if (_node.SendText(text, html: html, detectSensitive: Settings.DetectSensitive) is not null) OnActivity?.Invoke();
+        var clean = Cleaned(text);
+        Sent(_node.SendText(clean ?? text, html: clean is null ? html : null, detectSensitive: Settings.DetectSensitive));
     }
 
     /// <summary>A picture dropped on the history: sent like a new copy.</summary>
-    public void SendDroppedImage(byte[] png, int width, int height) => LocalCopy(new CopiedContent.Image(png, "image/png", width, height));
+    public void SendDroppedImage(byte[] png, int width, int height)
+    {
+        if (!Settings.Paused) Send(new CopiedContent.Image(png, "image/png", width, height));
+    }
 
     /// <summary>Files dropped on the history go to the other computers as a copied batch.</summary>
     public void SendDroppedFiles(IReadOnlyList<string> paths)
@@ -610,17 +644,20 @@ internal sealed class AppModel
 
     public void DeclineBatch(string batch) => _node.DeclineBatch(batch);
 
-    /// <summary>Where received batches are exported for the clipboard: a real folder File Explorer can read (the
-    /// packaged app's TempState, which is not virtualized; %TEMP%\Nearclip\Clipboard otherwise).</summary>
-    static string ClipboardFolder()
+    /// <summary>A folder for files that other apps open: a real one they can read (in the packaged app's TempState, which is
+    /// not virtualized; in %TEMP%\Nearclip otherwise).</summary>
+    static string SharedFolder(string name)
     {
         if (PackageInfo.IsPackaged)
         {
-            try { return Path.Combine(Windows.Storage.ApplicationData.Current.TemporaryFolder.Path, "Clipboard"); }
+            try { return Path.Combine(Windows.Storage.ApplicationData.Current.TemporaryFolder.Path, name); }
             catch (Exception e) { Log.Write("package temp folder unavailable: " + e.Message); }
         }
-        return Path.Combine(Path.GetTempPath(), "Nearclip", "Clipboard");
+        return Path.Combine(Path.GetTempPath(), "Nearclip", name);
     }
+
+    /// <summary>Received batches, exported for the clipboard.</summary>
+    static string ClipboardFolder() => SharedFolder("Clipboard");
 
     /// <summary>Exports older than a day go; the clipboard may still hold the newest.</summary>
     static void CleanClipboardFolder() => CleanClipboardFolder(TimeSpan.FromDays(1), null);
@@ -719,14 +756,10 @@ internal sealed class AppModel
         catch (Exception e) { Log.Write("drag folder cleanup: " + e.Message); }
     }
 
-    static void DeleteDragFolder()
+    static void DeleteFolder(string root)
     {
-        try
-        {
-            var root = DragRoot();
-            if (Directory.Exists(root)) Directory.Delete(root, true);
-        }
-        catch (Exception e) { Log.Write("drag folder cleanup: " + e.Message); }
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        catch (Exception e) { Log.Write("temp folder cleanup: " + e.Message); }
     }
 
     // ------------------------------------------------------------------ app lock (DESIGN.md §7.3)
@@ -817,14 +850,62 @@ internal sealed class AppModel
 
     public void LeaveGroup() => _node.LeaveGroup();
 
-    public void SetPaused(bool paused)
+    // ------------------------------------------------------------------ pausing (DESIGN.md §8.4)
+
+    readonly DispatcherQueueTimer _pauseTimer;
+    static readonly TimeSpan LongestPause = TimeSpan.FromHours(1);
+
+    /// <summary>What "Pause syncing" offers: the text and for how long (null: until the user resumes).</summary>
+    public static (string Text, TimeSpan? Time)[] PauseChoices =>
+        [(Loc.S("Pause15"), TimeSpan.FromMinutes(15)), (Loc.S("Pause60"), LongestPause), (Loc.S("PauseIndefinitely"), null)];
+
+    /// <summary>Pauses until the user resumes, or resumes.</summary>
+    public void SetPaused(bool paused) => SetPaused(paused, 0);
+
+    /// <summary>Pauses for a while; without a time until the user resumes.</summary>
+    public void PauseFor(TimeSpan? time) => SetPaused(true, time is { } t ? Clock.NowMs() + (long)t.TotalMilliseconds : 0);
+
+    void SetPaused(bool paused, long until)
     {
         Settings.Paused = paused;
+        Settings.PausedUntil = until;
         Settings.Save();
         _node.SetPaused(paused);
-        if (paused) Online = [];
+        if (paused)
+        {
+            Online = [];
+            Batteries = [];
+        }
+        CheckPause();
         Raise(ModelChange.Settings | ModelChange.Online);
     }
+
+    /// <summary>The pause ends by itself.</summary>
+    public bool IsPausedForAWhile => Settings is { Paused: true, PausedUntil: > 0 };
+
+    /// <summary>"Paused · resumes at 5:30 PM", or "Syncing paused".</summary>
+    public string PausedText => IsPausedForAWhile
+        ? Loc.F("PausedUntil", TextTools.ShortTime(DateTimeOffset.FromUnixTimeMilliseconds(Settings.PausedUntil).LocalDateTime, Format.Regional))
+        : Loc.S("Status_Paused");
+
+    /// <summary>Resumes when a timed pause is over. A sleeping PC misses the end, so this also runs when Nearclip starts and when
+    /// the PC wakes.</summary>
+    public void CheckPause()
+    {
+        _pauseTimer.Stop();
+        if (!IsPausedForAWhile) return;
+        var left = Settings.PausedUntil - Clock.NowMs();
+        // More time than anyone can choose is left when the clock was set back.
+        if (left <= 0 || left > LongestPause.TotalMilliseconds)
+        {
+            SetPaused(false);
+            return;
+        }
+        _pauseTimer.Interval = TimeSpan.FromMilliseconds(left);
+        _pauseTimer.Start();
+    }
+
+    // ------------------------------------------------------------------ settings
 
     public void SetRetention(int days)
     {
@@ -848,6 +929,28 @@ internal sealed class AppModel
         Settings.Save();
         _node.SetAutoReceiveCopiedFiles(on);
         Raise(ModelChange.Settings);
+    }
+
+    public void SetOpenLinks(bool on)
+    {
+        Settings.OpenLinks = on;
+        _node.SetOpensLinks(on);
+        SaveSettings();
+    }
+
+    public void SetRemovePhotoLocation(bool on)
+    {
+        Settings.RemovePhotoLocation = on;
+        _node.SetRemovesPhotoLocation(on);
+        SaveSettings();
+    }
+
+    /// <summary>Off also deletes what was recognized on this PC (DESIGN.md §8.6).</summary>
+    public void SetSearchImages(bool on)
+    {
+        Settings.SearchImages = on;
+        _node.SetReadsImageText(on);
+        SaveSettings();
     }
 
     public void SaveSettings()
@@ -935,6 +1038,7 @@ internal sealed class AppModel
     {
         "invite_here" => Loc.S("Fail_InviteHere"),
         "group_conflict" => Loc.S("Fail_GroupConflict"),
+        "group_changed" => Loc.S("Fail_GroupChanged"),
         "declined" => Loc.S("Fail_Declined"),
         "no_ticket" => Loc.S("Fail_Expired"),
         "unreachable" or "io" => Loc.S("Fail_Unreachable"),
@@ -961,6 +1065,7 @@ internal sealed class AppModel
         var i = History.FindIndex(c => c.OrderingTs <= sc.OrderingTs);
         History.Insert(i < 0 ? History.Count : i, sc);
         RebuildItems();
+        if (sc.Clip.IsImage) ImageReader.Wake();
     }
 
     async void QueueLargeImage(CopiedContent.Image image)
@@ -973,8 +1078,7 @@ internal sealed class AppModel
             {
                 try
                 {
-                    using var input = new MemoryStream(image.Data, writable: false);
-                    _node.QueueFile(input, name, peer);
+                    _node.QueueImage(image.Data, name, peer);
                     return true;
                 }
                 catch (Exception e) { Log.Write("Image request: " + e.Message); return false; }
@@ -1056,8 +1160,16 @@ internal sealed class AppModel
             case NodeEvent.PeerDown d:
                 Online.Remove(d.Id);
                 Routes.Remove(d.Id);
+                Batteries.Remove(d.Id);
                 LastSeen[d.Id] = Clock.NowMs();
                 Raise(ModelChange.Online);
+                break;
+            case NodeEvent.PeerStatus s:
+                if (s.Battery is { } battery) Batteries[s.Id] = battery; else Batteries.Remove(s.Id);
+                Raise(ModelChange.Battery);
+                break;
+            case NodeEvent.OpenRequest r:
+                await OpenRequestedAsync(r);
                 break;
             case NodeEvent.ClipAdded a:
                 Insert(a.Clip);
@@ -1080,7 +1192,7 @@ internal sealed class AppModel
                     {
                         // Already on the clipboard (copied here too, or put there by another sync app): not written
                         // again and no toast, unless its progress was showing.
-                        var written = WriteClipboard is not { } write || await write(clip, blob);
+                        var written = await ApplyAsync(a.Clip, blob);
                         if (written || wasShown) OnReceive?.Invoke(a.Clip);
                         copied = true;
                     }
@@ -1095,10 +1207,19 @@ internal sealed class AppModel
                 var set = d.Ids.ToHashSet();
                 History.RemoveAll(x => set.Contains(x.Id));
                 RebuildItems();
+                if (Replaced is { } replaced && set.Contains(replaced.Earlier)) SetClipboard(_onClipboard);
                 Raise(ModelChange.History);
                 break;
             case NodeEvent.ClipUpdated u:
                 var i = History.FindIndex(x => x.Id == u.Clip.Id);
+                if (i >= 0 && History[i] with { ImageText = u.Clip.ImageText } == u.Clip)
+                {
+                    // Many of these come while images are being read: the rows stay as they are.
+                    History[i] = u.Clip;
+                    if (Items.Find(x => x.Id == u.Clip.Id) is { } read) read.Clip = u.Clip;
+                    Raise(ModelChange.ImageText);
+                    break;
+                }
                 if (i >= 0) History[i] = u.Clip;
                 RebuildItems();
                 Raise(ModelChange.History);
@@ -1123,6 +1244,7 @@ internal sealed class AppModel
                 Refresh();
                 Online = [];
                 Routes = [];
+                Batteries = [];
                 if (l.Reason == "removed") Show(Loc.S("Removed_Notice"), NoticeTone.Warning);
                 Raise(ModelChange.All);
                 break;

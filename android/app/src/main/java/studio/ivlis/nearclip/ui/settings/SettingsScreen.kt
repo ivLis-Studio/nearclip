@@ -59,6 +59,8 @@ import studio.ivlis.nearclip.runtime.CaptureSetup
 import studio.ivlis.nearclip.runtime.CaptureStatus
 import studio.ivlis.nearclip.runtime.CodeStatus
 import studio.ivlis.nearclip.ui.Actions
+import studio.ivlis.nearclip.ui.Format
+import studio.ivlis.nearclip.ui.PauseDialog
 import studio.ivlis.nearclip.ui.components.SectionHeader
 import studio.ivlis.nearclip.ui.components.SettingsGroup
 import studio.ivlis.nearclip.ui.components.SettingsRow
@@ -66,7 +68,8 @@ import studio.ivlis.nearclip.ui.components.Sym
 import studio.ivlis.nearclip.ui.theme.Brand
 
 class SettingsActions(
-    val setPaused: (Boolean) -> Unit,
+    /** For this long, or until it is turned off (DESIGN §8.4). */
+    val setPaused: (paused: Boolean, forMs: Long?) -> Unit,
     val update: ((AppSettings) -> AppSettings) -> Unit,
     val setStayConnected: (Boolean) -> Unit,
     val clearHistory: () -> Unit,
@@ -106,6 +109,8 @@ fun SettingsScreen(
     storage: StorageUsage? = null,
     /** Biometrics or a screen lock is set up (checked again whenever Settings is shown). */
     lockAvailable: () -> Boolean = { true },
+    /** App lock engaged: nothing opens over the lock screen. */
+    locked: Boolean = false,
 ) {
     val context = LocalContext.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -117,6 +122,7 @@ fun SettingsScreen(
     var notificationsOk by rememberSaveable { mutableStateOf(true) }
     var lockAfterOpen by rememberSaveable { mutableStateOf(false) }
     var deleteFilesOpen by rememberSaveable { mutableStateOf(false) }
+    var pauseOpen by rememberSaveable { mutableStateOf(false) }
     var canLock by remember { mutableStateOf(true) }
     LifecycleResumeEffect(Unit) {
         val pm = context.getSystemService(PowerManager::class.java)
@@ -154,7 +160,7 @@ fun SettingsScreen(
             item("sync") {
                 SectionHeader(stringResource(R.string.section_sync))
                 SettingsGroup {
-                    toggle(R.string.pause_syncing, R.string.pause_syncing_summary, R.drawable.ic_pause, settings.paused) { actions.setPaused(it) }
+                    PauseRow(settings, onOpen = { pauseOpen = true }, onSwitch = { actions.setPaused(it, null) })
                     toggle(R.string.auto_apply, R.string.auto_apply_summary, R.drawable.ic_content_paste, settings.autoApply) { v -> actions.update { it.copy(autoApply = v) } }
                     InstantCaptureRow(
                         settings, capture,
@@ -163,6 +169,15 @@ fun SettingsScreen(
                         onSwitch = { on -> if (on) captureOpen = true else actions.setInstantCapture(false) },
                     )
                     toggle(R.string.sync_images, R.string.sync_images_summary, R.drawable.ic_image, settings.syncImages) { v -> actions.update { it.copy(syncImages = v) } }
+                    toggle(R.string.setting_photo_location, R.string.setting_photo_location_info, R.drawable.ic_location_off, settings.removePhotoLocation) { v ->
+                        actions.update { it.copy(removePhotoLocation = v) }
+                    }
+                    toggle(R.string.setting_clean_links, R.string.setting_clean_links_info, R.drawable.ic_cleaning_services, settings.cleanLinks) { v ->
+                        actions.update { it.copy(cleanLinks = v) }
+                    }
+                    toggle(R.string.setting_open_links, R.string.setting_open_links_info, R.drawable.ic_open_in_new, settings.openLinks) { v ->
+                        actions.update { it.copy(openLinks = v) }
+                    }
                     // Copied files from computers wait for the user on phones by default (PROTOCOL §12.7).
                     toggle(R.string.receive_copied_files, R.string.receive_copied_files_summary, R.drawable.ic_folder_zip, settings.receiveCopiedFiles) { v ->
                         actions.update { it.copy(receiveCopiedFiles = v) }
@@ -232,6 +247,9 @@ fun SettingsScreen(
                         actions.update { it.copy(detectSensitive = v) }
                     }
                     AppLockRows(settings, canLock, onSwitch = actions.setAppLock, onLockAfter = { lockAfterOpen = true })
+                    toggle(R.string.setting_hide_capture, R.string.setting_hide_capture_info, R.drawable.ic_visibility_lock, settings.hideCapture) { v ->
+                        actions.update { it.copy(hideCapture = v) }
+                    }
                 }
             }
             item("history") {
@@ -243,6 +261,9 @@ fun SettingsScreen(
                         icon = R.drawable.ic_history,
                         onClick = { retentionOpen = true },
                     )
+                    toggle(R.string.setting_image_search, R.string.setting_image_search_info, R.drawable.ic_image_search, settings.searchImages) { v ->
+                        actions.update { it.copy(searchImages = v) }
+                    }
                     SettingsRow(
                         title = stringResource(R.string.clear_history),
                         summary = stringResource(R.string.clear_history_summary),
@@ -275,8 +296,8 @@ fun SettingsScreen(
             }
             item("about") {
                 SectionHeader(stringResource(R.string.section_about))
-                UpdateRow()
                 SettingsGroup {
+                    UpdateRow()
                     SettingsRow(
                         title = stringResource(R.string.app_name),
                         summary = stringResource(R.string.version_line, BuildConfig.VERSION_NAME) + "\n" + stringResource(R.string.local_only),
@@ -293,6 +314,9 @@ fun SettingsScreen(
         }
     }
 
+    if (pauseOpen && !locked) {
+        PauseDialog(onPause = { actions.setPaused(true, it); pauseOpen = false }, onDismiss = { pauseOpen = false })
+    }
     if (retentionOpen) {
         var choice by rememberSaveable { mutableIntStateOf(settings.retentionDays) }
         AlertDialog(
@@ -427,6 +451,25 @@ fun retentionLabel(days: Int): Int = when (days) {
     7 -> R.string.retention_7
     30 -> R.string.retention_30
     else -> R.string.retention_forever
+}
+
+/** "Pause syncing": the row asks for how long, the switch pauses until it is turned off again (DESIGN §8.4). */
+@Composable
+private fun PauseRow(settings: AppSettings, onOpen: () -> Unit, onSwitch: (Boolean) -> Unit) {
+    val title = stringResource(R.string.pause_syncing)
+    SettingsRow(
+        title = title,
+        summary = if (settings.paused && settings.pausedUntil > 0) Format.paused(LocalContext.current, settings) else stringResource(R.string.pause_syncing_summary),
+        icon = R.drawable.ic_pause,
+        onClick = { if (settings.paused) onSwitch(false) else onOpen() },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                VerticalDivider(Modifier.height(32.dp))
+                Spacer(Modifier.width(16.dp))
+                Switch(checked = settings.paused, onCheckedChange = onSwitch, modifier = Modifier.semantics { contentDescription = title })
+            }
+        },
+    )
 }
 
 /** "Lock after" choices in minutes (DESIGN §7.3). */
@@ -604,10 +647,8 @@ private fun RemoteRows(st: TailnetStatus, signingIn: Boolean, actions: SettingsA
 private fun UpdateRow() {
     val context = LocalContext.current
     if (remember { studio.ivlis.nearclip.runtime.UpdateChecker.isPlayInstall(context) }) {
-        SettingsGroup {
-            SettingsRow(title = "Google Play", summary = stringResource(R.string.store_updates), icon = R.drawable.ic_info,
-                onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, ("https://play.google.com/store/apps/details?id=" + context.packageName).toUri())) })
-        }
+        SettingsRow(title = "Google Play", summary = stringResource(R.string.store_updates), icon = R.drawable.ic_info,
+            onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, ("https://play.google.com/store/apps/details?id=" + context.packageName).toUri())) })
         return
     }
     var version by remember { mutableStateOf<String?>(null) }
@@ -617,13 +658,11 @@ private fun UpdateRow() {
         runCatching { studio.ivlis.nearclip.runtime.UpdateChecker.check(context, BuildConfig.VERSION_NAME, force = retry > 0) }
             .onSuccess { version = it; failed = false }.onFailure { failed = true }
     }
-    SettingsGroup {
-        SettingsRow(title = stringResource(if (version != null) R.string.update_available else R.string.check_updates),
-            summary = version ?: if (failed) stringResource(R.string.update_failed) else stringResource(R.string.update_check_detail),
-            icon = R.drawable.ic_info,
-            onClick = {
-                if (version != null) context.startActivity(Intent(Intent.ACTION_VIEW, studio.ivlis.nearclip.runtime.UpdateChecker.RELEASE_URL.toUri()))
-                else retry++
-            })
-    }
+    SettingsRow(title = stringResource(if (version != null) R.string.update_available else R.string.check_updates),
+        summary = version ?: if (failed) stringResource(R.string.update_failed) else stringResource(R.string.update_check_detail),
+        icon = R.drawable.ic_info,
+        onClick = {
+            if (version != null) context.startActivity(Intent(Intent.ACTION_VIEW, studio.ivlis.nearclip.runtime.UpdateChecker.RELEASE_URL.toUri()))
+            else retry++
+        })
 }

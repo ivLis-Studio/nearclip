@@ -5,12 +5,18 @@ import androidx.compose.ui.graphics.Color
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Platform
+import studio.ivlis.nearclip.core.model.TextColor
+import studio.ivlis.nearclip.core.model.TextTools
+import studio.ivlis.nearclip.runtime.AppSettings
+import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
+import java.util.Date
 import java.util.Locale
 
 object Format {
@@ -78,29 +84,71 @@ object Format {
         DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale(context))
             .format(Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()))
 
+    /** "5:31 PM" or "17:31", as the phone is set. */
+    fun time(context: Context, ts: Long): String = android.text.format.DateFormat.getTimeFormat(context).format(Date(ts))
+
+    /** "82%", or "82 %" in German. */
+    fun percent(context: Context, value: Int): String = NumberFormat.getPercentInstance(locale(context)).format(value / 100.0)
+
+    /** "Syncing paused", or when it goes on by itself (DESIGN §8.4). */
+    fun paused(context: Context, settings: AppSettings): String =
+        if (settings.pausedUntil > 0) context.getString(R.string.paused_until, time(context, settings.pausedUntil))
+        else context.getString(R.string.syncing_paused)
+
+    /** What {date}, {time}, {weekday} and {clipboard} in a snippet stand for right now (PROTOCOL §13.7). */
+    fun placeholders(context: Context, clipboard: String?): Map<String, String> {
+        val now = System.currentTimeMillis()
+        return mapOf(
+            TextTools.DATE to android.text.format.DateFormat.getMediumDateFormat(context).format(Date(now)),
+            TextTools.TIME to time(context, now),
+            TextTools.WEEKDAY to LocalDate.now().dayOfWeek.getDisplayName(TextStyle.FULL, locale(context)),
+            TextTools.CLIPBOARD to clipboard.orEmpty(),
+        )
+    }
+
+    /** A date found in a text ("2026-12-31" or "2026-12-31T15:30"): "Dec 31", "Dec 31, 3:30 PM", with the year when it is another one. */
+    fun foundDate(context: Context, value: String): String {
+        val date = LocalDate.parse(value.take(10))
+        val time = if (value.length > 10) LocalTime.parse(value.drop(11)) else null
+        val hours = when {
+            time == null -> ""
+            android.text.format.DateFormat.is24HourFormat(context) -> "Hm"
+            else -> "hm"
+        }
+        val format = android.icu.text.DateFormat.getInstanceForSkeleton((if (date.year == LocalDate.now().year) "MMMd" else "yMMMd") + hours, locale(context))
+        format.timeZone = android.icu.util.TimeZone.getDefault()
+        return format.format(Date.from(date.atTime(time ?: LocalTime.NOON).atZone(ZoneId.systemDefault()).toInstant()))
+    }
+
     fun countdown(seconds: Long): String {
         val s = seconds.coerceAtLeast(0)
         return "%d:%02d".format(Locale.ROOT, s / 60, s % 60)
     }
+
+    /** At most [max] characters, without cutting one in half. */
+    fun shortened(text: String, max: Int): String =
+        if (text.codePointCount(0, text.length) <= max) text else text.substring(0, text.offsetByCodePoints(0, max))
 }
 
 /** How a clip is presented in the history (DESIGN §4.4 row rules). */
 sealed interface ClipLook {
     data class Text(val preview: String) : ClipLook
     data class Link(val url: String, val host: String, val rest: String) : ClipLook
-    data class ColorCode(val code: String, val color: Color) : ClipLook
+    data class ColorCode(val code: String, val color: Color, val formats: TextColor) : ClipLook
     data object Image : ClipLook
 
     companion object {
         private val LINK = Regex("^(?:(https?)://)?((?:[a-z0-9-]+\\.)+[a-z]{2,63})(?::\\d{1,5})?(/\\S*)?$", RegexOption.IGNORE_CASE)
-        private val COLOR = Regex("^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
         fun of(clip: Clip): ClipLook {
             if (clip.isImage) return Image
             val text = clip.text ?: ""
+            TextTools.color(text)?.let { c ->
+                val code = text.trim()
+                return ColorCode(if (code.startsWith("#")) code.uppercase() else code, Color(c.r, c.g, c.b, c.a), c)
+            }
             val t = text.trim()
             if (t.length <= 2048 && !t.contains(Regex("\\s"))) {
-                if (COLOR.matches(t)) parseColor(t)?.let { return ColorCode(t.uppercase(), it) }
                 val m = LINK.matchEntire(t)
                 if (m != null && (m.groupValues[1].isNotEmpty() || t.startsWith("www.", ignoreCase = true))) {
                     val host = m.groupValues[2].lowercase().removePrefix("www.")
@@ -117,17 +165,6 @@ sealed interface ClipLook {
         private fun preview(text: String): String {
             val lines = text.trim().lines().map { it.trimEnd() }.filter { it.isNotBlank() }
             return lines.take(3).joinToString("\n").take(400)
-        }
-
-        private fun parseColor(code: String): Color? {
-            val hex = code.removePrefix("#")
-            val full = when (hex.length) {
-                3 -> hex.map { "${it}${it}" }.joinToString("")
-                6, 8 -> hex
-                else -> return null
-            }
-            val v = full.toLongOrNull(16) ?: return null
-            return if (full.length == 6) Color(0xFF000000 or v) else Color(((v and 0xFF) shl 24) or (v ushr 8))
         }
     }
 }

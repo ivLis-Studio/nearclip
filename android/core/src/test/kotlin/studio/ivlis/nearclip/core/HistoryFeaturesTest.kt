@@ -10,13 +10,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import studio.ivlis.nearclip.core.crypto.B64u
-import studio.ivlis.nearclip.core.crypto.Crypto
-import studio.ivlis.nearclip.core.crypto.P256
-import studio.ivlis.nearclip.core.crypto.concat
-import studio.ivlis.nearclip.core.crypto.utf8
-import studio.ivlis.nearclip.core.engine.Conn
 import studio.ivlis.nearclip.core.engine.DiscoveredService
-import studio.ivlis.nearclip.core.engine.EngineConfig
 import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.FileTransfers
 import studio.ivlis.nearclip.core.engine.Msg
@@ -25,16 +19,9 @@ import studio.ivlis.nearclip.core.engine.Persistence
 import studio.ivlis.nearclip.core.engine.Repair
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
-import studio.ivlis.nearclip.core.model.Group
-import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.SyncPolicy
 import studio.ivlis.nearclip.core.model.newId
-import studio.ivlis.nearclip.core.pairing.PairingUri
-import studio.ivlis.nearclip.core.proto.Hello
-import studio.ivlis.nearclip.core.proto.HelloFrame
-import studio.ivlis.nearclip.core.proto.Plain
-import studio.ivlis.nearclip.core.proto.SecureChannel
 import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
 import studio.ivlis.nearclip.core.proto.bool
@@ -45,12 +32,9 @@ import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.FileStore
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.Socket
 import java.nio.file.Files
 import java.text.Normalizer
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.random.Random
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -59,155 +43,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /** PROTOCOL §12 between in-process engines over 127.0.0.1, with fake clocks where time matters. */
-class HistoryFeaturesTest {
-    private val nodes = ArrayList<Node>()
-    private val temps = ArrayList<File>()
-    private val raws = ArrayList<RawPeer>()
-
-    inner class Node(
-        val name: String,
-        val dir: File = Files.createTempDirectory("nearclip-test-").toFile(),
-        private val clock: () -> Long = System::currentTimeMillis,
-        private val tune: (EngineConfig) -> EngineConfig = { it },
-    ) {
-        val events = CopyOnWriteArrayList<EngineEvent>()
-        @Volatile var cursor = 0
-        lateinit var engine: NearclipEngine
-
-        init {
-            nodes.add(this)
-            start()
-        }
-
-        fun start() {
-            events.clear()
-            cursor = 0
-            engine = NearclipEngine(
-                FileStore(dir),
-                tune(
-                    EngineConfig(
-                        platform = Platform.CLI, defaultName = name, port = 0, tickMs = 200, dialIntervalMs = 500,
-                        localAddresses = { listOf("127.0.0.1") }, repairGraceMs = 0,
-                    ),
-                ),
-                clock,
-            )
-            engine.listener = { events.add(it) }
-            engine.start()
-            await<EngineEvent.Ready>("ready") { it is EngineEvent.Ready }
-        }
-
-        fun stop() = engine.shutdown()
-
-        fun restart() {
-            engine.shutdown()
-            start()
-        }
-
-        val id: String get() = engine.deviceId
-        val endpoint: Endpoint get() = Endpoint("127.0.0.1", engine.port)
-
-        fun mark() { cursor = events.size }
-
-        fun history(): List<Clip> = engine.snapshot().history
-
-        fun stored(id: String): Clip? = history().firstOrNull { it.id == id }
-
-        fun <T : EngineEvent> await(what: String, timeoutMs: Long = 15_000, pred: (EngineEvent) -> Boolean): T {
-            val deadline = System.currentTimeMillis() + timeoutMs
-            while (System.currentTimeMillis() < deadline) {
-                for (i in cursor until events.size) {
-                    val e = events[i]
-                    if (pred(e)) {
-                        @Suppress("UNCHECKED_CAST")
-                        return e as T
-                    }
-                }
-                Thread.sleep(20)
-            }
-            fail("${name}: no '${what}' within ${timeoutMs} ms; events: ${events.filter { it !is EngineEvent.Log }.takeLast(12)}; log: ${events.filterIsInstance<EngineEvent.Log>().takeLast(8)}")
-        }
-
-        fun clip(text: String): EngineEvent.ClipAdded = await("clip '${text}'") {
-            it is EngineEvent.ClipAdded && !it.local && it.clip.text == text
-        }
-
-        fun until(what: String, timeoutMs: Long = 15_000, check: () -> Boolean) {
-            val deadline = System.currentTimeMillis() + timeoutMs
-            while (System.currentTimeMillis() < deadline) {
-                if (check()) return
-                Thread.sleep(25)
-            }
-            fail("${name}: ${what} not reached within ${timeoutMs} ms; log: ${events.filterIsInstance<EngineEvent.Log>().takeLast(8)}")
-        }
-    }
-
-    @AfterTest
-    fun tearDown() {
-        raws.forEach { it.close() }
-        for (n in nodes) runCatching { n.engine.shutdown() }
-        for (n in nodes) n.dir.deleteRecursively()
-        temps.forEach { it.deleteRecursively() }
-    }
-
-    private fun pairQr(inviter: Node, joiner: Node) {
-        inviter.mark(); joiner.mark()
-        val ticket = inviter.engine.createTicket()
-        joiner.engine.joinWithUri(PairingUri.parse(ticket.uri)!!)
-        joiner.await<EngineEvent.PeerUp>("peer_up") { it is EngineEvent.PeerUp && it.record.id == inviter.id }
-        inviter.await<EngineEvent.PeerUp>("peer_up") { it is EngineEvent.PeerUp && it.record.id == joiner.id }
-    }
-
-    /**
-     * A member that speaks the protocol itself (PROTOCOL §4.1, §6) with the group key from [node]'s state, so a test sees
-     * exactly what the engine sends and can send what another implementation would. Its welcome advertises [features].
-     */
-    private inner class RawPeer(node: Node, features: List<String>) {
-        val id = newId()
-        private val conn = Conn(Socket("127.0.0.1", node.engine.port))
-        private val channel: SecureChannel
-
-        init {
-            raws.add(this)
-            val st = assertNotNull(Persistence.loadState(FileStore(node.dir, cleanTemps = false, migrateBlobs = false)))
-            val group = Group(st.groupId, assertNotNull(st.groupKey), st.joinedAt)
-            conn.setReadTimeout(15_000)
-            val eph = P256.generate()
-            val hello = Hello.member(id, group.tag, eph.publicX963, Crypto.random(16))
-            conn.write(hello)
-            val reply = HelloFrame(conn.read())
-            val z = P256.ecdh(eph.private, assertNotNull(reply.ephemeral))
-            channel = SecureChannel.fromOkm(Crypto.hkdf(z, group.authKey, concat("nearclip-session".utf8, Crypto.sha256(hello, reply.raw)), 64), isClient = true)
-            val now = System.currentTimeMillis()
-            send(buildJsonObject {
-                put("t", "welcome")
-                putJsonArray("features") { features.forEach { add(it) } }
-                put("device", MemberRecord(id, "Raw peer", Platform.CLI, addedAt = now, updatedAt = now).toJson())
-                putJsonArray("members") {}
-                putJsonArray("addrs") {}
-            })
-        }
-
-        fun send(obj: JsonObject) = conn.write(channel.seal(Plain.json(obj)))
-
-        /** The next message of type [t]; other messages are skipped. */
-        fun next(t: String): JsonObject {
-            val deadline = System.currentTimeMillis() + 15_000
-            while (System.currentTimeMillis() < deadline) {
-                val plain = channel.open(conn.read())
-                if (plain.isNotEmpty() && plain[0] == Plain.TYPE_JSON) Wire.parseObject(plain, 1).takeIf { it.str("t") == t }?.let { return it }
-            }
-            fail("raw peer: no '${t}' within 15 s")
-        }
-
-        fun close() = conn.close()
-    }
-
-    private fun ids(obj: JsonObject, key: String): List<String> = obj.arr(key)?.objects()?.mapNotNull { it.str("id") }.orEmpty()
-
+class HistoryFeaturesTest : EngineTest() {
     /** PROTOCOL §12.2: a peer that was away deletes what it alone had, the clearing side never asks for it, pins stay. */
     @Test
     fun clearReachesAnOfflinePeerAndKeepsPins() {

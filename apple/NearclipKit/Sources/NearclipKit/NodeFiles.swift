@@ -45,9 +45,11 @@ extension NearclipNode {
         }
     }
 
+    /// A copied image that is too large for a clip. It goes without the place it was taken, like one (PROTOCOL.md §13.5).
     @discardableResult
     public func queueFile(_ image: Data, name: String, to peer: String) throws -> String {
-        try stageFile(name: name, to: peer) { id in
+        let image = withoutLocation(image)
+        return try stageFile(name: name, to: peer) { id in
             try fileTransfers.payloads.stage(data: image, id: id)
         }
     }

@@ -1,0 +1,186 @@
+using System.Diagnostics;
+using System.Text;
+using Microsoft.UI.Dispatching;
+using Nearclip.App.Platform;
+using Nearclip.Core;
+
+namespace Nearclip.App.Model;
+
+/// <summary>What a clip from another device replaced on this PC's clipboard (DESIGN.md §8.3).</summary>
+/// <param name="Earlier">The history item that was there.</param>
+/// <param name="By">The one that took its place.</param>
+/// <param name="Device">Name of the device it came from.</param>
+internal sealed record ReplacedClip(string Earlier, string By, string Device);
+
+/// <summary>What a person can do with items of the history (DESIGN.md §8.1–8.3, 8.5).</summary>
+internal sealed partial class AppModel
+{
+    /// <summary>The longest text shown as a QR code (DESIGN.md §8.1).</summary>
+    const int MaxQrBytes = 1000;
+
+    // ------------------------------------------------------------------ this PC's clipboard
+
+    readonly DispatcherQueueTimer _replacedTimer;
+    /// <summary>The history item this PC's clipboard holds, as far as Nearclip knows.</summary>
+    string? _onClipboard;
+
+    /// <summary>What the newest clip from another device replaced here, while it can be put back.</summary>
+    public ReplacedClip? Replaced { get; private set; }
+
+    /// <summary>Whether "Undo" puts back what this clip replaced.</summary>
+    public bool CanUndo(StoredClip sc) => Replaced?.By == sc.Id;
+
+    /// <summary>The clipboard holds something else now. An offer to put something back ends with it.</summary>
+    public void ClipboardChanged() => SetClipboard(null);
+
+    void SetClipboard(string? id, ReplacedClip? replaced = null)
+    {
+        _onClipboard = id;
+        if (replaced == Replaced) return;
+        Replaced = replaced;
+        _replacedTimer.Stop();
+        if (replaced is not null) _replacedTimer.Start();
+        Raise(ModelChange.Notice);
+    }
+
+    /// <summary>Writes a clip from another device to the clipboard and remembers what it replaced. False when the same was
+    /// there already.</summary>
+    async Task<bool> ApplyAsync(StoredClip sc, byte[]? blob)
+    {
+        var earlier = _onClipboard;
+        if (WriteClipboard is not { } write) return true;
+        if (!await write(sc.Clip, blob, false))
+        {
+            _onClipboard ??= sc.Id;
+            return false;
+        }
+        // Codes are gone after three minutes, and what Nearclip skipped or did not read is unknown.
+        var known = earlier != sc.Id && ReplacedKnownContent?.Invoke() == true &&
+            History.Any(c => c.Id == earlier && !c.Clip.IsCode && !c.IsExpired(Clock.NowMs()));
+        SetClipboard(sc.Id, known ? new ReplacedClip(earlier!, sc.Id, SourceName(sc)) : null);
+        return true;
+    }
+
+    /// <summary>"Undo": puts back what a clip from another device replaced, on this PC only.</summary>
+    public async Task<bool> UndoReplacedAsync()
+    {
+        if (Replaced is { } r && History.Find(c => c.Id == r.Earlier) is { } earlier && await PutAsync(earlier)) return true;
+        SetClipboard(_onClipboard);
+        return false;
+    }
+
+    /// <summary>Writes a clip of the history to this PC's clipboard only, even when the same text is there.</summary>
+    async Task<bool> PutAsync(StoredClip sc)
+    {
+        if (sc.IsExpired(Clock.NowMs())) return false;
+        var blob = sc.Clip.IsImage ? _node.ReadBlob(sc.Id) : null;
+        if (sc.Clip.IsImage && blob is null) return false;
+        var written = WriteClipboard is { } write && await write(Filled(sc.Clip), blob, true);
+        _node.NoteClipboardWritten();
+        if (written) SetClipboard(sc.Id);
+        return written;
+    }
+
+    // ------------------------------------------------------------------ ways to copy
+
+    /// <summary>A link without its tracking parameters when "Remove tracking from links" is on; null when nothing changes.</summary>
+    string? Cleaned(string text) => Settings.CleanLinks ? TextTools.CleanLink(text) : null;
+
+    /// <summary>A snippet as it is copied, dragged or sent: with its placeholders filled in. Other clips stay as they are.</summary>
+    public Clip Filled(Clip clip) => clip is { IsSnippet: true, Text: { } text } && TextTools.HasPlaceholder(text)
+        ? clip with { Text = TextTools.Fill(text, TextTools.PlaceholderValues(DateTime.Now, Format.Regional, _node.NewestText())) }
+        : clip;
+
+    /// <summary>Writes a history item to this PC's clipboard.</summary>
+    public Task CopyAsync(ClipItem item) => PutAsync(item.Clip);
+
+    /// <summary>"Copy" on a code offer: to this PC's clipboard only.</summary>
+    public Task CopyCodeAsync(StoredClip sc) => PutAsync(sc);
+
+    /// <summary>Without the HTML and RTF it was copied with.</summary>
+    public Task CopyPlainAsync(ClipItem item) => PutAsync(item.Clip with { Clip = item.Clip.Clip with { Html = null, Rtf = null } });
+
+    /// <summary>Something made from an item: its link without tracking, or its color written another way.</summary>
+    public async Task CopyValueAsync(ClipItem item, string value)
+    {
+        var clip = item.Clip.Clip with { Text = value, Html = null, Rtf = null, Snippet = null };
+        if (await PutAsync(item.Clip with { Clip = clip })) ClipboardChanged();
+    }
+
+    /// <summary>Joins the texts in the order they were selected, copies the result here and sends it like a new copy. Images are
+    /// left out.</summary>
+    public async Task<bool> CopyTogetherAsync(IReadOnlyList<ClipItem> items)
+    {
+        var clips = items.Where(i => i.Clip.Clip.IsText).Select(i => Filled(i.Clip.Clip)).ToList();
+        if (clips.Count == 0 || WriteClipboard is not { } write) return false;
+        var text = string.Join("\r\n", clips.Select(c => c.Text));
+        var sensitive = clips.Select(c => c.Sensitive).FirstOrDefault(s => s is { Length: > 0 });
+        if (!await write(new Clip(Ids.New(), Clock.NowMs(), DeviceId, "text", Text: text, Sensitive: sensitive), null, true)) return false;
+        _node.NoteClipboardWritten();
+        Show(Loc.F("CopiedTogether", clips.Count) + (clips.Count < items.Count ? " · " + Loc.S("ImagesLeftOut") : ""), NoticeTone.Success);
+        LocalCopy(new CopiedContent.Text(text, ContentKey.Text(text)));
+        return true;
+    }
+
+    /// <summary>Codes and hidden sensitive text cannot be selected (DESIGN.md §8.2).</summary>
+    public bool CanSelect(ClipItem item) => !item.Clip.Clip.IsCode && !IsMasked(item);
+
+    public void Delete(IEnumerable<ClipItem> items) => _node.Delete(items.SelectMany(i => i.Ids).ToList());
+
+    /// <summary>The text to show as a QR code: short enough for one, and nothing sensitive.</summary>
+    public string? QrText(ClipItem item) =>
+        item.Clip.Clip is { IsText: true, IsCode: false, IsSensitive: false } clip && Filled(clip).Text is { Length: > 0 } text &&
+        Encoding.UTF8.GetByteCount(text) <= MaxQrBytes ? text : null;
+
+    // ------------------------------------------------------------------ links on other devices (PROTOCOL.md §13.2)
+
+    /// <summary>Connected devices that open links and that this PC sends to.</summary>
+    public IEnumerable<MemberRecord> OpenTargets => OtherMembers.Where(m => IsOnline(m.Id) && _node.SupportsOpen(m.Id) && _node.PolicyFor(m.Id).Send);
+
+    /// <summary>Opens a web or phone link on another device and says what became of it.</summary>
+    public async Task OpenOnAsync(string url, MemberRecord device)
+    {
+        var (text, tone) = await _node.OpenLinkAsync(url, device.Id) switch
+        {
+            OpenResult.Opened => ("OpenOnDone", NoticeTone.Success),
+            OpenResult.Tap => ("OpenOnTap", NoticeTone.Info),
+            OpenResult.Refused => ("OpenOnRefused", NoticeTone.Warning),
+            _ => ("OpenOnFailed", NoticeTone.Warning),
+        };
+        Show(Loc.F(text, DeviceNameOf(device.Id)), tone);
+    }
+
+    /// <summary>Another device asks this PC to open a link. The engine has checked the request; nothing but web links opens here
+    /// all the same.</summary>
+    async Task OpenRequestedAsync(NodeEvent.OpenRequest request)
+    {
+        var opened = Uri.TryCreate(request.Url, UriKind.Absolute, out var link) &&
+            (link.Scheme == Uri.UriSchemeHttp || link.Scheme == Uri.UriSchemeHttps) && OpenLink is { } open && await open(link);
+        _node.AnswerOpen(request.Id, opened ? OpenResult.Opened : OpenResult.Failed);
+        if (opened) OnLinkOpened?.Invoke(request.From, link!);
+    }
+
+    // ------------------------------------------------------------------ calendar
+
+    static string CalendarFolder() => SharedFolder("Calendar");
+
+    /// <summary>Hands an event to the user's calendar app, which shows it before it is saved.</summary>
+    public static Task AddToCalendarAsync(CalendarEvent e) => Task.Run(() =>
+    {
+        try
+        {
+            // The calendar app has read the event before by now.
+            DeleteFolder(CalendarFolder());
+            var folder = Directory.CreateDirectory(CalendarFolder()).FullName;
+            var file = Path.Combine(folder, Ids.New() + ".ics");
+            File.WriteAllText(file, e.ToIcs(DateTime.UtcNow));
+            // Without a calendar app Windows itself says so.
+            Process.Start(new ProcessStartInfo(file) { UseShellExecute = true, ErrorDialog = true });
+        }
+        catch (Exception ex) { Log.Write("calendar event: " + ex.Message); }
+    });
+
+    // ------------------------------------------------------------------ text in images (PROTOCOL.md §13.4)
+
+    public ImageTextReader ImageReader { get; }
+}

@@ -91,7 +91,7 @@ final class ShareViewController: UITableViewController {
                 say(NSLocalizedString("Open Nearclip and add a device first.", comment: "")); return
             }
             let seed = try JSONDecoder().decode(ShareSeed.self, from: data)
-            guard !seed.paused else { say(NSLocalizedString("Syncing paused", comment: "")); return }
+            guard !seed.isPaused else { say(NSLocalizedString("Syncing paused", comment: "")); return }
             self.seed = seed
             let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
             guard let provider = providers.first(where: isImage) ?? providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.url.identifier) || $0.hasItemConformingToTypeIdentifier(UTType.text.identifier) }) else { say(NSLocalizedString("Nothing to send", comment: "")); return }
@@ -193,16 +193,36 @@ final class ShareViewController: UITableViewController {
                 say(NSLocalizedString("Update Nearclip on the other device first.", comment: "")); node.stop(); sending = false; return
             }
             say(NSLocalizedString("Sending…", comment: ""))
-            if let image { node.sendImage(image, mime: mime, recipients: [peer.id]) } else if let text { node.sendText(text, recipients: [peer.id]) }
-            while !Task.isCancelled, Date() < deadline, !node.outgoingIdle(to: peer.id) { try? await Task.sleep(for: .milliseconds(100)) }
+            let sent = image.map { node.sendImage($0, mime: mime, recipients: [peer.id], requestReceipt: true) }
+                ?? node.sendText(text ?? "", recipients: [peer.id], requestReceipt: true)
+            guard let sent else { fail(); return }
+            // Everything is gone with this view, so it stays until the other device confirms: closing the connection can throw
+            // away what is still on its way. Versions before 1.3 do not confirm.
+            let confirms = node.supportsClipReceipts(peer.id) == true
+            var result = sent, limit = Date().addingTimeInterval(20)
+            repeat {
+                try? await Task.sleep(for: .milliseconds(50))
+                let idle = node.outgoingIdle(to: peer.id), now = node.snapshot()
+                result = now.history.first { $0.id == sent.id } ?? result
+                if idle && !confirms || !now.online.contains(peer.id) { break }
+                if !idle { limit = Date().addingTimeInterval(20) }
+            } while !Task.isCancelled && Date() < limit && result.delivered != true && result.refused == nil
             guard !Task.isCancelled else { return }
-            guard node.outgoingIdle(to: peer.id) else { fail(); return }
+            if !confirms { try? await Task.sleep(for: .seconds(1)) }
+            guard !Task.isCancelled else { return }
+            guard result.delivered == true || !confirms && node.outgoingIdle(to: peer.id) else { fail(result.refused, by: peer); return }
             cleanup()
             extensionContext?.completeRequest(returningItems: nil)
         }
     }
-    private func fail() {
-        say(NSLocalizedString("Couldn’t connect. Open Nearclip on the other device and try again.", comment: ""))
+    /// "refused": why the other device did not take it (PROTOCOL.md §12.3).
+    private func fail(_ refused: String? = nil, by peer: MemberRecord? = nil) {
+        let name = peer?.name ?? ""
+        switch refused {
+        case "images"?: say(String(format: NSLocalizedString("Not received · Image sync is off on %@", comment: ""), name))
+        case .some: say(String(format: NSLocalizedString("Not received · %@ turned off receiving from this device", comment: ""), name))
+        case nil: say(NSLocalizedString("Couldn’t connect. Open Nearclip on the other device and try again.", comment: ""))
+        }
         node?.stop(); sending = false
     }
     private func cleanup() {

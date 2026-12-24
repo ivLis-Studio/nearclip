@@ -35,7 +35,7 @@
   <data name="Kind_Image" xml:space="preserve"><value>이미지</value></data>
   <data name="TooLarge" xml:space="preserve"><value>너무 커서 동기화할 수 없음</value></data>
   <data name="Fail_InviteHere" xml:space="preserve"><value>기존 연결을 유지했어요. 새 기기에서 이 기기의 QR 코드를 스캔하거나 주변 기기 목록에서 이 기기를 선택해 주세요.</value></data>
-  <data name="Fail_GroupConflict" xml:space="preserve"><value>기존 그룹을 유지했어요. 모든 기기에서 Nearclip을 업데이트하고 서로 연결된 상태에서 다시 시도해 주세요.</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>상대 기기의 Nearclip이 이전 버전이에요. 그 기기에서 업데이트한 뒤 다시 시도해 주세요. 기기 목록은 그대로예요.</value></data>
   <data name="Pair_MergeTitle" xml:space="preserve"><value>두 기기 그룹을 합칠까요?</value></data>
   <data name="Pair_MergeBody" xml:space="preserve"><value>코드가 같으면 합쳐 주세요. 새로 복사한 항목부터 공유됩니다.</value></data>
   <data name="Pair_Merge" xml:space="preserve"><value>합치기</value></data>
@@ -363,4 +363,74 @@
   <data name="Storage_DeleteButton" xml:space="preserve"><value>받은 파일 모두 삭제…</value></data>
   <data name="Storage_DeleteConfirm" xml:space="preserve"><value>이 기기에서 받은 파일을 모두 지울까요? 다른 기기에는 남아 있어요.</value></data>
   <data name="Delete" xml:space="preserve"><value>삭제</value></data>
+  <data name="Fail_GroupChanged" xml:space="preserve"><value>그사이 기기 목록이 바뀌었어요. 다시 시도해 주세요.</value></data>
+  <data name="Pair_MergeWaiting" xml:space="preserve"><value>‘{0}’ 기기는 다음에 연결될 때 자동으로 합쳐져요.</value></data>
+  <data name="CopyPlain" xml:space="preserve"><value>서식 빼고 복사</value></data>
+  <data name="CopyClean" xml:space="preserve"><value>추적 정보 빼고 복사</value></data>
+  <data name="CopyAs" xml:space="preserve"><value>다른 형식으로 복사</value></data>
+  <data name="ActionCall" xml:space="preserve"><value>{0}에 전화하기</value></data>
+  <data name="ActionCallOn" xml:space="preserve"><value>{0}에서 전화 걸기</value></data>
+  <data name="ActionEmail" xml:space="preserve"><value>{0}에 메일 쓰기</value></data>
+  <data name="ActionMaps" xml:space="preserve"><value>지도에서 보기</value></data>
+  <data name="ActionOpen" xml:space="preserve"><value>{0} 열기</value></data>
+  <data name="ActionCalendar" xml:space="preserve"><value>캘린더에 추가 · {0}</value></data>
+  <data name="OpenOn" xml:space="preserve"><value>다른 기기에서 열기</value></data>
+  <data name="OpenOnDone" xml:space="preserve"><value>{0}에서 열었어요</value></data>
+  <data name="OpenOnTap" xml:space="preserve"><value>{0}에 온 알림을 누르면 열려요</value></data>
+  <data name="OpenOnRefused" xml:space="preserve"><value>{0}에서 링크 열기를 꺼 두었어요</value></data>
+  <data name="OpenOnFailed" xml:space="preserve"><value>{0}에서 열지 못했어요</value></data>
+  <data name="OpenedFrom" xml:space="preserve"><value>{0}에서 보낸 링크를 열었어요</value></data>
+  <data name="SettingOpenLinks" xml:space="preserve"><value>내 기기가 보낸 링크 바로 열기</value></data>
+  <data name="SettingOpenLinksInfo" xml:space="preserve"><value>다른 기기에서 ‘다른 기기에서 열기’를 눌렀을 때만 열려요.</value></data>
+  <data name="ShowQr" xml:space="preserve"><value>QR 코드로 보기</value></data>
+  <data name="QrHint" xml:space="preserve"><value>아무 휴대폰 카메라로 스캔하세요. Nearclip이 없어도 돼요.</value></data>
+  <data name="Select" xml:space="preserve"><value>선택</value></data>
+  <data name="SelectedCount" xml:space="preserve"><value>{0}개 선택됨</value></data>
+  <data name="CopyTogether" xml:space="preserve"><value>한 번에 복사</value></data>
+  <data name="CopiedTogether" xml:space="preserve"><value>{0}개를 한 번에 복사했어요</value></data>
+  <data name="ImagesLeftOut" xml:space="preserve"><value>이미지는 빠졌어요.</value></data>
+  <data name="DeleteSelectedTitle" xml:space="preserve"><value>선택한 {0}개를 모든 기기에서 삭제할까요?</value></data>
+  <data name="ClipboardUndo" xml:space="preserve"><value>되돌리기</value></data>
+  <data name="ClipboardReplaced" xml:space="preserve"><value>{0}에서 온 복사로 클립보드가 바뀌었어요</value></data>
+  <data name="ClipboardRestored" xml:space="preserve"><value>이전에 복사한 내용으로 되돌렸어요</value></data>
+  <data name="Pause15" xml:space="preserve"><value>15분 동안</value></data>
+  <data name="Pause60" xml:space="preserve"><value>1시간 동안</value></data>
+  <data name="PauseIndefinitely" xml:space="preserve"><value>다시 켤 때까지</value></data>
+  <data name="PausedUntil" xml:space="preserve"><value>일시정지됨 · {0}에 다시 시작</value></data>
+  <data name="InsertLabel" xml:space="preserve"><value>복사할 때 자동 입력</value></data>
+  <data name="InsertDate" xml:space="preserve"><value>날짜</value></data>
+  <data name="InsertTime" xml:space="preserve"><value>시간</value></data>
+  <data name="InsertWeekday" xml:space="preserve"><value>요일</value></data>
+  <data name="InsertClipboard" xml:space="preserve"><value>최근 복사한 글</value></data>
+  <data name="SettingImageSearch" xml:space="preserve"><value>이미지 속 글자 검색</value></data>
+  <data name="SettingImageSearchInfo" xml:space="preserve"><value>복사한 이미지의 글자를 내 기기 안에서 읽어요. 업로드하지 않아요.</value></data>
+  <data name="FoundInImage" xml:space="preserve"><value>이미지 속 글자: {0}</value></data>
+  <data name="BatteryA11y" xml:space="preserve"><value>배터리 {0}%</value></data>
+  <data name="BatteryCharging" xml:space="preserve"><value>충전 중, {0}%</value></data>
+  <data name="CheckTitle" xml:space="preserve"><value>연결 확인</value></data>
+  <data name="CheckRunning" xml:space="preserve"><value>확인하는 중…</value></data>
+  <data name="CheckAgain" xml:space="preserve"><value>다시 확인</value></data>
+  <data name="CheckOk" xml:space="preserve"><value>모두 정상이에요</value></data>
+  <data name="CheckPaused" xml:space="preserve"><value>이 기기에서 동기화가 일시정지돼 있어요</value></data>
+  <data name="CheckNoNetwork" xml:space="preserve"><value>이 기기가 네트워크에 연결돼 있지 않아요</value></data>
+  <data name="CheckFirewall" xml:space="preserve"><value>Windows 방화벽이 Nearclip을 막고 있어요</value></data>
+  <data name="CheckRepair" xml:space="preserve"><value>{0} 기기를 다시 연결해야 해요</value></data>
+  <data name="CheckRepairInfo" xml:space="preserve"><value>다른 기기를 제거할 때 꺼져 있어서 예전 키를 가지고 있어요.</value></data>
+  <data name="CheckUnreachable" xml:space="preserve"><value>{0} 기기가 같은 네트워크에 있지만 응답하지 않아요</value></data>
+  <data name="CheckUnreachableInfo" xml:space="preserve"><value>방화벽이나 게스트 Wi‑Fi가 연결을 막고 있을 수 있어요.</value></data>
+  <data name="CheckNotFound" xml:space="preserve"><value>{0} 기기를 찾지 못했어요</value></data>
+  <data name="CheckNotFoundInfo" xml:space="preserve"><value>그 기기에서 Nearclip을 열고 두 기기를 같은 Wi‑Fi에 연결하세요.</value></data>
+  <data name="CheckNotFoundRemote" xml:space="preserve"><value>서로 다른 네트워크라면 두 기기 모두 원격 연결을 켜세요.</value></data>
+  <data name="CheckOldVersion" xml:space="preserve"><value>{0}의 Nearclip은 {1} 버전이에요</value></data>
+  <data name="CheckOldVersionInfo" xml:space="preserve"><value>새 기능을 모두 쓰려면 그 기기에서 업데이트하세요.</value></data>
+  <data name="FixOpenSettings" xml:space="preserve"><value>설정 열기</value></data>
+  <data name="FixAllow" xml:space="preserve"><value>허용</value></data>
+  <data name="FixTurnOn" xml:space="preserve"><value>켜기</value></data>
+  <data name="FixPair" xml:space="preserve"><value>다시 연결</value></data>
+  <data name="SettingHideCapture" xml:space="preserve"><value>화면 공유와 녹화에서 숨기기</value></data>
+  <data name="SettingHideCaptureInfo" xml:space="preserve"><value>화상 통화, 녹화, 스크린샷에 내 기록이 보이지 않아요.</value></data>
+  <data name="SettingPhotoLocation" xml:space="preserve"><value>사진에서 촬영 위치 지우기</value></data>
+  <data name="SettingPhotoLocationInfo" xml:space="preserve"><value>복사한 사진을 촬영 위치 없이 다른 기기로 보내요. 파일은 원본 그대로 보내요.</value></data>
+  <data name="SettingCleanLinks" xml:space="preserve"><value>링크에서 추적 정보 빼기</value></data>
+  <data name="SettingCleanLinksInfo" xml:space="preserve"><value>여기서 복사한 링크에서 utm_source, fbclid 같은 부분을 빼고 다른 기기로 보내요.</value></data>
 </root>

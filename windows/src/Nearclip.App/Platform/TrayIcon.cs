@@ -132,18 +132,30 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
-    /// <summary>Shows a native popup menu (follows the system light/dark mode) and returns the chosen id or 0.</summary>
-    public uint ShowMenu(int x, int y, IReadOnlyList<(uint Id, string? Text, bool Enabled, bool Checked)> items)
+    /// <param name="Text">Null: a separator.</param>
+    /// <param name="Submenu">Opens these instead of being chosen itself.</param>
+    public sealed record MenuItem(uint Id, string? Text, bool Enabled = true, IReadOnlyList<MenuItem>? Submenu = null);
+
+    static IntPtr CreateMenu(IReadOnlyList<MenuItem> items)
     {
         var menu = Native.CreatePopupMenu();
+        foreach (var item in items)
+        {
+            if (item.Text is null) { Native.AppendMenu(menu, Native.MF_SEPARATOR, UIntPtr.Zero, null); continue; }
+            var flags = Native.MF_STRING | (item.Enabled ? 0 : Native.MF_GRAYED);
+            // DestroyMenu also destroys the submenus.
+            if (item.Submenu is { } submenu) Native.AppendMenu(menu, flags | Native.MF_POPUP, (UIntPtr)(nuint)CreateMenu(submenu), item.Text);
+            else Native.AppendMenu(menu, flags, (UIntPtr)item.Id, item.Text);
+        }
+        return menu;
+    }
+
+    /// <summary>Shows a native popup menu (follows the system light/dark mode) and returns the chosen id or 0.</summary>
+    public uint ShowMenu(int x, int y, List<MenuItem> items)
+    {
+        var menu = CreateMenu(items);
         try
         {
-            foreach (var (id, text, enabled, check) in items)
-            {
-                if (text is null) { Native.AppendMenu(menu, Native.MF_SEPARATOR, UIntPtr.Zero, null); continue; }
-                var flags = Native.MF_STRING | (enabled ? 0 : Native.MF_GRAYED) | (check ? Native.MF_CHECKED : 0);
-                Native.AppendMenu(menu, flags, (UIntPtr)id, text);
-            }
             Native.SetForegroundWindow(_window.Handle);
             var chosen = Native.TrackPopupMenuEx(menu, Native.TPM_RIGHTBUTTON | Native.TPM_RETURNCMD | Native.TPM_NONOTIFY | Native.TPM_BOTTOMALIGN,
                 x, y, _window.Handle, IntPtr.Zero);

@@ -35,7 +35,7 @@
   <data name="Kind_Image" xml:space="preserve"><value>画像</value></data>
   <data name="TooLarge" xml:space="preserve"><value>サイズが大きすぎて同期できません</value></data>
   <data name="Fail_InviteHere" xml:space="preserve"><value>既存の接続は維持されています。新しいデバイスでこのデバイスのQRコードを読み取るか、近くのデバイスから選択してください。</value></data>
-  <data name="Fail_GroupConflict" xml:space="preserve"><value>グループは変更されていません。すべてのデバイスでNearclipを更新し、接続してからやり直してください。</value></data>
+  <data name="Fail_GroupConflict" xml:space="preserve"><value>変更はありません。相手のデバイスのNearclipが古いバージョンです。そちらで更新してからやり直してください。</value></data>
   <data name="Pair_MergeTitle" xml:space="preserve"><value>デバイスグループを統合しますか？</value></data>
   <data name="Pair_MergeBody" xml:space="preserve"><value>コードを確認してください。新しくコピーした項目だけが同期されます。</value></data>
   <data name="Pair_Merge" xml:space="preserve"><value>統合</value></data>
@@ -363,4 +363,74 @@
   <data name="Storage_DeleteButton" xml:space="preserve"><value>受信したファイルを削除…</value></data>
   <data name="Storage_DeleteConfirm" xml:space="preserve"><value>受信したファイルをこのデバイスからすべて削除しますか？ほかのデバイスのファイルは残ります。</value></data>
   <data name="Delete" xml:space="preserve"><value>削除</value></data>
+  <data name="Fail_GroupChanged" xml:space="preserve"><value>その間にデバイスが追加または削除されました。もう一度お試しください。</value></data>
+  <data name="Pair_MergeWaiting" xml:space="preserve"><value>「{0}」は次に接続したときに自動で加わります。</value></data>
+  <data name="CopyPlain" xml:space="preserve"><value>書式なしでコピー</value></data>
+  <data name="CopyClean" xml:space="preserve"><value>トラッキング情報を除いてコピー</value></data>
+  <data name="CopyAs" xml:space="preserve"><value>形式を選んでコピー</value></data>
+  <data name="ActionCall" xml:space="preserve"><value>{0}に電話</value></data>
+  <data name="ActionCallOn" xml:space="preserve"><value>{0}で電話をかける</value></data>
+  <data name="ActionEmail" xml:space="preserve"><value>{0}にメール</value></data>
+  <data name="ActionMaps" xml:space="preserve"><value>マップで開く</value></data>
+  <data name="ActionOpen" xml:space="preserve"><value>{0}を開く</value></data>
+  <data name="ActionCalendar" xml:space="preserve"><value>カレンダーに追加 · {0}</value></data>
+  <data name="OpenOn" xml:space="preserve"><value>別のデバイスで開く</value></data>
+  <data name="OpenOnDone" xml:space="preserve"><value>{0}で開きました</value></data>
+  <data name="OpenOnTap" xml:space="preserve"><value>{0}の通知をタップすると開きます</value></data>
+  <data name="OpenOnRefused" xml:space="preserve"><value>{0}は他のデバイスからのリンクを開かない設定です</value></data>
+  <data name="OpenOnFailed" xml:space="preserve"><value>{0}で開けませんでした</value></data>
+  <data name="OpenedFrom" xml:space="preserve"><value>{0}からのリンクを開きました</value></data>
+  <data name="SettingOpenLinks" xml:space="preserve"><value>自分のデバイスから送ったリンクを開く</value></data>
+  <data name="SettingOpenLinksInfo" xml:space="preserve"><value>別のデバイスで「別のデバイスで開く」を選んだときだけ開きます。</value></data>
+  <data name="ShowQr" xml:space="preserve"><value>QRコードを表示</value></data>
+  <data name="QrHint" xml:space="preserve"><value>どのスマートフォンのカメラでも読み取れます。Nearclipは不要です。</value></data>
+  <data name="Select" xml:space="preserve"><value>選択</value></data>
+  <data name="SelectedCount" xml:space="preserve"><value>{0}件を選択中</value></data>
+  <data name="CopyTogether" xml:space="preserve"><value>まとめてコピー</value></data>
+  <data name="CopiedTogether" xml:space="preserve"><value>{0}件をまとめてコピーしました</value></data>
+  <data name="ImagesLeftOut" xml:space="preserve"><value>画像は含まれていません。</value></data>
+  <data name="DeleteSelectedTitle" xml:space="preserve"><value>選択した{0}件をすべてのデバイスから削除しますか？</value></data>
+  <data name="ClipboardUndo" xml:space="preserve"><value>元に戻す</value></data>
+  <data name="ClipboardReplaced" xml:space="preserve"><value>{0}からのコピーでクリップボードが置き換わりました</value></data>
+  <data name="ClipboardRestored" xml:space="preserve"><value>前にコピーした内容に戻しました</value></data>
+  <data name="Pause15" xml:space="preserve"><value>15分間</value></data>
+  <data name="Pause60" xml:space="preserve"><value>1時間</value></data>
+  <data name="PauseIndefinitely" xml:space="preserve"><value>再開するまで</value></data>
+  <data name="PausedUntil" xml:space="preserve"><value>一時停止中 · {0}に再開</value></data>
+  <data name="InsertLabel" xml:space="preserve"><value>コピー時に自動入力</value></data>
+  <data name="InsertDate" xml:space="preserve"><value>日付</value></data>
+  <data name="InsertTime" xml:space="preserve"><value>時刻</value></data>
+  <data name="InsertWeekday" xml:space="preserve"><value>曜日</value></data>
+  <data name="InsertClipboard" xml:space="preserve"><value>最後にコピーしたテキスト</value></data>
+  <data name="SettingImageSearch" xml:space="preserve"><value>画像内の文字を検索</value></data>
+  <data name="SettingImageSearchInfo" xml:space="preserve"><value>コピーした画像の文字をデバイス上で読み取ります。アップロードはしません。</value></data>
+  <data name="FoundInImage" xml:space="preserve"><value>画像内: {0}</value></data>
+  <data name="BatteryA11y" xml:space="preserve"><value>バッテリー{0}%</value></data>
+  <data name="BatteryCharging" xml:space="preserve"><value>充電中、{0}%</value></data>
+  <data name="CheckTitle" xml:space="preserve"><value>接続を確認</value></data>
+  <data name="CheckRunning" xml:space="preserve"><value>確認中…</value></data>
+  <data name="CheckAgain" xml:space="preserve"><value>もう一度確認</value></data>
+  <data name="CheckOk" xml:space="preserve"><value>問題はありません</value></data>
+  <data name="CheckPaused" xml:space="preserve"><value>このデバイスでは同期を一時停止しています</value></data>
+  <data name="CheckNoNetwork" xml:space="preserve"><value>このデバイスはネットワークに接続されていません</value></data>
+  <data name="CheckFirewall" xml:space="preserve"><value>Windows ファイアウォールが Nearclip をブロックしています</value></data>
+  <data name="CheckRepair" xml:space="preserve"><value>{0}は再ペアリングが必要です</value></data>
+  <data name="CheckRepairInfo" xml:space="preserve"><value>デバイスの削除時にオフラインだったため、鍵が古くなっています。</value></data>
+  <data name="CheckUnreachable" xml:space="preserve"><value>{0}は同じネットワークにありますが応答しません</value></data>
+  <data name="CheckUnreachableInfo" xml:space="preserve"><value>ファイアウォールやゲストWi‑Fiが接続を妨げている可能性があります。</value></data>
+  <data name="CheckNotFound" xml:space="preserve"><value>{0}が見つかりません</value></data>
+  <data name="CheckNotFoundInfo" xml:space="preserve"><value>そのデバイスでNearclipを開き、両方を同じWi‑Fiに接続してください。</value></data>
+  <data name="CheckNotFoundRemote" xml:space="preserve"><value>別々のネットワークの場合は、両方でリモート接続をオンにしてください。</value></data>
+  <data name="CheckOldVersion" xml:space="preserve"><value>{0}のNearclipはバージョン{1}です</value></data>
+  <data name="CheckOldVersionInfo" xml:space="preserve"><value>新機能をすべて使うには、そのデバイスで更新してください。</value></data>
+  <data name="FixOpenSettings" xml:space="preserve"><value>設定を開く</value></data>
+  <data name="FixAllow" xml:space="preserve"><value>許可</value></data>
+  <data name="FixTurnOn" xml:space="preserve"><value>オンにする</value></data>
+  <data name="FixPair" xml:space="preserve"><value>再ペアリング</value></data>
+  <data name="SettingHideCapture" xml:space="preserve"><value>画面共有と収録でNearclipを隠す</value></data>
+  <data name="SettingHideCaptureInfo" xml:space="preserve"><value>通話、収録、スクリーンショットに履歴が映りません。</value></data>
+  <data name="SettingPhotoLocation" xml:space="preserve"><value>写真から位置情報を削除</value></data>
+  <data name="SettingPhotoLocationInfo" xml:space="preserve"><value>コピーした写真は撮影場所を除いて送ります。ファイルはそのまま送ります。</value></data>
+  <data name="SettingCleanLinks" xml:space="preserve"><value>リンクからトラッキング情報を削除</value></data>
+  <data name="SettingCleanLinksInfo" xml:space="preserve"><value>ここでコピーしたリンクは、utm_sourceやfbclidなどを除いて送ります。</value></data>
 </root>

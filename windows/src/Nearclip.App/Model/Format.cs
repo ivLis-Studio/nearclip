@@ -1,10 +1,10 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
+using Nearclip.App.Platform;
 using Nearclip.Core;
 
 namespace Nearclip.App.Model;
 
-internal static partial class Format
+internal static class Format
 {
     static DateTime Local(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime;
 
@@ -12,6 +12,26 @@ internal static partial class Format
     static string MonthDay(CultureInfo culture) => culture.DateTimeFormat.MonthDayPattern.Replace("MMMM", "MMM");
 
     static bool EastAsian(CultureInfo culture) => culture.TwoLetterISOLanguageName is "ko" or "ja" or "zh";
+
+    /// <summary>The user's regional settings in Windows, whatever language Nearclip is set to. They can change while it runs.</summary>
+    public static CultureInfo Regional
+    {
+        get
+        {
+            CultureInfo.CurrentCulture.ClearCachedData();
+            var name = new char[85]; // LOCALE_NAME_MAX_LENGTH
+            var length = Native.GetUserDefaultLocaleName(name, name.Length);
+            try { return new CultureInfo(new string(name, 0, Math.Max(0, length - 1))); }
+            catch (CultureNotFoundException) { return CultureInfo.CurrentCulture; }
+        }
+    }
+
+    /// <summary>"Dec 31, 2026 3:30 PM", or only the day of an all-day event.</summary>
+    public static string EventTime(CalendarEvent e)
+    {
+        var culture = Regional;
+        return TextTools.MediumDate(e.Start, culture) + (e.AllDay ? "" : " " + TextTools.ShortTime(e.Start, culture));
+    }
 
     public static string Relative(long ms)
     {
@@ -105,20 +125,18 @@ internal static partial class Format
         _ => "\uE756",           // CommandPrompt
     };
 
-    [GeneratedRegex("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")]
-    private static partial Regex HexColor();
-
-    public static bool IsHexColor(string t) => HexColor().IsMatch(t);
-
-    public static Windows.UI.Color? ColorFromHex(string hex)
+    /// <summary>Segoe Fluent Icons glyph of a battery level, with a bolt while it charges.</summary>
+    public static string BatteryGlyph(BatteryStatus battery) => ((char)((battery.Charging, battery.Level / 10) switch
     {
-        var s = hex.Trim().TrimStart('#');
-        if (s.Length == 3) s = string.Concat(s.Select(c => new string(c, 2)));
-        if (s.Length is not (6 or 8) || !uint.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var v)) return null;
-        return s.Length == 6
-            ? Windows.UI.Color.FromArgb(255, (byte)(v >> 16), (byte)(v >> 8), (byte)v)
-            : Windows.UI.Color.FromArgb((byte)v, (byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8));
-    }
+        (true, >= 10) => 0xEA93,
+        (true, 9) => 0xE83E,
+        (true, var tenth) => 0xE85A + tenth,
+        (false, >= 10) => 0xE83F,
+        (false, var tenth) => 0xE850 + tenth,
+    })).ToString();
+
+    /// <summary>"Battery 82%" / "Charging, 82%", for screen readers.</summary>
+    public static string BatteryText(BatteryStatus battery) => Loc.F(battery.Charging ? "BatteryCharging" : "BatteryA11y", battery.Level);
 
     public static Uri? Link(string raw)
     {

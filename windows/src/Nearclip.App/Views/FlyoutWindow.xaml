@@ -39,8 +39,12 @@
                         <MenuFlyoutItem x:Name="MenuAddDevice" Click="AddDevice_Click" Text="{m:Str Key=AddDevice_Ellipsis}">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
-                        <MenuFlyoutItem x:Name="MenuPause" Click="Pause_Click">
-                            <MenuFlyoutItem.Icon><FontIcon x:Name="MenuPauseGlyph" Glyph="&#xE769;" /></MenuFlyoutItem.Icon>
+                        <!--  One of the two shows (DESIGN.md §8.4)  -->
+                        <MenuFlyoutSubItem x:Name="MenuPause" Text="{m:Str Key=PauseSyncing}">
+                            <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE769;" /></MenuFlyoutSubItem.Icon>
+                        </MenuFlyoutSubItem>
+                        <MenuFlyoutItem x:Name="MenuResume" Click="Resume_Click" Text="{m:Str Key=Resume}" Visibility="Collapsed">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem x:Name="FilesMenu" Click="Files_Click" Text="{m:Str Key=Files_Title}" />
@@ -71,12 +75,29 @@
         </SelectorBar>
 
         <StackPanel x:Name="Banners" Grid.Row="3" Margin="12,0,12,0" Spacing="6">
-            <InfoBar x:Name="PausedBar" Margin="0,4,0,4" IsClosable="False" IsOpen="False" Severity="Warning">
+            <InfoBar x:Name="PausedBar" Margin="0,4,0,4" IsClosable="False" IsOpen="False" Severity="Warning" Visibility="Collapsed">
                 <InfoBar.ActionButton>
-                    <Button x:Name="ResumeButton" Click="Pause_Click" Content="{m:Str Key=Resume}" />
+                    <Button x:Name="ResumeButton" Click="Resume_Click" />
                 </InfoBar.ActionButton>
             </InfoBar>
-            <InfoBar x:Name="NoticeBar" Margin="0,4,0,4" IsClosable="False" IsOpen="False" />
+            <!--  A clip from another device replaced what was copied here (DESIGN.md §8.3). An InfoBar would put the button below
+                  the text at this width.  -->
+            <Grid x:Name="ReplacedBar"
+                  Margin="0,4,0,4"
+                  Padding="12,6,6,6"
+                  Background="{ThemeResource InfoBarInformationalSeverityBackgroundBrush}"
+                  BorderBrush="{ThemeResource InfoBarBorderBrush}"
+                  BorderThickness="1"
+                  ColumnSpacing="10"
+                  CornerRadius="{ThemeResource ControlCornerRadius}"
+                  Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ReplacedText" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" />
+                <Button x:Name="UndoButton" Grid.Column="1" VerticalAlignment="Center" Click="Undo_Click" Content="{m:Str Key=ClipboardUndo}" />
+            </Grid>
         </StackPanel>
 
         <Border Grid.Row="3" Height="1" VerticalAlignment="Bottom" Background="{ThemeResource FlyoutDividerBrush}" />
@@ -136,7 +157,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Title}" />
+                                    <TextBlock VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
                                     <!--  The Pinned section offers "New snippet" (DESIGN.md §7.1)  -->
                                     <HyperlinkButton Grid.Column="1"
                                                      Margin="0,-6,0,-4"
@@ -190,6 +211,21 @@
                 </Button>
             </StackPanel>
 
+            <!--  Notices float over the list, which would jump each time one comes and goes  -->
+            <Border x:Name="NoticeCard"
+                    Margin="12"
+                    VerticalAlignment="Bottom"
+                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                    IsHitTestVisible="False"
+                    Translation="0,0,16"
+                    Visibility="Collapsed">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
+                <InfoBar x:Name="NoticeBar" IsClosable="False" IsOpen="False" />
+            </Border>
+
             <Border x:Name="CopiedPill"
                     Margin="0,0,0,14"
                     Padding="14,7,16,7"
@@ -242,7 +278,7 @@
         </Border>
 
         <Border Grid.Row="5" Height="1" VerticalAlignment="Top" Background="{ThemeResource FlyoutDividerBrush}" />
-        <Grid Grid.Row="5" Padding="14,5,6,6" ColumnSpacing="7">
+        <Grid x:Name="Footer" Grid.Row="5" Padding="14,5,6,6" ColumnSpacing="7">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -259,8 +295,34 @@
             <Button x:Name="FooterAdd" Grid.Column="2" Click="AddDevice_Click" Style="{StaticResource SubtleIconButton}">
                 <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE710;" />
             </Button>
-            <Button x:Name="FooterPause" Grid.Column="3" Click="Pause_Click" Style="{StaticResource SubtleIconButton}">
+            <Button x:Name="FooterPause" Grid.Column="3" Click="FooterPause_Click" Style="{StaticResource SubtleIconButton}">
                 <FontIcon x:Name="FooterPauseGlyph" FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE769;" />
+            </Button>
+        </Grid>
+
+        <!--  Takes the place of the footer while items are being selected (DESIGN.md §8.2)  -->
+        <Grid x:Name="PickBar" Grid.Row="5" Padding="14,6,6,6" ColumnSpacing="6" RowSpacing="6" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="PickCount"
+                       VerticalAlignment="Center"
+                       FontSize="12"
+                       FontWeight="SemiBold"
+                       TextTrimming="CharacterEllipsis" />
+            <Button x:Name="PickCopy" Grid.Column="1" HorizontalAlignment="Stretch" Click="PickCopy_Click" Content="{m:Str Key=CopyTogether}" Style="{StaticResource AccentButtonStyle}" />
+            <Button x:Name="PickDelete" Grid.Column="2" Click="PickDelete_Click" Style="{StaticResource SubtleIconButton}">
+                <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE74D;" />
+            </Button>
+            <Button x:Name="PickCancel" Grid.Column="3" Click="PickCancel_Click" Style="{StaticResource SubtleIconButton}">
+                <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE711;" />
             </Button>
         </Grid>
     </Grid>

@@ -35,7 +35,7 @@ enum Wire {
 struct IdTs: Codable, Hashable { var id: String; var ts: Int64 }
 struct GroupWire: Codable { var id: String; var key: String }
 
-struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1"] }
+struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1", "open1", "status1", "imgtext1"] }
 struct ByeMsg: Codable { var t = "bye"; var reason: String? }
 struct ErrorMsg: Codable { var t = "error"; var code: String?; var msg: String? }
 /// Pin state of a clip (§12.4).
@@ -43,8 +43,9 @@ struct PinState: Codable, Hashable { var pinned: Bool; var ts: Int64 }
 struct ClipMsg: Codable { var t = "clip"; var live: Bool?; var clip: Clip; var ageMs: Int64?; var pin: PinState? = nil }
 /// `refused`: the recipient did not store the clip because of its own settings (§12.3).
 struct ClipReceiptMsg: Codable { var t = "clip_receipt"; var id: String; var refused: String? = nil }
-/// An inventory entry; `ageMs` for `clear1` peers, `pinned`/`pinTs` for `pin1` peers (§12.2, §12.4).
-struct InvEntry: Codable, Hashable { var id: String; var ts: Int64; var ageMs: Int64? = nil; var pinned: Bool? = nil; var pinTs: Int64? = nil }
+/// An inventory entry; `ageMs` for `clear1` peers, `pinned`/`pinTs` for `pin1` peers (§12.2, §12.4), `txt` on images whose
+/// text was read for `imgtext1` peers (§13.4).
+struct InvEntry: Codable, Hashable { var id: String; var ts: Int64; var ageMs: Int64? = nil; var pinned: Bool? = nil; var pinTs: Int64? = nil; var txt: Bool? = nil }
 struct ClearRef: Codable, Hashable { var id: String; var ageMs: Int64? }
 struct InvMsg: Codable { var t = "inv"; var clips: [InvEntry]?; var dels: [IdTs]?; var clear: ClearRef? = nil }
 /// Clear history on every device (§12.2).
@@ -56,8 +57,17 @@ struct DelMsg: Codable { var t = "del"; var items: [IdTs]? }
 struct MembersMsg: Codable { var t = "members"; var members: [MemberRecord]? }
 /// A live image is on its way (PROTOCOL.md §6.6); `cancel`: it will not be sent after all.
 struct IncomingMsg: Codable { var t = "incoming"; var id: String; var kind: String? = nil; var cancel: Bool? = nil }
-struct PairRequestMsg: Codable { var t = "pair_request"; var device: MemberRecord; var roster: [MemberRecord]? }
+/// `pair_request` or `pair_offer`; `group` and `roster` let the other side see what the sender would lose by joining (§5.3).
+struct PairRequestMsg: Codable { var t = "pair_request"; var device: MemberRecord; var group: String? = nil; var roster: [MemberRecord]? }
 struct PairAcceptMsg: Codable { var t = "pair_accept"; var group: GroupWire; var device: MemberRecord; var members: [MemberRecord]? }
 struct RekeyMsg: Codable { var t = "rekey"; var previous: String; var groupId: String; var key: String; var members: [MemberRecord] }
+/// Asks one device to open a link, and its answer (§13.2).
+struct OpenMsg: Codable { var t = "open"; var id: String; var url: String?; var ageMs: Int64? }
+struct OpenResultMsg: Codable { var t = "open_result"; var id: String; var result: String? }
+/// Battery level of the sender (§13.3).
+struct StatusMsg: Codable { var t = "status"; var battery: Int?; var charging: Bool? }
+/// Text recognized in images (§13.4).
+struct ImageTextItem: Codable, Hashable { var id: String; var text: String }
+struct ImageTextMsg: Codable { var t = "imgtext"; var items: [ImageTextItem]? }
 struct SimpleMsg: Codable { var t: String }
 

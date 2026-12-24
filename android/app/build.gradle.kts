@@ -13,8 +13,8 @@ android {
         applicationId = "studio.ivlis.nearclip"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.5.0"
+        versionCode = 11
+        versionName = "1.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // CameraX also ships x86 libraries, but the embedded Tailscale JNI supports these three ABIs.
@@ -52,6 +52,8 @@ android {
 
     // Licenses of the embedded Tailscale node (tailnet/build.sh notices) for Settings › Open-source licenses.
     sourceSets.getByName("main").assets.srcDir(rootProject.file("../tailnet/notices"))
+    // The cases of spec/ for TextToolsOnDeviceTest: Android has its own regular expressions.
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../spec"))
 
     packaging {
         resources {

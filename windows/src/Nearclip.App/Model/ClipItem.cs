@@ -9,16 +9,19 @@ public enum ClipKind { Text, Link, Color, Image }
 /// <summary>A history row: newest clip of a set with identical content (deleting the row deletes all of them).</summary>
 public sealed class ClipItem
 {
-    public StoredClip Clip { get; init; } = null!;
+    public StoredClip Clip { get; set; } = null!;
     public List<string> Ids { get; } = [];
     public Dictionary<string, StoredClip> Receipts { get; } = [];
     public bool Pinned { get; set; }
     /// <summary>Position in the visible list (0-based) for the Ctrl+1…9 hints; -1 when not shown.</summary>
     public int Index { get; set; } = -1;
+    /// <summary>The line of an image's text that matches the search (DESIGN.md §8.6).</summary>
+    public string? Found { get; set; }
     public string Id => Clip.Id;
 
     ClipKind? _kind;
     Uri? _link;
+    TextColor? _color;
 
     public ClipKind Kind
     {
@@ -29,7 +32,7 @@ public sealed class ClipItem
             else
             {
                 var t = (Clip.Clip.Text ?? "").Trim();
-                if (Format.IsHexColor(t)) _kind = ClipKind.Color;
+                if ((_color = TextTools.Color(t)) is not null) _kind = ClipKind.Color;
                 else if ((_link = Format.Link(t)) is not null) _kind = ClipKind.Link;
                 else _kind = ClipKind.Text;
             }
@@ -38,6 +41,7 @@ public sealed class ClipItem
     }
 
     public Uri? Link => Kind == ClipKind.Link ? _link : null;
+    public TextColor? Color => Kind == ClipKind.Color ? _color : null;
 
     public string Text => Clip.Clip.Text ?? "";
 
