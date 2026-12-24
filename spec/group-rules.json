@@ -331,6 +331,64 @@
    }
   }
  ],
+ "keys": [
+  {
+   "rule": {},
+   "key": "*|"
+  },
+  {
+   "rule": {
+    "kinds": [
+     "text",
+     "link"
+    ]
+   },
+   "key": "text,link|"
+  },
+  {
+   "rule": {},
+   "key": "*|"
+  },
+  {
+   "rule": {
+    "kinds": []
+   },
+   "key": "|"
+  },
+  {
+   "rule": {},
+   "key": "*|"
+  },
+  {
+   "rule": {
+    "when": {
+     "days": [
+      1,
+      5
+     ],
+     "from": 540,
+     "to": 1080
+    }
+   },
+   "key": "*|1,5 540-1080"
+  },
+  {
+   "rule": {
+    "kinds": [
+     "image",
+     "code"
+    ],
+    "when": {
+     "days": [
+      7
+     ],
+     "from": 1,
+     "to": 1
+    }
+   },
+   "key": "image,code|7 1-1"
+  }
+ ],
  "allows": [
   {
    "rule": {},

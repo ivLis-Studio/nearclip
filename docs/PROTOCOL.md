@@ -18,7 +18,9 @@ cryptographic step and `tools/interop/` runs live cross-implementation tests.
 * `hex(x)` = lowercase hexadecimal.
 * `utf8("...")` = the UTF-8 bytes of a string literal, no terminator.
 * `||` = byte concatenation.
-* Times are Unix epoch **milliseconds** (int64).
+* Times are Unix epoch **milliseconds** (int64). The time of a change that comes from another device or a file (pins, folders, rules,
+  member records) counts only from 1 to 2⁵³ − 1. An item with another one is ignored. A local change on top of the latest time stays at
+  2⁵³ − 1.
 * IDs (device ids, clip ids, group ids) are **lowercase** RFC 4122 UUID strings, 36 chars,
   e.g. `3f2b8c1e-9a4d-4c47-b0d2-6c1f5e8a9b10`. Implementations MUST lowercase UUIDs they generate
   (Swift's `uuidString` is uppercase) and SHOULD lowercase ids they receive before comparing.
@@ -72,6 +74,8 @@ the record with `removed: true`, otherwise keep the existing one). A record with
 tombstone: that device may no longer open member sessions (4.3). A device that learns that its own
 record is removed **leaves the group**: it wipes `groupKey`, creates a new solo group and keeps its
 local history.
+
+A record whose `id` is no UUID is ignored. A device takes no new ones beyond 1,000 and cuts names and models to 256 characters.
 
 ## 2. Discovery (DNS-SD)
 
@@ -365,6 +369,12 @@ For `image` the `clip` message is followed (possibly interleaved with other mess
 `size` and `sha`, and only then accepts the clip. If the session closes mid-transfer the partial blob
 is discarded.
 
+In catch-up the `clip` message of an image goes out right before its chunks. When an image is sent again, the new attempt follows
+one that is still on its way. A receiver ignores chunks above 0 until the first chunk of the new attempt has come.
+
+A code is nothing else, and a snippet is never sensitive: the other fields are ignored. An image has no `text`. A clip with more
+than 1,000 tokens in `historyFor` is ignored.
+
 `live: true` marks a clip that was just copied; `live: false` marks history catch-up.
 
 **Receiving** a clip whose `id` is neither known nor tombstoned:
@@ -396,6 +406,7 @@ old. The receiver applies `dels` (6.3) and requests the clips it neither has nor
 `{"t":"want","ids":["…"]}`, which is answered with `clip` messages (`live: false`). Images larger
 than 16 MiB are skipped during catch-up for older peers. If the requesting peer advertised `file1`, the
 catch-up limit is 30,000,000 bytes. A requester MUST NOT re-request an image in the same session.
+One `want` names at most 500 ids. A device that lacks more sends several.
 
 With `freshhistory1`, the joiner may include a new UUID as its `device.historyToken` in `pair_request`.
 It preserves that token for the membership lifetime and advertises it again in each member
@@ -421,6 +432,9 @@ uses the original clip id. An existing clip can be acknowledged during inventory
 forwards the message to its other sessions if at least one id was new to it. Clearing history is
 described in 12.2 (peers without `clear1` receive the resulting `del`). Pins sync between `pin1` peers
 (12.4); older peers keep them local.
+
+An item counts when its id is a UUID. A time in the future counts as now. A device remembers the 20,000 newest deletions, and passes on
+only what it remembers or what took a clip away there.
 
 ### 6.4 Members
 
@@ -515,7 +529,8 @@ inventory and are never forwarded by other group members.
 ```
 
 File names travel in Unicode NFC (macOS hands out decomposed names): senders normalize before offering and receivers
-normalize what they store and show.
+normalize what they store and show. Receivers also take out the marks
+that hide or reorder text (14.2).
 
 1. The sender stages the file and persists its manifest before sending the offer. It repeats the offer on
    reconnect while the transfer is pending. The receiver stores the offer without binary data.
@@ -1021,10 +1036,11 @@ encrypted like the rest of the history, and shared with the other devices so tha
 * When the sensitive-text detector (12.6) matches the whole text or any of its lines, the text is replaced by the empty
   string before it is stored or sent.
 * A new result goes to every `imgtext1` session that may receive the clip (6.1, section 11, `historyFor`). A receiver
-  stores an item when the clip is an image of the current group and has no result yet, and then forwards it to its other
-  `imgtext1` sessions. Everything else is ignored.
-* `inv` entries (6.2) for `imgtext1` peers carry `"txt":true` on images that have a result. After processing an `inv`, a
-  device sends its results for the listed images without `txt`. After sending the last chunk of an image clip to an
+  stores an item when the clip is an image of the current group and has no result yet, or, since 1.7, an empty one while the item
+  has a text (another device may read more languages), and then forwards it to its other `imgtext1` sessions. Everything else is ignored.
+* `inv` entries (6.2) for `imgtext1` peers carry `"txt":true` on images that have a result (since 1.7 `"txt":false` when it is empty). After
+  processing an `inv`, a device sends its results for the listed images without `txt`, and its texts for the ones with
+  `"txt":false`. After sending the last chunk of an image clip to an
   `imgtext1` peer, it sends the result if it has one.
 
 ### 13.5 Photos without their location
@@ -1087,7 +1103,8 @@ retention remembers the id while it runs and does not ask for it again.
 
 `one_line(text, n)` in `spec/group_rules.py`: Unicode NFC, every run of white space as one space, without control characters and without the
 marks that hide or reorder text, cut to n code points, no spaces at the ends. Folder names use n = 40, app names 60, titles 200.
-Senders and receivers both apply it. The vectors are in `spec/group-rules.json`.
+Of a very long text only the beginning counts, at least 8 · n visible characters. Senders and receivers both apply it. The vectors are in
+`spec/group-rules.json`.
 
 ### 14.3 Folders for pinned items (`folder1`)
 
@@ -1100,13 +1117,14 @@ last change, 0 when never changed), separate from the pin state.
 ```
 
 * A local change sets `folderTs = max(now, folderTs + 1)` and sends the item to every `folder1` session that may receive the clip. Renaming a
-  folder is a change of every clip in it, sent as one message with at most 200 items each. Deleting a folder empties the name.
+  folder is a change of every clip that carries its name, pinned or not, sent in messages with at most 200 items each. Deleting a folder
+  empties the name.
 * An incoming item **wins** when `ts > folderTs`, or `ts == folderTs` and its name is greater in UTF-8 byte order. A winning item for a stored
   clip of the current group is applied, persisted and forwarded to the other `folder1` sessions. Items for clips that are not stored are
   remembered like pins (12.4: at most 1,000, for 30 days).
 * `clip` messages to a `folder1` peer carry `"folder":{"name":…,"ts":…}` next to `live` when `folderTs > 0`. `inv` entries carry `"folder"` and
   `"folderTs"` then. The receiver applies both like an item.
-* Unpinning keeps the folder, and a clip that is pinned again returns to it. Apps show folders of pinned clips only. An edited snippet
+* Unpinning keeps the folder, and a clip that is pinned again returns to it. Codes and sensitive text are in no folder. Apps show folders of pinned clips only. An edited snippet
   is created with the folder of the old one.
 
 ### 14.4 Titles of links (`title1`)
@@ -1119,9 +1137,13 @@ get the result and never open the page.
   such as a password reset, a sign-in, an invitation or a long key. `page_title` finds `og:title`, else `twitter:title`, else `<title>`.
 * The request is one `GET` without cookies, credentials, referrer or cache, with `Accept: text/html`, the user's languages in `Accept-Language` and
   `User-Agent: Mozilla/5.0 (compatible; Nearclip; +https://ivlis-studio.github.io/nearclip/)`. It runs no scripts and loads nothing else. At
-  most 5 redirects, each to an address that passes the same check without the step that removes tracking, 8 s in all and 512 KiB
+  most 5 redirects, each to an address that passes the same check without the step that removes tracking, 8 s in all and 1 MiB
   of the body. Only status 200 with `text/html` or `application/xhtml+xml` counts.
-* When the network fails it is tried once more after 60 s. A title that is empty or equal to the link or its host is no title.
+* The host has to pass the check twice: as it is written, and in the ASCII form in which the system looks it up. There a full-width digit is a
+  digit and a soft hyphen nothing. A public name that leads into the local network needs no check of its own, because no request is sent
+  before the server has shown a valid certificate for that name.
+* When the network fails it is tried once more after 60 s. A title that is empty or says no more than the link or its host is no title. The
+  scheme, a leading `www.` and a slash at the end make no difference there.
 
 ```json
 {"t":"title","items":[{"id":"<clip uuid>","title":"Nearclip: one clipboard for your devices"}]}
@@ -1144,10 +1166,11 @@ A **rule** says which kinds one device of the group gets and at what times. The 
 * `kinds`: any of `text`, `link` (`is_link`), `image`, `file` (copied files, 12.7) and `code` (6.7). Absent: all of them. `when`: days (1 = Monday) and
   the minutes of the day between which something has to be copied, `to` not included. `to` before `from` ends on the next day, and equal values
   mean 24 hours. Absent: always. An item with neither removes the rule. `clean_rule` in `spec/group_rules.py` drops unknown kinds and rejects
-  malformed items.
+  malformed items. A later version that adds kinds needs a feature of its own.
 * Every device keeps the rules of the active members and sends them all right after `welcome`, before `inv`, and a changed one at once. The
-  rule with the greater `ts` wins and is forwarded to the other `rules1` sessions. A local change sets `ts = max(now, ts + 1)`. Rules of
-  devices that are not in the group are dropped. A device that joins or merges into a group takes the union.
+  rule with the greater `ts` wins, of two with the same `ts` the one with the greater `rule_key` (`spec/group_rules.py`), and is forwarded to the
+  other `rules1` sessions. A local change sets `ts = max(now, ts + 1)`. Rules of devices that are not in the group are dropped. A device that
+  joins or merges into a group takes the union.
 * Before a device sends a clip, an inventory entry, an announcement (6.6) or a copied batch to a peer, and before it forwards pins,
   folders, texts or titles of a clip, it asks `allows(rule of the peer, kind, weekday, minute)` with the local ordering time of the clip in its own
   time zone. The answer stays the same later, so what was copied outside the hours never follows. Snippets are not copied, so
@@ -1171,15 +1194,19 @@ ordinary connection (default 30,000,000 bytes) and over mobile data (default 10,
 | `ask` | waits for the user |
 
 * The connection counts as mobile data when the operating system reports the default network as metered (Android), expensive (Apple) or
-  not unrestricted (Windows) **and** the session with the sender is `remote` (section 10). Files between devices on the same network never use it.
+  fixed or variable in cost (Windows) **and** the session with the sender is `remote` (section 10). Files between devices on the same network never use it.
 * The decision is repeated when the network or the session changes. A file that is on its way and would now be `wifi` pauses (`file_pause`, 6.8)
-  and continues by itself. A file the user accepts while it would use mobile data goes on over mobile data.
+  and continues by itself. A file the user accepts while it would use mobile data goes on over mobile data. One that was accepted on an ordinary
+  connection pauses on mobile data unless what is missing fits the limit there.
+* For a copied batch counts what its first offer announced. Files beyond that count or size, and offers of the same batch that announce something
+  else, are declined, because the limit or the user took it for less.
 * Nothing changes for the sender.
 
 ### 14.7 Backup
 
 A backup is one file (`.nearclip`) with history, pinned items, snippets and their folders, locked with a password. It has no keys, no members, no settings
-and no received files, and leaves out codes and sensitive text. `spec/backup.py` is the reference and `spec/backup-vectors.json` has the vectors.
+and no received files, and leaves out codes, sensitive text and images whose file is missing. `spec/backup.py` is the reference and `spec/backup-vectors.json`
+has the vectors. Of several copies of the same content it holds the pinned one, else the newest.
 
 ```
 file      = "NCBK" || 0x01 || u32(length of header) || header || record …
@@ -1201,15 +1228,18 @@ checked before anything is restored.
 
 1. Codes and sensitive text are skipped. When the id is in the history, or an item with the same text or image, it counts as **known**: nothing is
    added, and a pinned item pins the one that is there.
-2. An id with a tombstone gets a new UUID. The user deleted that item on some device, and restoring it is the newer wish.
+2. An id with a tombstone gets a new UUID. The user deleted that item on some device, and restoring it is the newer wish. The same happens
+   when such a deletion only arrives after the restore, in a `del` or an `inv`, with a `ts` before the moment the item was restored. This is done
+   once per item: nobody knew the new id before, so a deletion of it always counts.
 3. The item belongs to the current group, with the tokens of the current members in `historyFor`, and keeps its ordering time. Retention counts from
-   the moment it was restored. The clear marker (12.2) does not keep it out, but a later "Clear history" includes it.
+   the moment it was restored. The clear marker (12.2) does not keep it out, but a later "Clear history" includes it. Restored items do not count
+   toward the limit of 1,000 items, so that they do not push out what is there. A device may keep at most 1,000 of them.
 4. Pinned items are sent like new snippets (12.4) with their pin and folder. `pinTs` is the one of the backup, or now for a new id. Other
-   restored items stay on this device: they are not in `inv` and are not sent.
+   restored items stay on this device: they are not in `inv` and are not sent. One that is pinned later is sent as a whole.
 
 ### 14.8 Clearing the clipboard
 
 A code that Nearclip wrote to a clipboard is cleared from it when the code expires (section 11). Sensitive text (12.6) is cleared 3 minutes after Nearclip
 wrote it or, on the device where it was copied, after it was copied. Only a clipboard that still holds it is cleared, which means that the system reports
-no change since. A device that cannot see its clipboard in the background looks again when it can. "Clear them from the clipboard too" turns this off for
-sensitive text (default on).
+no change since. When the same text is copied again, its time starts again. A device that cannot see its clipboard in the background looks again when it
+can. "Clear them from the clipboard too" turns this off for sensitive text (default on).

@@ -46,6 +46,18 @@
    "open": "https://\uc608\uc2dc.kr/\uae38"
   },
   {
+   "in": "https://192.168.0.\uff11/",
+   "open": null
+  },
+  {
+   "in": "https://192\u3002168\u30020\u30021/",
+   "open": null
+  },
+  {
+   "in": "https://router.l\u00adocal/",
+   "open": null
+  },
+  {
    "in": "HTTPS://EXAMPLE.COM:443/A",
    "open": "HTTPS://EXAMPLE.COM:443/A"
   },

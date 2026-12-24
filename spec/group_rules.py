@@ -74,6 +74,13 @@ def clean_rule(item):
     return rule
 
 
+def rule_key(rule):
+    """Decides between two rules of the same moment: the one with the greater key wins. Plain ASCII, compared byte by byte."""
+    when = rule.get("when")
+    hours = "%s %d-%d" % (",".join(map(str, when["days"])), when["from"], when["to"]) if when else ""
+    return (",".join(rule["kinds"]) if "kinds" in rule else "*") + "|" + hours
+
+
 def allows(rule, kind, weekday, minute, slack=0):
     """Whether a device with this rule gets something of `kind` that was copied on `weekday` (1 = Monday) at `minute` of the day,
     both in local time. `slack` widens the time by that many minutes at both ends."""
@@ -141,6 +148,7 @@ def build():
         "folderNames": [{"in": s, "out": folder_name(s)} for s in NAMES],
         "links": [{"in": s, "out": is_link(s)} for s in LINKS],
         "clean": [{"in": r, "out": clean_rule(r)} for r in RAW],
+        "keys": [{"rule": r, "key": rule_key(r)} for r in filter(lambda r: r is not None, map(clean_rule, RAW))],
         "allows": [{"rule": r, "kind": k, "weekday": d, "minute": m, "out": allows(r, k, d, m), "slack2": allows(r, k, d, m, 2)} for r, k, d, m in RULES],
         "reception": [{"size": s, "metered": n, "wifi": a, "mobile": b, "out": reception(s, n, a, b)} for s, n, a, b in SIZES],
         "older": [{"app": v, "than": "1.7.0", "out": older(v, "1.7.0")} for v in VERSIONS],

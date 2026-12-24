@@ -47,6 +47,13 @@ def detect():
             found["dotnet"] = shlex.quote(p); break
     return found
 
+def free_port():
+    """A port that nobody uses on 127.0.0.1. A program that picks one for all addresses can get one that another program (the Tailscale
+    app, for example) already has there, and connections to 127.0.0.1 would go to that one."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
 class Peer:
     def __init__(self, impl, cmd, name, state=None, tailnet=False, port=0):
         self.impl, self.cmd, self.name = impl, cmd, name
@@ -61,7 +68,7 @@ class Peer:
         self.start()
 
     def start(self):
-        args = shlex.split(self.cmd) + ["--state", self.state, "--name", self.name, "--port", str(self.listen), *self.extra]
+        args = shlex.split(self.cmd) + ["--state", self.state, "--name", self.name, "--port", str(self.listen or free_port()), *self.extra]
         if self.tailnet:
             args += ["--tailnet", os.path.join(self.state, "tailnet"), "--tailnet-control", control_url()]
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -396,11 +403,6 @@ def go_offline(p, *others):
     for o in others: o.mark()
     p.quit()
     for o in others: o.expect(f"{p.name} offline", lambda e: e["ev"] == "peer_down" and e["id"] == p.id, timeout=15)
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 def approve(a, b, merge=True):
     """a starts by code, b accepts, a confirms: a's group stays. Returns b's prompt."""

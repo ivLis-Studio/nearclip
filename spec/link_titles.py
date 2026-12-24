@@ -27,6 +27,19 @@ rsvp saml secret session sessions signature signin signout sso subscribe ticket 
 SECRET = set("apikey code credential hash hmac jwt key pwd sid sig state".split())
 
 
+def _public(host):
+    """Whether a host is a name that anybody can look up, and no address."""
+    if host.endswith("."):
+        host = host[:-1]
+    if any(c in "@:[]%\\" or ord(c) <= 0x20 for c in host):
+        return False
+    labels = host.split(".")
+    if len(labels) < 2 or not all(labels):
+        return False
+    last = labels[-1]
+    return not (last in PRIVATE or "ts.net" == ".".join(labels[-2:]) or all("0" <= c <= "9" for c in last) or last.startswith("0x"))
+
+
 def readable(url):
     """Whether a device may open this link by itself: https on a public name, and nothing in it looks as if it worked only once."""
     if len(url.encode("utf-8")) > 2048:
@@ -37,15 +50,12 @@ def readable(url):
     host, path, query = m.group(2).lower(), m.group(3), m.group(4) or ""
     if host.endswith(":443"):
         host = host[:-4]
-    if host.endswith("."):
-        host = host[:-1]
-    if any(c in "@:[]%\\" or ord(c) <= 0x20 for c in host):
+    # As it is written, and as the system looks it up: there a full-width digit is a digit, and a soft hyphen nothing.
+    try:
+        looked_up = host.encode("idna").decode()
+    except UnicodeError:
         return False
-    labels = host.split(".")
-    if len(labels) < 2 or not all(labels):
-        return False
-    last = labels[-1]
-    if last in PRIVATE or "ts.net" == ".".join(labels[-2:]) or all("0" <= c <= "9" for c in last) or last.startswith("0x"):
+    if not _public(host) or not _public(looked_up):
         return False
     rest = path + "?" + query
     words = [w for w in re.split(r"[^a-z]+", rest.lower()) if w]
@@ -71,13 +81,13 @@ def to_read(text):
 
 # ---- the title of a page -----------------------------------------------------------------------------------------
 
-LIMIT = 524_288
+LIMIT = 1_048_576
 CHARSETS = {}
 for canonical, names in {
     "utf-8": "utf-8 utf8 unicode-1-1-utf-8", "utf-16le": "utf-16 utf-16le", "utf-16be": "utf-16be",
     "cp949": "euc-kr euckr ks_c_5601-1987 ks_c_5601-1989 ksc5601 ksc_5601 korean cp949 ms949 windows-949",
     "cp932": "shift_jis shift-jis sjis x-sjis windows-31j ms932 cp932", "euc_jp": "euc-jp x-euc-jp",
-    "gb18030": "gb2312 gb_2312-80 gbk x-gbk gb18030 chinese", "big5": "big5 big5-hkscs x-x-big5 cn-big5",
+    "gb18030": "gb2312 gb_2312-80 gbk x-gbk gb18030 chinese", "big5hkscs": "big5 big5-hkscs x-x-big5 cn-big5",
     "cp1252": "iso-8859-1 iso8859-1 latin1 l1 us-ascii ascii windows-1252 cp1252", "iso8859-15": "iso-8859-15 latin-9",
     "cp1251": "windows-1251 cp1251", "koi8-r": "koi8-r koi8",
 }.items():
@@ -223,6 +233,9 @@ https://www.coupang.com/vp/products/7335597976?itemId=18741704367
 https://example.com/a?utm_source=newsletter&fbclid=IwAR0abcdefghijklmnop1234567890
 https://ko.wikipedia.org/wiki/%ED%81%B4%EB%A6%BD%EB%B3%B4%EB%93%9C
 https://예시.kr/길
+https://192.168.0.１/
+https://192。168。0。1/
+https://router.l\u00adocal/
 HTTPS://EXAMPLE.COM:443/A
 https://example.com.
 https://blog.example.com/2026/12/how-to-install-python-3-12-on-a-mac

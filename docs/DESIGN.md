@@ -434,7 +434,7 @@ with `setting_open_links_info` in the Sync group, default on.
 * `copy_together` joins the texts **in the order they were selected**, one line break between them, writes the result to this
   device's clipboard and adds it to the history as a new copy, so the other devices get it too. Notice `copied_together`. Images
   are left out; if any were selected the notice adds `images_left_out`. With only images selected the button is disabled.
-* Delete asks `delete_selected_title` and removes them everywhere. Pinned items are included; the question is the safeguard.
+* Delete removes them everywhere, pinned items included. Undo is the safeguard (9.9).
 * Masked sensitive items and codes cannot be selected.
 
 ### 8.3 Putting back what was overwritten
@@ -534,7 +534,7 @@ something else.
   thumbnail with their size. Sensitive text is masked and everything is masked while App lock is locked. At most 6 rows are visible, the
   list scrolls and keeps the next item in view.
 * A click on a row makes it the next one. Rows that are not done can be dragged to another place and have a remove button on hover
-  (`queue_remove`, also with the Delete key).
+  (`queue_remove`).
 * Footer: `queue_back`, `queue_skip`, `queue_end`.
 * Empty list: `queue_empty` in place of rows and footer.
 
@@ -548,21 +548,30 @@ paused and when an item is deleted from the history. At most 50 items.
 * Clips from other devices go to the history only and show no toast. Their "Copied from …" would be wrong.
 * After the last paste the card shows `queue_done` for 1.5 s and closes. The clipboard gets back what it held when the list was started, when that is known
   (8.3); otherwise the last item stays. The same happens on End, and after 10 minutes without a copy, a paste or a click on the card.
+* Sensitive text leaves the list 10 minutes after it was copied, like the history. As the next item it leaves the clipboard after 3 minutes (PROTOCOL 14.8), and
+  the card shows `queue_paused`.
 
-**Noticing a paste.** Nothing listens to the keyboard and no permission is needed. The item is put on the clipboard as a promise (macOS
+**Noticing a paste.** What the user types is never read and no permission is needed. The item is put on the clipboard as a promise (macOS
 `NSPasteboardItemDataProvider`, Windows delayed rendering): the system asks Nearclip for the content at the moment an app takes it. It counts as a paste when,
 at that moment, the paste keys were just pressed or the mouse was just clicked, and that happened after the item was put there:
 
 | | Keys | Mouse |
 |---|---|---|
-| macOS | ⌘ is down (`NSEvent.modifierFlags`) and the last key press is at most 0.5 s old (`CGEventSource.secondsSinceLastEventType`) | the last left click is at most 1 s old |
+| macOS | a key was pressed with ⌘ in the last 0.5 s (`NSEvent.modifierFlags` with `CGEventSource.secondsSinceLastEventType`, many times a second while the card is open, because a busy app asks when ⌘ is up again) | the last left click is at most 1 s old |
 | Windows | Ctrl and V, or Shift and Insert, are down or went down in the last 0.5 s (`GetAsyncKeyState` 60 times a second while the card is open) | the same with the left button, 1 s |
 
-* After a paste the next item follows 80 ms after the last promised format was asked for, or 200 ms after the last request when an app takes only some
-  of them.
+* After a paste the card ticks the item off at once, but the next one only takes its place on the clipboard when somebody needs it: when the paste modifier (⌘, or Ctrl or Shift)
+  goes down again, when it stays down although the letter has been up for 60 ms, or when a mouse button is clicked, never before 120 ms after the last request, and after 500 ms in
+  any case. The system reports a format only the first time it is read. Chrome and everything made with it read it again for the same paste, up to 0.3 s later, and would
+  find the next item, or nothing at all.
+* After a request that was no paste the item is promised again after 80 ms, or 200 ms when the app takes only some of the formats.
+* Some places hide the keys. In a password field on a Mac (`IsSecureEventInputEnabled`) ⌘ alone counts, or a request later than 0.5 s after the item was put there. A Windows program with
+  more rights than Nearclip hides keys and clicks: its own request counts when there was any input after the item was put there (`GetLastInputInfo`), and when it cannot be told who
+  asks, the card shows `queue_reader_hint`.
 * A request without keys or click comes from an app that reads every change, such as another clipboard manager. The item is promised again. After two such
-  requests in a row that come within 2 s of the promise, the item stays as it is and the card shows `queue_reader_hint`; it then moves on with
-  `queue_skip` (and on a Mac that allows Nearclip to control the computer, 4.6, with ⌘V seen by a global monitor).
+  requests in a row that come within 2 s of the promise, the item stays as it is, and the list moves on 0.5 s after the paste keys were pressed, or as soon as another key goes
+  down, but never before 0.3 s (on a Mac only when Nearclip may control the computer, 4.6). Where the keys cannot be seen, and for a paste with the mouse, the card shows
+  `queue_reader_hint` and moves on with `queue_skip`.
 * The promise carries the marks for passing content (macOS `org.nspasteboard.TransientType`, Windows the three formats of PROTOCOL section 8), so that clipboard managers and the
   Windows clipboard history leave it alone, and Nearclip's own mark, so that it is not sent.
 
@@ -572,7 +581,8 @@ foreign copy, continue, end.
 ### 9.2 Shortcuts for pinned items (computers)
 
 * The menu of a pinned item has `shortcut_set`, or `shortcut_change` and `shortcut_remove`. The dialog `shortcut_title` records the keys (`shortcut_prompt`), explains with
-  `shortcut_info_paste` or `shortcut_info_copy` what they do, and shows `shortcut_taken` when the system, another item or Nearclip itself uses them. At least one of ⌘ ⌃ ⌥ (Ctrl,
+  `shortcut_info_paste` or `shortcut_info_copy` what they do, and shows `shortcut_taken` when the system, another item or Nearclip itself uses them. Keys of other apps are only
+  known when the app reserved them for itself. At least one of ⌘ ⌃ ⌥ (Ctrl,
   Alt, Win) is needed. The row shows the keys in place of its number.
 * The keys copy the item like choosing it in the history (8.5 fills in snippets) and paste it into the app in front, once all modifier keys are up (at most
   1 s). Where Nearclip cannot paste (App Store edition, or without permission) the toast says `shortcut_copied`. While App lock is locked the keys open
@@ -583,10 +593,12 @@ foreign copy, continue, end.
 ### 9.3 Large view
 
 * `view_large` in every item menu, after Copy. Computers: Space on the selected item when the search field is empty, or while the list has the focus.
-  Space or Esc closes it, ↑ ↓ show the neighbours, Enter copies. Phones: a full-screen sheet, also from a tap on the thumbnail in the row menu.
+  Space or Esc closes it, ↑ ↓ show the neighbours, Enter copies. Phones: a full-screen sheet, on Android also from a tap on the thumbnail in the row menu.
 * Text can be selected and copied in part. Such a copy is a new copy like any other. Links show the title and the whole address. Below the text:
   `view_text_info`.
-* Images fit the window first. Pinch, ⌘/Ctrl with + − 0 or the wheel, and a double click or tap zoom between fitting and 100 %, up to 800 %. Dragging moves the picture.
+* Images fit the window first. Pinch, ⌘/Ctrl with + − 0 or the wheel, and a double click or tap zoom between fitting and 100 % (phones: or twice the
+  fitting size where that is more), up to 800 %. 100 % is one pixel per point, two for pictures with 144 dpi such
+  as Retina screenshots. Dragging moves the picture.
   Below: size in pixels and bytes.
 * The caption shows the device, the app (9.6) and the full date. Sensitive items stay masked until "Show". The view has the buttons Copy and, for images, Copy text and
   what 9.8 finds. App lock and "Hide Nearclip in screen sharing" apply to it.
@@ -616,7 +628,8 @@ foreign copy, continue, end.
 ### 9.7 Titles of links
 
 * A link with a title shows it in bold on the first line, and the domain with the path under it. Copying, sharing and QR codes still use the address.
-* `setting_link_titles` with `setting_link_titles_info` in the History group, default off, on every device.
+* `setting_link_titles` with `setting_link_titles_info` in the History group, default off, on every device. Titles that come from other devices
+  are shown while it is off, too.
 
 ### 9.8 QR codes in images
 
@@ -641,9 +654,10 @@ The setting "Keep history for" becomes two: `retention_text` and `retention_imag
 * History settings, group `backup_title` with `backup_info`: `backup_create` and `backup_restore`.
 * **Back up:** a sheet with `backup_password`, `backup_repeat` and `backup_password_info` (at least 8 characters, `backup_mismatch`), the switch `backup_images` with their size (on), the line `backup_items` and
   a save button. Then the system's save dialog with the name "Nearclip 2026-12-25.nearclip", progress `backup_running`, and `backup_done` or `backup_failed`. The file is written next to its final name and
-  moved when it is complete.
+  moved when it is complete. Android gives access to one file only: there it is written under its name and deleted when it stays incomplete.
 * **Restore:** the system's open dialog, `restore_open` with the password (`restore_wrong_password` stays in the sheet), then `restore_summary`, `backup_items` and `restore_info` with `restore_button`, progress `restore_running` and
-  `restore_done`. Errors: `restore_not_backup`, `restore_newer`, `restore_damaged`. Double-clicking or opening a .nearclip file starts it as well (Mac, iOS, Android, Microsoft Store edition).
+  `restore_done`. Errors: `restore_not_backup`, `restore_newer`, `restore_damaged`. Double-clicking or opening a .nearclip file starts it as well (Mac, over the History settings, iOS, Android, Microsoft
+  Store edition).
 * With App lock on, both ask to unlock first.
 
 ### 9.12 What a device gets
@@ -657,7 +671,7 @@ The setting "Keep history for" becomes two: `retention_text` and `retention_imag
 
 ### 9.13 Where received files go
 
-* Sync settings: `files_folder` with `files_folder_info`: `files_folder_app` (default) or a folder from the system's dialog, shown by name with a button that opens it on computers.
+* Sync settings: `files_folder` with `files_folder_info`: `files_folder_app` (default) or a folder from the system's dialog, shown by name (the top level of a phone's own files as "iPhone" or "iPad") with a button that opens it on computers.
 * A file that arrived is written there under a free name ("Report (2).pdf") and then removed from Nearclip's own storage. The transfer list says `file_saved_to` with `file_show` on computers and opens the file on phones.
   Files copied on a computer (PROTOCOL 12.7) are still only put on the clipboard of the other computers; on phones they count as received files.
 * When it cannot be written (folder gone, no permission, disk full), the file stays in Nearclip as before and the setting shows `files_folder_missing` until it works again. No file is ever lost or overwritten.
@@ -675,6 +689,8 @@ The setting "Keep history for" becomes two: `retention_text` and `retention_imag
 * **Services menu** (right click ▸ Services): `service_send` for selected text, images and files, to all devices.
 * **Shortcuts:** the actions of 7.4 on the Mac too: Send Text to My Devices, Send Clipboard, Get Latest Item.
 * Text and images become an ordinary copy from this Mac without touching its clipboard; files go to the devices the user picked, by Services as a copied batch (PROTOCOL 12.7).
+* The share extension is off until the user turns it on. The row `share_menu` in General opens the system's list of them. Nearclip answers `nearclip://share` only when its own
+  extension sent it. Services are silent when they work, otherwise an alert says why and offers what helps.
 
 ### 9.16 Sending from the Windows share sheet
 
@@ -693,7 +709,7 @@ phone's languages, English, and Korean when nothing else is chosen are on. At le
 
 | Group | New |
 |---|---|
-| General (computers) | shortcut for pasting in order |
+| General (computers) | shortcut for pasting in order, share menu (Mac) |
 | Sync | received files folder, files without asking |
 | Privacy | clear sensitive text from the clipboard |
 | History | retention for text and images, link titles, app names, languages in images, backup |
