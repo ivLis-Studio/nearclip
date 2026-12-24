@@ -43,6 +43,8 @@ final class PasteboardMonitor: ClipboardWriter {
     private let pb: NSPasteboard = ProcessInfo.processInfo.environment["NC_PASTEBOARD"].map { NSPasteboard(name: NSPasteboard.Name($0)) } ?? .general
     private let settings: AppSettings
     private var lastChange: Int
+    /// How often nothing could be read at the current change.
+    private var emptyLooks = 0
     private var timer: Timer?
     private var tiffProvider: TIFFProvider?
     /// Bumped on every clipboard change: an image still being encoded when a newer copy comes is dropped, so the
@@ -77,6 +79,7 @@ final class PasteboardMonitor: ClipboardWriter {
     private func poll() {
         let cc = pb.changeCount
         guard cc != lastChange else { return }
+        if cc != lastKeyChange { emptyLooks = 0 }
         lastChange = cc
         generation += 1
         guard !settings.paused else { return forget(cc) }
@@ -98,11 +101,19 @@ final class PasteboardMonitor: ClipboardWriter {
 
     private func forget(_ change: Int) { remember(nil, file: nil, change: change) }
 
+    /// Apps clear the pasteboard and then write to it, and only the first of the two counts as a change: a look in between finds
+    /// nothing. The next ones, for two seconds, may.
+    private func lookAgain(_ change: Int) {
+        forget(change)
+        emptyLooks += 1
+        if emptyLooks < 5 { lastChange = change - 1 }
+    }
+
     /// Files copied in Finder go to the other computers as one batch (PROTOCOL.md §12.7). The same files set again are
     /// not a new copy.
     private func readFiles(change: Int) {
         guard let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty else { return forget(change) }
+              !urls.isEmpty else { return lookAgain(change) }
         let key = Self.filesKey(urls)
         let again = key == lastKey
         remember(key, file: nil, change: change)
@@ -119,7 +130,7 @@ final class PasteboardMonitor: ClipboardWriter {
                 return
             }
         }
-        guard let s = pb.string(forType: .string), !s.isEmpty else { return forget(change) }
+        guard let s = pb.string(forType: .string), !s.isEmpty else { return lookAgain(change) }
         let key = ContentKey.text(s)
         let again = key == lastKey
         remember(key, file: nil, change: change)
