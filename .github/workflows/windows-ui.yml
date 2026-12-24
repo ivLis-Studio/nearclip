@@ -7,6 +7,10 @@ permissions:
   contents: read
 jobs:
   windows-ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2]
     # The real app on the desktop of the runner, worked with mouse and keyboard and paired with peers on the same machine.
     runs-on: windows-latest
     timeout-minutes: 25
@@ -31,5 +35,5 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: Windows-screenshots
+          name: Windows-screenshots-${{ matrix.round }}
           path: ${{ runner.temp }}/windows-shots

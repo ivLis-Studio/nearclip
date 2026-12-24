@@ -198,6 +198,12 @@ class Run:
         park()
         return self.app
 
+    def receive(self, peer, text, **fields):
+        """A text copied on another device arrives on this clipboard. One at a time, as people copy: of two within the same
+        milliseconds the app can take the second for the older one."""
+        peer.send(cmd="send_text", text=text, **fields)
+        wait(f"'{text}' on the clipboard", lambda: self.clipboard.text() == text)
+
     def shot(self, name, *windows, margin=0):
         """A screenshot of these windows, or of everything the app shows, next to a list of its controls."""
         windows = windows or self.app.windows()
@@ -506,11 +512,12 @@ def fill_history(run):
     """One item of each kind."""
     phone, clipboard = run.phone, run.clipboard
     for text in (DINNER, PLACE, LINK, COLOR):
-        phone.send(cmd="send_text", text=text)
+        run.receive(phone, text)
     phone.send(cmd="send_image", path=picture_of(INVOICE), mime="image/png")
+    wait("picture on the clipboard", lambda: "PNG" in clipboard.formats())
     image = next(clip for clip in history_ids(phone) if clip["kind"] == "image")
     phone.send(cmd="image_text", id=image["id"], text="\n".join(INVOICE))
-    phone.send(cmd="send_text", text=RICH, html=RICH_HTML)
+    run.receive(phone, RICH, html=RICH_HTML)
     phone.send(cmd="snippet", text=SNIPPET)
     time.sleep(1)
     clipboard.copy(CARD)
@@ -583,8 +590,7 @@ def selecting(run):
     """Several items with Ctrl+click, Shift+click and the keyboard: copied together, and deleted after a question."""
     app, phone, clipboard = run.begin(), run.phone, run.clipboard
     for text in ("One", "Two", "Three", "Four", "Five"):
-        phone.send(cmd="send_text", text=text)
-    wait("clips", lambda: clipboard.text() == "Five")
+        run.receive(phone, text)
     window = app.history()
 
     def selected(count):
@@ -635,9 +641,9 @@ def selecting(run):
 def keyboard(run):
     """The keys of the history: copying with and without formats, the menu key, numbers, and typing after a click in the list."""
     app, phone, clipboard = run.begin(), run.phone, run.clipboard
-    phone.send(cmd="send_text", text=LINK)
-    phone.send(cmd="send_text", text=RICH, html=RICH_HTML)
-    wait("text with formats", lambda: clipboard.text() == RICH and "HTML Format" in clipboard.formats())
+    run.receive(phone, LINK)
+    run.receive(phone, RICH, html=RICH_HTML)
+    assert "HTML Format" in clipboard.formats()
     app.history()
     desktop.type_text("quarterly")
     app.row(RICH)
@@ -823,8 +829,7 @@ def firewall(action, program):
 def snippets(run):
     """A new snippet with all four placeholders, and what copying it writes."""
     app, phone, clipboard = run.begin(), run.phone, run.clipboard
-    phone.send(cmd="send_text", text="the newest text")
-    wait("clip on the clipboard", lambda: clipboard.text() == "the newest text")
+    run.receive(phone, "the newest text")
     app.history()
     app.click("FilterPinned")
     app.click(app.expect(name=app.text("NewSnippet"), kind="Text"))
