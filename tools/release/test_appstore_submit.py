@@ -1,5 +1,7 @@
+import json
 import os
 import sys
+import tempfile
 import types
 import unittest
 from unittest.mock import patch
@@ -74,6 +76,53 @@ class EnsureVersionTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.ensure(connect, replace_waiting=True)
             self.assertEqual(connect.changes, [])
+
+
+class ReviewDetail:
+    dry_run = False
+
+    def __init__(self, detail):
+        self.detail, self.changes = detail, []
+
+    def call(self, method, path, body=None, params=None):
+        if method == "GET":
+            assert path == "/appStoreVersions/v/appStoreReviewDetail", path
+            return {"data": self.detail}
+        self.changes.append((method, path, body["data"]["attributes"]))
+        return {"data": self.detail}
+
+
+@patch("builtins.print")
+class ReviewNotesTest(unittest.TestCase):
+    def set(self, connect, notes):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "app-store.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"shared": {"reviewNotes": notes}}, f)
+            appstore_submit.set_review_notes(connect, "v", "1.7.0", path)
+
+    def test_changes_only_the_notes(self, _):
+        connect = ReviewDetail({"id": "d", "attributes": {"notes": "About 1.6.0", "contactPhone": "1"}})
+        self.set(connect, "About 1.7.0\n")
+        self.assertEqual(connect.changes, [("PATCH", "/appStoreReviewDetails/d", {"notes": "About 1.7.0"})])
+
+    def test_leaves_the_same_notes_alone(self, _):
+        connect = ReviewDetail({"id": "d", "attributes": {"notes": "About 1.7.0"}})
+        self.set(connect, "About 1.7.0")
+        self.assertEqual(connect.changes, [])
+
+    def test_does_not_make_up_a_contact(self, _):
+        connect = ReviewDetail(None)
+        self.set(connect, "About 1.7.0")
+        self.assertEqual(connect.changes, [])
+
+    def test_stops_when_the_notes_are_too_long(self, _):
+        with self.assertRaises(SystemExit):
+            self.set(ReviewDetail({"id": "d", "attributes": {}}), "1.7.0" + "x" * 4000)
+
+    def test_the_notes_in_the_repository_fit(self, _):
+        with open(os.path.join(appstore_submit.ROOT, "docs/store/app-store.json"), encoding="utf-8") as f:
+            self.assertLessEqual(len(json.load(f)["shared"]["reviewNotes"]), 4000)
 
 
 if __name__ == "__main__":

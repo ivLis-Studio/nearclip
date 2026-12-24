@@ -89,8 +89,8 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 
 - **Real-time sync** of text (up to 4 MB), links, colors and images (up to 32 MB, PNG or JPEG).
 - **Paste in order.** On a computer, copy a name, a number and an address one after another, then press ⌘V or Ctrl+V three
-  times. A small card shows what comes next and lets you skip, step back or reorder. Nothing listens to your keyboard, and
-  no permission is needed. **Shortcuts for pinned items** paste a text you use often into any app.
+  times. A small card shows what comes next and lets you skip, step back or reorder. It needs no permission and never reads
+  what you type. **Shortcuts for pinned items** paste a text you use often into any app.
 - **Copied files, ready to paste.** Copy files or a folder in Finder or File Explorer and paste them on your other
   computer (up to 200 MB at a time). Phones can receive them too. You choose the folder received files go to and how large
   they may be to arrive without asking, on Wi-Fi and on mobile data.
@@ -137,8 +137,8 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
   in history, cleared from the clipboard after 3 minutes and deleted from every device after 10. **App lock** asks for
   Touch ID, Face ID, Windows Hello or the phone's screen lock before showing history.
 - **Quick access.** iPhone: a Recent widget, a Control Center control and Shortcuts actions; Android: a home-screen
-  widget and the Quick Settings tile; Mac: the share menu, the Services menu and Shortcuts; Windows: the share sheet
-  (Microsoft Store edition).
+  widget and the Quick Settings tile; Mac: the share menu (turn it on once in Settings), the Services menu and Shortcuts;
+  Windows: the share sheet (Microsoft Store edition).
 - **Feels at home.** Liquid Glass on macOS 26, Mica on Windows 11, Material You on Android; light and dark; English,
   Korean, Japanese, Chinese (Simplified and Traditional), Spanish and German; keyboard-first desktop panels.
 
@@ -295,9 +295,11 @@ only, no Visual Studio needed).
 | Kotlin engine | `cd android && ./gradlew :core:test` |
 | C# engine | `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj` |
 | Tailnet bridge (Go, against an in-process control server) | `cd tailnet && go test ./...` |
-| **Cross-implementation interop** (Swift × Kotlin × C#, 225 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6) | `python3 tools/interop/run.py` |
+| **Cross-implementation interop** (Swift × Kotlin × C#, 282 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6 and 1.7) | `python3 tools/interop/run.py` |
 | iOS UI flow (onboarding → pair → catch-up → send; remote; licenses) | `xcodebuild test -scheme NearclipiOS …` (see `apple/iOSUITests`) |
 | Windows app on a desktop with mouse and keyboard (pairing, merging, every surface, screenshots; runs on Windows) | `python tools/acceptance/windows_ci.py --shots DIR` |
+| Mac app on a desktop with mouse and keyboard (pasting into TextEdit, Safari and Chrome, every surface, screenshots; for a Mac nobody is using) | `python3 tools/acceptance/mac_ci.py --shots DIR` |
+| Android app on an emulator (every device test, screenshots) | `tools/acceptance/android_ci.sh DIR` |
 | macOS acceptance demo (real app + simulated peers) | `python3 apple/tools/demo.py` |
 | Large-image progress in the real apps (a peer that sends slowly; screenshots) | `tools/acceptance/mac_transfer.py`, `windows_transfer.py`, `android_transfer.py`, `apple/tools/ios_transfer.py` |
 | Verification codes in the real apps (real SMS on the emulator, "Copy it?" on every platform) | `tools/acceptance/mac_code.py`, `windows_code.py`, `android_code.py`, `apple/tools/ios_code.py [--intent]` |
@@ -309,16 +311,22 @@ only, no Visual Studio needed).
 <details>
 <summary><b>What has been verified</b></summary>
 
-- **Engines**: Swift 85 tests, Kotlin 83 tests, C# 263 tests, Go bridge tests: every value in `spec/` (protocol, verification
-  codes, links, colors, phone numbers, dates, photo locations) plus real localhost pairing/sync scenarios and the tailnet
-  dialing/discovery logic.
-- **Interop**: `tools/interop/run.py` passes **225/225** scenarios across Swift × Kotlin × C# (QR and code pairing in every
+- **Engines**: Swift 196 tests, Kotlin 199 tests, C# 448 tests, Go bridge tests: every value in `spec/` (protocol, verification
+  codes, links, colors, phone numbers, dates, photo locations, folder names, rules, link titles, backups) plus real localhost
+  pairing/sync scenarios, damaged and hostile data from other devices, and the tailnet dialing/discovery logic. The functions that all
+  three engines share were also compared with each other on random input.
+- **Interop**: `tools/interop/run.py` passes **282/282** scenarios across Swift × Kotlin × C# (QR and code pairing in every
   direction, live text in Korean + emoji, multi-chunk images, delete everywhere, catch-up after restart, removal,
   re-adding a removed device, 3-hop mesh forwarding in every permutation, image progress for every ordered pair, and
   remote: every ordered pair pairs on the LAN, comes back with remote connection on, finds the other through the
   tailnet and syncs both ways; a verification code keeps its mark across 3-hop forwarding). New with 1.6: merging two groups
   while a member is away or was removed before, links opened on another device, battery levels, text in images, photos
-  without their location and the connection check. The scenarios from before 1.6 also run with a 1.5.0 device on one side.
+  without their location and the connection check. New with 1.7: folders, link titles, rules for a device, times of day, limits for
+  files, backups and app names. With a 1.6 device on one side, 405 further runs pass.
+- **1.7 in the real apps**: the Mac app on macOS 15 and 26 and the Windows app on a hosted Windows desktop, both worked with real keys and
+  a real mouse. Pasting in order was checked in TextEdit, Safari, Chrome, Notepad and Edge, with images, with other copies in between, and next to
+  another program that reads the clipboard. The iPhone app ran in the simulator, the Android app on Android 8, 11, 13 and 16. All
+  screens were looked at in light and dark, on Windows also with large text and in contrast themes.
 - **1.6 in the real apps**: every new feature in the Mac app with two simulated peers, in the iPhone simulator, on the Android 16
   emulator, and in the Windows app on a hosted Windows desktop with mouse and keyboard. The Windows run covers pairing, merging
   with a device that is away, undo, all menus, selecting, search in images and hiding from screen capture, in English, Korean and
@@ -345,7 +353,7 @@ only, no Visual Studio needed).
   apps listed a peer that was not reachable over the LAN as *Connected · Remote* and received its clip. **Against the
   real Tailscale service**: the macOS app and the Android app signed in, listed each other as *Connected · Remote* after
   the LAN path was taken away, and synced both ways over a direct WireGuard path.
-- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 and verification codes from real SMS and KakaoTalk
+- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 and 1.7 and verification codes from real SMS and KakaoTalk
   on Samsung and Pixel phones among them); two genuinely different networks (NAT traversal
   across the internet and the DERP fallback); iPhone and Windows against the real Tailscale service; battery use.
 

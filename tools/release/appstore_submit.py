@@ -2,9 +2,11 @@
 """Attaches an uploaded Nearclip build to its App Store version and submits it for review (App Store Connect API).
 
     python3 tools/release/appstore_submit.py --version 1.4.0 --platform IOS --platform MAC_OS \
-        --notes docs/releases/1.4.0/app-store --key AuthKey_XXXX.p8 --key-id XXXX --issuer <issuer id> [--dry-run]
+        --notes docs/releases/1.4.0/app-store --review-notes docs/store/app-store.json \
+        --key AuthKey_XXXX.p8 --key-id XXXX --issuer <issuer id> [--dry-run]
 
 --notes is a directory with one <locale>.txt per App Store locale (en-US.txt, ko.txt): the "What's New" text.
+--review-notes is the file with the notes for App Review (shared.reviewNotes). Contact details stay as they are in App Store Connect.
 The build must already be uploaded (the release workflow exports with destination upload); the script waits until
 App Store Connect has processed it. Export compliance is copied from the platform's previous build, never guessed.
 App Store Connect has room for one version on its way per platform. An earlier one that was not submitted or was rejected
@@ -164,6 +166,24 @@ def set_whats_new(api, version_id, notes_dir):
             "type": "appStoreVersionLocalizations", "id": loc["id"], "attributes": {"whatsNew": text}}})
 
 
+def set_review_notes(api, version_id, version, path):
+    if version_id == "dry-run":
+        return
+    with open(path, encoding="utf-8") as f:
+        text = json.load(f)["shared"]["reviewNotes"].strip()
+    if len(text) > 4000:
+        raise SystemExit(f"reviewNotes in {path} are longer than 4000 characters")
+    if version not in text:
+        print(f"  reviewNotes in {path} are about another version than {version}")
+    detail = api.call("GET", f"/appStoreVersions/{version_id}/appStoreReviewDetail").get("data")
+    if not detail:
+        print("  App Store Connect has no review details for this version; add the contact there once")
+    elif detail["attributes"].get("notes") != text:
+        api.call("PATCH", f"/appStoreReviewDetails/{detail['id']}", {"data": {
+            "type": "appStoreReviewDetails", "id": detail["id"], "attributes": {"notes": text}}})
+        print("  notes for App Review updated")
+
+
 def submit(api, app, platform, version_id):
     open_submissions = api.call("GET", "/reviewSubmissions", params={
         "filter[app]": app, "filter[platform]": platform, "filter[state]": "READY_FOR_REVIEW", "limit": 1})["data"]
@@ -187,6 +207,7 @@ def main():
     ap.add_argument("--build", help="build number (default: CURRENT_PROJECT_VERSION in apple/project.yml)")
     ap.add_argument("--platform", action="append", choices=["IOS", "MAC_OS"], required=True)
     ap.add_argument("--notes", required=True, help="directory with <locale>.txt files")
+    ap.add_argument("--review-notes", help="file with the notes for App Review, docs/store/app-store.json")
     ap.add_argument("--app", default="6826568136")
     ap.add_argument("--key", required=True)
     ap.add_argument("--key-id", required=True)
@@ -205,6 +226,8 @@ def main():
         api.call("PATCH", f"/appStoreVersions/{version_id}/relationships/build",
                  {"data": {"type": "builds", "id": build["id"]}})
         set_whats_new(api, version_id, args.notes)
+        if args.review_notes:
+            set_review_notes(api, version_id, args.version, args.review_notes)
         submit(api, args.app, platform, version_id)
     return 0
 

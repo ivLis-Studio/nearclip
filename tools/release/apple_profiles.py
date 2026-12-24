@@ -15,7 +15,7 @@ from appstore_submit import Api
 APP = "studio.ivlis.nearclip"
 TARGETS = {
     "IOS": {"NearclipiOS": APP, "NearclipShare": APP + ".share", "NearclipWidgets": APP + ".widgets"},
-    "MAC_OS": {"NearclipAppStore": APP},
+    "MAC_OS": {"NearclipAppStore": APP, "NearclipAppStoreShare": APP + ".share"},
 }
 
 
