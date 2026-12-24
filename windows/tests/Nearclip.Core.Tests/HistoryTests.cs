@@ -230,7 +230,7 @@ public sealed class HistoryTests : IDisposable
         clock.Advance(TimeSpan.FromDays(10));
         a.Node.SetPinned(oldPinned.Id, true);
         Until(() => Find(a, oldPinned.Id)?.Pinned == true, "pinned");
-        b.Node.SetRetention(1);
+        b.Node.SetRetention(1, 1);
         Pair(a, b);
         var got = b.Wait<NodeEvent.ClipAdded>("old pinned clip", e => e.Clip.Id == oldPinned.Id);
         Assert.True(got.Clip.Pinned);
@@ -416,7 +416,12 @@ public sealed class HistoryTests : IDisposable
         var a = Peer("Secret A", clockA);
         var b = Peer("Secret B", clockB);
         Pair(a, b);
-        Assert.Null(a.Node.SendText("4242 4242 4242 4242 (detection off)", detectSensitive: false)!.Clip.Sensitive);
+        var plain = a.Node.SendText("4242 4242 4242 4242 (detection off)", detectSensitive: false)!;
+        Assert.Null(plain.Clip.Sensitive);
+        // Two texts of the same millisecond can change places at B, and only the newer one is applied.
+        b.Wait<NodeEvent.ClipAdded>("text", e => e.Clip.Id == plain.Id);
+        clockA.Advance(TimeSpan.FromSeconds(1));
+        clockB.Advance(TimeSpan.FromSeconds(1));
         var card = a.Node.SendText("4242 4242 4242 4242", detectSensitive: true)!;
         Assert.Equal("card", card.Clip.Sensitive);
         var got = b.Wait<NodeEvent.ClipAdded>("sensitive clip", e => e.Clip.Id == card.Id);

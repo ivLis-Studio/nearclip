@@ -5,7 +5,8 @@ namespace Nearclip.Core;
 
 public sealed partial class NearclipNode
 {
-    const int PendingPinLimit = 1000;
+    /// <summary>Changes that are remembered for clips that are not here yet, and items of a message that are looked at.</summary>
+    const int PendingLimit = 1000;
     Dictionary<string, string> _repair = new();
 
     // ================================================================ clearing history (§12.2)
@@ -48,13 +49,14 @@ public sealed partial class NearclipNode
         ApplyMarker(new ClearMarker(id, at, GroupId), s);
     }
 
-    /// <summary>Deletes every unpinned clip of the group up to the marker, stores the marker and passes it on: as
+    /// <summary>Deletes every unpinned clip of the group up to the marker, a restored one when it was restored before (§14.7), stores the
+    /// marker and passes it on: as
     /// <c>clear</c> to <c>clear1</c> peers, as the new tombstones to the others. The tombstones are clear tombstones,
     /// which inventories for <c>clear1</c> peers leave out (§12.2).</summary>
     void ApplyMarker(ClearMarker marker, PeerSession? from)
     {
         var now = Now();
-        var cleared = _store.History.Where(c => c.GroupId == GroupId && !c.Pinned && c.OrderingTs <= marker.At)
+        var cleared = _store.History.Where(c => c.GroupId == GroupId && !c.Pinned && Math.Min(c.AgesFrom, now) <= marker.At)
             .Select(c => new IdTs(c.Id, now)).ToList();
         foreach (var it in cleared)
         {
@@ -62,6 +64,7 @@ public sealed partial class NearclipNode
             _store.State.ClearTombstones.Add(it.Id);
             _store.Remove(it.Id);
             _store.State.PendingPins.Remove(it.Id);
+            _store.State.PendingFolders.Remove(it.Id);
         }
         _store.State.Clear = marker;
         _store.SaveSoon();
@@ -87,10 +90,28 @@ public sealed partial class NearclipNode
         if (_store.Get(Ids.Norm(id)) is not { } sc || sc.Pinned == pinned) return;
         // A code pinned by an earlier version can still be unpinned (locally: such items are not sent).
         if (pinned && !sc.Clip.IsPinnable) return;
-        if (_store.Replace(sc with { Pinned = pinned, PinTs = Math.Max(Now(), sc.PinTs + 1) }) is not { } updated) return;
-        Emit(new NodeEvent.ClipUpdated(updated));
-        SendPins([updated], null);
+        ChangePin(sc, pinned);
     });
+
+    /// <param name="folder">The folder it goes into with that, null to leave it where it is.</param>
+    void ChangePin(StoredClip sc, bool pinned, string? folder = null)
+    {
+        var changed = sc with { Pinned = pinned, PinTs = TimeOfChange(sc.PinTs) };
+        if (folder is not null) changed = changed with { Folder = folder, FolderTs = TimeOfChange(sc.FolderTs) };
+        // The others have not heard of a restored clip before it is pinned (§14.7). It goes to the members of today then.
+        var isNew = sc.StaysHere && !changed.StaysHere;
+        if (isNew) changed = changed with { Clip = Address(sc.Clip with { Recipients = null }, sc.OrderingTs) };
+        if (_store.Replace(changed) is not { } updated) return;
+        Emit(new NodeEvent.ClipUpdated(updated));
+        if (folder is not null) Emit(new NodeEvent.FoldersChanged([updated]));
+        if (isNew)
+        {
+            Share(updated.Id);
+            return;
+        }
+        SendPins([updated], null);
+        if (folder is not null) SendFolders([updated], null);
+    }
 
     /// <summary>Pin changes to every <c>pin1</c> session that may receive the clip (the rules of §6.1, §6.2 and §11).</summary>
     void SendPins(IReadOnlyList<StoredClip> clips, PeerSession? except)
@@ -98,7 +119,7 @@ public sealed partial class NearclipNode
         foreach (var s in _online.Values.ToList())
         {
             if (s == except || !s.IsMember || !s.SupportsPins) continue;
-            var items = clips.Where(c => c.GroupId == GroupId && !c.LocalOnly && c.PinTs > 0 && c.Clip.IsPinnable && CanSend(c.Clip, s))
+            var items = clips.Where(c => c.PinTs > 0 && c.Clip.IsPinnable && MayShare(c, s))
                 .Select(c => (c.Id, c.Pinned, c.PinTs)).ToList();
             if (items.Count > 0) s.SendJson(WireJson.Pin(items));
         }
@@ -108,12 +129,9 @@ public sealed partial class NearclipNode
     {
         if (!s.SupportsPins) return;
         var changed = new List<StoredClip>();
-        foreach (var item in Arr(o, "items").Take(PendingPinLimit))
-        {
-            if (item.ValueKind != JsonValueKind.Object || !Guid.TryParseExact(Str(item, "id"), "D", out var guid) ||
-                Bool(item, "pinned") is not { } pinned || Long(item, "ts") is not { } ts || ts <= 0) continue;
-            if (ApplyPin(guid.ToString("D"), pinned, ts) is { } updated) changed.Add(updated);
-        }
+        foreach (var item in Arr(o, "items").Take(PendingLimit))
+            if (item.ValueKind == JsonValueKind.Object && Guid.TryParseExact(Str(item, "id"), "D", out var id) && ReadPin(item) is var (pinned, ts) &&
+                ApplyPin(id.ToString("D"), pinned, ts) is { } updated) changed.Add(updated);
         // Winning items go on to the other pin1 sessions.
         if (changed.Count > 0) SendPins(changed, s);
     }
@@ -131,10 +149,7 @@ public sealed partial class NearclipNode
             var pending = _store.State.PendingPins;
             if (pending.TryGetValue(id, out var known) && !PinWins(pinned, ts, known.Pinned, known.Ts)) return null;
             pending[id] = new PendingPin(pinned, ts, Now());
-            if (pending.Count > PendingPinLimit)
-                foreach (var oldest in pending.OrderBy(kv => kv.Value.At).Take(pending.Count - PendingPinLimit).Select(kv => kv.Key).ToList())
-                    pending.Remove(oldest);
-            _store.SaveSoon();
+            KeepNewest(pending, p => p.At);
             return null;
         }
         if (sc.GroupId != GroupId || sc.LocalOnly || !sc.Clip.IsPinnable || !PinWins(pinned, ts, sc.Pinned, sc.PinTs)) return null;
@@ -143,13 +158,27 @@ public sealed partial class NearclipNode
         return updated;
     }
 
-    void PrunePendingPins(long now)
+    /// <summary>Only so many changes for clips that are not here are remembered, the newest ones.</summary>
+    void KeepNewest<T>(Dictionary<string, T> pending, Func<T, long> arrived)
     {
-        var pending = _store.State.PendingPins;
-        if (pending.Count == 0) return;
-        var expired = pending.Where(kv => now - kv.Value.At > Wire.MaxAgeMs).Select(kv => kv.Key).ToList();
-        foreach (var id in expired) pending.Remove(id);
-        if (expired.Count > 0) _store.SaveSoon();
+        if (pending.Count > PendingLimit)
+            foreach (var oldest in pending.OrderBy(kv => arrived(kv.Value)).Take(pending.Count - PendingLimit).Select(kv => kv.Key).ToList())
+                pending.Remove(oldest);
+        _store.SaveSoon();
+    }
+
+    void PrunePending(long now)
+    {
+        Expire(_store.State.PendingPins, p => p.At);
+        Expire(_store.State.PendingFolders, f => f.At);
+
+        void Expire<T>(Dictionary<string, T> pending, Func<T, long> arrived)
+        {
+            if (pending.Count == 0) return;
+            var expired = pending.Where(kv => now - arrived(kv.Value) > Wire.MaxAgeMs).Select(kv => kv.Key).ToList();
+            foreach (var id in expired) pending.Remove(id);
+            if (expired.Count > 0) _store.SaveSoon();
+        }
     }
 
     // ================================================================ devices that need pairing again (§12.8)
@@ -181,6 +210,7 @@ public sealed partial class NearclipNode
 
     NodeEvent.MembersChanged MembersEvent()
     {
+        DropRules();
         _repair = RepairStates();
         return new NodeEvent.MembersChanged(MemberList(), _repair);
     }
@@ -200,6 +230,8 @@ public sealed partial class NearclipNode
     internal bool IsTombstoned(string id) => Q.Invoke(() => _store.State.Tombstones.ContainsKey(Ids.Norm(id)));
     internal bool IsClearTombstone(string id) => Q.Invoke(() => _store.State.ClearTombstones.Contains(Ids.Norm(id)));
     internal int PendingPinCount => Q.Invoke(() => _store.State.PendingPins.Count);
+    internal int PendingFolderCount => Q.Invoke(() => _store.State.PendingFolders.Count);
+    internal long QueuedFor(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer)?.Queued ?? 0);
     internal long LastClipboardAction => Q.Invoke(() => _newestLocalTs);
 
     // ================================================================ storage (§12.9)

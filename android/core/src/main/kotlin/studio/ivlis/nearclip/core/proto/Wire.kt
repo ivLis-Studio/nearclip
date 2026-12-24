@@ -50,6 +50,12 @@ fun JsonObject.long(key: String): Long? {
 
 fun JsonObject.int(key: String): Int? = long(key)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
 
+/** The latest time of a change that counts (PROTOCOL §0): the largest whole number every platform reads from JSON as it is. */
+const val LATEST_TIME = (1L shl 53) - 1
+
+/** When something was changed, or null when that is no time that counts (PROTOCOL §0). */
+fun JsonObject.time(key: String): Long? = long(key)?.takeIf { it in 1..LATEST_TIME && prim(key)?.doubleOrNull == it.toDouble() }
+
 fun JsonObject.bool(key: String): Boolean? {
     val p = prim(key) ?: return null
     if (p.isString) return null

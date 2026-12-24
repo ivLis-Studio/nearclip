@@ -100,7 +100,7 @@ public sealed partial class NearclipNode
         var now = Now();
         // Added to the old group while the approving device was away: they come along, for new copies only.
         foreach (var m in old.Where(m => !next.ContainsKey(m.Id)))
-            next[m.Id] = m with { HistoryToken = Ids.New(), AddedAt = now, UpdatedAt = Math.Max(now, m.UpdatedAt + 1) };
+            next[m.Id] = m with { HistoryToken = Ids.New(), AddedAt = now, UpdatedAt = TimeOfChange(m.UpdatedAt) };
         var previous = GroupTag;
         SwitchGroup(id, key, new PreviousGroup(GroupId, now, old.Select(m => m.Id).ToList(),
             old.Where(m => m.Id != DeviceId && !next[m.Id].Removed).Select(m => m.Id).ToList()));

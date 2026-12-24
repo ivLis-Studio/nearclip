@@ -8,6 +8,9 @@ struct PendingBlob {
     var data: Data
     var next: UInt32
     var pin: PinState? = nil
+    var folder: FolderState? = nil
+    /// When its last piece came.
+    var updated = Date()
 }
 
 /// One TCP connection: handshake (member / pair-qr / pair-code) and the encrypted message stream.
@@ -58,6 +61,10 @@ final class PeerSession: Hashable {
     var supportsOpen = false
     var supportsStatus = false
     var supportsImageText = false
+    /// PROTOCOL.md §14: `folder1`, `title1`, `rules1`.
+    var supportsFolders = false
+    var supportsTitles = false
+    var supportsRules = false
     /// The peer's battery level, and the last one this device sent it (§13.3).
     var battery: BatteryStatus?
     var sentBattery: (status: BatteryStatus, at: Int64)?
@@ -91,6 +98,8 @@ final class PeerSession: Hashable {
     var onPairResult: ((Result<PairAcceptMsg, NearclipError>) -> Void)?
     var pendingBlobs: [String: PendingBlob] = [:]
     var skipBlobs = Set<String>()
+    /// Stored clips this session still gets, by id (see `sendLater`).
+    var backlog: [String] = []
     var lastSent = Date()
     var lastReceived = Date()
     var closeError: NearclipError?
@@ -519,7 +528,7 @@ final class PeerSession: Hashable {
     }
 
     private static func members(_ list: [MemberRecord]?, without own: String?) -> [MemberRecord] {
-        (list ?? []).map { var m = $0; m.id = m.id.lowercased(); return m }.filter { $0.id != own }
+        (list ?? []).prefix(NearclipNode.maxMembers).map { var m = $0; m.id = m.id.lowercased(); return m }.filter { $0.id != own }
     }
 }
 

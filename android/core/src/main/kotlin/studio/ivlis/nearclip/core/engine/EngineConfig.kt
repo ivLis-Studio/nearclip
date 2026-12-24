@@ -3,6 +3,9 @@ package studio.ivlis.nearclip.core.engine
 import studio.ivlis.nearclip.core.tailnet.TailnetOptions
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 data class EngineConfig(
     val platform: String,
@@ -21,7 +24,9 @@ data class EngineConfig(
     val handshakeTimeoutMs: Int = 15_000,
     val pairingDecisionMs: Long = 120_000,
     val ticketLifetimeMs: Long = 600_000,
+    /** How long text and links are kept, and images; 0 = forever. */
     val retentionDays: Int = 30,
+    val imageRetentionDays: Int = retentionDays,
     val maxItems: Int = 1000,
     val syncImages: Boolean = true,
     /**
@@ -44,6 +49,8 @@ data class EngineConfig(
     val openTimeoutMs: Long = 5_000,
     /** A connection check reports after this long when a member is still missing (PROTOCOL §13.6). */
     val checkTimeoutMs: Long = 6_000,
+    /** The date and time of a moment on this device's clock, which rules go by (PROTOCOL §14.5). */
+    val localTime: (Long) -> LocalDateTime = { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) },
 ) {
     companion object {
         const val DEFAULT_PORT = 45821

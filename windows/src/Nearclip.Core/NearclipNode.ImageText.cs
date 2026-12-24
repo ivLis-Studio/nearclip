@@ -34,8 +34,9 @@ public sealed partial class NearclipNode
 
     StoredClip? KeepImageText(string id, string text)
     {
-        if (_store.Get(id) is not { ImageText: null, Clip.IsImage: true } sc || sc.GroupId != GroupId ||
-            _store.Replace(sc with { ImageText = NormalizeImageText(text) }) is not { } updated) return null;
+        // The first result stays, unless nothing was found: another device may read more languages.
+        if (_store.Get(id) is not { ImageText: null or "", Clip.IsImage: true } sc || sc.GroupId != GroupId ||
+            NormalizeImageText(text) is var result && result == sc.ImageText || _store.Replace(sc with { ImageText = result }) is not { } updated) return null;
         Emit(new NodeEvent.ClipUpdated(updated));
         return updated;
     }
@@ -53,7 +54,7 @@ public sealed partial class NearclipNode
     void SendImageText(IEnumerable<StoredClip> clips, PeerSession s)
     {
         if (!s.IsMember || !s.SupportsImageText) return;
-        foreach (var items in clips.Where(c => c.ImageText is not null && c.GroupId == GroupId && !c.LocalOnly && CanSend(c.Clip, s))
+        foreach (var items in clips.Where(c => c.ImageText is not null && MayShare(c, s))
                      .Select(c => (c.Id, c.ImageText!)).Chunk(Wire.MaxImageTextItems))
             s.SendJson(ImageText(items));
     }

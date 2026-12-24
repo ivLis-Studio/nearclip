@@ -19,17 +19,21 @@ public sealed partial class NearclipNode
     bool CanSend(Clip c, PeerSession s) => s.PeerId is { } id && !Expired(c) &&
         (c.Recipients is null || (s.SupportsPolicies && c.IsAddressedTo(id))) &&
         (_store.Members.GetValueOrDefault(id)?.HistoryToken is not { } token || c.HistoryFor?.Contains(token) == true) &&
-        (_store.State.Policies.GetValueOrDefault(id) ?? new SyncPolicy()).Permits(c, true);
+        (_store.State.Policies.GetValueOrDefault(id) ?? new SyncPolicy()).Permits(c, true) && RuleAllows(id, c, OrderOf(c));
     bool CanReceive(Clip c) => !c.IsExpired(Now()) && c.IsAddressedTo(DeviceId) &&
         (_store.State.Policies.GetValueOrDefault(c.Src) ?? new SyncPolicy()).Permits(c, false);
+
+    /// <summary>A clip of the group that leaves this device, and that this peer may have.</summary>
+    bool MayShare(StoredClip sc, PeerSession s) => sc.GroupId == GroupId && !sc.StaysHere && CanSend(sc.Clip, s);
+
+    /// <summary>The local ordering time (§6.1).</summary>
+    long OrderOf(Clip c) => _store.Get(c.Id)?.OrderingTs ?? Math.Min(c.Ts, Now());
 
     /// <summary>A code past its lifetime (§11), or sensitive text 10 minutes after its local ordering time (§12.6).</summary>
     bool Expired(Clip c, long? order = null)
     {
         var now = Now();
-        if (c.IsExpired(now)) return true;
-        if (!c.IsSensitive) return false;
-        return (order ?? _store.Get(c.Id)?.OrderingTs ?? Math.Min(c.Ts, now)) + Wire.SensitiveLifetimeMs <= now;
+        return c.IsExpired(now) || (c.IsSensitive && (order ?? OrderOf(c)) + Wire.SensitiveLifetimeMs <= now);
     }
 
     /// <summary>Why this device does not take a clip because of its own settings (PROTOCOL.md §12.3), or null.</summary>
@@ -47,21 +51,17 @@ public sealed partial class NearclipNode
 
     /// <param name="live">false for a snippet (PROTOCOL.md §12.4): history on the other devices, not a clipboard action
     /// here. A snippet is created pinned.</param>
-    StoredClip Produce(Clip c, byte[]? blob, bool live = true)
+    /// <param name="folder">The folder of a snippet (§14.3).</param>
+    StoredClip Produce(Clip c, byte[]? blob, bool live = true, string folder = "")
     {
         var now = Now();
-        var peers = _store.Members.Values.Where(m => !m.Removed && m.Id != DeviceId).ToArray();
-        var allowed = peers.Where(m => (_store.State.Policies.GetValueOrDefault(m.Id) ?? new SyncPolicy()).Permits(c, true)).Select(m => m.Id).ToArray();
-        c = c with { HistoryFor = _store.Members.Values.Where(m => !m.Removed).Select(m => m.HistoryToken).OfType<string>().ToArray() };
-        if (c.Recipients is { } requested) c = c with { Recipients = requested.Where(allowed.Contains).ToArray() };
-        else if ((c.Receipt == true && allowed.Length == 1) || allowed.Length != peers.Length) c = c with { Recipients = allowed };
-        if (c.Recipients?.Length != 1) c = c with { Receipt = null };
+        c = Address(c, now);
         if (live && !c.IsCode)
         {
             _newestLocalTs = now;
             _store.State.ClipboardOrder = _newestLocalTs;
         }
-        var sc = new StoredClip(c, GroupId, c.IsSnippet, now, DeviceName, Platform, PinTs: c.IsSnippet ? now : 0);
+        var sc = new StoredClip(c, GroupId, c.IsSnippet, now, DeviceName, Platform, PinTs: c.IsSnippet ? now : 0, Folder: folder, FolderTs: folder.Length > 0 ? now : 0);
         _store.Add(sc, blob);
         sc = _store.Get(c.Id) ?? sc;
         var sent = 0;
@@ -78,6 +78,20 @@ public sealed partial class NearclipNode
         return sc;
     }
 
+    /// <summary>Who may have a clip that starts out here: the members as they are now (§6.2), without those the user's settings leave
+    /// out (§11). An older version does not know the rule of another device (§14.5) and would pass the clip on to it, so that device is
+    /// left out by name.</summary>
+    Clip Address(Clip c, long copied)
+    {
+        var peers = _store.Members.Values.Where(m => !m.Removed && m.Id != DeviceId).ToArray();
+        var allowed = peers.Where(m => FilePolicy(m.Id).Permits(c, true) && (!GroupRules.IsOlder(m.App, RulesVersion) || RuleAllows(m.Id, c, copied)))
+            .Select(m => m.Id).ToArray();
+        c = c with { HistoryFor = _store.Members.Values.Where(m => !m.Removed).Select(m => m.HistoryToken).OfType<string>().ToArray() };
+        if (c.Recipients is { } requested) c = c with { Recipients = requested.Where(allowed.Contains).ToArray() };
+        else if ((c.Receipt == true && allowed.Length == 1) || allowed.Length != peers.Length) c = c with { Recipients = allowed };
+        return c.Recipients?.Length == 1 ? c : c with { Receipt = null };
+    }
+
     void SendClip(Clip c, byte[]? blob, bool live, PeerSession s)
     {
         if (!s.IsMember || !CanSend(c, s)) return;
@@ -85,12 +99,13 @@ public sealed partial class NearclipNode
         var stored = _store.Get(c.Id);
         var order = stored?.OrderingTs ?? Math.Min(c.Ts, now);
         var age = now - Math.Clamp(order, now - Wire.MaxAgeMs, now);
-        // pin1 peers get the pin state with the clip (§12.4).
+        // pin1 peers get the pin state with the clip (§12.4), folder1 peers its folder (§14.3).
         (bool, long)? pin = s.SupportsPins && stored is { PinTs: > 0 } && c.IsPinnable ? (stored.Pinned, stored.PinTs) : null;
+        (string, long)? folder = s.SupportsFolders && stored is { FolderTs: > 0 } && c.IsPinnable ? (stored.Folder, stored.FolderTs) : null;
         if (c.IsImage)
         {
             if (blob is null) return;
-            s.SendJson(ClipMessage(c, live, age, pin));
+            s.SendJson(ClipMessage(c, live, age, pin, folder));
             uint index = 0;
             for (var offset = 0; offset < blob.Length; offset += Wire.ChunkSize, index++)
                 s.SendChunk(c.Id, index, blob.AsSpan(offset, Math.Min(Wire.ChunkSize, blob.Length - offset)));
@@ -98,30 +113,34 @@ public sealed partial class NearclipNode
         }
         else
         {
-            var message = ClipMessage(c, live, age, pin);
+            var message = ClipMessage(c, live, age, pin, folder);
             // Formats that do not fit in a frame are dropped; the plain text still syncs (§12.5).
-            if (message.Length + 17 > Wire.MaxFrame && c.HasFormats) message = ClipMessage(c with { Html = null, Rtf = null }, live, age, pin);
+            if (message.Length + 17 > Wire.MaxFrame && c.HasFormats) message = ClipMessage(c with { Html = null, Rtf = null }, live, age, pin, folder);
             s.SendJson(message);
+            if (stored is not null) SendTitles([stored], s);
         }
     }
 
-    static (bool Pinned, long Ts)? ReadPinState(JsonElement o) =>
-        Prop(o, "pin") is { ValueKind: JsonValueKind.Object } p && Bool(p, "pinned") is { } pinned && Long(p, "ts") is { } ts && ts > 0
-            ? (pinned, ts) : null;
+    static (bool Pinned, long Ts)? ReadPin(JsonElement o) => Bool(o, "pinned") is { } pinned && ChangeTime(o, "ts") is { } ts ? (pinned, ts) : null;
 
-    void HandleClip(Clip c, bool live, long? ageMs, (bool Pinned, long Ts)? pin, PeerSession s)
+    /// <summary>What stands next to a clip in a message and in a backup.</summary>
+    internal static ClipState ReadState(JsonElement o) =>
+        new(Prop(o, "pin") is { } pin ? ReadPin(pin) : null, Prop(o, "folder") is { } folder ? ReadFolder(folder) : null);
+
+    void HandleClip(Clip c, bool live, long? ageMs, ClipState state, PeerSession s)
     {
         if (!c.IsText && !c.IsImage) return;
         if (_store.Get(c.Id) is { } existing)
         {
             SendClipReceipt(existing, s);
-            // A known clip's pin state counts like a pin item (§12.4).
-            if (pin is { } p && s.SupportsPins && ApplyPin(existing.Id, p.Pinned, p.Ts) is { } updated) SendPins([updated], s);
+            // The state of a known clip counts like a pin and a folder item (§12.4, §14.3).
+            if (state.Pin is var (pinned, pinTs) && ApplyPin(existing.Id, pinned, pinTs) is { } updated) SendPins([updated], s);
+            if (state.Folder is var (name, folderTs) && ApplyFolder(existing.Id, name, folderTs) is { } moved) FoldersApplied([moved], s);
             if (c.IsImage) s.SkipBlobs.Add(c.Id);
             return;
         }
         var now = Now();
-        var order = ageMs is { } age ? now - Math.Clamp(age, 0, Wire.MaxAgeMs) : Math.Min(c.Ts, now);
+        var order = OrderFrom(c.Ts, ageMs, now);
         if (_store.State.Tombstones.ContainsKey(c.Id) || !c.IsAddressedTo(DeviceId) || c.IsExpired(now) || Expired(c, order) ||
             !InHistoryScope(c, s, live))
         {
@@ -135,22 +154,33 @@ public sealed partial class NearclipNode
                 s.SendJson(ClipReceipt(c.Id, reason));
             if (c.IsImage)
             {
-                if (reason == "images") _declinedImages.Add(c.Id);
+                if (reason == "images") Decline(c.Id);
                 s.SkipBlobs.Add(c.Id);
                 DropTransfer(c.Id, s, "cancelled");
             }
             return;
         }
         // Nothing at or before the clear marker is stored again, unless it is pinned (§12.2).
-        if (IsCleared(order) && !(pin?.Pinned == true && c.IsPinnable && s.SupportsPins))
+        var pinnedThere = state.Pin is { Pinned: true } && c.IsPinnable;
+        if (IsCleared(order) && !pinnedThere)
         {
             if (c.IsImage) s.SkipBlobs.Add(c.Id);
+            return;
+        }
+        // An older version sends what the rule of this device leaves out (§14.5), and does not say that something is an image before it is
+        // asked for it (§14.1). It goes without a tombstone: this is about this device only. Ages are cut to 30 days (§6.1), so what is older
+        // looks as if it had just reached them.
+        if (!RuleAllows(DeviceId, c, order, RuleSlack) || (!live && !pinnedThere && order <= _store.KeptFrom(c.IsImage, now)))
+        {
+            Decline(c.Id);
+            if (c.IsImage) s.SkipBlobs.Add(c.Id);
+            DropTransfer(c.Id, s, "cancelled");
             return;
         }
         if (c.IsText)
         {
             if (c.Text is not { } t || System.Text.Encoding.UTF8.GetByteCount(t) > Wire.MaxText) return;
-            AcceptClip(c, null, order, live, pin, s);
+            AcceptClip(c, null, order, live, state, s);
             return;
         }
         if (c.Size is not { } size || size <= 0 || size > Wire.MaxImage || c.Sha is not { Length: 64 })
@@ -160,31 +190,56 @@ public sealed partial class NearclipNode
             return;
         }
         if (s.PendingBlobs.ContainsKey(c.Id)) return;
+        // Announcing pictures costs a device nothing, so their number has a limit.
+        if (s.PendingBlobs.Count >= PendingLimit)
+        {
+            DropTransfer(c.Id, s, "cancelled");
+            return;
+        }
         s.SkipBlobs.Remove(c.Id);
-        s.PendingBlobs[c.Id] = new PendingBlob(c, live, order, pin);
+        s.PendingBlobs[c.Id] = new PendingBlob(c, live, order, state);
         if (live) StartTransfer(c, size, s);
     }
+
+    /// <summary>Remembers what is not asked for again, but not without an end.</summary>
+    void Decline(string id)
+    {
+        if (_declined.Count >= 5 * PendingLimit) _declined.Clear();
+        _declined.Add(id);
+    }
+
+    /// <summary>When something was copied, in this device's clock (§6.1).</summary>
+    static long OrderFrom(long ts, long? ageMs, long now) => ageMs is { } age ? now - Math.Clamp(age, 0, Wire.MaxAgeMs) : Math.Clamp(ts, 0, now);
+
+    /// <summary>Images of one session that are put together in memory at a time. A device sends the pieces of one after those of another.</summary>
+    const int ImagesAtOnce = 8;
 
     internal void SessionChunk(PeerSession s, string clipId, uint index, ReadOnlyMemory<byte> data)
     {
         if (s.Retired || s.Handover is not null || HandleFileChunk(s, clipId, index, data) || s.SkipBlobs.Contains(clipId) || !s.PendingBlobs.TryGetValue(clipId, out var p)) return;
+        // The rest of an attempt that was refused here (§12.3). The one that counts starts from the beginning.
+        if (p.Next == 0 && index > 0) return;
         var size = p.Clip.Size ?? 0;
-        if (index != p.Next || data.Length == 0 || data.Length > Wire.ChunkSize || p.Data.Length + data.Length > size)
+        if (index != p.Next || data.Length == 0 || data.Length > Wire.ChunkSize || p.Received + data.Length > size)
         {
             s.PendingBlobs.Remove(clipId);
-            p.Data.Dispose();
             s.SkipBlobs.Add(clipId);
             LogMessage("bad chunk for " + clipId);
             DropTransfer(clipId, s, "corrupt");
             return;
         }
-        p.Data.Write(data.Span);
-        p.Next++;
-        NoteProgress(clipId, p.Data.Length, s);
-        if (p.Data.Length < size) return;
+        if (p.Next == 0 && s.PendingBlobs.Where(kv => kv.Value.Next > 0).ToList() is { Count: >= ImagesAtOnce } begun)
+        {
+            // Room for one more: the one that has waited longest for its next piece is given up.
+            var oldest = begun.MinBy(kv => kv.Value.Updated).Key;
+            s.PendingBlobs.Remove(oldest);
+            DropTransfer(oldest, s, "corrupt");
+        }
+        p.Append(data.Span);
+        NoteProgress(clipId, p.Received, s);
+        if (p.Received < size) return;
         s.PendingBlobs.Remove(clipId);
-        var blob = p.Data.ToArray();
-        p.Data.Dispose();
+        var blob = p.Data;
         if (Hex.Encode(SHA256.HashData(blob)) != p.Clip.Sha)
         {
             LogMessage("checksum mismatch for " + clipId);
@@ -196,32 +251,26 @@ public sealed partial class NearclipNode
             DropTransfer(clipId, s, "cancelled");
             return;
         }
-        AcceptClip(p.Clip, blob, p.Order, p.Live, p.Pin, s);
+        AcceptClip(p.Clip, blob, p.Order, p.Live, p.State, s);
     }
 
-    void AcceptClip(Clip c, byte[]? blob, long order, bool live, (bool Pinned, long Ts)? pin, PeerSession from)
+    void AcceptClip(Clip c, byte[]? blob, long order, bool live, ClipState state, PeerSession from)
     {
-        if (!CanReceive(c) || !InHistoryScope(c, from, live) || Expired(c, order) || RefusalFor(c) is not null)
+        if (!CanReceive(c) || !InHistoryScope(c, from, live) || Expired(c, order) || RefusalFor(c) is not null || !RuleAllows(DeviceId, c, order, RuleSlack))
         {
             DropTransfer(c.Id, from, "cancelled");
             return;
         }
         _transfers.Remove(c.Id);
         _store.Members.TryGetValue(c.Src, out var src);
-        // Pin state from the message, or a pin change that came before the clip (§12.4).
-        var (pinned, pinTs) = (false, 0L);
-        if (c.IsPinnable)
-        {
-            if (pin is { } p && from.SupportsPins) (pinned, pinTs) = p;
-            if (_store.State.PendingPins.Remove(c.Id, out var early) && PinWins(early.Pinned, early.Ts, pinned, pinTs)) (pinned, pinTs) = (early.Pinned, early.Ts);
-        }
+        var (pinned, pinTs, folder, folderTs) = FirstState(c, state);
         // A marker that arrived while an image was on its way still applies (§12.2).
         if (!pinned && IsCleared(order))
         {
             DropTransfer(c.Id, from, "cancelled");
             return;
         }
-        var sc = new StoredClip(c, GroupId, pinned, Now(), src?.Name, src?.Platform, LocalOrder: order, PinTs: pinTs);
+        var sc = new StoredClip(c, GroupId, pinned, Now(), src?.Name, src?.Platform, LocalOrder: order, PinTs: pinTs, Folder: folder, FolderTs: folderTs);
         _store.Add(sc, blob);
         sc = _store.Get(c.Id) ?? sc;
         if (c.Receipt == true && c.Src == from.PeerId && from.SupportsClipReceipts)
@@ -243,6 +292,18 @@ public sealed partial class NearclipNode
         }
         Emit(new NodeEvent.ClipAdded(sc, live, apply, false));
         Prune();
+    }
+
+    /// <summary>The pin state and folder a clip starts with: what it came with, or a newer change that was here before it (§12.4,
+    /// §14.3).</summary>
+    (bool Pinned, long PinTs, string Folder, long FolderTs) FirstState(Clip c, ClipState state)
+    {
+        if (!c.IsPinnable) return (false, 0, "", 0);
+        var (pinned, pinTs) = state.Pin ?? (false, 0);
+        var (folder, folderTs) = state.Folder ?? ("", 0);
+        if (_store.State.PendingPins.Remove(c.Id, out var pin) && PinWins(pin.Pinned, pin.Ts, pinned, pinTs)) (pinned, pinTs) = (pin.Pinned, pin.Ts);
+        if (_store.State.PendingFolders.Remove(c.Id, out var named) && FolderWins(named.Name, named.Ts, folder, folderTs)) (folder, folderTs) = (named.Name, named.Ts);
+        return (pinned, pinTs, folder, folderTs);
     }
 
     public bool? SupportsClipReceipts(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer)?.SupportsClipReceipts);
@@ -312,7 +373,7 @@ public sealed partial class NearclipNode
             return;
         }
         var policy = _store.State.Policies.GetValueOrDefault(pid) ?? new SyncPolicy();
-        if (!policy.Receive || !policy.Images || Str(o, "kind") != "image" || !_syncImages) return;
+        if (!policy.Receive || !policy.Images || Str(o, "kind") != "image" || !_syncImages || !RuleAllows(DeviceId, RuleKind.Image, Now(), RuleSlack)) return;
         if (_transfers.ContainsKey(id) || _store.Has(id) || _store.State.Tombstones.ContainsKey(id)) return;
         var t = new Transfer(pid, 0);
         t.Sessions.Add(s);
@@ -371,7 +432,7 @@ public sealed partial class NearclipNode
         if (expired.Count > 0) ApplyDeletes(expired, null);
         var removed = _store.Prune(now);
         if (removed.Count > 0) Emit(new NodeEvent.ClipsDeleted(removed));
-        PrunePendingPins(now);
+        PrunePending(now);
         _ = CurrentMarker();
     }
 
@@ -380,14 +441,18 @@ public sealed partial class NearclipNode
     void SendInventory(PeerSession s)
     {
         var now = Now();
-        var gid = GroupId;
-        // clear1 peers get every entry's age (§12.2), pin1 peers its pin state (§12.4), imgtext1 peers hear which images were read (§13.4).
+        // clear1 peers get every entry's age (§12.2), pin1 peers its pin state (§12.4), folder1 peers its folder (§14.3). imgtext1 and
+        // title1 peers hear which images were read (§13.4) and which links have a title (§14.4).
         InvEntry Entry(StoredClip c) => new(c.Id, c.OrderingTs,
             s.SupportsClear ? now - Math.Min(c.OrderingTs, now) : null,
             s.SupportsPins && c.PinTs > 0 ? c.Pinned : null,
             s.SupportsPins && c.PinTs > 0 ? c.PinTs : null,
-            s.SupportsImageText && c.ImageText is not null ? true : null);
-        var eligible = _store.History.Where(c => c.GroupId == gid && !c.LocalOnly && CanSend(c.Clip, s)).ToList();
+            s.SupportsImageText && c.ImageText is { } read ? read.Length > 0 : null,
+            c.Clip.IsImage ? true : null,
+            s.SupportsFolders && c.FolderTs > 0 ? c.Folder : null,
+            s.SupportsFolders && c.FolderTs > 0 ? c.FolderTs : null,
+            s.SupportsTitles && c.Title is not null ? true : null);
+        var eligible = _store.History.Where(c => MayShare(c, s)).ToList();
         var regular = eligible.Where(c => c.OrderingTs >= now - 7 * Wire.DayMs).Take(200).ToList();
         var clips = regular.Select(Entry).ToList();
         if (s.SupportsPins)
@@ -408,7 +473,8 @@ public sealed partial class NearclipNode
 
     static List<InvEntry> ReadInventory(JsonElement o) =>
         Arr(o, "clips").Where(x => x.ValueKind == JsonValueKind.Object && Guid.TryParseExact(Str(x, "id"), "D", out _))
-            .Select(x => new InvEntry(Ids.Norm(Str(x, "id")), Long(x, "ts") ?? 0, Long(x, "ageMs"), Bool(x, "pinned"), Long(x, "pinTs"), Bool(x, "txt")))
+            .Select(x => new InvEntry(Ids.Norm(Str(x, "id")), Long(x, "ts") ?? 0, Long(x, "ageMs"), Bool(x, "pinned"), ChangeTime(x, "pinTs"), Bool(x, "txt"),
+                Str(x, "k") == "image", Str(x, "folder"), ChangeTime(x, "folderTs"), Bool(x, "ttl")))
             .ToList();
 
     void HandleInventory(JsonElement o, PeerSession s)
@@ -426,44 +492,61 @@ public sealed partial class NearclipNode
         {
             var changed = new List<StoredClip>();
             foreach (var x in advertised)
-                if (x is { Pinned: { } pinned, PinTs: > 0 } && _store.Has(x.Id) && ApplyPin(x.Id, pinned, x.PinTs.Value) is { } updated)
+                if (x is { Pinned: { } pinned, PinTs: { } pinTs } && _store.Has(x.Id) && ApplyPin(x.Id, pinned, pinTs) is { } updated)
                     changed.Add(updated);
             if (changed.Count > 0) SendPins(changed, s);
         }
-        var cutoff = _store.RetentionDays > 0 ? now - _store.RetentionDays * Wire.DayMs : long.MinValue;
+        if (s.SupportsFolders)
+        {
+            var moved = new List<StoredClip>();
+            foreach (var x in advertised)
+                if (x is { Folder: { } folder, FolderTs: { } folderTs } && _store.Has(x.Id) && ApplyFolder(x.Id, GroupRules.FolderName(folder), folderTs) is { } updated)
+                    moved.Add(updated);
+            FoldersApplied(moved, s);
+        }
+        var (texts, images) = (_store.KeptFrom(image: false, now), _store.KeptFrom(image: true, now));
         var want = advertised
             .Where(x =>
             {
-                if (_store.Has(x.Id) || _store.State.Tombstones.ContainsKey(x.Id) || _declinedImages.Contains(x.Id)) return false;
+                if (_store.Has(x.Id) || _store.State.Tombstones.ContainsKey(x.Id) || _declined.Contains(x.Id)) return false;
                 // Pinned clips are requested even beyond retention, the 7-day window and the clear marker (§12.4).
                 if (s.SupportsPins && x.Pinned == true && x.PinTs > 0) return true;
-                var order = x.AgeMs is { } age ? now - Math.Clamp(age, 0, Wire.MaxAgeMs) : Math.Min(x.Ts, now);
-                return order >= cutoff && !IsCleared(order);
+                var order = OrderFrom(x.Ts, x.AgeMs, now);
+                // Before 1.7 an entry does not say that it is an image: it is one or the other (§14.1).
+                var kept = x.Image == true ? images : s.SupportsRules ? texts : Math.Min(texts, images);
+                return order >= kept && !IsCleared(order) && (x.Image != true || RuleAllows(DeviceId, RuleKind.Image, order, RuleSlack));
             })
             .Select(x => x.Id)
             .Distinct()
             .ToList();
-        if (want.Count > 0) s.SendJson(Want(want));
-        // The peer has these images and no text for them (§13.4).
-        SendImageText(advertised.Where(x => x.Read != true).Select(x => x.Id).Distinct().Select(_store.Get).OfType<StoredClip>(), s);
+        foreach (var ids in want.Chunk(Wire.MaxWanted)) s.SendJson(Want(ids));
+        // The peer has these images and no text for them (§13.4), and these links without a title (§14.4).
+        SendImageText(advertised.Where(x => x.Read != true).DistinctBy(x => x.Id)
+            .Select(x => _store.Get(x.Id) is { } sc && (x.Read is null || sc.ImageText is not "") ? sc : null).OfType<StoredClip>(), s);
+        SendTitles(advertised.Where(x => x.Titled != true).Select(x => x.Id).Distinct().Select(_store.Get).OfType<StoredClip>(), s);
     }
 
     void HandleWant(JsonElement o, PeerSession s)
     {
-        var gid = GroupId;
-        foreach (var raw in Arr(o, "ids").Where(x => x.ValueKind == JsonValueKind.String).Take(1000))
+        foreach (var raw in Arr(o, "ids").Take(PendingLimit))
+            if (Ids.Norm(Text(raw)) is var id && _store.Has(id)) s.Backlog.Add(id);
+        SendBacklog(s);
+    }
+
+    /// <summary>A peer gets more of its backlog while less than this waits to be written.</summary>
+    internal const long BacklogBytes = 4 * Wire.ChunkSize;
+
+    /// <summary>Sends the history clips a peer asked for, or gets after a restore, only as fast as it takes them: the pictures of a whole
+    /// history would not fit in memory.</summary>
+    internal void SendBacklog(PeerSession s)
+    {
+        while (s.IsMember && s.Queued < BacklogBytes && s.Backlog.Next() is { } id)
         {
-            if (_store.Get(Ids.Norm(raw.GetString())) is not { } sc || sc.GroupId != gid || sc.LocalOnly) continue;
-            if (sc.Clip.IsImage)
-            {
-                // Images larger than 16 MiB are skipped during catch-up.
-                if ((sc.Clip.Size ?? 0) > (s.SupportsFiles ? AutomaticTransferLimit : Wire.MaxCatchUpImage) || _store.ReadBlob(sc.Id) is not { } blob) continue;
-                SendClip(sc.Clip, blob, false, s);
-            }
-            else
-            {
-                SendClip(sc.Clip, null, false, s);
-            }
+            if (_store.Get(id) is not { } sc || !MayShare(sc, s)) continue;
+            byte[]? blob = null;
+            // Images larger than 16 MiB are skipped for older peers.
+            if (sc.Clip.IsImage && ((sc.Clip.Size ?? 0) > (s.SupportsFiles ? AutomaticTransferLimit : Wire.MaxCatchUpImage) || (blob = _store.ReadBlob(id)) is null)) continue;
+            SendClip(sc.Clip, blob, false, s);
         }
     }
 
@@ -471,20 +554,31 @@ public sealed partial class NearclipNode
 
     void ApplyDeletes(IReadOnlyList<IdTs> items, PeerSession? from)
     {
+        var now = Now();
         var fresh = new List<IdTs>();
+        var removed = new HashSet<string>();
         foreach (var it in items)
         {
             var id = Ids.Norm(it.Id);
             if (id.Length == 0 || _store.State.Tombstones.ContainsKey(id)) continue;
-            _store.State.Tombstones[id] = it.Ts;
-            _store.Remove(id);
+            // From before the clip was restored here (§14.7). Nobody knew a new id before, so a deletion of that one counts, even from a
+            // clock that is behind.
+            if (from is not null && _store.Get(id) is { RestoredAt: { } restoredAt, Renewed: false } restored && it.Ts < restoredAt) Renew(restored);
+            var deletion = new IdTs(id, Math.Min(it.Ts, now));
+            _store.State.Tombstones[id] = deletion.Ts;
+            if (_store.Remove(id)) removed.Add(id);
             _store.State.PendingPins.Remove(id);
-            fresh.Add(new IdTs(id, it.Ts));
+            _store.State.PendingFolders.Remove(id);
+            fresh.Add(deletion);
         }
         if (fresh.Count == 0) return;
+        _store.ExpireTombstones(now);
         _store.SaveSoon();
+        // One that is forgotten right away and took nothing away here does not go on. It would be new to every device again each time it comes
+        // back, and travel in circles for ever.
+        var news = fresh.Where(d => removed.Contains(d.Id) || _store.State.Tombstones.ContainsKey(d.Id)).ToList();
         foreach (var other in _online.Values.ToList())
-            if (other != from) other.SendJson(WireJson.Delete(fresh));
+            if (other != from && news.Count > 0) other.SendJson(WireJson.Delete(news));
         Emit(new NodeEvent.ClipsDeleted(fresh.Select(f => f.Id).ToList()));
     }
 
@@ -526,7 +620,7 @@ public sealed partial class NearclipNode
         foreach (var raw in incoming)
         {
             var r = raw with { Id = Ids.Norm(raw.Id) };
-            if (r.Id.Length == 0) continue;
+            if (r.Id.Length == 0 || !Wire.IsTime(r.UpdatedAt)) continue;
             if (r.Id == DeviceId)
             {
                 if (r.Removed && r.UpdatedAt >= OwnRecord.UpdatedAt) mustLeave = true;
@@ -540,7 +634,7 @@ public sealed partial class NearclipNode
                     changed.Add(r);
                 }
             }
-            else
+            else if (_store.Members.Count < Wire.MaxMembers)
             {
                 _store.Members[r.Id] = r;
                 _store.State.SessionAt.TryAdd(r.Id, Now());
@@ -571,9 +665,10 @@ public sealed partial class NearclipNode
         _store.State.GroupId = id;
         DiscardInactiveTransfers();
         _store.State.JoinedAt = Now();
-        // The clear marker, early pin changes and rotation bookkeeping belong to the old group (§12.2, §12.4, §12.8).
+        // The clear marker, early pin and folder changes and rotation bookkeeping belong to the old group (§12.2, §12.4, §12.8, §14.3).
         _store.State.Clear = null;
         _store.State.PendingPins.Clear();
+        _store.State.PendingFolders.Clear();
         _store.State.RekeyedAt = 0;
         _store.State.SessionAt.Clear();
         SetGroupKey(key);
@@ -585,7 +680,7 @@ public sealed partial class NearclipNode
     {
         if (announce)
         {
-            var me = OwnRecord with { Removed = true, UpdatedAt = Math.Max(Now(), OwnRecord.UpdatedAt + 1) };
+            var me = OwnRecord with { Removed = true, UpdatedAt = TimeOfChange(OwnRecord.UpdatedAt) };
             foreach (var s in _online.Values.ToList()) s.SendJson(Members([me]));
         }
         foreach (var s in _sessions.Where(x => x.Mode == PeerSession.SessionMode.Member).ToList())
@@ -701,7 +796,7 @@ public sealed partial class NearclipNode
         }
         var now = Now();
         var existing = _store.Members.GetValueOrDefault(pid);
-        rec = rec with { Id = pid, AddedAt = now, UpdatedAt = Math.Max(now, (existing?.UpdatedAt ?? 0) + 1), Removed = false };
+        rec = rec with { Id = pid, AddedAt = now, UpdatedAt = TimeOfChange(existing?.UpdatedAt ?? 0), Removed = false };
         var added = new List<MemberRecord> { rec };
         if (s.Merging) added.AddRange(s.OtherGroup.Where(m => m.Id != pid).Select(Incoming));
         MemberRecord Incoming(MemberRecord m)
@@ -710,7 +805,7 @@ public sealed partial class NearclipNode
             // Listed in both groups: the device may be in this one, so the token it uses here stays (§5.3).
             if (known is { Removed: false })
                 return (m.UpdatedAt > known.UpdatedAt ? m : known) with { HistoryToken = known.HistoryToken, AddedAt = known.AddedAt };
-            return m with { AddedAt = now, UpdatedAt = Math.Max(Math.Max(m.UpdatedAt, now), (known?.UpdatedAt ?? 0) + 1) };
+            return m with { AddedAt = now, UpdatedAt = Math.Max(m.UpdatedAt, TimeOfChange(known?.UpdatedAt ?? 0)) };
         }
         foreach (var m in added)
         {
@@ -854,7 +949,7 @@ public sealed partial class NearclipNode
         me = me with
         {
             Name = DeviceName, Platform = Platform, Model = _o.Model, App = _o.AppVersion, Removed = false, HistoryToken = s.HistoryToken,
-            UpdatedAt = Math.Max(Now(), me.UpdatedAt + 1),
+            UpdatedAt = TimeOfChange(me.UpdatedAt),
         };
         members[DeviceId] = me;
         _store.Members = members;

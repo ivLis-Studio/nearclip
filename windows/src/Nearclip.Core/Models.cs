@@ -23,11 +23,27 @@ public static class Wire
     public const long MaxBatchBytes = 200_000_000;
     /// <summary>Clamp for elapsed times on the wire (PROTOCOL.md §12.1).</summary>
     public const long MaxAgeMs = 30 * DayMs;
+    /// <summary>The latest time of a change that counts (PROTOCOL.md §0): the largest whole number every platform reads from JSON as it is.</summary>
+    public const long MaxTime = (1L << 53) - 1;
+    /// <summary>Deletions that are remembered (PROTOCOL.md §6.3), and members that are taken from other devices, removed ones included. More than
+    /// anybody has: they are here for a device that lists millions.</summary>
+    public const int MaxTombstones = 20_000;
+    public const int MaxMembers = 1000;
+    /// <summary>Ids in one <c>want</c> (PROTOCOL.md §6.2): Swift before 1.7 answers no more of them.</summary>
+    public const int MaxWanted = 500;
     /// <summary>A link to open on another device, in UTF-8 bytes (PROTOCOL.md §13.2).</summary>
     public const int MaxOpenUrl = 8192;
     /// <summary>Text recognized in an image, in UTF-8 bytes, and items per message (PROTOCOL.md §13.4).</summary>
     public const int MaxImageText = 8192;
     public const int MaxImageTextItems = 50;
+    /// <summary>A text that counts as a link, in UTF-8 bytes (PROTOCOL.md §14.3), and items per message about folders and titles
+    /// (§14.3, §14.4).</summary>
+    public const int MaxLink = 8192;
+    public const int MaxFolderItems = 200;
+    public const int MaxTitleItems = 50;
+
+    /// <summary>Whether the time of a change counts (PROTOCOL.md §0): of a pin, a folder, a rule, a deletion or a member record.</summary>
+    public static bool IsTime(long ts) => ts is > 0 and <= MaxTime;
 }
 
 /// <summary>A listener endpoint (<c>{"h":"192.168.0.12","p":45821}</c>).</summary>
@@ -57,7 +73,8 @@ public sealed record MemberRecord(
 /// <summary>Wire form of a clip (PROTOCOL.md §6.1). <see cref="Otp"/>: a verification code a phone found in a message
 /// (§6.7), offered rather than copied by the devices that receive it. <see cref="Html"/> and <see cref="Rtf"/> (b64u) are
 /// the same text with formatting (§12.5), <see cref="Sensitive"/> the kind of sensitive text the origin found (§12.6) and
-/// <see cref="Snippet"/> marks text the user saved in the app (§12.4).</summary>
+/// <see cref="Snippet"/> marks text the user saved in the app (§12.4). <see cref="App"/> is the name of the app it was copied
+/// from, and <see cref="Replaces"/> the id of the snippet this one is an edit of (§14.1).</summary>
 public sealed record Clip(
     string Id,
     long Ts,
@@ -76,7 +93,9 @@ public sealed record Clip(
     string? Html = null,
     string? Rtf = null,
     string? Sensitive = null,
-    bool? Snippet = null)
+    bool? Snippet = null,
+    string? App = null,
+    string? Replaces = null)
 {
     public bool IsImage => Kind == "image";
     public bool IsText => Kind == "text";
@@ -87,13 +106,18 @@ public sealed record Clip(
     public bool IsPinnable => !IsCode && !IsSensitive;
     public bool HasFormats => Html is not null || Rtf is not null;
     public bool IsAddressedTo(string device) => Recipients is null || Recipients.Contains(device) || Src == device;
+    /// <summary>Sent to this one device by hand: that goes there whatever its rule says (PROTOCOL.md §14.5).</summary>
+    public bool IsByHandFor(string device) => Receipt == true && Recipients is [var only] && only == device;
     public bool IsExpired(long now) => IsCode && (Ts <= now - 180_000 || Ts > now + 60_000);
 }
 
 /// <summary>A clip in local history. <see cref="GroupId"/> is the group it belongs to; <see cref="LocalOnly"/> clips
 /// (too large to sync) are never advertised. <see cref="PinTs"/> is the time of the last pin change (0: never, §12.4);
 /// <see cref="Refused"/> the reason the recipient of a manual clip gave for not taking it (§12.3);
-/// <see cref="ImageText"/> the text recognized in an image (§13.4; empty: it has none, null: not read yet).</summary>
+/// <see cref="ImageText"/> the text recognized in an image (§13.4; empty: it has none, null: not read yet).
+/// <see cref="Folder"/> is the folder it belongs to while it is pinned (empty: none) and <see cref="FolderTs"/> the time that
+/// changed last (0: never, §14.3), <see cref="Title"/> the title of the page behind a link (§14.4) and <see cref="RestoredAt"/>
+/// when the clip came back from a backup (§14.7). <see cref="Renewed"/>: it got a new id then, because the old one was deleted.</summary>
 public sealed record StoredClip(
     Clip Clip,
     string GroupId,
@@ -106,10 +130,22 @@ public sealed record StoredClip(
     bool? Delivered = null,
     long PinTs = 0,
     string? Refused = null,
-    string? ImageText = null)
+    string? ImageText = null,
+    string Folder = "",
+    long FolderTs = 0,
+    string? Title = null,
+    long? RestoredAt = null,
+    bool Renewed = false)
 {
-    public long OrderingTs => LocalOrder ?? Math.Min(Clip.Ts, ReceivedAt > 0 ? ReceivedAt : Clip.Ts);
+    /// <summary>When it was copied, in this device's clock. Within the times that count, whatever an older version stored.</summary>
+    public long OrderingTs => Math.Clamp(LocalOrder ?? Math.Min(Clip.Ts, ReceivedAt > 0 ? ReceivedAt : Clip.Ts), 0, Wire.MaxTime);
     public string Id => Clip.Id;
+
+    /// <summary>What retention and "Clear history" count from: a restored clip starts anew (§14.7).</summary>
+    public long AgesFrom => RestoredAt ?? OrderingTs;
+
+    /// <summary>The other devices never hear of it: too large to sync, or restored and not pinned since (§14.7).</summary>
+    public bool StaysHere => LocalOnly || (RestoredAt is not null && PinTs == 0);
 
     /// <summary>When the clip goes away on its own: a code (§11) or sensitive text (§12.6); null for other clips.</summary>
     public long? ExpiresAt => Clip.IsCode ? Clip.Ts + 180_000 : Clip.IsSensitive ? OrderingTs + Wire.SensitiveLifetimeMs : null;
@@ -120,8 +156,11 @@ public sealed record StoredClip(
 public sealed record IdTs(string Id, long Ts);
 
 /// <summary>An entry of <c>inv.clips</c>: <see cref="AgeMs"/> for <c>clear1</c> peers (§12.2), pin state for <c>pin1</c> peers (§12.4),
-/// <see cref="Read"/> (<c>txt</c>) for <c>imgtext1</c> peers: the image's text is known (§13.4).</summary>
-public sealed record InvEntry(string Id, long Ts, long? AgeMs = null, bool? Pinned = null, long? PinTs = null, bool? Read = null);
+/// <see cref="Read"/> (<c>txt</c>) for <c>imgtext1</c> peers: the image was read, and whether it has a text (§13.4), <see cref="Image"/>
+/// (<c>k</c>): it is an image (§14.1), the folder for <c>folder1</c> peers (§14.3) and <see cref="Titled"/> (<c>ttl</c>) for
+/// <c>title1</c> peers: the link has a title (§14.4).</summary>
+public sealed record InvEntry(string Id, long Ts, long? AgeMs = null, bool? Pinned = null, long? PinTs = null, bool? Read = null, bool? Image = null,
+    string? Folder = null, long? FolderTs = null, bool? Titled = null);
 
 /// <summary>Local storage shown in Settings (PROTOCOL.md §12.9).</summary>
 public sealed record StorageUsage(int Files, long FileBytes, int Images, long ImageBytes);
@@ -232,10 +271,21 @@ public abstract record NodeEvent
     /// that is newer than anything copied here, i.e. it should go to the system clipboard.</summary>
     public sealed record ClipAdded(StoredClip Clip, bool Live, bool Apply, bool Local) : NodeEvent;
     public sealed record FileTransfersChanged : NodeEvent;
+    /// <summary>A file another device sent arrived. The files of a copied batch are reported together, by <see cref="BatchCompleted"/>.</summary>
+    public sealed record FileReceived(FileTransfer File) : NodeEvent;
     /// <summary>Progress of a live image from another device (PROTOCOL.md §6.6).</summary>
     public sealed record TransferChanged(IncomingTransfer Transfer) : NodeEvent;
     public sealed record ClipsDeleted(IReadOnlyList<string> Ids) : NodeEvent;
     public sealed record ClipUpdated(StoredClip Clip) : NodeEvent;
+    /// <summary>These clips are in another folder now, or in none, by a change here or on another device (PROTOCOL.md §14.3).</summary>
+    public sealed record FoldersChanged(IReadOnlyList<StoredClip> Clips) : NodeEvent;
+    /// <summary>These links have a title now (PROTOCOL.md §14.4).</summary>
+    public sealed record TitlesStored(IReadOnlyList<StoredClip> Clips) : NodeEvent;
+    /// <summary>What the devices of the group get changed: the rules of all of them (PROTOCOL.md §14.5).</summary>
+    public sealed record RulesChanged(IReadOnlyList<RuleItem> Rules) : NodeEvent;
+    /// <summary>A backup was restored (PROTOCOL.md §14.7). The new and newly pinned clips are not reported one by one: read the
+    /// history again.</summary>
+    public sealed record Restored(RestoreResult Result) : NodeEvent;
     /// <summary>A clip made on this device went out to <paramref name="Devices"/> connected devices.</summary>
     public sealed record Sent(string ClipId, int Devices) : NodeEvent;
     /// <param name="Repair">Members that need pairing again (<c>rekey</c> or <c>mismatch</c>, PROTOCOL.md §12.8).</param>
@@ -302,4 +352,6 @@ public sealed record NodeSnapshot(
     /// <summary>Battery levels of connected members (PROTOCOL.md §13.3).</summary>
     IReadOnlyDictionary<string, BatteryStatus> Batteries,
     /// <summary>Members that follow a merge the next time they connect (PROTOCOL.md §5.3).</summary>
-    IReadOnlySet<string> Waiting);
+    IReadOnlySet<string> Waiting,
+    /// <summary>What the devices of the group get (PROTOCOL.md §14.5).</summary>
+    IReadOnlyList<RuleItem> Rules);

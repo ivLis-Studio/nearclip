@@ -27,6 +27,12 @@ public struct FileTransfer: Codable, Identifiable, Sendable {
     public var batchTotal: Int64? = nil
     /// When the batch was copied, in this device's clock.
     public var copiedAt: Int64? = nil
+    /// The user took it while it would use mobile data, so it goes on there (§14.6).
+    var overMobile: Bool? = nil
+    /// Where it went: Nearclip keeps no copy of a file in the folder the user chose for received files (DESIGN.md §9.13).
+    public var savedTo: String? = nil
+    /// When it was complete.
+    public var arrived: Date? = nil
     public var inLibrary: Bool { !outgoing && status == .completed && savedLocally != false && bytes >= 0 }
     public var terminal: Bool { [.completed, .declined, .cancelled, .failed].contains(status) }
 }
@@ -89,13 +95,13 @@ final class FileTransfers {
     static func name(_ value: String) -> String {
         let base = value.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last ?? "File"
         // Composed (NFC): macOS file URLs carry decomposed names, which other systems show as loose jamo.
-        let safe = String(String(base).precomposedStringWithCanonicalMapping.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+        let safe = String(String(base).composed.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return safe.isEmpty || safe == "." || safe == ".." ? "File" : String(safe.unicodeScalars.prefix(160))
     }
 
     func hasCapacity(group: String) -> Bool {
-        let receipts = items.values.filter { ($0.bytes < 0 || $0.hidden == true) && !$0.inLibrary }.sorted { $0.created > $1.created }
+        let receipts = items.values.filter { ($0.bytes < 0 || $0.hidden == true || $0.savedTo != nil) && !$0.inLibrary }.sorted { $0.created > $1.created }
         for old in receipts.dropFirst(Self.retainedReceipts) { remove(old) }
         return items.values.filter { $0.group == group && !$0.terminal }.count < Self.capacity
     }

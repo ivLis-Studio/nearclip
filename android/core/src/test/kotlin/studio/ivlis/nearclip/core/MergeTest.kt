@@ -2,7 +2,6 @@ package studio.ivlis.nearclip.core
 
 import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.MemberCheck
-import studio.ivlis.nearclip.core.engine.PairPromptInfo
 import studio.ivlis.nearclip.core.engine.Persistence
 import studio.ivlis.nearclip.core.store.FileStore
 import java.util.concurrent.CompletableFuture
@@ -21,30 +20,6 @@ class MergeTest : EngineTest() {
     private fun Node.offline(from: Node) {
         stop()
         from.until("$name offline") { id !in from.engine.snapshot().online }
-    }
-
-    /** [a] starts by code; returns the prompt [b] shows. */
-    private fun offer(a: Node, b: Node): PairPromptInfo {
-        a.mark(); b.mark()
-        a.engine.pairWithCode(listOf(b.endpoint))
-        return b.await<EngineEvent.PairPrompt>("prompt") { it is EngineEvent.PairPrompt }.prompt
-    }
-
-    /** What [a] shows once [b] agreed. */
-    private fun confirmation(a: Node): EngineEvent.PairSas =
-        a.await("confirmation") { it is EngineEvent.PairSas && it.confirmOffer }
-
-    /** [a]'s group stays, and [b] moves with its group. */
-    private fun merge(a: Node, b: Node): PairPromptInfo {
-        val prompt = offer(a, b)
-        assertTrue(prompt.merge)
-        b.engine.answerPairPrompt(true)
-        val sas = confirmation(a)
-        assertTrue(sas.merge)
-        assertEquals(prompt.sas, sas.sas)
-        a.engine.confirmOffer(sas.sas)
-        for ((node, peer) in listOf(a to b, b to a)) node.await<EngineEvent.Paired>("paired") { it is EngineEvent.Paired && it.peerId == peer.id }
-        return prompt
     }
 
     private fun delivers(from: Node, to: Node, text: String) {

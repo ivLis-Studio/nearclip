@@ -45,7 +45,7 @@ private fun round(x: Double): Int = floor(x + 0.5).toInt()
  */
 object TextTools {
     /** Whitespace as the reference sees it, spelled out because \s differs between the JVM and Android. */
-    private const val WS = "\\t-\\r\\x1C-\\x20\\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000"
+    internal const val WS = "\\t-\\r\\x1C-\\x20\\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000"
 
     private fun isSpace(c: Char) = c.isWhitespace() || c == '\u0085'
 

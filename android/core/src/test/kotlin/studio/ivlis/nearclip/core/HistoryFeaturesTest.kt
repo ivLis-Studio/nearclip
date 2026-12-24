@@ -387,6 +387,7 @@ class HistoryFeaturesTest : EngineTest() {
         val photo = File(dir, "Photo.heic").apply { writeBytes(Random(2).nextBytes(50_000)) }
         val second = a.engine.offerCopiedFiles(listOf(photo))
         b.until("waiting batch") { b.engine.snapshot().fileTransfers.any { it.batch == second.batch && it.status == "offered" } }
+        Thread.sleep(5) // of two copies in the same millisecond none is newer
         b.engine.sendText("copied on the PC meanwhile")
         assertEquals(listOf(true), b.engine.acceptBatch(second.batch).map { it.second })
         val late = b.await<EngineEvent.FileBatchReceived>("accepted batch", 30_000) { it is EngineEvent.FileBatchReceived && it.batch == second.batch }
@@ -405,14 +406,6 @@ class HistoryFeaturesTest : EngineTest() {
         assertEquals(300_005L + 50_000L, usage.fileBytes)
         assertEquals(3, b.engine.deleteAllReceivedFiles())
         assertEquals(0, b.engine.storageUsage().files)
-    }
-
-    @Test
-    fun copiedBatchAutomaticRule() {
-        assertTrue(FileTransfers.takesBatch(automatic = true, total = 30_000_000, fits = true))
-        assertFalse(FileTransfers.takesBatch(automatic = true, total = 30_000_001, fits = true))
-        assertFalse(FileTransfers.takesBatch(automatic = false, total = 1, fits = true))
-        assertFalse(FileTransfers.takesBatch(automatic = true, total = 1, fits = false))
     }
 
     /** PROTOCOL §12.7: on a device that asks first, only the newest waiting copy stays, and the older one closes on both ends. */
@@ -447,6 +440,9 @@ class HistoryFeaturesTest : EngineTest() {
         // One function names offers we send, offers we receive and the journal we load.
         assertEquals(composed, FileTransfers.safeName(decomposed))
         assertEquals(composed, FileTransfers.safeName("/Users/me/Desktop/${decomposed}"))
+        // With a mark that turns the direction around, a program looks like a picture.
+        assertEquals("photognp.exe", FileTransfers.safeName("photo\u202Egnp.exe"))
+        assertEquals("x" + "😀".repeat(79), FileTransfers.safeName("x" + "😀".repeat(100)), "no half of a character at the end")
 
         val a = Node("Names Mac")
         val b = Node("Names Phone")

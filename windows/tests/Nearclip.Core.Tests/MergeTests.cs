@@ -124,6 +124,27 @@ public sealed class MergeTests : IDisposable
         Assert.All(peers, p => Assert.False(p.Saw<NodeEvent.Left>()));
     }
 
+    /// <summary>Everybody keeps what either group said about its devices (PROTOCOL.md §14.5).</summary>
+    [Fact]
+    public void Rules_OfBothGroups_HoldInTheNewOne()
+    {
+        var (x, a, b, y) = (Peer("Windows"), Peer("A"), Peer("B"), Peer("Phone"));
+        TestPeer[] peers = [x, a, b, y];
+        Pair(x, a);
+        Pair(y, b);
+        var rules = new Dictionary<string, DeviceRule>
+        {
+            [x.Id] = new([RuleKind.Link]), [b.Id] = new(null, new RuleTimes([1, 2], 0, 60)), [y.Id] = new([]),
+        };
+        a.Node.SetRule(x.Id, rules[x.Id]);
+        b.Node.SetRule(b.Id, rules[b.Id]);
+        y.Node.SetRule(y.Id, rules[y.Id]);
+        Until(() => x.Node.Rules.Count == 1 && b.Node.Rules.Count == 2 && y.Node.Rules.Count == 2, "rules in both groups");
+        Merge(a, b);
+        Until(() => peers.All(p => p.Node.Rules.Count == 3), "all rules everywhere", 30);
+        Assert.All(peers, p => Assert.All(rules, r => Assert.Equal(r.Value, p.Node.RuleFor(r.Key))));
+    }
+
     /// <summary>The key of the group that was left opens nothing once somebody who knows it is removed.</summary>
     [Fact]
     public void RemovingAMemberOfTheOldGroup_DropsItsKey()

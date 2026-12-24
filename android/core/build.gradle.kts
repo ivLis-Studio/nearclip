@@ -33,6 +33,9 @@ tasks.test {
     systemProperty("nearclip.sensitiveVectors", rootProject.file("../spec/sensitive-vectors.json").absolutePath)
     systemProperty("nearclip.textTools", rootProject.file("../spec/text-tools.json").absolutePath)
     systemProperty("nearclip.imageLocationVectors", rootProject.file("../spec/image-location-vectors.json").absolutePath)
+    systemProperty("nearclip.groupRules", rootProject.file("../spec/group-rules.json").absolutePath)
+    systemProperty("nearclip.linkTitles", rootProject.file("../spec/link-titles.json").absolutePath)
+    systemProperty("nearclip.backupVectors", rootProject.file("../spec/backup-vectors.json").absolutePath)
     testLogging {
         events("passed", "failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

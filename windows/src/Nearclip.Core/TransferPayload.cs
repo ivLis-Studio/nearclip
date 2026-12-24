@@ -15,6 +15,14 @@ internal sealed class TransferPayload(string root, byte[] key)
 
     public bool Exists(string id) => File.Exists(SealedPath(id)) || File.Exists(LegacyPath(id));
 
+    /// <summary>The files here that belong to none of these ids, and what was being stored when the PC was switched off.</summary>
+    public string[] Others(IReadOnlySet<string> ids) => Directory.EnumerateFiles(root).Where(path => Path.GetExtension(path) switch
+    {
+        ".sealed" or ".data" => !ids.Contains(Path.GetFileNameWithoutExtension(path)),
+        ".part" => true,
+        _ => false,
+    }).ToArray();
+
     public void Delete(string id)
     {
         lock (_migration)
@@ -24,7 +32,8 @@ internal sealed class TransferPayload(string root, byte[] key)
         }
     }
 
-    static void DeletePath(string path)
+    /// <summary>Deletes a file nobody needs any more, if that is possible right now.</summary>
+    internal static void DeletePath(string path)
     {
         try { File.Delete(path); }
         catch (IOException) { }

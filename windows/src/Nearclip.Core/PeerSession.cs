@@ -8,14 +8,49 @@ using static Nearclip.Core.WireJson;
 
 namespace Nearclip.Core;
 
-internal sealed class PendingBlob(Clip clip, bool live, long order, (bool Pinned, long Ts)? pin)
+/// <summary>The pin state (PROTOCOL.md §12.4) and folder (§14.3) that came with a clip.</summary>
+internal sealed record ClipState((bool Pinned, long Ts)? Pin, (string Name, long Ts)? Folder);
+
+internal sealed class PendingBlob(Clip clip, bool live, long order, ClipState state)
 {
     public Clip Clip { get; } = clip;
     public bool Live { get; } = live;
     public long Order { get; } = order;
-    public (bool Pinned, long Ts)? Pin { get; } = pin;
-    public MemoryStream Data { get; } = new((int)Math.Min(clip.Size ?? 0, Wire.MaxImage));
-    public uint Next { get; set; }
+    public ClipState State { get; } = state;
+    /// <summary>The picture as far as it is here. The memory for all of it comes with the first piece: anything can be announced.</summary>
+    public byte[] Data { get; private set; } = [];
+    public int Received { get; private set; }
+    public uint Next { get; private set; }
+    /// <summary>When the last piece came.</summary>
+    public DateTime Updated { get; private set; }
+
+    public void Append(ReadOnlySpan<byte> piece)
+    {
+        if (Next == 0) Data = new byte[Clip.Size ?? 0];
+        piece.CopyTo(Data.AsSpan(Received));
+        Received += piece.Length;
+        Next++;
+        Updated = DateTime.UtcNow;
+    }
+}
+
+/// <summary>The clips a peer still gets, in order and each one once.</summary>
+internal sealed class ClipBacklog
+{
+    readonly Queue<string> _ids = new();
+    readonly HashSet<string> _waiting = [];
+
+    public void Add(string id)
+    {
+        if (_waiting.Add(id)) _ids.Enqueue(id);
+    }
+
+    public string? Next()
+    {
+        if (!_ids.TryDequeue(out var id)) return null;
+        _waiting.Remove(id);
+        return id;
+    }
 }
 
 internal sealed record PairAcceptInfo(string GroupId, byte[] Key, MemberRecord Device, List<MemberRecord> Members);
@@ -64,6 +99,7 @@ internal sealed class PeerSession
     Task _readTask = Task.CompletedTask;
     bool _closed;
     bool _closing;
+    long _queued;
     int _socketDisposed;
 
     public SessionRole Role { get; }
@@ -98,6 +134,10 @@ internal sealed class PeerSession
     public bool SupportsOpen { get; private set; }
     public bool SupportsStatus { get; private set; }
     public bool SupportsImageText { get; private set; }
+    /// <summary>PROTOCOL.md §14.1: folders, titles of links, what a device gets.</summary>
+    public bool SupportsFolders { get; private set; }
+    public bool SupportsTitles { get; private set; }
+    public bool SupportsRules { get; private set; }
     /// <summary>The battery level the peer was told last, and when (§13.3).</summary>
     public (BatteryStatus Battery, long At)? SentBattery { get; set; }
     public string? PeerId { get; private set; }
@@ -130,6 +170,9 @@ internal sealed class PeerSession
     public Action<PairOutcome>? OnPairResult { get; set; }
     public Dictionary<string, PendingBlob> PendingBlobs { get; } = new();
     public HashSet<string> SkipBlobs { get; } = new();
+    /// <summary>History clips this peer still gets, and the bytes that wait to be written (see <see cref="NearclipNode.SendBacklog"/>).</summary>
+    public ClipBacklog Backlog { get; } = new();
+    public long Queued => Interlocked.Read(ref _queued);
     public DateTime LastSent { get; private set; } = DateTime.UtcNow;
     public DateTime LastReceived { get; private set; } = DateTime.UtcNow;
     public NearclipException? CloseError { get; private set; }
@@ -242,6 +285,8 @@ internal sealed class PeerSession
             await foreach (var f in _outbox.Reader.ReadAllAsync().ConfigureAwait(false))
             {
                 await stream.WriteAsync(f.Bytes).ConfigureAwait(false);
+                var left = Interlocked.Add(ref _queued, -f.Bytes.Length);
+                if (left < NearclipNode.BacklogBytes && left + f.Bytes.Length >= NearclipNode.BacklogBytes) _node.Q.Post(() => _node.SendBacklog(this));
                 if (f.CloseAfter) _node.Q.Post(() => Finish(null));
             }
             // Orderly close: FIN after everything queued, then wait briefly for the peer to close its side.
@@ -285,7 +330,6 @@ internal sealed class PeerSession
         }
         _send?.Dispose();
         _eph.Dispose();
-        foreach (var p in PendingBlobs.Values) p.Data.Dispose();
         PendingBlobs.Clear();
         if (OnPairResult is { } cb)
         {
@@ -328,6 +372,7 @@ internal sealed class PeerSession
         catch (NearclipException e) { _node.LogMessage("dropping frame: " + e.Message); return; }
         LastSent = DateTime.UtcNow;
         if (thenClose) _closing = true;
+        Interlocked.Add(ref _queued, frame.Length);
         _outbox.Writer.TryWrite(new OutFrame(frame, thenClose));
     }
 
@@ -737,6 +782,9 @@ internal sealed class PeerSession
                     SupportsOpen = HasFeature(o, "open1");
                     SupportsStatus = HasFeature(o, "status1");
                     SupportsImageText = HasFeature(o, "imgtext1");
+                    SupportsFolders = HasFeature(o, "folder1");
+                    SupportsTitles = HasFeature(o, "title1");
+                    SupportsRules = HasFeature(o, "rules1");
                     _node.SessionWelcome(this, PeerRecord, ReadMembers(o, "members"), ReadEndpoints(o, "addrs"));
                     return;
                 }

@@ -1,5 +1,6 @@
 // Headless Nearclip peer for cross-implementation tests (PROTOCOL.md §9).
 //   Nearclip.Cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]] [--platform <pf>]
+//                [--app-version <version>] [--local-time <weekday>,<minute>,<second>]
 // One JSON event per line on stdout, one JSON command per line on stdin, free-form log on stderr.
 using System.Buffers;
 using System.Text;
@@ -13,7 +14,9 @@ var port = 0;
 string? tailnetDir = null;
 string? tailnetControl = null;
 var platform = "cli";
-var appVersion = "1.4.0";
+var appVersion = "1.7.0";
+// What this device's clock is ahead of the real one, for the hours of a rule (PROTOCOL.md §14.5).
+var clockShift = TimeSpan.Zero;
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
@@ -26,6 +29,8 @@ for (var i = 0; i < args.Length; i++)
         // Demo flag, like the Swift CLI: look like that kind of device.
         case "--platform" when i + 1 < args.Length: platform = args[++i]; break;
         case "--app-version" when i + 1 < args.Length: appVersion = args[++i]; break;
+        case "--local-time" when i + 1 < args.Length && args[i + 1].Split(',') is [var day, var minute, var second] &&
+            int.TryParse(day, out var d) && int.TryParse(minute, out var m) && int.TryParse(second, out var s): i++; clockShift = ShiftTo(d, m, s); break;
         default: Usage(); break;
     }
 }
@@ -54,8 +59,9 @@ void Emit(Action<Utf8JsonWriter> body)
 
 void Log(string s) => Console.Error.WriteLine(s);
 
-void WriteClip(Utf8JsonWriter w, Clip c, bool? live, bool pinned = false)
+void WriteClip(Utf8JsonWriter w, StoredClip sc, bool? live)
 {
+    var c = sc.Clip;
     w.WriteString("id", c.Id);
     w.WriteString("src", c.Src);
     w.WriteString("kind", c.Kind);
@@ -71,7 +77,12 @@ void WriteClip(Utf8JsonWriter w, Clip c, bool? live, bool pinned = false)
     if (c.Rtf is not null) w.WriteString("rtf", c.Rtf);
     if (c.IsSensitive) w.WriteString("sensitive", c.Sensitive);
     if (c.IsSnippet) w.WriteBoolean("snippet", true);
-    if (pinned) w.WriteBoolean("pinned", true);
+    if (sc.Pinned) w.WriteBoolean("pinned", true);
+    // Section 14 additions.
+    if (c.App is not null) w.WriteString("app", c.App);
+    if (c.Replaces is not null) w.WriteString("replaces", c.Replaces);
+    if (sc.Folder.Length > 0) w.WriteString("folder", sc.Folder);
+    if (sc.Title is not null) w.WriteString("title", sc.Title);
 }
 
 void WriteMembers(Utf8JsonWriter w, IEnumerable<MemberRecord> members, IReadOnlyDictionary<string, string>? repair)
@@ -111,6 +122,7 @@ try
             Path.Combine(Path.GetFullPath(tailnetDir), "tailnet.log"), TestMode: tailnetControl is not null),
         // A member that missed a key rotation counts as needing pairing again at once (PROTOCOL.md §12.8).
         RepairGrace = TimeSpan.Zero,
+        LocalTime = ms => DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime + clockShift,
     });
 }
 catch (Exception e)
@@ -118,6 +130,8 @@ catch (Exception e)
     Log("init failed: " + e);
     return 1;
 }
+
+void EmitRules(IReadOnlyList<RuleItem> rules) => Emit(w => { w.WriteString("ev", "rules"); WireJson.WriteRules(w, rules); });
 
 void EmitTailnet(TailnetStatus st) => Emit(w =>
 {
@@ -203,8 +217,17 @@ node.Event += ev =>
         case NodeEvent.ClipUpdated { Clip: { ImageText: { } imageText } read } when imagesRead.Add(read.Id):
             Emit(w => { w.WriteString("ev", "image_text"); w.WriteString("id", read.Id); w.WriteString("text", imageText); });
             break;
+        case NodeEvent.FoldersChanged f:
+            foreach (var c in f.Clips) Emit(w => { w.WriteString("ev", "folder"); w.WriteString("id", c.Id); w.WriteString("name", c.Folder); });
+            break;
+        case NodeEvent.TitlesStored t:
+            foreach (var c in t.Clips) Emit(w => { w.WriteString("ev", "title"); w.WriteString("id", c.Id); w.WriteString("title", c.Title); });
+            break;
+        case NodeEvent.RulesChanged r:
+            EmitRules(r.Rules);
+            break;
         case NodeEvent.ClipAdded { Local: false } a:
-            Emit(w => { w.WriteString("ev", "clip"); w.WriteBoolean("apply", a.Apply); WriteClip(w, a.Clip.Clip, a.Live, a.Clip.Pinned); });
+            Emit(w => { w.WriteString("ev", "clip"); w.WriteBoolean("apply", a.Apply); WriteClip(w, a.Clip, a.Live); });
             break;
         case NodeEvent.TransferChanged tc:
             Emit(w =>
@@ -311,6 +334,9 @@ void Handle(string cmd, JsonElement o)
         case "text_tools":
             RunTextTool(o);
             break;
+        case "vector":
+            RunVector(o);
+            break;
         case "ticket":
             node.CreateTicket();
             break;
@@ -348,7 +374,7 @@ void Handle(string cmd, JsonElement o)
             // Formats travel with the clip (§12.5); the CLI always runs the sensitive-text detector (§12.6).
             if (WireJson.Str(o, "text") is { } text)
                 node.SendText(text, WireJson.Bool(o, "otp") == true, WireJson.Str(o, "peer"), WireJson.Bool(o, "receipt") == true,
-                    WireJson.Str(o, "html"), B64u.Decode(WireJson.Str(o, "rtf")), detectSensitive: true);
+                    WireJson.Str(o, "html"), B64u.Decode(WireJson.Str(o, "rtf")), detectSensitive: true, app: WireJson.Str(o, "app"));
             break;
         case "clear":
             node.ClearHistory();
@@ -360,6 +386,46 @@ void Handle(string cmd, JsonElement o)
             if (WireJson.Str(o, "text") is { } snippetText && node.SaveSnippet(snippetText) is { } snippet)
                 Emit(w => { w.WriteString("ev", "snippet"); w.WriteString("id", snippet.Id); });
             else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "snippet needs text"); });
+            break;
+        case "edit_snippet":
+            if (WireJson.Str(o, "id") is { } editedId && WireJson.Str(o, "text") is { } editedText && node.EditSnippet(editedId, editedText) is { } edited)
+                Emit(w => { w.WriteString("ev", "snippet"); w.WriteString("id", edited.Id); });
+            else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "edit_snippet needs the id of a snippet and text"); });
+            break;
+        case "folder":
+            node.SetFolder(WireJson.Arr(o, "ids").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!), WireJson.Str(o, "name") ?? "");
+            break;
+        case "title":
+            if (WireJson.Str(o, "id") is not { } linkId || WireJson.Str(o, "title") is not { } title || !node.SetTitle(linkId, title))
+                Log("title: no such link, or it has a title already");
+            break;
+        case "rule":
+            if (WireJson.Str(o, "device") is { } device && GroupRules.CleanRule(o) is { } rule) node.SetRule(device, rule);
+            else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "rule needs device, and valid kinds and when"); });
+            break;
+        case "rules":
+            EmitRules(node.Rules);
+            break;
+        case "local_time":
+            clockShift = WireJson.Long(o, "weekday") is { } weekday
+                ? ShiftTo((int)weekday, (int)(WireJson.Long(o, "minute") ?? 0), (int)(WireJson.Long(o, "second") ?? 0)) : TimeSpan.Zero;
+            break;
+        case "retention":
+            node.SetRetention((int)(WireJson.Long(o, "text") ?? 0), (int)(WireJson.Long(o, "images") ?? 0));
+            break;
+        case "auto_receive":
+            node.SetAutoReceive(WireJson.Long(o, "wifi"), WireJson.Long(o, "mobile"));
+            break;
+        case "metered":
+            node.SetMetered(WireJson.Bool(o, "on") ?? true, everySession: true);
+            break;
+        case "backup":
+            if (WireJson.Str(o, "path") is { } backupPath && WireJson.Str(o, "password") is { } newPassword) Backup(backupPath, newPassword, WireJson.Bool(o, "images") ?? true);
+            else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "backup needs path and password"); });
+            break;
+        case "restore":
+            if (WireJson.Str(o, "path") is { } backupFile && WireJson.Str(o, "password") is { } password) Restore(backupFile, password);
+            else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "restore needs path and password"); });
             break;
         case "copy_files":
         {
@@ -451,7 +517,7 @@ void Handle(string cmd, JsonElement o)
                     w.WriteStartObject();
                     w.WriteString("id", file.Id); w.WriteString("peer", file.Peer); w.WriteString("name", file.Name);
                     w.WriteNumber("size", file.Size); w.WriteNumber("bytes", file.Bytes); w.WriteString("status", file.Status);
-                    w.WriteBoolean("inLibrary", file.InLibrary); w.WriteBoolean("hidden", file.Hidden); w.WriteString("wait", file.WaitReason ?? "");
+                    w.WriteBoolean("inLibrary", file.InLibrary); w.WriteBoolean("hidden", file.Hidden); w.WriteString("wait", file.WaitReason);
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
@@ -515,10 +581,11 @@ void Handle(string cmd, JsonElement o)
                 foreach (var c in clips)
                 {
                     w.WriteStartObject();
-                    WriteClip(w, c.Clip, null, c.Pinned);
+                    WriteClip(w, c, null);
                     if (c.Delivered == true) w.WriteBoolean("delivered", true);
                     if (c.Refused is not null) w.WriteString("refused", c.Refused);
                     if (c.ImageText is not null) w.WriteString("imageText", c.ImageText);
+                    if (c.RestoredAt is not null) w.WriteBoolean("restored", true);
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
@@ -635,6 +702,90 @@ void RunTextTool(JsonElement o)
     }
     if (result is null) Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "text_tools needs fn (link, color, fill or actions) and its fields"); });
     else Emit(w => { w.WriteString("ev", "text_tools"); w.WritePropertyName("out"); result(w); });
+}
+
+/// <summary>How far the clock has to move to show this moment of the week (weekday 1 is Monday).</summary>
+static TimeSpan ShiftTo(int weekday, int minute, int second)
+{
+    var now = DateTime.Now;
+    var monday = now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
+    return monday.AddDays(weekday - 1).AddMinutes(minute).AddSeconds(second) - now;
+}
+
+void Backup(string path, string password, bool images)
+{
+    try
+    {
+        var made = node.SaveBackup(path, password, images);
+        Emit(w => { w.WriteString("ev", "backup"); w.WriteNumber("clips", made.Clips); w.WriteNumber("images", made.Images); });
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    {
+        Emit(w => { w.WriteString("ev", "backup"); w.WriteString("error", e.Message); });
+    }
+}
+
+void Restore(string path, string password)
+{
+    try
+    {
+        using var backup = NearclipNode.ReadBackup(File.OpenRead(path), password);
+        var result = node.RestoreBackup(backup);
+        Emit(w =>
+        {
+            w.WriteString("ev", "restored");
+            w.WriteNumber("added", result.Added); w.WriteNumber("known", result.Known); w.WriteNumber("skipped", result.Skipped);
+        });
+    }
+    catch (Exception e) when (e is BackupException or IOException or UnauthorizedAccessException)
+    {
+        var error = e is BackupException { Error: var reason } ? reason : BackupError.Damaged;
+        Emit(w => { w.WriteString("ev", "restored"); w.WriteString("error", error.ToString().ToLowerInvariant()); });
+    }
+}
+
+void RunVector(JsonElement o)
+{
+    var text = WireJson.Str(o, "text") ?? "";
+    int Number(string key) => (int)(WireJson.Long(o, key) ?? 0);
+    Action<Utf8JsonWriter>? result = null;
+    switch (WireJson.Str(o, "fn"))
+    {
+        case "folder_name":
+            result = w => w.WriteStringValue(GroupRules.FolderName(text));
+            break;
+        case "is_link":
+            result = w => w.WriteBooleanValue(GroupRules.IsLink(text));
+            break;
+        case "to_read":
+            result = w => w.WriteStringValue(LinkTitles.AddressToRead(text));
+            break;
+        case "clean_rule" when WireJson.Prop(o, "rule") is { } given:
+            var clean = GroupRules.CleanRule(given);
+            result = w =>
+            {
+                if (clean is null) { w.WriteNullValue(); return; }
+                w.WriteStartObject();
+                WireJson.WriteRule(w, clean);
+                w.WriteEndObject();
+            };
+            break;
+        case "allows" when WireJson.Prop(o, "rule") is { } ruled && GroupRules.CleanRule(ruled) is { } rule && Enum.TryParse<RuleKind>(WireJson.Str(o, "kind"), ignoreCase: true, out var kind):
+            result = w => w.WriteBooleanValue(GroupRules.Allows(rule, kind, Number("weekday"), Number("minute"), Number("slack")));
+            break;
+        case "reception":
+            result = w => w.WriteStringValue(GroupRules.Reception(WireJson.Long(o, "size") ?? 0, WireJson.Bool(o, "metered") == true, WireJson.Long(o, "wifi"),
+                WireJson.Long(o, "mobile")).ToString().ToLowerInvariant());
+            break;
+        case "older" when WireJson.Str(o, "than") is { } than:
+            result = w => w.WriteBooleanValue(GroupRules.IsOlder(WireJson.Str(o, "app"), than));
+            break;
+        case "page_title" when B64u.Decode(WireJson.Str(o, "body")) is { } body:
+            result = w => w.WriteStringValue(LinkTitles.PageTitle(body, WireJson.Str(o, "type")));
+            break;
+    }
+    if (result is null) Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "vector needs fn and its arguments"); });
+    else Emit(w => { w.WriteString("ev", "vector"); w.WritePropertyName("out"); result(w); });
 }
 
 static void Usage()

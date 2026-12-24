@@ -6,19 +6,26 @@ using static Nearclip.Core.WireJson;
 namespace Nearclip.Core;
 
 /// <summary>A file transfer (PROTOCOL.md §6.8). <see cref="Batch"/>, <see cref="BatchCount"/>, <see cref="BatchTotal"/> and
-/// <see cref="CopiedAt"/> (this device's clock) describe the copied batch it belongs to (§12.7), if any.</summary>
+/// <see cref="CopiedAt"/> (this device's clock) describe the copied batch it belongs to (§12.7), if any.
+/// <see cref="WaitReason"/> says why nothing moves: <c>policy</c>, <c>peer_policy</c>, <c>wifi</c> (§14.6) or <c>stalled</c>.
+/// <see cref="SavedTo"/> is where a received file went that Nearclip does not keep itself, and <see cref="OverMobile"/> that the user
+/// took it although it uses mobile data.</summary>
 public sealed record FileTransfer(string Id, string Peer, string Group, string Name, long Size, string Sha,
     bool Outgoing, long Created, string Status, long Bytes = 0,
     bool Hidden = false, bool SavedLocally = true, string? PayloadId = null, string? WaitReason = null,
-    string? Batch = null, int BatchCount = 0, long BatchTotal = 0, long CopiedAt = 0)
+    string? Batch = null, int BatchCount = 0, long BatchTotal = 0, long CopiedAt = 0, string? SavedTo = null, bool OverMobile = false)
 {
     internal string StorageId => PayloadId ?? Id;
     public bool InLibrary => !Outgoing && Status == "completed" && SavedLocally && Bytes >= 0;
     public bool Terminal => Status is "completed" or "declined" or "cancelled" or "failed";
+    /// <summary>What Nearclip stores of it is still read or written. A file that was not sent can be tried again.</summary>
+    internal bool NeedsStorage => InLibrary || !Terminal || (Outgoing && Status == "failed");
 }
 
 public sealed partial class NearclipNode
 {
+    /// <summary>A copied image up to this size goes as a clip, also during catch-up (PROTOCOL.md §7). A larger one is sent as a
+    /// file.</summary>
     public const int AutomaticTransferLimit = 30_000_000;
     const long FileSizeLimit = (1L << 32) * Wire.ChunkSize;
     const int FileJournalCapacity = 200;
@@ -33,6 +40,9 @@ public sealed partial class NearclipNode
     TransferPayload _payloads = null!;
     LocalVault? _fileVault;
     bool _autoReceiveCopiedFiles = true;
+    /// <summary>The largest sizes taken without asking (PROTOCOL.md §14.6), null for any.</summary>
+    long? _wifiLimit = 30_000_000, _mobileLimit = 10_000_000;
+    bool _metered, _everySessionMetered;
     readonly HashSet<string> _reportedBatches = new(StringComparer.Ordinal);
 
     void LoadTransfers()
@@ -44,10 +54,13 @@ public sealed partial class NearclipNode
         foreach (var item in JsonSerializer.Deserialize<FileTransfer[]>(_fileVault.Read(FileJournal)) ?? [])
             if (Guid.TryParseExact(item.Id, "D", out _) && Guid.TryParseExact(item.StorageId, "D", out _) &&
                 item.Size >= 0 && item.Size <= FileSizeLimit) _files[item.Id] = item;
-        var legacy = _files.Values.Where(i => i.InLibrary || !i.Terminal || (i.Outgoing && i.Status == "failed")).ToArray();
+        var needed = _files.Values.Where(i => i.NeedsStorage).ToArray();
+        // Before 1.7 a file that went to several devices was kept for good. Listed now, before anything new is stored.
+        var unused = _payloads.Others(needed.Select(i => i.StorageId).ToHashSet());
         _ = Task.Run(() =>
         {
-            foreach (var item in legacy)
+            foreach (var path in unused) TransferPayload.DeletePath(path);
+            foreach (var item in needed)
                 try { _payloads.Migrate(item); }
                 catch (Exception e) when (IsFileError(e)) { }
         });
@@ -57,60 +70,61 @@ public sealed partial class NearclipNode
 
     public IReadOnlyList<FileTransfer> FileTransfers() => Q.Invoke(() => _files.Values
         .Where(i => i.InLibrary || (i.Group == GroupId && i.Bytes >= 0 && !i.Hidden))
-        .OrderByDescending(i => i.Created).Select(i =>
-        {
-            if (i.Group != GroupId) return i with { Hidden = true };
-            if (i.Status != "active" && !(i.Outgoing && i.Status == "waiting")) return i;
-            var policy = FilePolicy(i.Peer);
-            var reason = (i.Outgoing ? !policy.Send : !policy.Receive) ? "policy" :
-                _remotePausedFiles.ContainsKey(i.Id) ? "peer_policy" :
-                _filePulls.GetValueOrDefault(i.Id) is { } pull && (pull.Waiting || pull.Retry > 0)
-                    ? "stalled" : null;
-            return i with { WaitReason = reason };
-        }).ToArray());
+        .OrderByDescending(i => i.Created).Select(i => i.Group != GroupId ? i with { Hidden = true } : i with { WaitReason = WaitReasonOf(i) }).ToArray());
 
-    /// <summary>The last path component without control characters, in Unicode NFC (PROTOCOL.md §6.8): applied to names
-    /// this device offers and to names it receives.</summary>
+    string? WaitReasonOf(FileTransfer i)
+    {
+        if (i.Status == "active" || (i.Outgoing && i.Status == "waiting"))
+        {
+            var policy = FilePolicy(i.Peer);
+            if (i.Outgoing ? !policy.Send : !policy.Receive) return "policy";
+            if (_remotePausedFiles.ContainsKey(i.Id)) return "peer_policy";
+        }
+        if (WaitsForWifi(i)) return "wifi";
+        return _filePulls.GetValueOrDefault(i.Id) is { } pull && (pull.Waiting || pull.Retry > 0) ? "stalled" : null;
+    }
+
+    /// <summary>The last path component in Unicode NFC (PROTOCOL.md §6.8), without control characters and the marks that reorder text: with one of
+    /// those a program can look like a picture. Applied to names this device offers and to names it receives.</summary>
     internal static string SafeFileName(string raw)
     {
-        var name = raw;
-        try
-        {
-            if (!name.IsNormalized(NormalizationForm.FormC)) name = name.Normalize(NormalizationForm.FormC);
-        }
-        catch (ArgumentException)
-        {
-            // Ill-formed UTF-16 (a lone surrogate) cannot be normalized: keep it as it is.
-        }
-        var last = name.Replace('\\', '/').Split('/').Last();
-        var safe = new string(last.Where(ch => !char.IsControl(ch)).Take(160).ToArray()).Trim();
+        var last = Utf8.Compose(raw).Replace('\\', '/').Split('/').Last();
+        var kept = last.Where(ch => !char.IsControl(ch) && !GroupRules.IsHidden(ch)).Take(160).ToArray();
+        var safe = new string(kept, 0, kept.Length > 0 && char.IsHighSurrogate(kept[^1]) ? kept.Length - 1 : kept.Length).Trim();
         return safe is "" or "." or ".." ? "File" : safe;
     }
 
     static bool IsFileError(Exception e) => e is IOException or UnauthorizedAccessException or CryptographicException;
 
-    public string QueueFile(string path, string peer, string? name = null)
+    public string QueueFile(string path, string peer, string? name = null) => QueueFile(path, [peer], name)[0];
+
+    /// <summary>Sends a file to several devices. Those that cannot take it are left out. Throws when none can.</summary>
+    public IReadOnlyList<string> QueueFile(string path, IReadOnlyCollection<string> peers, string? name = null)
     {
         using var input = File.OpenRead(path);
-        return QueueFile(input, name ?? Path.GetFileName(path), peer);
+        return QueueFile(input, name ?? Path.GetFileName(path), peers);
     }
 
-    /// <summary>Stages the source on the caller's I/O thread so the original can be moved immediately afterwards.</summary>
-    public string QueueFile(Stream input, string name, string peer)
+    public string QueueFile(Stream input, string name, string peer) => QueueFile(input, name, [peer])[0];
+
+    /// <summary>Stages the source once for every device, on the caller's I/O thread, so the original can be moved immediately
+    /// afterwards.</summary>
+    IReadOnlyList<string> QueueFile(Stream input, string name, IReadOnlyCollection<string> peers)
     {
-        var group = Q.Invoke(() => { EnsureFileDestination(peer); return GroupId; });
-        var id = Ids.New();
+        var group = Q.Invoke(() => { FileDestinations(peers); return GroupId; });
+        var payload = Ids.New();
         try
         {
-            var (size, sha) = _payloads.Stage(input, id, FileSizeLimit);
+            var (size, sha) = _payloads.Stage(input, payload, FileSizeLimit);
             return Q.Invoke(() =>
             {
                 if (GroupId != group) throw new InvalidOperationException("The paired group changed.");
-                EnsureFileDestination(peer);
-                return EnqueueFile(id, size, sha, name, peer);
+                var items = FileDestinations(peers).Select(peer => OutgoingFile(peer, name, size, sha, payload)).ToArray();
+                if (!StartTransfers(items)) throw new IOException("Could not save the transfer.");
+                return items.Select(i => i.Id).ToArray();
             });
         }
-        catch { _payloads.Delete(id); throw; }
+        catch { _payloads.Delete(payload); throw; }
     }
 
     /// <summary>A copied image that is too large for a clip, sent as a file. Its location is removed like a clip's (PROTOCOL.md
@@ -122,45 +136,62 @@ public sealed partial class NearclipNode
     }
 
     SyncPolicy FilePolicy(string peer) => _store.State.Policies.GetValueOrDefault(peer) ?? new();
-    bool FileMember(string peer) => _store.Members.GetValueOrDefault(peer) is { Removed: false };
 
-    void EnsureFileDestination(string peer)
+    /// <summary>The devices that can be sent a file. Throws when there is none.</summary>
+    List<string> FileDestinations(IEnumerable<string> peers)
     {
-        if (_paused || peer == DeviceId || !FileMember(peer) || !FilePolicy(peer).Send ||
-            _online.GetValueOrDefault(peer) is { SupportsFiles: false })
-            throw new InvalidOperationException("File transfers are unavailable for this device.");
-        if (!HasFileCapacity()) throw new IOException("Transfer journal is full.");
+        var able = peers.Where(peer => !_paused && peer != DeviceId && IsActive(peer) && FilePolicy(peer).Send &&
+            _online.GetValueOrDefault(peer) is not { SupportsFiles: false }).ToList();
+        if (able.Count == 0) throw new InvalidOperationException("File transfers are unavailable for this device.");
+        if (!HasFileCapacity(able.Count)) throw new IOException("Transfer journal is full.");
+        return able;
     }
 
-    bool HasFileCapacity()
+    bool HasFileCapacity(int more = 1)
     {
         var expired = _files.Values.Where(i => (i.Bytes < 0 || i.Hidden) && !i.InLibrary).OrderByDescending(i => i.Created).Skip(RetainedReceipts).ToArray();
         foreach (var item in expired) _files.Remove(item.Id);
         if (expired.Length > 0 && !PersistFileTransfers())
             foreach (var item in expired) _files[item.Id] = item;
-        return _files.Values.Count(i => i.Group == GroupId && !i.Terminal) < FileJournalCapacity;
+        return _files.Values.Count(i => i.Group == GroupId && !i.Terminal) + more <= FileJournalCapacity;
     }
 
-    string EnqueueFile(string id, long size, string sha, string name, string peer, string? payloadId = null)
+    FileTransfer OutgoingFile(string peer, string name, long size, string sha, string payload) =>
+        new(Ids.New(), peer, GroupId, SafeFileName(name), size, sha, true, Now(), "waiting", PayloadId: payload);
+
+    /// <summary>Keeps transfers to other devices, all of them or none, and offers them.</summary>
+    bool StartTransfers(IReadOnlyCollection<FileTransfer> items)
     {
-        var item = new FileTransfer(id, peer, GroupId, SafeFileName(name), size, sha, true, Now(), "waiting", PayloadId: payloadId);
-        if (!SaveFileTransfer(item)) throw new IOException("Could not save the transfer.");
-        if (_online.GetValueOrDefault(peer) is { SupportsFiles: true } session) OfferFile(item, session);
-        return id;
+        foreach (var item in items) _files[item.Id] = item;
+        if (!PersistFileTransfers())
+        {
+            foreach (var item in items) _files.Remove(item.Id);
+            return false;
+        }
+        Emit(new NodeEvent.FileTransfersChanged());
+        foreach (var item in items)
+            if (FileSession(item.Peer) is { } session) OfferFile(item, session);
+        return true;
     }
 
+    /// <summary>The user takes an offered file, or one that waits for Wi-Fi. Over mobile data it goes on there (PROTOCOL.md §14.6).</summary>
     public bool AcceptFile(string id) => Q.Invoke(() =>
     {
-        if (!_files.TryGetValue(id, out var item) || item.Group != GroupId || item.Outgoing || item.Status != "offered" ||
-            !FileMember(item.Peer) || !FilePolicy(item.Peer).Receive)
+        if (!_files.TryGetValue(id, out var item) || item.Group != GroupId || item.Outgoing || (item.Status != "offered" && !WaitsForWifi(item)) ||
+            !IsActive(item.Peer) || !FilePolicy(item.Peer).Receive || !CanStoreFile(item.Size - item.Bytes))
             return false;
-        if (!CanStoreFile(item.Size)) return false;
-
-        var accepted = item with { Status = "active" };
-        if (!SaveFileTransfer(accepted)) return false;
-        if (!_paused && _online.GetValueOrDefault(item.Peer) is { SupportsFiles: true } session) PullFile(accepted, 0, session);
-        return true;
+        var session = FileSession(item.Peer);
+        return TakeFile(item with { OverMobile = session is null ? _metered : UsesMobileData(session) }, session);
     });
+
+    /// <summary>Starts or continues receiving a file.</summary>
+    bool TakeFile(FileTransfer item, PeerSession? session)
+    {
+        var active = item with { Status = "active" };
+        if (!SaveFileTransfer(active)) return false;
+        if (session is not null && !WaitsForWifi(active)) RestartFilePull(active, session);
+        return true;
+    }
 
     public void CancelFile(string id) => Q.Invoke(() =>
     {
@@ -172,11 +203,79 @@ public sealed partial class NearclipNode
         if (_online.GetValueOrDefault(item.Peer) is { SupportsFiles: true } session) ReportFile(updated, session);
     });
 
+    // ================================================================ files that arrive by themselves (§14.6)
+
+    /// <summary>The largest file, or copied batch, this device takes without asking: on an ordinary connection and over mobile data
+    /// (PROTOCOL.md §14.6). Null: any size, 0: none.</summary>
+    public void SetAutoReceive(long? wifi, long? mobile) => Q.Post(() =>
+    {
+        (_wifiLimit, _mobileLimit) = (wifi, mobile);
+        ReviewFiles();
+    });
+
+    /// <summary>Whether this device's default network is a hotspot or another metered one. That counts for remote sessions (§10): devices
+    /// on the same network do not use it.</summary>
+    /// <param name="everySession">Takes every session for one over mobile data (the CLI, which has no others).</param>
+    public void SetMetered(bool on, bool everySession = false) => Q.Post(() =>
+    {
+        if ((_metered, _everySessionMetered) == (on, everySession)) return;
+        (_metered, _everySessionMetered) = (on, everySession);
+        ReviewFiles();
+    });
+
+    bool UsesMobileData(PeerSession session) => _metered && (_everySessionMetered || session.Route == PeerRoute.Remote);
+
+    /// <summary>What to do with an incoming file on this connection, by what is missing of it or of the whole copied batch. A file that was
+    /// taken already can only wait for a connection that is not metered.</summary>
+    FileReception ReceptionOf(FileTransfer item, PeerSession session)
+    {
+        if (item.OverMobile) return FileReception.Accept;
+        var taken = item.Status == "active";
+        if (!taken && item.Batch is not null && !_autoReceiveCopiedFiles) return FileReception.Ask;
+        return GroupRules.Reception(Missing(item), UsesMobileData(session), taken ? null : _wifiLimit, _mobileLimit);
+    }
+
+    long Missing(FileTransfer item) => item.Batch is { } batch ? item.BatchTotal - BatchFiles(item.Peer, batch).Sum(f => f.Bytes) : item.Size - item.Bytes;
+
+    bool WaitsForWifi(FileTransfer item) => !item.Outgoing && item.Status is "offered" or "active" && FilePolicy(item.Peer).Receive &&
+        FileSession(item.Peer) is { } session && ReceptionOf(item, session) == FileReception.Wifi;
+
+    /// <summary>The limits or the network changed: takes what waited and may come now, stops what has to wait for Wi-Fi, and lets what was
+    /// stopped go on.</summary>
+    void ReviewFiles()
+    {
+        foreach (var item in _files.Values.Where(i => !i.Outgoing && i.Group == GroupId && i.Status is "offered" or "active").OrderBy(i => i.Created).ToArray())
+            if (FilePolicy(item.Peer).Receive && FileSession(item.Peer) is { } session) ReviewFile(item, session);
+        Emit(new NodeEvent.FileTransfersChanged());
+    }
+
+    void ReviewFile(FileTransfer item, PeerSession session)
+    {
+        var reception = ReceptionOf(item, session);
+        if (item.Status == "offered")
+        {
+            if (reception == FileReception.Accept && CanStoreFile(Missing(item))) TakeFile(item, session);
+        }
+        else if (reception == FileReception.Wifi) PauseFile(item, session);
+        else if (_filePulls.GetValueOrDefault(item.Id)?.Session != session && !_remotePausedFiles.ContainsKey(item.Id)) RestartFilePull(item, session);
+    }
+
+    /// <summary>Stops asking for a file and tells the sender. It goes on with the next request.</summary>
+    void PauseFile(FileTransfer item, PeerSession session)
+    {
+        _filePulls.Remove(item.Id);
+        if (session.SupportsFileWindow) session.SendJson(JsonSerializer.SerializeToUtf8Bytes(new { t = "file_pause", id = item.Id }));
+    }
+
     // ================================================================ copied files (§12.7)
 
-    /// <summary>"Receive copied files automatically" (default on for computers): batches up to 30,000,000 bytes are taken
-    /// without asking.</summary>
-    public void SetAutoReceiveCopiedFiles(bool on) => Q.Post(() => _autoReceiveCopiedFiles = on);
+    /// <summary>"Receive copied files automatically" (default on for computers): batches within the limits of
+    /// <see cref="SetAutoReceive"/> are taken without asking.</summary>
+    public void SetAutoReceiveCopiedFiles(bool on) => Q.Post(() =>
+    {
+        _autoReceiveCopiedFiles = on;
+        ReviewFiles();
+    });
 
     /// <summary>Offers files copied on this device as one batch (PROTOCOL.md §12.7) to every connected member that takes
     /// copied files and passes the send policy. The caller zips folders first. Stages the files on the caller's thread.
@@ -195,7 +294,7 @@ public sealed partial class NearclipNode
                 _store.SaveSoon();
             }
             var targets = _paused ? [] : _online.Values
-                .Where(s => s.SupportsFileClips && FilePeer(s) is { } peer && FilePolicy(peer).Send)
+                .Where(s => s.SupportsFileClips && FilePeer(s) is { } peer && FilePolicy(peer).Send && RuleAllows(peer, RuleKind.File, copied))
                 .Select(s => s.PeerId!).ToList();
             return (GroupId, targets);
         });
@@ -227,44 +326,38 @@ public sealed partial class NearclipNode
         total = staged.Sum(f => f.Size);
         var result = Q.Invoke(() =>
         {
-            if (GroupId != group || _files.Values.Count(i => i.Group == GroupId && !i.Terminal) + peers.Count * staged.Count > FileJournalCapacity)
-                return null;
+            if (GroupId != group || !HasFileCapacity(peers.Count * staged.Count)) return null;
             var now = Now();
-            var items = peers.SelectMany(peer => staged.Select(f => new FileTransfer(Ids.New(), peer, GroupId, SafeFileName(f.Name), f.Size, f.Sha,
-                true, now, "waiting", PayloadId: f.Payload, Batch: batch, BatchCount: staged.Count, BatchTotal: total, CopiedAt: copied))).ToList();
-            foreach (var item in items) _files[item.Id] = item;
-            if (!PersistFileTransfers())
+            var items = peers.SelectMany(peer => staged.Select(f => OutgoingFile(peer, f.Name, f.Size, f.Sha, f.Payload) with
             {
-                foreach (var item in items) _files.Remove(item.Id);
-                return null;
-            }
-            Emit(new NodeEvent.FileTransfersChanged());
-            foreach (var item in items)
-                if (_online.GetValueOrDefault(item.Peer) is { SupportsFiles: true } session && FilePeer(session) == item.Peer) OfferFile(item, session);
-            return new CopiedBatch(batch, items.Select(i => i.Id).ToList());
+                Created = now, Batch = batch, BatchCount = staged.Count, BatchTotal = total, CopiedAt = copied,
+            })).ToArray();
+            return StartTransfers(items) ? new CopiedBatch(batch, items.Select(i => i.Id).ToArray()) : null;
         });
         if (result is null) foreach (var f in staged) _payloads.Delete(f.Payload);
         return result;
     }
 
-    /// <summary>Accepts every offered file of a copied batch. Returns each file's id and whether it was accepted.</summary>
+    /// <summary>Accepts every file of a copied batch that is offered or waits for Wi-Fi. Returns each file's id and whether it was
+    /// accepted.</summary>
     public IReadOnlyList<(string Id, bool Accepted)> AcceptBatch(string batch) => Q.Invoke(() =>
-        OfferedFiles(Ids.Norm(batch)).Select(id => (id, AcceptFile(id))).ToList());
+        WaitingFiles(Ids.Norm(batch)).Where(f => f.Status == "offered" || WaitsForWifi(f)).Select(f => (f.Id, AcceptFile(f.Id))).ToList());
 
-    /// <summary>Declines every offered file of a copied batch.</summary>
+    /// <summary>Declines every offered file of a copied batch, and cancels those on their way.</summary>
     public void DeclineBatch(string batch) => Q.Invoke(() =>
     {
-        foreach (var id in OfferedFiles(Ids.Norm(batch))) CancelFile(id);
+        foreach (var file in WaitingFiles(Ids.Norm(batch))) CancelFile(file.Id);
     });
 
-    List<string> OfferedFiles(string batch) => _files.Values
-        .Where(f => !f.Outgoing && f.Batch == batch && f.Group == GroupId && f.Status == "offered")
-        .OrderBy(f => f.Created).Select(f => f.Id).ToList();
+    List<FileTransfer> WaitingFiles(string batch) => _files.Values
+        .Where(f => !f.Outgoing && f.Batch == batch && f.Group == GroupId && f.Status is "offered" or "active").OrderBy(f => f.Created).ToList();
+
+    List<FileTransfer> BatchFiles(string peer, string batch) =>
+        _files.Values.Where(f => !f.Outgoing && f.Peer == peer && f.Batch == batch && f.Group == GroupId).ToList();
 
     /// <summary>What the user (or the automatic rule) decided for a batch: true accepted, false declined, null not yet.</summary>
-    bool? BatchDecision(string peer, string batch)
+    static bool? BatchDecision(List<FileTransfer> files)
     {
-        var files = _files.Values.Where(f => !f.Outgoing && f.Peer == peer && f.Batch == batch && f.Group == GroupId).ToList();
         if (files.Any(f => f.Status is "active" or "completed")) return true;
         if (files.Any(f => f.Status == "declined")) return false;
         return null;
@@ -303,8 +396,7 @@ public sealed partial class NearclipNode
     void CompleteBatch(FileTransfer item)
     {
         if (item.Outgoing || item.Batch is not { } batch) return;
-        var files = _files.Values.Where(f => !f.Outgoing && f.Batch == batch && f.Peer == item.Peer && f.Group == GroupId)
-            .OrderBy(f => f.Created).ThenBy(f => f.Name, StringComparer.Ordinal).ToList();
+        var files = BatchFiles(item.Peer, batch).OrderBy(f => f.Created).ThenBy(f => f.Name, StringComparer.Ordinal).ToList();
         if (files.Count < item.BatchCount || files.Any(f => f.Status != "completed") || !_reportedBatches.Add(batch)) return;
         var copiedAt = files.Max(f => f.CopiedAt);
         var apply = !_paused && copiedAt >= Math.Min(_newestLocalTs, Now());
@@ -335,14 +427,24 @@ public sealed partial class NearclipNode
         return true;
     });
 
+    /// <summary>A received file is saved at <paramref name="place"/> (DESIGN.md §9.13). Nearclip's own copy goes, and the transfer says
+    /// where the file is.</summary>
+    public bool MarkFileSaved(string id, string place) => Q.Invoke(() =>
+    {
+        if (!_files.TryGetValue(id, out var item) || !item.InLibrary) return false;
+        if (!SaveFileTransfer(item with { SavedLocally = false, SavedTo = place })) return false;
+        DeleteTransferData(item);
+        return true;
+    });
+
     public bool RetryFile(string id) => Q.Invoke(() =>
     {
         if (!_files.TryGetValue(id, out var item) || item.Group != GroupId || !item.Outgoing || item.Status != "failed" ||
             !_payloads.Exists(item.StorageId)) return false;
         try
         {
-            EnsureFileDestination(item.Peer);
-            EnqueueFile(Ids.New(), item.Size, item.Sha, item.Name, item.Peer, item.StorageId);
+            FileDestinations([item.Peer]);
+            if (!StartTransfers([OutgoingFile(item.Peer, item.Name, item.Size, item.Sha, item.StorageId)])) return false;
             DismissFile(id);
             return true;
         }
@@ -363,9 +465,23 @@ public sealed partial class NearclipNode
         _payloads.Export(item, output);
     }
 
+    /// <summary>Writes a received file into a folder of the user under a free name such as "Report (2).pdf" and gives up Nearclip's own copy
+    /// (DESIGN.md §9.13). Throws when it cannot be written: then it stays in Nearclip.</summary>
+    /// <returns>Where it is.</returns>
+    public string SaveReceivedFile(string id, string folder)
+    {
+        var name = Q.Invoke(() => _files.GetValueOrDefault(id)?.Name) ?? throw new FileNotFoundException("File is unavailable.");
+        var path = WholeFile.Add(folder, name, output => ExportReceivedFile(id, output));
+        MarkFileSaved(id, path);
+        return path;
+    }
+
+    /// <summary>Whether files can be written to a folder now: it is there, this user may, and the disk is not full.</summary>
+    public static bool CanSaveTo(string folder) => WholeFile.CanWrite(folder);
+
     void DeleteTransferData(FileTransfer item)
     {
-        if (!_files.Values.Any(i => i.Id != item.Id && i.StorageId == item.StorageId))
+        if (!_files.Values.Any(i => i.Id != item.Id && i.StorageId == item.StorageId && i.NeedsStorage))
             _payloads.Delete(item.StorageId);
     }
 
@@ -384,13 +500,8 @@ public sealed partial class NearclipNode
                 var enabled = item.Outgoing ? updated.Send : updated.Receive;
                 var previouslyEnabled = item.Outgoing ? old.Send : old.Receive;
                 if (enabled == previouslyEnabled) continue;
-                if (!enabled)
-                {
-                    _filePulls.Remove(item.Id);
-                    if (session.SupportsFileWindow)
-                        session.SendJson(JsonSerializer.SerializeToUtf8Bytes(new { t = "file_pause", id = item.Id }));
-                }
-                else if (!item.Outgoing && !_remotePausedFiles.ContainsKey(item.Id)) RestartFilePull(item, session);
+                if (!enabled) PauseFile(item, session);
+                else if (!item.Outgoing) ReviewFile(item, session);
             }
             if (updated.Send && !old.Send) OfferFiles(session);
         }
@@ -469,14 +580,18 @@ public sealed partial class NearclipNode
     }
 
     string? FilePeer(PeerSession session) => !_paused && session.SupportsFiles && !session.IsClosed &&
-        session.PeerId is { } peer && _online.GetValueOrDefault(peer) == session && FileMember(peer) ? peer : null;
+        session.PeerId is { } peer && _online.GetValueOrDefault(peer) == session && IsActive(peer) ? peer : null;
+
+    PeerSession? FileSession(string peer) => _online.GetValueOrDefault(peer) is { } session && FilePeer(session) is not null ? session : null;
 
     void OfferFiles(PeerSession session)
     {
         if (FilePeer(session) is not { } peer) return;
-        foreach (var item in _files.Values.Where(i => i.Group == GroupId && i.Peer == peer))
+        foreach (var item in _files.Values.Where(i => i.Group == GroupId && i.Peer == peer).ToArray())
         {
-            if (item.Outgoing && !item.Terminal && FilePolicy(peer).Send) OfferFile(item, session);
+            // Copied files that wait for a device that does not get any now (§14.5).
+            if (item.Outgoing && !item.Terminal && item.Batch is not null && !RuleAllows(peer, RuleKind.File, item.CopiedAt)) CancelFile(item.Id);
+            else if (item.Outgoing && !item.Terminal && FilePolicy(peer).Send) OfferFile(item, session);
             else if (item.Terminal && item.Status != "completed") ReportFile(item, session);
         }
         Emit(new NodeEvent.FileTransfersChanged());
@@ -523,10 +638,11 @@ public sealed partial class NearclipNode
                 {
                     if (item.Outgoing || item.Size != size || item.Sha != sha) return;
                     if (item.Terminal) ReportFile(item, session);
-                    else if (item.Status == "active")
+                    else
                     {
+                        // Offered again after a reconnect, maybe over another network (§14.6).
                         _remotePausedFiles.Remove(id);
-                        if (policy.Receive && _filePulls.GetValueOrDefault(id)?.Session != session) RestartFilePull(item, session);
+                        if (policy.Receive) ReviewFile(item, session);
                         Emit(new NodeEvent.FileTransfersChanged());
                     }
                 }
@@ -536,19 +652,22 @@ public sealed partial class NearclipNode
                 {
                     var now = Now();
                     var batch = session.SupportsFileClips ? ReadBatch(message, size) : null;
-                    var decided = batch is { } known ? BatchDecision(peer, known.Batch) : null;
-                    if (decided == false)
+                    var copiedAt = batch is { } c ? now - Math.Clamp(c.AgeMs, 0, Wire.MaxAgeMs) : 0;
+                    var others = batch is { } known ? BatchFiles(peer, known.Batch) : [];
+                    var decided = BatchDecision(others);
+                    // The user declined this batch as a whole, the rule of this device leaves copied files out (§14.5), or there is more in
+                    // the batch than its first offer said (§14.6).
+                    if (decided == false || (batch is { } b && (!RuleAllows(DeviceId, RuleKind.File, copiedAt, RuleSlack) ||
+                        others.Any(f => f.BatchCount != b.Count || f.BatchTotal != b.Total) ||
+                        others.Count >= b.Count || others.Sum(f => f.Size) + size > b.Total)))
                     {
-                        // The user declined this batch as a whole.
                         ReportFile(id, "declined", session);
                         return;
                     }
-                    // A copied batch is taken whole when the setting is on and it is at most 30,000,000 bytes (§12.7);
-                    // other files one by one up to that size (§6.8).
-                    var automatic = batch is { } b
-                        ? decided == true ? CanStoreFile(size) : _autoReceiveCopiedFiles && b.Total <= AutomaticTransferLimit && CanStoreFile(b.Total)
-                        : size <= AutomaticTransferLimit && CanStoreFile(size);
-                    var copiedAt = batch is { } c ? now - Math.Clamp(c.AgeMs, 0, Wire.MaxAgeMs) : 0;
+                    // A copied batch is taken whole or not at all (§12.7), other files one by one.
+                    var offer = new FileTransfer(id, peer, GroupId, SafeFileName(name), size, sha, false, now, decided == true ? "active" : "offered",
+                        Batch: batch?.Batch, BatchCount: batch?.Count ?? 0, BatchTotal: batch?.Total ?? 0, CopiedAt: copiedAt, OverMobile: others.Any(f => f.OverMobile));
+                    var automatic = decided == true ? CanStoreFile(size) : ReceptionOf(offer, session) == FileReception.Accept && CanStoreFile(Missing(offer));
                     // Only the newest copy waiting for the user matters (§12.7): it replaces the member's older waiting copies,
                     // and a copy older than one already waiting is declined. This comes before the capacity check, so a
                     // journal that copies nobody opened filled up frees itself.
@@ -566,10 +685,8 @@ public sealed partial class NearclipNode
                         ReportFile(id, "declined", session);
                         return;
                     }
-                    var offer = new FileTransfer(id, peer, GroupId, SafeFileName(name), size, sha, false, now,
-                        automatic ? "active" : "offered", Batch: batch?.Batch, BatchCount: batch?.Count ?? 0, BatchTotal: batch?.Total ?? 0,
-                        CopiedAt: copiedAt);
-                    if (SaveFileTransfer(offer) && automatic) PullFile(offer, 0, session);
+                    if (automatic) TakeFile(offer, session);
+                    else SaveFileTransfer(offer with { Status = "offered" });
                 }
                 break;
             case "file_pause":
@@ -668,7 +785,7 @@ public sealed partial class NearclipNode
             Q.Post(() =>
             {
                 if (!_fileVerification.Remove(item.Id, out var latest)) return;
-                if (_files.GetValueOrDefault(item.Id)?.Status != "active" || item.Group != GroupId || !FileMember(item.Peer))
+                if (_files.GetValueOrDefault(item.Id)?.Status != "active" || item.Group != GroupId || !IsActive(item.Peer))
                 {
                     return;
                 }
@@ -676,7 +793,8 @@ public sealed partial class NearclipNode
                 var completed = item with { Status = "completed", Bytes = item.Size };
                 if (!SaveFileTransfer(completed)) return;
                 ReportFile(completed, latest);
-                CompleteBatch(completed);
+                if (completed.Batch is null) Emit(new NodeEvent.FileReceived(completed));
+                else CompleteBatch(completed);
             });
         });
     }

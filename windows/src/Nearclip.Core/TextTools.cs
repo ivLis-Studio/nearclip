@@ -18,16 +18,16 @@ public sealed record TextAction(string Kind, string Value);
 public static partial class TextTools
 {
     const int TimeLimit = 1000;
-    const string Space = @"\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
+    internal const string Space = @"\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
     /// <summary>Python's <c>[a-z]</c> without case.</summary>
     const string Letter = @"[a-z\u0130\u0131\u017f\u212a]";
     /// <summary>Ends a class of the form <c>(?&gt;[^…</c>, so that a surrogate pair counts as one character.</summary>
     const string OrPair = @"\ud800-\udfff]|[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff])";
     const RegexOptions NoCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    static readonly char[] LineSpace = [' ', '\t', '\r', '\n'];
+    internal static readonly char[] LineSpace = [' ', '\t', '\r', '\n'];
 
-    static bool IsSpace(char c) => char.IsWhiteSpace(c) || c is >= '\x1c' and <= '\x1f';
+    internal static bool IsSpace(char c) => char.IsWhiteSpace(c) || c is >= '\x1c' and <= '\x1f';
 
     static string Strip(string s)
     {
@@ -38,7 +38,7 @@ public static partial class TextTools
     }
 
     /// <summary>Lowercase for comparing with ASCII names: outside ASCII only the Kelvin sign becomes an ASCII letter.</summary>
-    static string Lower(string s) => string.Create(s.Length, s, static (to, from) =>
+    internal static string Lower(string s) => string.Create(s.Length, s, static (to, from) =>
     {
         for (var i = 0; i < to.Length; i++)
             to[i] = from[i] is >= 'A' and <= 'Z' ? (char)(from[i] | 0x20) : from[i] == '\u212a' ? 'k' : from[i];

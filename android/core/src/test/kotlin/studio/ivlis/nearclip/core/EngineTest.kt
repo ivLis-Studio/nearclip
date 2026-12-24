@@ -8,12 +8,14 @@ import kotlinx.serialization.json.putJsonArray
 import studio.ivlis.nearclip.core.crypto.Crypto
 import studio.ivlis.nearclip.core.crypto.P256
 import studio.ivlis.nearclip.core.crypto.concat
+import studio.ivlis.nearclip.core.crypto.readU32
 import studio.ivlis.nearclip.core.crypto.utf8
 import studio.ivlis.nearclip.core.engine.Conn
 import studio.ivlis.nearclip.core.engine.EngineConfig
 import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.Msg
 import studio.ivlis.nearclip.core.engine.NearclipEngine
+import studio.ivlis.nearclip.core.engine.PairPromptInfo
 import studio.ivlis.nearclip.core.engine.Persistence
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
@@ -36,7 +38,9 @@ import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /** In-process engines over 127.0.0.1 (real sockets, real crypto, real file stores) for the tests that extend this class. */
@@ -140,17 +144,41 @@ abstract class EngineTest {
         inviter.await<EngineEvent.PeerUp>("peer_up") { it is EngineEvent.PeerUp && it.record.id == joiner.id }
     }
 
+    /** [a] starts by code; returns the prompt [b] shows. */
+    protected fun offer(a: Node, b: Node): PairPromptInfo {
+        a.mark(); b.mark()
+        a.engine.pairWithCode(listOf(b.endpoint))
+        return b.await<EngineEvent.PairPrompt>("prompt") { it is EngineEvent.PairPrompt }.prompt
+    }
+
+    /** What [a] shows once [b] agreed. */
+    protected fun confirmation(a: Node): EngineEvent.PairSas =
+        a.await("confirmation") { it is EngineEvent.PairSas && it.confirmOffer }
+
+    /** [a]'s group stays, and [b] moves with its group. */
+    protected fun merge(a: Node, b: Node): PairPromptInfo {
+        val prompt = offer(a, b)
+        assertTrue(prompt.merge)
+        b.engine.answerPairPrompt(true)
+        val sas = confirmation(a)
+        assertTrue(sas.merge)
+        assertEquals(prompt.sas, sas.sas)
+        a.engine.confirmOffer(sas.sas)
+        for ((node, peer) in listOf(a to b, b to a)) node.await<EngineEvent.Paired>("paired") { it is EngineEvent.Paired && it.peerId == peer.id }
+        return prompt
+    }
+
     /**
      * A member that speaks the protocol itself (PROTOCOL §4.1, §6) with the group key from [node]'s state, so a test sees
-     * exactly what the engine sends and can send what another implementation would. Its welcome advertises [features].
+     * exactly what the engine sends and can send what another implementation would. Its welcome advertises [features] and says
+     * that it is version [app].
      */
-    protected inner class RawPeer(node: Node, features: List<String>) {
-        val id = newId()
+    protected inner class RawPeer(node: Node, features: List<String>, app: String? = null, val id: String = newId()) {
         private val conn = Conn(Socket("127.0.0.1", node.engine.port))
         private val channel: SecureChannel
-        /** Image chunks seen so far. */
-        var chunks = 0
-            private set
+        /** The indexes of the image chunks seen so far. */
+        val indexes = ArrayList<Int>()
+        val chunks: Int get() = indexes.size
 
         init {
             raws.add(this)
@@ -167,7 +195,7 @@ abstract class EngineTest {
             send(buildJsonObject {
                 put("t", "welcome")
                 putJsonArray("features") { features.forEach { add(it) } }
-                put("device", MemberRecord(id, "Raw peer", Platform.CLI, addedAt = now, updatedAt = now).toJson())
+                put("device", MemberRecord(id, "Raw peer", Platform.CLI, app = app, addedAt = now, updatedAt = now).toJson())
                 putJsonArray("members") {}
                 putJsonArray("addrs") {}
             })
@@ -175,10 +203,17 @@ abstract class EngineTest {
 
         fun send(obj: JsonObject) = conn.write(channel.seal(Plain.json(obj)))
 
+        fun sendChunk(id: String, index: Int, data: ByteArray) = conn.write(channel.seal(Plain.chunk(id, index, data)))
+
         private fun read(): JsonObject? {
             val plain = channel.open(conn.read())
-            if (plain.isNotEmpty() && plain[0] == Plain.TYPE_CHUNK) chunks++
+            if (plain.isNotEmpty() && plain[0] == Plain.TYPE_CHUNK) indexes.add(readU32(plain, 37).toInt())
             return if (plain.isNotEmpty() && plain[0] == Plain.TYPE_JSON) Wire.parseObject(plain, 1) else null
+        }
+
+        /** Reads until [count] image chunks have come. */
+        fun awaitChunks(count: Int) {
+            while (chunks < count) read()
         }
 
         /** The next message of type [t]; other messages are skipped. */

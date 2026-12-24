@@ -53,6 +53,28 @@ internal static class Utf8
 {
     public static byte[] Bytes(string s) => Encoding.UTF8.GetBytes(s);
 
+    /// <summary>Unicode NFC, the form names and passwords are compared in. .NET refuses a text with U+FFFE or half of a surrogate pair in it, so
+    /// what is between those is composed by itself.</summary>
+    public static string Compose(string s)
+    {
+        try { return Normalize(s); }
+        catch (ArgumentException) { }
+        var composed = new StringBuilder();
+        var start = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (char.IsSurrogatePair(s, i)) i++;
+            else if (s[i] == '\uFFFE' || char.IsSurrogate(s[i]))
+            {
+                composed.Append(Normalize(s[start..i])).Append(s[i]);
+                start = i + 1;
+            }
+        }
+        return composed.Append(Normalize(s[start..])).ToString();
+
+        static string Normalize(string s) => s.IsNormalized(NormalizationForm.FormC) ? s : s.Normalize(NormalizationForm.FormC);
+    }
+
     /// <summary>At most <paramref name="max"/> user-perceived characters, never splitting a surrogate pair or cluster.</summary>
     public static string TruncateChars(string s, int max)
     {

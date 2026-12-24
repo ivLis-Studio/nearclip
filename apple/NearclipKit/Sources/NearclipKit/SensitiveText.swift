@@ -6,6 +6,8 @@ import Foundation
 public enum SensitiveText {
     /// Sensitive clips are deleted this long after their local ordering time on every device.
     public static let lifetime: Int64 = 600_000
+    /// They leave a clipboard this long after they came onto it (§14.8).
+    public static let clipboardLifetime: Int64 = 180_000
     static let maxBytes = 8192
     private static let trim = CharacterSet(charactersIn: "\t\n\u{0B}\u{0C}\r ")
 

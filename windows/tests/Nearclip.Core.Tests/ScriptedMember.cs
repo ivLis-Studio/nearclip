@@ -7,7 +7,7 @@ namespace Nearclip.Core.Tests;
 
 /// <summary>A member session the test drives by hand (PROTOCOL.md §4): it has the group key, so the node takes it as a
 /// member. Its welcome advertises no features at all (an older device: no clear1, no pin1) or every feature of this
-/// build. It reads what the node sends and sends what the test gives it.</summary>
+/// build, or those of 1.6. It reads what the node sends and sends what the test gives it.</summary>
 internal sealed class ScriptedMember : IDisposable
 {
     readonly TcpClient _tcp;
@@ -18,7 +18,8 @@ internal sealed class ScriptedMember : IDisposable
     public string Id { get; }
 
     /// <param name="id">The device it is, to come back as the same one.</param>
-    public ScriptedMember(TestPeer node, bool features, string? id = null)
+    /// <param name="app">Its Nearclip version. 1.6.0 also leaves out the features of 1.7.</param>
+    public ScriptedMember(TestPeer node, bool features, string? id = null, string app = "test")
     {
         Id = id ?? Ids.New();
         var key = node.Node.GroupKey;
@@ -35,8 +36,9 @@ internal sealed class ScriptedMember : IDisposable
         _send = new FrameCipher(okm[..32]);
         _recv = new FrameCipher(okm[32..]);
         var now = Clock.NowMs();
-        var me = new MemberRecord(Id, features ? "Current device" : "Older device", "cli", null, "test", now, now, false);
-        Send(WireJson.Welcome(me, [], [], extended: features));
+        var me = new MemberRecord(Id, features ? "Current device" : "Older device", "cli", null, app, now, now, false);
+        var welcome = Encoding.UTF8.GetString(WireJson.Welcome(me, [], [], extended: features));
+        Send(app == "1.6.0" ? welcome.Replace(",\"folder1\",\"title1\",\"rules1\"", "") : welcome);
     }
 
     byte[]? Read(double seconds)
@@ -50,7 +52,9 @@ internal sealed class ScriptedMember : IDisposable
     public void Send(string json) => Send(Encoding.UTF8.GetBytes(json));
 
     /// <summary>A whole blob of at most one chunk.</summary>
-    public void SendBlob(string clip, byte[] blob) => SendFrame([Wire.TypeChunk, .. Encoding.ASCII.GetBytes(clip), 0, 0, 0, 0, .. blob]);
+    public void SendBlob(string clip, byte[] blob) => SendChunk(clip, 0, blob);
+
+    public void SendChunk(string clip, byte index, byte[] data) => SendFrame([Wire.TypeChunk, .. Encoding.ASCII.GetBytes(clip), 0, 0, 0, index, .. data]);
 
     void SendFrame(byte[] plain) => _stream.Write(Framing.Encode(_send.Seal(plain)));
 

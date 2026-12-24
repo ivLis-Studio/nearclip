@@ -18,7 +18,7 @@ public extension Clip {
     func isAddressed(to device: String) -> Bool { recipients == nil || recipients!.contains(device) || src == device }
     var hasValidIdentity: Bool {
         func valid(_ id: String) -> Bool { id.count == 36 && UUID(uuidString: id) != nil }
-        return valid(id) && valid(src) && (recipients.map { $0.count <= 256 && $0.allSatisfy(valid) } ?? true)
+        return valid(id) && valid(src) && (recipients.map { $0.count <= 256 && $0.allSatisfy(valid) } ?? true) && (historyFor?.count ?? 0) <= NearclipNode.maxMembers
     }
     static let codeLifetime: Int64 = 180_000
     func isExpired(at now: Int64 = nowMs()) -> Bool {

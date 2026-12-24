@@ -22,13 +22,27 @@ extension NearclipNode {
         queue.sync {
             guard readsImageText else { return [] }
             return Array(store.history.lazy.filter { sc in
-                sc.clip.isImage && sc.imageText == nil && sc.groupId == self.store.state.groupId
-                    && FileManager.default.fileExists(atPath: self.store.blobURL(sc.id).path)
+                sc.imageText == nil && sc.groupId == self.store.state.groupId && self.hasPicture(sc)
             }.prefix(max(0, limit)))
         }
     }
 
-    /// Stores what was read in an image and shares it. The first result of an image stays, whichever device it came from.
+    private func hasPicture(_ sc: StoredClip) -> Bool { sc.clip.isImage && FileManager.default.fileExists(atPath: store.blobURL(sc.id).path) }
+
+    /// Images that nobody has looked for a QR code in yet, newest first (DESIGN.md §9.8).
+    public func imagesWithoutQRCode(limit: Int) -> [StoredClip] {
+        queue.sync { Array(store.history.lazy.filter { $0.qrText == nil && self.hasPicture($0) }.prefix(max(0, limit))) }
+    }
+
+    /// The content of the QR code in an image, empty when there is none. Unlike its text this stays on this device.
+    public func storeQRCode(_ text: String, for id: String) {
+        queue.async {
+            guard let updated = self.store.update(id.lowercased(), { $0.qrText = text }) else { return }
+            self.emit(.clipUpdated(updated))
+        }
+    }
+
+    /// Stores what was read in an image and shares it. The first text of an image stays, whichever device it came from.
     public func storeImageText(_ text: String, for id: String) {
         let clean = Self.cleanImageText(text)
         queue.async {
@@ -49,11 +63,12 @@ extension NearclipNode {
         return kept.allSatisfy(\.isWhitespace) ? "" : kept
     }
 
-    /// `text` is only made when the image still needs one.
+    /// `text` is only made when the image still needs one. It also takes the place of an empty result: another device may read more
+    /// languages.
     private func keepImageText(_ text: @autoclosure () -> String, for id: String) -> StoredClip? {
-        guard let sc = store.clip(id), sc.clip.isImage, sc.imageText == nil else { return nil }
+        guard let sc = store.clip(id), sc.clip.isImage, (sc.imageText ?? "").isEmpty else { return nil }
         let result = text()
-        guard let updated = store.update(id, { $0.imageText = result }) else { return nil }
+        guard result != sc.imageText, let updated = store.update(id, { $0.imageText = result }) else { return nil }
         emit(.clipUpdated(updated))
         return updated
     }
@@ -62,7 +77,7 @@ extension NearclipNode {
     func sendImageTexts(_ clips: [StoredClip], to s: PeerSession) {
         guard s.isMember, s.supportsImageText else { return }
         let items = clips.compactMap { sc -> ImageTextItem? in
-            guard let text = sc.imageText, sc.groupId == store.state.groupId, canSend(sc.clip, to: s) else { return nil }
+            guard let text = sc.imageText, canSend(sc, to: s) else { return nil }
             return ImageTextItem(id: sc.id, text: text)
         }
         for start in stride(from: 0, to: items.count, by: Self.maxImageTextItems) {

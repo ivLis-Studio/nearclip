@@ -23,9 +23,12 @@ extension NearclipNode {
                     let policy = store.state.policies?[item.peer] ?? SyncPolicy()
                     if item.outgoing ? !policy.send : !policy.receive { result.waitReason = "policy" }
                     else if remotePausedFiles[item.id] != nil { result.waitReason = "peer_policy" }
+                    else if isHeld(item) { result.waitReason = "wifi" }
                     else if let pull = filePulls[item.id], pull.waiting || pull.retry > 0 {
                         result.waitReason = "stalled"
                     }
+                } else if item.status == .offered, reception(of: item) == .wifi {
+                    result.waitReason = "wifi"
                 }
                 return result
             }.sorted { $0.created > $1.created }
@@ -90,29 +93,35 @@ extension NearclipNode {
         return id
     }
 
+    /// The user takes a file that waits, for an answer or for Wi-Fi.
     @discardableResult
     public func acceptFile(_ id: String) -> Bool {
         queue.sync {
-            guard var item = fileTransfers.items[id], fileIsInGroup(item), !item.outgoing, item.status == .offered,
+            guard var item = fileTransfers.items[id], fileIsInGroup(item), !item.outgoing, item.status == .offered || isHeld(item),
                   (store.state.policies?[item.peer] ?? SyncPolicy()).receive,
-                  fileTransfers.canStore(item.size) else { return false }
+                  fileTransfers.canStore(item.size - max(0, item.bytes)) else { return false }
             item.status = .active
+            // Said while it uses mobile data, so it goes on there (PROTOCOL.md §14.6).
+            if isMetered(item.peer) { item.overMobile = true }
             guard saveFile(item) else { return false }
-            if let s = online[item.peer], s.supportsFiles { pullFile(item, at: 0, from: s) }
+            if let s = online[item.peer], s.supportsFiles { restartFilePull(item, from: s) }
             return true
         }
     }
 
     public func declineOrCancelFile(_ id: String) {
-        queue.sync {
-            guard var item = fileTransfers.items[id], fileIsInGroup(item), !item.terminal else { return }
-            item.status = item.status == .offered ? .declined : .cancelled
-            guard saveFile(item) else { return }
-            filePulls[id] = nil
-            remotePausedFiles[id] = nil
-            fileTransfers.deletePayload(item)
-            if let s = online[item.peer], s.supportsFiles { reportFile(item, to: s) }
-        }
+        queue.sync { closeFile(id) }
+    }
+
+    /// Ends a transfer on this side and tells the other one.
+    private func closeFile(_ id: String) {
+        guard var item = fileTransfers.items[id], fileIsInGroup(item), !item.terminal else { return }
+        item.status = item.status == .offered ? .declined : .cancelled
+        guard saveFile(item) else { return }
+        filePulls[id] = nil
+        remotePausedFiles[id] = nil
+        fileTransfers.deletePayload(item)
+        if let s = online[item.peer], s.supportsFiles { reportFile(item, to: s) }
     }
 
     public func retryFile(_ id: String) -> Bool {
@@ -178,20 +187,91 @@ extension NearclipNode {
         }
     }
 
+    /// A received file is in the folder the user chose (DESIGN.md §9.13): the copy in Nearclip goes, and the transfer keeps
+    /// `place`, the path it has there.
+    public func markFileSaved(_ id: String, to place: String) {
+        queue.sync {
+            guard var item = fileTransfers.items[id], item.inLibrary else { return }
+            item.savedLocally = false
+            item.savedTo = place
+            if saveFile(item) { fileTransfers.deletePayload(item) }
+        }
+    }
+
+    // MARK: - Files that arrive by themselves (PROTOCOL.md §14.6)
+
+    /// The largest files and copied batches taken without asking, on an ordinary connection and over mobile data. nil: any
+    /// size, 0: none.
+    public func setAutoReceive(wifi: Int64?, mobile: Int64?) {
+        queue.async {
+            self.autoReceive = (wifi, mobile)
+            self.reconsiderFiles()
+        }
+    }
+
+    /// Whether the system reports the connection as one that costs money. Devices on the same network do not use it.
+    public func setMetered(_ on: Bool) {
+        queue.async {
+            guard self.metered != on else { return }
+            self.metered = on
+            self.reconsiderFiles()
+        }
+    }
+
+    /// Whether bytes from this device are mobile data. While it is away, only a remote connection could bring them.
+    private func isMetered(_ peer: String) -> Bool { metered && (config.metersLan || online[peer]?.route != .lan) }
+
+    /// The bytes that are still missing, of a file or of the whole batch it was copied with.
+    private func missing(_ item: FileTransfer) -> Int64 {
+        guard item.batch != nil, let total = item.batchTotal else { return item.size - max(0, item.bytes) }
+        return total - copiedWith(item).reduce(0) { $0 + max(0, $1.bytes) }
+    }
+
+    /// What happens by itself to a file that is offered.
+    private func reception(of item: FileTransfer) -> GroupRules.Reception {
+        guard item.batch == nil || autoReceiveCopiedFiles else { return .ask }
+        return GroupRules.reception(size: missing(item), metered: isMetered(item.peer), wifi: autoReceive.wifi, mobile: autoReceive.mobile)
+    }
+
+    /// A file that was taken stops while what is left would use more mobile data than the user allows. Whether it is too large
+    /// for an ordinary connection was answered when it was taken.
+    func isHeld(_ item: FileTransfer) -> Bool {
+        !item.outgoing && item.status == .active && item.overMobile != true && isMetered(item.peer)
+            && GroupRules.reception(size: missing(item), metered: true, wifi: nil, mobile: autoReceive.mobile) == .wifi
+    }
+
+    /// Decides again about files that wait or are on their way, after the network or the limits changed.
+    func reconsiderFiles() {
+        for item in fileTransfers.items.values where !item.outgoing && !item.terminal {
+            if let s = online[item.peer] { reconsider(item, from: s) }
+        }
+        emit(.fileTransfersChanged)
+    }
+
+    private func reconsider(_ item: FileTransfer, from s: PeerSession) {
+        guard filePeer(s) == item.peer, fileIsInGroup(item), (store.state.policies?[item.peer] ?? SyncPolicy()).receive else { return }
+        if item.status == .offered {
+            guard reception(of: item) == .accept, fileTransfers.canStore(item.batch == nil ? item.size : missing(item)) else { return }
+            var taken = item
+            taken.status = .active
+            if saveFile(taken) { restartFilePull(taken, from: s) }
+        } else if isHeld(item) {
+            // The sender hears of it, so that it does not show a transfer that stands still.
+            if filePulls.removeValue(forKey: item.id) != nil, s.supportsFileWindow { s.sendJSON(FileMessage(t: "file_pause", id: item.id)) }
+        } else if filePulls[item.id] == nil, remotePausedFiles[item.id] == nil, verifyingFiles[item.id] == nil {
+            restartFilePull(item, from: s)
+        }
+    }
+
     func filePolicyChanged(peer: String, old: SyncPolicy, new: SyncPolicy) {
         if let session = online[peer], filePeer(session) == peer {
             for item in fileTransfers.items.values where item.peer == peer && fileIsInGroup(item) && item.status == .active {
-                let enabled = item.outgoing ? new.send : new.receive
-                let previously = item.outgoing ? old.send : old.receive
-                guard enabled != previously else { continue }
-                if !enabled {
-                    filePulls[item.id] = nil
-                    if session.supportsFileWindow { session.sendJSON(FileMessage(t: "file_pause", id: item.id)) }
-                } else if !item.outgoing && remotePausedFiles[item.id] == nil {
-                    restartFilePull(item, from: session)
-                }
+                guard item.outgoing ? old.send && !new.send : old.receive && !new.receive else { continue }
+                filePulls[item.id] = nil
+                if session.supportsFileWindow { session.sendJSON(FileMessage(t: "file_pause", id: item.id)) }
             }
             if new.send && !old.send { offerFiles(to: session) }
+            if new.receive && !old.receive { reconsiderFiles() }
         }
         emit(.fileTransfersChanged)
     }
@@ -230,8 +310,10 @@ extension NearclipNode {
     func offerFiles(to s: PeerSession) {
         guard let peer = filePeer(s) else { return }
         for item in fileTransfers.items.values where item.peer == peer && fileIsInGroup(item) {
-            if item.outgoing && !item.terminal { offerFile(item, to: s) }
-            else if item.terminal && item.status != .completed { reportFile(item, to: s) }
+            if item.outgoing && !item.terminal {
+                // Copied files that waited for a device which gets none any more would wait for ever (§14.5).
+                if item.batch != nil, !gets(.file, device: peer, copiedAt: item.copiedAt) { closeFile(item.id) } else { offerFile(item, to: s) }
+            } else if item.terminal && item.status != .completed { reportFile(item, to: s) }
         }
         emit(.fileTransfersChanged)
     }
@@ -284,9 +366,16 @@ extension NearclipNode {
             if let existing {
                 guard !existing.outgoing, existing.size == message.size, existing.sha == message.sha else { return }
                 if existing.terminal { reportFile(existing, to: s) }
-                else if existing.status == .active {
+                else {
                     remotePausedFiles[id] = nil
-                    if policy.receive && filePulls[id]?.session !== s { restartFilePull(existing, from: s) }
+                    if filePulls[id]?.session !== s { filePulls[id] = nil }
+                    // Another session can mean another network. What arrived before a restart is counted from the disk.
+                    var item = existing
+                    if item.status == .active, let bytes = try? fileTransfers.payloads.length(item) {
+                        item.bytes = bytes
+                        fileTransfers.updateProgress(item)
+                    }
+                    reconsider(item, from: s)
                     emit(.fileTransfersChanged)
                 }
                 return
@@ -306,7 +395,19 @@ extension NearclipNode {
                 item.batchCount = info.count
                 item.batchTotal = info.total
                 item.copiedAt = currentMs() - max(0, min(info.ageMs ?? 0, Wire.maxAge))
-                item.status = batchStatus(item)
+                // An older sender does not know this device's rule (§14.5), and no batch is larger than its first offer said (§14.6).
+                let siblings = copiedWith(item)
+                guard gets(.file, device: deviceId, copiedAt: item.copiedAt, slack: Self.ruleSlack), siblings.count < info.count,
+                      siblings.allSatisfy({ $0.batchCount == info.count && $0.batchTotal == info.total }),
+                      siblings.reduce(size, { $0 + $1.size }) <= info.total else {
+                    s.sendJSON(FileMessage(t: "file_status", id: id, status: .declined))
+                    return
+                }
+                // The user answers a batch as a whole, and what is taken is taken with all its files.
+                if siblings.contains(where: { $0.status == .declined }) { item.status = .declined }
+                else if siblings.contains(where: { $0.status == .active || $0.status == .completed }) { item.status = fileTransfers.canStore(size) ? .active : .offered }
+                else if reception(of: item) == .accept, fileTransfers.canStore(info.total) { item.status = .active }
+                item.overMobile = siblings.contains { $0.overMobile == true } ? true : nil
                 // Only the newest copy waiting for the user matters (§12.7): it replaces the member's older waiting
                 // copies, and a copy older than one already waiting is declined. This comes before the capacity check,
                 // so a journal that copies nobody opened filled up frees itself.
@@ -319,14 +420,14 @@ extension NearclipNode {
                     if saveFile(item) { reportFile(item, to: s) }
                     return
                 }
-            } else {
-                item.status = size <= Int64(Self.automaticTransferLimit) && fileTransfers.canStore(size) ? .active : .offered
+            } else if reception(of: item) == .accept, fileTransfers.canStore(size) {
+                item.status = .active
             }
             guard fileTransfers.hasCapacity(group: store.state.groupId) else {
                 s.sendJSON(FileMessage(t: "file_status", id: id, status: .declined))
                 return
             }
-            if saveFile(item), item.status == .active { pullFile(item, at: 0, from: s) }
+            if saveFile(item), item.status == .active, !isHeld(item) { pullFile(item, at: 0, from: s) }
         case "file_pause":
             guard let existing, !existing.terminal, s.supportsFileWindow else { return }
             remotePausedFiles[id] = s
@@ -443,6 +544,7 @@ extension NearclipNode {
                 var completed = item
                 completed.status = .completed
                 completed.bytes = item.size
+                completed.arrived = Date()
                 if saveFile(completed) {
                     reportFile(completed, to: session)
                     reportBatchIfComplete(completed)
@@ -488,7 +590,8 @@ extension NearclipNode {
             store.state.clipboardOrder = now
             store.saveSoon()
             let peers = online.values.compactMap { s -> String? in
-                guard let peer = filePeer(s), s.supportsFileClips, (store.state.policies?[peer] ?? SyncPolicy()).send else { return nil }
+                guard let peer = filePeer(s), s.supportsFileClips, (store.state.policies?[peer] ?? SyncPolicy()).send,
+                      gets(.file, device: peer, copiedAt: now) else { return nil }
                 return peer
             }
             return (now, peers.sorted(), store.state.groupId)
@@ -535,10 +638,10 @@ extension NearclipNode {
         return (batch, ids)
     }
 
-    /// Accepts every offered file of a copied batch; files of the batch that are offered later follow (§12.7).
+    /// Accepts every file of a copied batch that waits; files of the batch that are offered later follow (§12.7).
     @discardableResult
     public func acceptBatch(_ batch: String) -> [(id: String, accepted: Bool)] {
-        let ids = queue.sync { batchItems(batch).filter { $0.status == .offered }.map(\.id) }
+        let ids = queue.sync { batchItems(batch).filter { $0.status == .offered || isHeld($0) }.map(\.id) }
         return ids.map { ($0, acceptFile($0)) }
     }
 
@@ -553,18 +656,9 @@ extension NearclipNode {
         return fileTransfers.items.values.filter { !$0.outgoing && $0.batch == b && fileIsInGroup($0) }.sorted { $0.created < $1.created }
     }
 
-    /// The user answers a batch as a whole; a small one comes in by itself when "Receive copied files automatically"
-    /// is on.
-    private func batchStatus(_ item: FileTransfer) -> FileTransfer.Status {
-        let siblings = fileTransfers.items.values.filter { !$0.outgoing && $0.peer == item.peer && $0.batch == item.batch && $0.id != item.id }
-        if siblings.contains(where: { $0.status == .declined }) { return .declined }
-        if siblings.contains(where: { $0.status == .active || $0.status == .completed }) {
-            return fileTransfers.canStore(item.size) ? .active : .offered
-        }
-        if autoReceiveCopiedFiles, let total = item.batchTotal, total <= Int64(Self.automaticTransferLimit), fileTransfers.canStore(total) {
-            return .active
-        }
-        return .offered
+    /// The files of a received batch that are known here.
+    private func copiedWith(_ item: FileTransfer) -> [FileTransfer] {
+        fileTransfers.items.values.filter { !$0.outgoing && $0.peer == item.peer && $0.batch == item.batch }
     }
 
     /// The member's copied batches other than `item`'s that wait for the user as a whole (§12.7).

@@ -86,10 +86,10 @@ public static class WireJson
         w.WriteEndArray();
     });
 
-    /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1, §13.1).</summary>
+    /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1, §13.1, §14.1).</summary>
     public static readonly string[] Features =
         ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1",
-            "open1", "status1", "imgtext1"];
+            "open1", "status1", "imgtext1", "folder1", "title1", "rules1"];
 
     /// <param name="clear">The stored clear marker for a <c>clear1</c> peer: its id and its age (PROTOCOL.md §12.2).</param>
     public static byte[] Inventory(IEnumerable<InvEntry> clips, IEnumerable<IdTs> dels, (string Id, long AgeMs)? clear = null) => Object(w =>
@@ -101,10 +101,14 @@ public static class WireJson
             w.WriteStartObject();
             w.WriteString("id", c.Id);
             w.WriteNumber("ts", c.Ts);
+            if (c.Image == true) w.WriteString("k", "image");
             if (c.AgeMs is { } age) w.WriteNumber("ageMs", age);
             if (c.Pinned is { } pinned) w.WriteBoolean("pinned", pinned);
             if (c.PinTs is { } pinTs) w.WriteNumber("pinTs", pinTs);
-            if (c.Read == true) w.WriteBoolean("txt", true);
+            if (c.Read is { } read) w.WriteBoolean("txt", read);
+            if (c.Folder is { } folder) w.WriteString("folder", folder);
+            if (c.FolderTs is { } folderTs) w.WriteNumber("folderTs", folderTs);
+            if (c.Titled == true) w.WriteBoolean("ttl", true);
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -127,11 +131,19 @@ public static class WireJson
     });
 
     /// <param name="pin">The stored pin state for a <c>pin1</c> peer (PROTOCOL.md §12.4).</param>
-    public static byte[] ClipMessage(Clip c, bool live, long ageMs, (bool Pinned, long Ts)? pin = null) => Object(w =>
+    /// <param name="folder">The stored folder for a <c>folder1</c> peer (§14.3).</param>
+    public static byte[] ClipMessage(Clip c, bool live, long ageMs, (bool Pinned, long Ts)? pin = null, (string Name, long Ts)? folder = null) => Object(w =>
     {
         w.WriteString("t", "clip");
         w.WriteBoolean("live", live);
         w.WriteNumber("ageMs", ageMs);
+        WriteState(w, pin, folder);
+        w.WritePropertyName("clip"); WriteClip(w, c);
+    });
+
+    /// <summary>The pin state and folder next to a clip, in a message and in a backup.</summary>
+    internal static void WriteState(Utf8JsonWriter w, (bool Pinned, long Ts)? pin, (string Name, long Ts)? folder)
+    {
         if (pin is { } p)
         {
             w.WriteStartObject("pin");
@@ -139,8 +151,14 @@ public static class WireJson
             w.WriteNumber("ts", p.Ts);
             w.WriteEndObject();
         }
-        w.WritePropertyName("clip"); WriteClip(w, c);
-    });
+        if (folder is { } f)
+        {
+            w.WriteStartObject("folder");
+            w.WriteString("name", f.Name);
+            w.WriteNumber("ts", f.Ts);
+            w.WriteEndObject();
+        }
+    }
 
     /// <summary>A live image is on its way (PROTOCOL.md §6.6).</summary>
     public static byte[] Incoming(string id) => Object(w =>
@@ -193,6 +211,78 @@ public static class WireJson
         w.WriteString("t", "members");
         w.WritePropertyName("members"); WriteMembers(w, members);
     });
+
+    /// <summary>Folder changes (PROTOCOL.md §14.3).</summary>
+    public static byte[] Folder(IEnumerable<(string Id, string Name, long Ts)> items) => Object(w =>
+    {
+        w.WriteString("t", "folder");
+        w.WriteStartArray("items");
+        foreach (var (id, name, ts) in items)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", id);
+            w.WriteString("name", name);
+            w.WriteNumber("ts", ts);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    });
+
+    /// <summary>Titles of links (PROTOCOL.md §14.4).</summary>
+    public static byte[] Title(IEnumerable<(string Id, string Title)> items) => Object(w =>
+    {
+        w.WriteString("t", "title");
+        w.WriteStartArray("items");
+        foreach (var (id, title) in items)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", id);
+            w.WriteString("title", title);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    });
+
+    /// <summary>What devices of the group get (PROTOCOL.md §14.5).</summary>
+    public static byte[] Rules(IEnumerable<RuleItem> rules) => Object(w =>
+    {
+        w.WriteString("t", "rules");
+        WriteRules(w, rules);
+    });
+
+    public static void WriteRules(Utf8JsonWriter w, IEnumerable<RuleItem> rules)
+    {
+        w.WriteStartArray("items");
+        foreach (var item in rules)
+        {
+            w.WriteStartObject();
+            w.WriteString("device", item.Device);
+            w.WriteNumber("ts", item.Ts);
+            WriteRule(w, item.Rule);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    }
+
+    public static void WriteRule(Utf8JsonWriter w, DeviceRule rule)
+    {
+        if (rule.Kinds is { } kinds)
+        {
+            w.WriteStartArray("kinds");
+            foreach (var kind in kinds) w.WriteStringValue(GroupRules.KindName(kind));
+            w.WriteEndArray();
+        }
+        if (rule.When is { } when)
+        {
+            w.WriteStartObject("when");
+            w.WriteStartArray("days");
+            foreach (var day in when.Days) w.WriteNumberValue(day);
+            w.WriteEndArray();
+            w.WriteNumber("from", when.From);
+            w.WriteNumber("to", when.To);
+            w.WriteEndObject();
+        }
+    }
 
     /// <summary>Asks a device to open a link (PROTOCOL.md §13.2).</summary>
     public static byte[] Open(string id, string url, long ageMs) => Object(w =>
@@ -320,6 +410,8 @@ public static class WireJson
         }
         if (c.IsSensitive) w.WriteString("sensitive", c.Sensitive);
         if (c.IsSnippet) w.WriteBoolean("snippet", true);
+        if (c.App is not null) w.WriteString("app", c.App);
+        if (c.Replaces is not null) w.WriteString("replaces", c.Replaces);
         if (c.HistoryFor is { } historyFor)
         {
             w.WriteStartArray("historyFor");
@@ -339,10 +431,23 @@ public static class WireJson
 
     // ---- tolerant readers ----
 
-    public static JsonElement? Prop(JsonElement o, string key) =>
-        o.ValueKind == JsonValueKind.Object && o.TryGetProperty(key, out var v) && v.ValueKind != JsonValueKind.Null ? v : null;
+    public static JsonElement? Prop(JsonElement o, string key)
+    {
+        if (o.ValueKind != JsonValueKind.Object) return null;
+        try { return o.TryGetProperty(key, out var v) && v.ValueKind != JsonValueKind.Null ? v : null; }
+        catch (InvalidOperationException) { return null; } // another name in it has half of a surrogate pair
+    }
 
-    public static string? Str(JsonElement o, string key) => Prop(o, key) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+    public static string? Str(JsonElement o, string key) => Prop(o, key) is { } v ? Text(v) : null;
+
+    /// <summary>The text of a string. Null for anything else, and for bytes that are no UTF-8 or half of a surrogate pair, which .NET only
+    /// notices here.</summary>
+    internal static string? Text(JsonElement v)
+    {
+        if (v.ValueKind != JsonValueKind.String) return null;
+        try { return v.GetString(); }
+        catch (InvalidOperationException) { return null; }
+    }
 
     public static long? Long(JsonElement o, string key)
     {
@@ -359,6 +464,12 @@ public static class WireJson
         _ => null,
     };
 
+    /// <summary>The time of a change, or null when it is none that counts (PROTOCOL.md §0).</summary>
+    internal static long? ChangeTime(JsonElement o, string key) =>
+        Long(o, key) is { } ts && Wire.IsTime(ts) && Prop(o, key)!.Value.GetDouble() == ts ? ts : null;
+
+    static int? Pixels(JsonElement o, string key) => Long(o, key) is { } length and > 0 and <= 1_000_000 ? (int)length : null;
+
     public static IEnumerable<JsonElement> Arr(JsonElement o, string key) =>
         Prop(o, key) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray() : Enumerable.Empty<JsonElement>();
 
@@ -366,9 +477,15 @@ public static class WireJson
     {
         if (e.ValueKind != JsonValueKind.Object) return null;
         var id = Ids.Norm(Str(e, "id"));
-        if (id.Length == 0) return null;
-        return new MemberRecord(id, Str(e, "name") ?? "", Str(e, "platform") ?? "", Str(e, "model"), Str(e, "app"),
-            Long(e, "addedAt") ?? 0, Long(e, "updatedAt") ?? 0, Bool(e, "removed") ?? false, ReadHistoryToken(Str(e, "historyToken")));
+        if (!Guid.TryParseExact(id, "D", out _)) return null;
+        // More than any device calls itself (§1). A record goes to every other device and into its list.
+        string? Short(string key, int most)
+        {
+            var text = Str(e, key);
+            return text is null || text.Length <= most ? text : text[..(char.IsHighSurrogate(text[most - 1]) ? most - 1 : most)];
+        }
+        return new MemberRecord(id, Short("name", 256) ?? "", Short("platform", 64) ?? "", Short("model", 256), Short("app", 64),
+            ChangeTime(e, "addedAt") ?? 0, ChangeTime(e, "updatedAt") ?? 0, Bool(e, "removed") ?? false, ReadHistoryToken(Str(e, "historyToken")));
     }
 
     static string? ReadHistoryToken(string? value) => Guid.TryParseExact(value, "D", out var token) ? token.ToString("D") : null;
@@ -378,7 +495,7 @@ public static class WireJson
 
     /// <summary>Whether <c>welcome.features</c> lists <paramref name="feature"/>.</summary>
     public static bool HasFeature(JsonElement o, string feature) =>
-        Arr(o, "features").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == feature);
+        Arr(o, "features").Any(x => Text(x) == feature);
 
     /// <summary><c>html</c> within the limit (PROTOCOL.md §12.5), else null.</summary>
     public static string? ValidHtml(string? html) =>
@@ -400,32 +517,36 @@ public static class WireJson
             if (to.ValueKind != JsonValueKind.Array || to.GetArrayLength() > 256) return null;
             var list = new List<string>();
             foreach (var item in to.EnumerateArray()) {
-                if (item.ValueKind != JsonValueKind.String || !Guid.TryParseExact(item.GetString(), "D", out _)) return null;
-                list.Add(Ids.Norm(item.GetString()));
+                if (!Guid.TryParseExact(Text(item), "D", out var recipient)) return null;
+                list.Add(recipient.ToString("D"));
             }
             recipients = list.ToArray();
         }
+        if (Prop(e, "historyFor") is { ValueKind: JsonValueKind.Array } tokens && tokens.GetArrayLength() > Wire.MaxMembers) return null;
         var text = kind == "text";
         var code = text && Bool(e, "otp") == true;
-        var sensitive = text ? Str(e, "sensitive") : null;
-        if (sensitive is { Length: 0 or > 64 }) sensitive = null;
-        return new Clip(id, Long(e, "ts") ?? 0, Ids.Norm(Str(e, "src")), kind, Str(e, "text"), Str(e, "mime"), Long(e, "size"),
-            Str(e, "sha")?.ToLowerInvariant(), (int?)Long(e, "w"), (int?)Long(e, "h"),
+        // A code is nothing else, and a snippet is never sensitive (§12.4).
+        var snippet = text && !code && Bool(e, "snippet") == true;
+        var sensitive = text && !code && !snippet && Str(e, "sensitive") is { Length: > 0 and <= 64 } what ? what : null;
+        return new Clip(id, Long(e, "ts") ?? 0, src, kind, text ? Str(e, "text") : null, Str(e, "mime") is { Length: <= 64 } mime ? mime : null, Long(e, "size"),
+            Str(e, "sha")?.ToLowerInvariant(), Pixels(e, "w"), Pixels(e, "h"),
             code ? true : null,
             recipients,
-            Prop(e, "historyFor") is null ? null : Arr(e, "historyFor").Where(x => x.ValueKind == JsonValueKind.String)
-                .Select(x => ReadHistoryToken(x.GetString())).OfType<string>().ToArray(),
+            Prop(e, "historyFor") is null ? null : Arr(e, "historyFor").Select(x => ReadHistoryToken(Text(x))).OfType<string>().ToArray(),
             Bool(e, "receipt"),
             // Malformed or oversized formats are dropped, the clip is kept; codes never carry formats (§12.5).
             text && !code ? ValidHtml(Str(e, "html")) : null,
             text && !code ? ValidRtf(Str(e, "rtf")) : null,
             sensitive,
-            text && Bool(e, "snippet") == true ? true : null);
+            snippet ? true : null,
+            // Codes, sensitive text and snippets do not say where they are from (§14.1).
+            code || sensitive is not null || snippet ? null : GroupRules.AppName(Str(e, "app")),
+            snippet && Guid.TryParseExact(Str(e, "replaces"), "D", out var replaced) && replaced.ToString("D") != id ? replaced.ToString("D") : null);
     }
 
-    public static List<IdTs> ReadIdTs(JsonElement o, string key) =>
-        Arr(o, key).Where(x => x.ValueKind == JsonValueKind.Object && Str(x, "id") is { Length: > 0 })
-            .Select(x => new IdTs(Ids.Norm(Str(x, "id")), Long(x, "ts") ?? 0)).ToList();
+    /// <summary>Deletions. One without a proper id or with a time that does not count is left out.</summary>
+    public static List<IdTs> ReadIdTs(JsonElement o, string key) => Arr(o, key)
+        .Select(x => Guid.TryParseExact(Str(x, "id"), "D", out var id) && ChangeTime(x, "ts") is { } ts ? new IdTs(id.ToString("D"), ts) : null).OfType<IdTs>().ToList();
 
     public static List<Endpoint> ReadEndpoints(JsonElement o, string key) =>
         Arr(o, key).Select(x => new Endpoint(Str(x, "h") ?? "", (int)(Long(x, "p") ?? 0)))

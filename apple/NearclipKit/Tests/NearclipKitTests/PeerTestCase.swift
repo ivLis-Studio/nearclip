@@ -10,11 +10,13 @@ class PeerTestCase: XCTestCase {
         peers = []
     }
 
-    func peer(_ name: String, clock: FakeClock? = nil, repairGrace: Int64? = nil, platform: String? = nil) throws -> Peer {
+    func peer(_ name: String, clock: FakeClock? = nil, repairGrace: Int64? = nil, platform: String? = nil,
+              more: @escaping (inout NearclipNode.Config) -> Void = { _ in }) throws -> Peer {
         let p = try Peer(name) { config in
             if let clock { config.clock = { clock.now } }
             if let repairGrace { config.repairGrace = repairGrace }
             if let platform { config.platform = platform }
+            more(&config)
         }
         peers.append(p)
         p.node.start()
@@ -38,15 +40,60 @@ class PeerTestCase: XCTestCase {
         }
     }
 
-    /// Everything `a` sent before has been handled by `b` when this returns.
+    /// Everything `a` sent before has been handled by `b` when this returns. The barrier is a link, which the rules in these
+    /// tests let through.
     func settle(_ a: Peer, _ b: Peer) throws {
-        let barrier = try XCTUnwrap(a.node.sendText("barrier " + newNearclipId()))
+        let barrier = try XCTUnwrap(a.node.sendText("https://barrier.example/" + newNearclipId()))
         _ = arrived(b, barrier.id, "barrier")
     }
 
     /// Sends a message as it is, as another implementation could.
     func send<T: Encodable>(_ message: T, from a: Peer, to b: Peer) {
         a.node.queue.sync { a.node.online[b.node.deviceId]?.sendJSON(message) }
+    }
+
+    /// The same for a message no version of this app would write.
+    func send(json: String, from a: Peer, to b: Peer) {
+        struct Raw: Encodable {
+            let value: [String: JSONValue]
+            func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
+        }
+        guard let value = try? JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8)) else { return XCTFail("bad JSON in a test") }
+        send(Raw(value: value), from: a, to: b)
+    }
+
+    /// Takes a feature away from what `b` knows about `a`, which then looks like an older version.
+    func age(_ a: Peer, for b: Peer, _ change: @escaping (PeerSession) -> Void) {
+        b.node.queue.sync { b.node.online[a.node.deviceId].map(change) }
+    }
+}
+
+/// Any JSON, to send what a test spells out.
+enum JSONValue: Codable {
+    case null, bool(Bool), int(Int64), number(Double), string(String), array([JSONValue]), object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Int64.self) { self = .int(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([JSONValue].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let v): try c.encode(v)
+        case .int(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .string(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        }
     }
 }
 

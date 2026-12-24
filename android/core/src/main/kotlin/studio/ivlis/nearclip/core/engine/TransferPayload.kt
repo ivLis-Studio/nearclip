@@ -29,6 +29,11 @@ internal class TransferPayload(private val root: File, private val key: SecretKe
     private fun old(id: String) = File(root, "$id.data")
     fun exists(id: String) = sealed(id).isFile || old(id).isFile
     fun delete(id: String) = synchronized(migration) { sealed(id).delete(); old(id).delete() }
+
+    /** What is stored under none of these [ids], and files that were not taken in completely. */
+    fun leftovers(ids: Set<String>): List<File> =
+        root.listFiles().orEmpty().filter { it.extension in setOf("sealed", "data", "part") && it.nameWithoutExtension !in ids }
+
     private fun aad(id: String, index: Long) = "nearclip-transfer-v1:$id:$index".toByteArray(Charsets.UTF_8)
 
     private fun seal(bytes: ByteArray, from: Int, count: Int, id: String, index: Long): ByteArray {

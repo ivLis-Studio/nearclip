@@ -28,6 +28,8 @@ internal sealed class TestPeer : IDisposable
     readonly FakeClock? _clock;
     readonly IDiscovery? _discovery;
     readonly string _platform;
+    readonly string _app;
+    readonly Func<long, DateTime>? _localTime;
     List<NodeEvent> _events = [];
     int _cursor;
 
@@ -36,13 +38,17 @@ internal sealed class TestPeer : IDisposable
     public NearclipNode Node { get; private set; }
     public string Id => Node.DeviceId;
 
-    public TestPeer(string name, string? dir = null, FakeClock? clock = null, IDiscovery? discovery = null, string platform = "cli")
+    /// <param name="app">Its Nearclip version. The usual one says nothing about it, like that of a device before 1.7.</param>
+    public TestPeer(string name, string? dir = null, FakeClock? clock = null, IDiscovery? discovery = null, string platform = "cli", string app = "test",
+        Func<long, DateTime>? localTime = null)
     {
         Name = name;
         Dir = dir ?? Path.Combine(Path.GetTempPath(), "nearclip-test-" + Guid.NewGuid().ToString("N"));
         _clock = clock;
         _discovery = discovery;
         _platform = platform;
+        _app = app;
+        _localTime = localTime;
         Node = Make();
         Node.Start();
     }
@@ -54,11 +60,12 @@ internal sealed class TestPeer : IDisposable
             StateDirectory = Dir,
             DeviceName = Name,
             Platform = _platform,
-            AppVersion = "test",
+            AppVersion = _app,
             Port = 0,
             SecretStore = new FileSecretStore(Path.Combine(Dir, "secrets")),
             AddressProvider = () => ["127.0.0.1"],
             TimeSource = _clock is null ? null : () => _clock.Now,
+            LocalTime = _localTime,
             Discovery = _discovery,
             RepairGrace = TimeSpan.Zero,
         });

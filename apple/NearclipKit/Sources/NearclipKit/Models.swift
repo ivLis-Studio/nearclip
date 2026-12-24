@@ -32,12 +32,18 @@ public struct MemberRecord: Codable, Hashable, Identifiable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id).lowercased()
-        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
-        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
-        model = try c.decodeIfPresent(String.self, forKey: .model)
-        app = try c.decodeIfPresent(String.self, forKey: .app)
-        addedAt = try c.decodeIfPresent(Int64.self, forKey: .addedAt) ?? 0
-        updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
+        // Every device of the group keeps a record and shows it. No device calls itself anything longer.
+        func text(_ key: CodingKeys, _ limit: Int) throws -> String? {
+            try c.decodeIfPresent(String.self, forKey: key).map { String(String.UnicodeScalarView($0.unicodeScalars.prefix(limit))) }
+        }
+        name = try text(.name, 256) ?? ""
+        platform = try text(.platform, 64) ?? ""
+        model = try text(.model, 256)
+        app = try text(.app, 64)
+        // 0 stands for a time that does not count.
+        func time(_ key: CodingKeys) throws -> Int64 { try c.decodeIfPresent(Int64.self, forKey: key).flatMap { Wire.isTime($0) ? $0 : nil } ?? 0 }
+        addedAt = try time(.addedAt)
+        updatedAt = try time(.updatedAt)
         removed = try c.decodeIfPresent(Bool.self, forKey: .removed) ?? false
         historyToken = try c.decodeIfPresent(String.self, forKey: .historyToken)
             .flatMap { UUID(uuidString: $0)?.uuidString.lowercased() }
@@ -68,6 +74,10 @@ public struct Clip: Codable, Hashable, Identifiable, Sendable {
     public var sensitive: String?
     /// Text the user saved in the app rather than copied (§12.4).
     public var snippet: Bool?
+    /// Name of the app it was copied from (§14.1).
+    public var app: String?
+    /// On a snippet: the id of the snippet this one is an edit of (§14.1).
+    public var replaces: String?
 
     public init(id: String, ts: Int64, src: String, kind: String, text: String? = nil, mime: String? = nil,
                 size: Int? = nil, sha: String? = nil, w: Int? = nil, h: Int? = nil, otp: Bool? = nil, recipients: [String]? = nil, receipt: Bool? = nil) {
@@ -76,13 +86,14 @@ public struct Clip: Codable, Hashable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, ts, src, kind, text, mime, size, sha, w, h, otp, recipients, historyFor, receipt, html, rtf, sensitive, snippet
+        case id, ts, src, kind, text, mime, size, sha, w, h, otp, recipients, historyFor, receipt, html, rtf, sensitive, snippet, app, replaces
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        ts = try c.decode(Int64.self, forKey: .ts)
+        // Within what can be calculated with, whoever wrote it.
+        ts = max(0, min(try c.decode(Int64.self, forKey: .ts), Wire.maxTime))
         src = try c.decode(String.self, forKey: .src)
         kind = try c.decode(String.self, forKey: .kind)
         text = try c.decodeIfPresent(String.self, forKey: .text)
@@ -95,11 +106,13 @@ public struct Clip: Codable, Hashable, Identifiable, Sendable {
         recipients = try c.decodeIfPresent([String].self, forKey: .recipients)
         historyFor = try c.decodeIfPresent([String].self, forKey: .historyFor)
         receipt = try c.decodeIfPresent(Bool.self, forKey: .receipt)
-        // Malformed optional 1.4 fields are ignored; the clip itself is kept (§12.5).
+        // Malformed optional fields since 1.4 are ignored; the clip itself is kept (§12.5).
         html = (try? c.decodeIfPresent(String.self, forKey: .html)) ?? nil
         rtf = (try? c.decodeIfPresent(String.self, forKey: .rtf)) ?? nil
         sensitive = (try? c.decodeIfPresent(String.self, forKey: .sensitive)) ?? nil
         snippet = (try? c.decodeIfPresent(Bool.self, forKey: .snippet)) ?? nil
+        app = (try? c.decodeIfPresent(String.self, forKey: .app)) ?? nil
+        replaces = (try? c.decodeIfPresent(String.self, forKey: .replaces)) ?? nil
     }
 
     public var isImage: Bool { kind == "image" }
@@ -110,12 +123,21 @@ public struct Clip: Codable, Hashable, Identifiable, Sendable {
     /// Verification codes and sensitive text are never pinned (§12.4).
     public var isPinnable: Bool { !isCode && !isSensitive }
     public var rtfData: Data? { rtf.flatMap(Base64URL.decode) }
+    /// One http(s) address and nothing else (§14.5).
+    public var isLink: Bool { isText && !isCode && GroupRules.isLink(text ?? "") }
 
-    /// Formats travel only with ordinary text, within their limits (§12.5); 1.4 fields only on the kinds they belong to.
+    /// More pixels than a picture has on one side.
+    private static let maxSide = 1_000_000
+
+    /// Formats travel only with ordinary text, within their limits (§12.5); other fields only on the kinds they belong to.
     mutating func normalizeExtensions() {
-        if !isText { otp = nil; sensitive = nil; snippet = nil }
+        if !isText { text = nil; otp = nil; sensitive = nil; snippet = nil }
+        // The apps lay pictures out by their size.
+        if !(1...Self.maxSide).contains(w ?? 0) || !(1...Self.maxSide).contains(h ?? 0) { (w, h) = (nil, nil) }
         if !isText || isCode { html = nil; rtf = nil }
-        if isCode { sensitive = nil; snippet = nil }
+        if isCode { snippet = nil }
+        // What the user saved is kept, whatever is in it (§12.4).
+        if isCode || isSnippet { sensitive = nil }
         if let s = html, s.isEmpty || s.utf8.count > Wire.maxFormat { html = nil }
         if let r = rtf {
             let decoded = Base64URL.decode(r)?.count ?? 0
@@ -123,6 +145,10 @@ public struct Clip: Codable, Hashable, Identifiable, Sendable {
         }
         if let s = sensitive, s.isEmpty || s.utf8.count > 64 { sensitive = nil }
         if snippet != true { snippet = nil }
+        app = isCode || isSensitive || isSnippet ? nil : app.map(GroupRules.appName).flatMap { $0.isEmpty ? nil : $0 }
+        replaces = isSnippet ? replaces.flatMap { UUID(uuidString: $0)?.uuidString.lowercased() } : nil
+        if replaces == id.lowercased() { replaces = nil }
+        if (mime?.utf8.count ?? 0) > 64 { mime = nil }
     }
 }
 
@@ -148,9 +174,28 @@ public struct StoredClip: Codable, Hashable, Identifiable, Sendable {
     public var imageText: String?
     /// `html`/`rtf` are kept in a side file on disk (in memory they are always present).
     var formatFile: Bool?
+    /// The folder it is in while it is pinned (§14.3); nil for none. `folderTs`: the time of the last change, nil when never
+    /// changed.
+    public var folder: String?
+    public var folderTs: Int64?
+    /// The title of the page behind a link (§14.4).
+    public var title: String?
+    /// When it came back from a backup, in this device's clock (§14.7).
+    public var restoredAt: Int64?
+    /// Restored without a pin and never pinned since: it stays on this device (§14.7).
+    var staysHere: Bool?
+    /// It got a new id when it was restored or later. Nobody knew that one before, so a deletion of it always counts (§14.7).
+    var renewed: Bool?
+    /// The content of the largest QR code in an image (DESIGN.md §9.8). nil: not looked for yet; empty: there is none.
+    public var qrText: String?
 
-    public var orderingTs: Int64 { localOrder ?? min(clip.ts, receivedAt > 0 ? receivedAt : clip.ts) }
+    /// Not before 1970. Versions before 1.7 could store any time a device sent.
+    public var orderingTs: Int64 { max(0, localOrder ?? min(clip.ts, receivedAt > 0 ? receivedAt : clip.ts)) }
+    /// What its age counts from: a restored item starts anew (§14.7).
+    var keptSince: Int64 { max(orderingTs, restoredAt ?? 0) }
     public var id: String { clip.id }
+    /// The same for every copy of the same text or image: the history shows them as one item.
+    public var contentId: String { clip.isImage ? "i:" + (clip.sha ?? id) : "t:" + (clip.text ?? "") }
 
     /// When a sensitive clip is deleted (§12.6); nil for other clips.
     public var sensitiveDeadline: Int64? { clip.isSensitive ? orderingTs + SensitiveText.lifetime : nil }
@@ -344,7 +389,11 @@ public enum NodeEvent: Sendable {
     case transfer(IncomingTransfer)
     case clipsDeleted([String])
     case clipUpdated(StoredClip)
+    /// Items of a backup that are in the history now (§14.7).
+    case clipsRestored([StoredClip])
     case membersChanged([MemberRecord])
+    /// What devices get, from here or from another device (§14.5): device id → rule.
+    case rulesChanged([String: DeviceRule])
     /// Members that need pairing again (§12.8): id → `rekey` or `mismatch`.
     case repairChanged([String: String])
     case nearbyChanged([NearbyDevice])
@@ -382,5 +431,7 @@ public struct NodeSnapshot: Sendable {
     public var batteries: [String: BatteryStatus]
     /// Members that still have to follow a merge (§5.3).
     public var waiting: Set<String>
+    /// What devices get (§14.5): device id → rule, for the ones that have one.
+    public var rules: [String: DeviceRule]
 }
 
