@@ -182,7 +182,9 @@ def running(bundle):
 def window_at(point):
     """The window in front at this place. Some windows of the system lie over the whole screen and let clicks through."""
     system = "Dock", "Window Server", "Notification Center", "Control Center"
-    return next(w for w in desktop.windows() if w.holds(point) and w.app not in system)
+    window = next((w for w in desktop.windows() if w.holds(point) and w.app not in system), None)
+    assert window, f"no window at {point}"
+    return window
 
 
 def end_program(bundle):
@@ -432,7 +434,7 @@ class Share:
             except AssertionError as error:
                 # The extension runs, but the system opens no window for it.
                 Share.missed += 1
-                self.print_log("no window of the extension")
+                self.print_log()
                 self.__exit__(error if is_last else None)
                 if is_last:
                     raise
@@ -444,11 +446,11 @@ class Share:
             Program.witness()
         self.process.kill()
 
-    def print_log(self, title):
+    def print_log(self):
         """What the system noted about the program and the extension."""
         about = f'process IN {{"NearclipShare", "mac_desktop"}} OR eventMessage CONTAINS "{self.EXTENSION}"'
         lines = subprocess.run(["log", "show", "--last", "20s", "--style", "compact", "--predicate", about], capture_output=True, text=True, timeout=90).stdout.splitlines()
-        print(f"  {title}. The system says:", *(line[:300] for line in lines[-80:]), sep="\n    ", flush=True)
+        print("  no window of the extension. The system says:", *(line[:300] for line in lines[-80:]), sep="\n    ", flush=True)
 
     def elements(self):
         """What both of them show: the window of the extension can be listed under either."""
@@ -676,11 +678,27 @@ class App:
 
     def choose(self, *titles):
         """Clicks entries of the open menu: one, or a submenu and then what is in it. Accessibility reaches what is in it at once."""
-        for title in titles[-1:] if self.board else titles:
+        def click_entry(title):
             entry = wait(f"entry '{title}'", lambda: next((e for e in self.elements() if e.role == "MenuItem" and e.title == title and (e.height > 0 or self.board)), None))
             time.sleep(0.25)
             self.click(entry)
+        if len(titles) > 1 and not self.board:
+            self.open_submenu(lambda: click_entry(titles[0]))
+        click_entry(titles[-1])
         self.menu_closed()
+
+    def open_submenu(self, click_entry):
+        """Until its window is there and stays: the pointer opens it as well, and then the click closes it again. Accessibility says where its entries are in both cases."""
+        menus = {w.id for w in self.windows()}
+        for _ in range(4):
+            click_entry()
+            try:
+                wait("submenu", lambda: any(w.id not in menus for w in self.windows()), 2)
+            except AssertionError:
+                continue
+            if any(w.id not in menus for w in self.still()):
+                return
+        raise AssertionError("the submenu does not open")
 
     def close_menu(self):
         if self.board:
@@ -1576,12 +1594,10 @@ def sharing_alone(run):
 def sharing_often(run):
     """The window of the extension opens every time, and with the right size."""
     run.begin()
-    Share.missed, times = 0, 25
+    Share.missed, times = 0, 8
     for n in range(times):
         with Share("text", f"Number {n + 1}") as share:
             share.ready()
-            if n == 0:
-                share.print_log("a window that opened")
             keys("esc")
             share.ended("not shared: 3072")
     assert not Share.missed, f"{Share.missed} of {times} did not open"

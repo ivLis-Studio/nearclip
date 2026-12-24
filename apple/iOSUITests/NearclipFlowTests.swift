@@ -190,7 +190,14 @@ final class NearclipFlowTests: XCTestCase {
         sleep(1)
         if let name { shot(name) }
         for _ in 0..<3 where !entry.isHittable { app.buttons["Copy"].firstMatch.swipeUp() }
+        /// Where the entry is, as long as the menu is open.
+        func place() -> CGRect? { entry.exists ? (try? entry.snapshot())?.frame : nil }
+        let before = place()
         entry.tap()
+        // On a slow simulator a menu that is still opening can miss the touch. Then it stays as it is.
+        let end = Date().addingTimeInterval(2)
+        while let now = place(), now == before, Date() < end { usleep(100_000) }
+        if let now = place(), now == before { entry.tap() }
         sleep(pause)
     }
 
