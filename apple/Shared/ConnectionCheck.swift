@@ -242,10 +242,12 @@ struct ConnectionCheckView: View {
 /// "82%" with a battery glyph at the end of a connected device's status line (DESIGN.md §8.7).
 struct BatteryLabel: View {
     let battery: BatteryStatus
+    /// Behind something else on the line.
+    var follows = true
 
     var body: some View {
         HStack(spacing: 3) {
-            Text(verbatim: "·")
+            if follows { Text(verbatim: "·") }
             Image(systemName: symbol)
             Text(verbatim: "\(battery.level)%").monospacedDigit()
         }
