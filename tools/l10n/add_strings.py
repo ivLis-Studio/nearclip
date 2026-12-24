@@ -14,6 +14,7 @@ One entry per string, with {0} {1} for its arguments:
 
 Every argument is text, so numbers are passed as text too (an interpolated Int would look for %lld on Apple).
 "windows" gives another resw name, "only" limits a string to some platforms, and "replaces" names an Apple key to remove.
+"apple" holds the languages in which Apple says it differently, for example paste in German and Japanese.
 Running it again changes nothing. An Apple text that exists already keeps its translations.
 """
 import json, os, re, sys
@@ -68,7 +69,8 @@ def add_apple(strings):
         key = apple_text(entry["en"], key=True)
         if any(loc.get("stringUnit", {}).get("value") for loc in rows.get(key, {}).get("localizations", {}).values()):
             continue
-        rows[key] = {"localizations": {lang: {"stringUnit": {"state": "translated", "value": apple_text(entry[lang])}}
+        own = entry.get("apple", {})
+        rows[key] = {"localizations": {lang: {"stringUnit": {"state": "translated", "value": apple_text(own.get(lang, entry[lang]))}}
                                        for lang in ("ko", *LANGS)}}
     return write(CATALOG, raw, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 

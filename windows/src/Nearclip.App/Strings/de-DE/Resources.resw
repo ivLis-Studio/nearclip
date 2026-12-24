@@ -349,9 +349,9 @@ Dort einfügen.</value></data>
   <data name="Unlock" xml:space="preserve"><value>Entsperren</value></data>
   <data name="Toast_NewItemFrom" xml:space="preserve"><value>Neuer Eintrag von {0}</value></data>
   <data name="SendFiles_Title" xml:space="preserve"><value>Kopierte Dateien senden</value></data>
-  <data name="SendFiles_Body" xml:space="preserve"><value>Im Datei-Explorer kopierte Dateien gehen an deine anderen Computer, bis zu 200 MB auf einmal. Über 30 MB fragen diese vorher nach.</value></data>
+  <data name="SendFiles_Body" xml:space="preserve"><value>Dateien, die du im Explorer kopierst, kommen auf deine anderen Computer – bis 200 MB auf einmal.</value></data>
   <data name="ReceiveFiles_Title" xml:space="preserve"><value>Kopierte Dateien automatisch empfangen</value></data>
-  <data name="ReceiveFiles_Body" xml:space="preserve"><value>Auf einem anderen Computer kopierte Dateien kommen bereit zum Einfügen an – bis 30 MB.</value></data>
+  <data name="ReceiveFiles_Body" xml:space="preserve"><value>Auf einem anderen Computer kopierte Dateien kommen bereit zum Einfügen an.</value></data>
   <data name="Batch_Row" xml:space="preserve"><value>Auf {1} kopierte Dateien: {0} · {2}</value></data>
   <data name="Batch_Receive" xml:space="preserve"><value>Empfangen</value></data>
   <data name="Batch_Decline" xml:space="preserve"><value>Ablehnen</value></data>
@@ -433,4 +433,129 @@ Dort einfügen.</value></data>
   <data name="SettingPhotoLocationInfo" xml:space="preserve"><value>Kopierte Fotos kommen ohne Aufnahmeort auf deinen anderen Geräten an. Dateien bleiben unverändert.</value></data>
   <data name="SettingCleanLinks" xml:space="preserve"><value>Tracking aus Links entfernen</value></data>
   <data name="SettingCleanLinksInfo" xml:space="preserve"><value>Hier kopierte Links kommen ohne Teile wie utm_source oder fbclid auf deinen anderen Geräten an.</value></data>
+  <data name="QueueTitle" xml:space="preserve"><value>Der Reihe nach einfügen</value></data>
+  <data name="QueueEmpty" xml:space="preserve"><value>Kopiere mehreres nacheinander. Jedes Einfügen nimmt das Nächste.</value></data>
+  <data name="QueueNext" xml:space="preserve"><value>Als Nächstes</value></data>
+  <data name="QueueBack" xml:space="preserve"><value>Eins zurück</value></data>
+  <data name="QueueSkip" xml:space="preserve"><value>Überspringen</value></data>
+  <data name="QueueEnd" xml:space="preserve"><value>Beenden</value></data>
+  <data name="QueueDone" xml:space="preserve"><value>Alles eingefügt</value></data>
+  <data name="QueuePaused" xml:space="preserve"><value>In der Zwischenablage ist etwas anderes.</value></data>
+  <data name="QueueContinue" xml:space="preserve"><value>Mit der Liste weitermachen</value></data>
+  <data name="QueueNotAdded" xml:space="preserve"><value>Nur Text und Bilder können hinzugefügt werden.</value></data>
+  <data name="QueueRemove" xml:space="preserve"><value>Aus der Liste entfernen</value></data>
+  <data name="QueueReaderHint" xml:space="preserve"><value>Eine andere App liest die Zwischenablage mit, daher erkennt Nearclip das Einfügen nicht. Klicke nach jedem Einfügen auf „Überspringen“.</value></data>
+  <data name="QueueProgress" xml:space="preserve"><value>{0} von {1} eingefügt</value></data>
+  <data name="QueueShortcut" xml:space="preserve"><value>Tastenkürzel für „Der Reihe nach einfügen“</value></data>
+  <data name="QueueShortcutInfo" xml:space="preserve"><value>Drücken, mehreres kopieren und wie gewohnt einfügen. Jedes Einfügen nimmt das Nächste.</value></data>
+  <data name="ShortcutSet" xml:space="preserve"><value>Tastenkürzel festlegen …</value></data>
+  <data name="ShortcutChange" xml:space="preserve"><value>Tastenkürzel ändern …</value></data>
+  <data name="ShortcutRemove" xml:space="preserve"><value>Tastenkürzel entfernen</value></data>
+  <data name="ShortcutTitle" xml:space="preserve"><value>Tastenkürzel für diesen Eintrag</value></data>
+  <data name="ShortcutPrompt" xml:space="preserve"><value>Tasten drücken</value></data>
+  <data name="ShortcutInfoPaste" xml:space="preserve"><value>Fügt diesen Eintrag in jeder App an der Cursorposition ein.</value></data>
+  <data name="ShortcutInfoCopy" xml:space="preserve"><value>Kopiert diesen Eintrag. Füge ihn dann mit {0} ein.</value></data>
+  <data name="ShortcutTaken" xml:space="preserve"><value>Diese Tasten sind schon belegt.</value></data>
+  <data name="ShortcutModifier" xml:space="preserve"><value>Verwende mindestens eine dieser Tasten: {0}.</value></data>
+  <data name="ShortcutCopied" xml:space="preserve"><value>Kopiert. Mit {0} einfügen.</value></data>
+  <data name="ViewLarge" xml:space="preserve"><value>Groß anzeigen</value></data>
+  <data name="ViewTextInfo" xml:space="preserve"><value>Zeichen: {0} · Zeilen: {1}</value></data>
+  <data name="ZoomIn" xml:space="preserve"><value>Vergrößern</value></data>
+  <data name="ZoomOut" xml:space="preserve"><value>Verkleinern</value></data>
+  <data name="ZoomFit" xml:space="preserve"><value>An Fenster anpassen</value></data>
+  <data name="FilterButton" xml:space="preserve"><value>Nach Gerät und Datum filtern</value></data>
+  <data name="FilterDevice" xml:space="preserve"><value>Gerät</value></data>
+  <data name="FilterAllDevices" xml:space="preserve"><value>Alle Geräte</value></data>
+  <data name="FilterDate" xml:space="preserve"><value>Datum</value></data>
+  <data name="FilterAnyTime" xml:space="preserve"><value>Beliebig</value></data>
+  <data name="FilterWeek" xml:space="preserve"><value>Letzte 7 Tage</value></data>
+  <data name="FilterDay" xml:space="preserve"><value>Tag auswählen …</value></data>
+  <data name="FilterClear" xml:space="preserve"><value>Filter löschen</value></data>
+  <data name="FilterRemove" xml:space="preserve"><value>Filter entfernen: {0}</value></data>
+  <data name="FolderLabel" xml:space="preserve"><value>Ordner</value></data>
+  <data name="FolderMove" xml:space="preserve"><value>In Ordner bewegen</value></data>
+  <data name="FolderNone" xml:space="preserve"><value>Kein Ordner</value></data>
+  <data name="FolderNew" xml:space="preserve"><value>Neuer Ordner …</value></data>
+  <data name="FolderName" xml:space="preserve"><value>Ordnername</value></data>
+  <data name="FolderRename" xml:space="preserve"><value>Ordner umbenennen …</value></data>
+  <data name="FolderDelete" xml:space="preserve"><value>Ordner löschen</value></data>
+  <data name="FolderDeleteInfo" xml:space="preserve"><value>Die Einträge bleiben fixiert.</value></data>
+  <data name="FolderDeleted" xml:space="preserve"><value>Ordner gelöscht</value></data>
+  <data name="SettingSourceApp" xml:space="preserve"><value>Quell-App merken</value></data>
+  <data name="SettingSourceAppInfo" xml:space="preserve"><value>Der Verlauf zeigt sie neben dem Gerät. Deine anderen Geräte sehen sie auch.</value></data>
+  <data name="SettingLinkTitles" xml:space="preserve"><value>Titel von Links anzeigen</value></data>
+  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>Wenn du auf diesem Gerät einen Link kopierst, öffnet Nearclip die Seite einmal, um ihren Titel zu lesen. Anmeldelinks und andere, die vielleicht nur einmal funktionieren, bleiben unberührt.</value></data>
+  <data name="QrCopy" xml:space="preserve"><value>Inhalt des QR-Codes kopieren</value></data>
+  <data name="QrOpen" xml:space="preserve"><value>{0} aus dem QR-Code öffnen</value></data>
+  <data name="QrCopied" xml:space="preserve"><value>Inhalt des QR-Codes kopiert</value></data>
+  <data name="DeletedOne" xml:space="preserve"><value>Gelöscht</value></data>
+  <data name="DeletedMany" xml:space="preserve"><value>{0} gelöscht</value></data>
+  <data name="RetentionText" xml:space="preserve"><value>Text und Links behalten für</value></data>
+  <data name="RetentionImages" xml:space="preserve"><value>Bilder behalten für</value></data>
+  <data name="BackupTitle" xml:space="preserve"><value>Backup</value></data>
+  <data name="BackupFile" xml:space="preserve"><value>Nearclip-Backup</value></data>
+  <data name="BackupInfo" xml:space="preserve"><value>Sichert Verlauf und fixierte Einträge in einer Datei mit Passwort.</value></data>
+  <data name="BackupCreate" xml:space="preserve"><value>Backup erstellen …</value></data>
+  <data name="BackupRestore" xml:space="preserve"><value>Wiederherstellen …</value></data>
+  <data name="BackupPassword" xml:space="preserve"><value>Passwort</value></data>
+  <data name="BackupRepeat" xml:space="preserve"><value>Passwort wiederholen</value></data>
+  <data name="BackupPasswordInfo" xml:space="preserve"><value>Mindestens 8 Zeichen. Ohne das Passwort kann niemand das Backup öffnen, bewahre es gut auf.</value></data>
+  <data name="BackupMismatch" xml:space="preserve"><value>Die Passwörter stimmen nicht überein.</value></data>
+  <data name="BackupImages" xml:space="preserve"><value>Bilder einbeziehen ({0})</value></data>
+  <data name="BackupItems" xml:space="preserve"><value>Einträge: {0} · Fixiert: {1}</value></data>
+  <data name="BackupRunning" xml:space="preserve"><value>Backup wird erstellt …</value></data>
+  <data name="BackupDone" xml:space="preserve"><value>Backup gesichert · Einträge: {0}</value></data>
+  <data name="BackupFailed" xml:space="preserve"><value>Das Backup konnte nicht gesichert werden.</value></data>
+  <data name="RestoreOpen" xml:space="preserve"><value>Gib das Passwort dieses Backups ein.</value></data>
+  <data name="RestoreWrongPassword" xml:space="preserve"><value>Das Passwort ist nicht richtig.</value></data>
+  <data name="RestoreSummary" xml:space="preserve"><value>Backup vom {0}</value></data>
+  <data name="RestoreInfo" xml:space="preserve"><value>Wiederhergestelltes bleibt auf diesem Gerät. Fixierte Einträge kommen auch auf deine anderen Geräte.</value></data>
+  <data name="RestoreButton" xml:space="preserve"><value>Wiederherstellen</value></data>
+  <data name="RestoreRunning" xml:space="preserve"><value>Wird wiederhergestellt …</value></data>
+  <data name="RestoreDone" xml:space="preserve"><value>Wiederhergestellt: {0} · Schon vorhanden: {1}</value></data>
+  <data name="RestoreNotBackup" xml:space="preserve"><value>Das ist kein Nearclip-Backup.</value></data>
+  <data name="RestoreNewer" xml:space="preserve"><value>Dieses Backup stammt von einem neueren Nearclip. Aktualisiere zuerst die App.</value></data>
+  <data name="RestoreDamaged" xml:space="preserve"><value>Die Datei ist beschädigt oder unvollständig. Es wurde nichts wiederhergestellt.</value></data>
+  <data name="RulesTitle" xml:space="preserve"><value>Was {0} erhält</value></data>
+  <data name="RulesTitleThis" xml:space="preserve"><value>Was dieses Gerät erhält</value></data>
+  <data name="RulesInfo" xml:space="preserve"><value>Alle deine Geräte halten sich daran. Was du von Hand sendest, kommt immer an.</value></data>
+  <data name="RulesText" xml:space="preserve"><value>Text</value></data>
+  <data name="RulesLinks" xml:space="preserve"><value>Links</value></data>
+  <data name="RulesImages" xml:space="preserve"><value>Bilder</value></data>
+  <data name="RulesFiles" xml:space="preserve"><value>Kopierte Dateien</value></data>
+  <data name="RulesCodes" xml:space="preserve"><value>Bestätigungscodes</value></data>
+  <data name="RulesTimes" xml:space="preserve"><value>Nur zu bestimmten Zeiten</value></data>
+  <data name="RulesTimesInfo" xml:space="preserve"><value>Was du zu anderen Zeiten kopierst, kommt dort nicht an, auch später nicht.</value></data>
+  <data name="RulesDays" xml:space="preserve"><value>Tage</value></data>
+  <data name="RulesFrom" xml:space="preserve"><value>Von</value></data>
+  <data name="RulesTo" xml:space="preserve"><value>Bis</value></data>
+  <data name="RulesNothing" xml:space="preserve"><value>Nichts</value></data>
+  <data name="RulesEveryDay" xml:space="preserve"><value>Jeden Tag</value></data>
+  <data name="RulesWeekdays" xml:space="preserve"><value>Werktags</value></data>
+  <data name="RulesWeekend" xml:space="preserve"><value>Am Wochenende</value></data>
+  <data name="RulesOldDevices" xml:space="preserve"><value>Aktualisiere {0}, damit es auch dort gilt.</value></data>
+  <data name="FilesFolder" xml:space="preserve"><value>Empfangene Dateien sichern in</value></data>
+  <data name="FilesFolderInfo" xml:space="preserve"><value>Dateien von anderen Geräten werden sofort dort gesichert.</value></data>
+  <data name="FilesFolderApp" xml:space="preserve"><value>In Nearclip</value></data>
+  <data name="FilesFolderChoose" xml:space="preserve"><value>Ordner auswählen …</value></data>
+  <data name="FilesFolderOpen" xml:space="preserve"><value>Ordner öffnen</value></data>
+  <data name="FilesFolderMissing" xml:space="preserve"><value>In {0} kann nicht gesichert werden. Neue Dateien bleiben in Nearclip, bis es wieder geht.</value></data>
+  <data name="FileSavedTo" xml:space="preserve"><value>In {0} gesichert</value></data>
+  <data name="FileShowExplorer" xml:space="preserve"><value>Im Explorer anzeigen</value></data>
+  <data name="ReceiveAuto" xml:space="preserve"><value>Dateien ohne Nachfrage empfangen</value></data>
+  <data name="ReceiveAutoInfo" xml:space="preserve"><value>Größere Dateien warten auf deine Zustimmung. Geräte im selben Netzwerk verbrauchen keine mobilen Daten.</value></data>
+  <data name="ReceiveWifi" xml:space="preserve"><value>Im WLAN oder per Kabel</value></data>
+  <data name="ReceiveMetered" xml:space="preserve"><value>Über Hotspot oder getaktete Verbindung</value></data>
+  <data name="ReceiveUpTo" xml:space="preserve"><value>Bis {0}</value></data>
+  <data name="ReceiveAlwaysAsk" xml:space="preserve"><value>Immer fragen</value></data>
+  <data name="ReceiveAny" xml:space="preserve"><value>Jede Größe</value></data>
+  <data name="ReceiveWait" xml:space="preserve"><value>Auf WLAN warten</value></data>
+  <data name="ReceiveSame" xml:space="preserve"><value>Wie im WLAN</value></data>
+  <data name="TransferWaitWifi" xml:space="preserve"><value>Wartet auf WLAN</value></data>
+  <data name="ReceiveNow" xml:space="preserve"><value>Jetzt empfangen</value></data>
+  <data name="ShareTo" xml:space="preserve"><value>Senden an</value></data>
+  <data name="ShareAll" xml:space="preserve"><value>Alle meine Geräte</value></data>
+  <data name="ShareSent" xml:space="preserve"><value>Gesendet</value></data>
+  <data name="SettingClearSensitive" xml:space="preserve"><value>Auch aus der Zwischenablage löschen</value></data>
+  <data name="SettingClearSensitiveInfo" xml:space="preserve"><value>3 Minuten nach dem Kopieren, außer du hast inzwischen etwas anderes kopiert.</value></data>
 </root>

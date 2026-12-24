@@ -519,8 +519,9 @@ normalize what they store and show.
 
 1. The sender stages the file and persists its manifest before sending the offer. It repeats the offer on
    reconnect while the transfer is pending. The receiver stores the offer without binary data.
-2. The receiver checks storage and device policy before accepting. It can automatically accept files of at
-   most 30,000,000 bytes. A larger file stays pending until the user accepts it from the transfer list.
+2. The receiver checks storage and device policy before accepting. It can automatically accept files up to a
+   limit the user sets (14.6, 30,000,000 bytes by default and in versions before 1.7). A larger file stays
+   pending until the user accepts it from the transfer list.
 3. The receiver requests a chunk beginning at `index`. When both peers advertise `filewindow1`, it may
    request up to four consecutive chunks with `"count":4`. The sender replies in order with a chunk frame
    (section 3) for each requested index that exists. With a legacy peer, omit `count` and request one chunk.
@@ -556,13 +557,13 @@ count bounded by the chunk index space and available storage. No Nearclip server
 | Text clip | 4 MiB UTF-8 (larger copies are not synced; the UI says so) |
 | Image clip | 32 MiB; send PNG, or JPEG (quality 0.9) when the PNG exceeds the limit |
 | Catch-up images | ≤ 30,000,000 bytes for peers advertising `file1`, otherwise ≤ 16 MiB |
-| Automatic file reception | ≤ 30,000,000 bytes. Larger files require approval. |
+| Automatic file reception | user settings (14.6), by default ≤ 30,000,000 bytes and ≤ 10,000,000 bytes over mobile data. Larger files require approval. |
 | Inventory | newest 200 clips ≤ 7 days old |
 | Tombstones | kept 30 days |
-| Local history | default 1 000 unpinned clips / 30 days (user setting) |
+| Local history | default 1 000 unpinned clips / 30 days (user setting, separate for images since 1.7) |
 | Formatted text | `html` ≤ 2 MiB UTF-8, `rtf` ≤ 2 MiB decoded; larger formats are dropped, the plain text still syncs |
 | Sensitive text | deleted 10 minutes after its local ordering time on every device |
-| Copied files | a batch of ≤ 20 files and ≤ 200,000,000 bytes; receivers take a batch ≤ 30,000,000 bytes automatically |
+| Copied files | a batch of ≤ 20 files and ≤ 200,000,000 bytes; receivers take a batch automatically up to the limits of 14.6 |
 | Synced pins | inventory carries ≤ 500 pinned or recently changed entries beyond the regular 200 |
 
 ## 8. Security notes
@@ -679,6 +680,43 @@ Section 13 adds these commands and events:
 | `image_text` | `id`, `text`: a result was stored, from here or from another device |
 | `check` | `members`: `[{id,state,route?}]` |
 | `history` | each image entry additionally carries `imageText` when it has a result |
+
+Section 14 adds these commands and events:
+
+| Command | Fields | Effect |
+|---|---|---|
+| `send_text` | optional `app` | the app the text was copied from (14.1) |
+| `edit_snippet` | `id`, `text` | replace a snippet, emit `snippet` with the new `id` |
+| `folder` | `ids` (array), `name` | put clips into a folder, or out of theirs with an empty name (14.3) |
+| `title` | `id`, `title` | store the title of a link, as if this device had read it (14.4) |
+| `rule` | `device`, optional `kinds`, `when` | set what a device gets (14.5) |
+| `rules` | | emit `rules` |
+| `local_time` | `weekday`, `minute`, `second` | from now on this device's clock says it is this local time (it keeps running); without fields the real one. `--local-time 1,540,0` does it at the start |
+| `retention` | `text`, `images` | days to keep, 0 for ever (14.1) |
+| `auto_receive` | `wifi`, `mobile` | bytes taken without asking, 0 for none, `null` for any size (14.6) |
+| `metered` | `on` | treat every session as one over mobile data |
+| `backup` | `path`, `password`, optional `images` (default `true`) | write a backup (14.7), emit `backup` |
+| `restore` | `path`, `password` | restore one, emit `restored` |
+| `vector` | `fn` and its arguments | run a function of 14.2 to 14.6, emit `vector` with `out` |
+
+| `fn` | Arguments |
+|---|---|
+| `folder_name`, `is_link`, `to_read` | `text` |
+| `clean_rule` | `rule` |
+| `allows` | `rule`, `kind`, `weekday`, `minute`, `slack` |
+| `reception` | `size`, `metered`, `wifi`, `mobile` |
+| `older` | `app`, `than` |
+| `page_title` | `body` (base64), `type` |
+
+| Event | Fields |
+|---|---|
+| `clip`, `history` | additionally `app`, `replaces`, `folder` (not empty) and `title` when present; `history` also `restored: true` (14.7) |
+| `folder` | `id`, `name`: the folder of a stored clip changed, here or on another device |
+| `title` | `id`, `title`: a title was stored |
+| `rules` | `items`: the rules this device keeps, as in the message. Also emitted when one changes |
+| `backup` | `clips`, `images`, or `error` |
+| `restored` | `added`, `known`, `skipped`, or `error`: `format`, `version`, `password` or `damaged` |
+| `files` | each entry additionally carries `wait`: `wifi` while it waits for an ordinary connection (14.6) |
 
 With `--tailnet`, the CLI starts the embedded node as soon as its listener is up (node state in the given
 directory, verbose node logs in `<dir>/tailnet.log`). `--tailnet-control` points it at a test control
@@ -904,7 +942,7 @@ with `ageMs` measured from the copy each time the offer is (re)sent.
 
 * The receiver remembers `batch`, `count`, `total` and `copiedAt = now - clamp(ageMs)` with each file. It accepts all
   files of a batch automatically when the receive policy allows it, its "Receive copied files automatically" setting is on
-  (default on for computers, off for phones and tablets), `total` ≤ 30,000,000 bytes and the storage check passes.
+  (default on for computers, off for phones and tablets), `total` is within its limit (14.6) and the storage check passes.
   Otherwise the files wait for the user, who accepts or declines the batch as a whole.
 * Only the newest waiting batch of a member matters. When a batch from a member starts waiting, the receiver SHOULD
   decline that member's older batches whose files all still wait, and SHOULD decline a new batch that is older
@@ -1026,3 +1064,152 @@ in `spec/text-tools.json`.
   current group that is neither a snippet, a code nor sensitive.
 * **actions**: links, email addresses, phone numbers, Korean road addresses and dates in a text. Apps may add addresses
   that the operating system recognizes.
+
+## 14. Additions in 1.7
+
+### 14.1 Features
+
+`welcome.features` additionally advertises `folder1` (14.3), `title1` (14.4) and `rules1` (14.5). These messages travel only on the
+registered session with a peer that advertised the feature. Older peers ignore the new fields below (section 0).
+
+New fields of a clip (6.1):
+
+| Field | Kind | Meaning |
+|---|---|---|
+| `app` | all | name of the app it was copied from, at most 60 code points (14.2). Absent when unknown, on codes, sensitive text and snippets, and with "Remember the app" off at the origin |
+| `replaces` | text | on a snippet: the id of the snippet this one is an edit of. A device moves what it keeps for that id (keyboard shortcuts) to the new one. An edit saves the new snippet first and then deletes the old one |
+
+`inv` entries (6.2) of image clips carry `"k":"image"`, so that a device can apply its own retention for images before it asks for them.
+Retention is a setting per kind, text with links and images. A device that drops a caught-up clip because it is older than its
+retention remembers the id while it runs and does not ask for it again.
+
+### 14.2 Names
+
+`one_line(text, n)` in `spec/group_rules.py`: Unicode NFC, every run of white space as one space, without control characters and without the
+marks that hide or reorder text, cut to n code points, no spaces at the ends. Folder names use n = 40, app names 60, titles 200.
+Senders and receivers both apply it. The vectors are in `spec/group-rules.json`.
+
+### 14.3 Folders for pinned items (`folder1`)
+
+A folder is a name that pinned clips carry. It exists as long as a pinned clip is in it, so folders need no list of their own and
+two devices that make the same folder have made one. Every stored clip has `folder` (a name, empty for none) and `folderTs` (the time of its
+last change, 0 when never changed), separate from the pin state.
+
+```json
+{"t":"folder","items":[{"id":"<uuid>","name":"Work","ts":1792800000000}]}
+```
+
+* A local change sets `folderTs = max(now, folderTs + 1)` and sends the item to every `folder1` session that may receive the clip. Renaming a
+  folder is a change of every clip in it, sent as one message with at most 200 items each. Deleting a folder empties the name.
+* An incoming item **wins** when `ts > folderTs`, or `ts == folderTs` and its name is greater in UTF-8 byte order. A winning item for a stored
+  clip of the current group is applied, persisted and forwarded to the other `folder1` sessions. Items for clips that are not stored are
+  remembered like pins (12.4: at most 1,000, for 30 days).
+* `clip` messages to a `folder1` peer carry `"folder":{"name":…,"ts":…}` next to `live` when `folderTs > 0`. `inv` entries carry `"folder"` and
+  `"folderTs"` then. The receiver applies both like an item.
+* Unpinning keeps the folder, and a clip that is pinned again returns to it. Apps show folders of pinned clips only. An edited snippet
+  is created with the folder of the old one.
+
+### 14.4 Titles of links (`title1`)
+
+With "Show titles of links" on (default **off**), a device reads the title of the page behind a link that was copied **on it**. Other devices
+get the result and never open the page.
+
+* `spec/link_titles.py` is the reference, with vectors in `spec/link-titles.json`. `to_read` gives the address to open: the link without tracking
+  parameters (13.7), and only when it is `https` on the usual port of a public name and nothing in it looks as if it worked only once,
+  such as a password reset, a sign-in, an invitation or a long key. `page_title` finds `og:title`, else `twitter:title`, else `<title>`.
+* The request is one `GET` without cookies, credentials, referrer or cache, with `Accept: text/html`, the user's languages in `Accept-Language` and
+  `User-Agent: Mozilla/5.0 (compatible; Nearclip; +https://ivlis-studio.github.io/nearclip/)`. It runs no scripts and loads nothing else. At
+  most 5 redirects, each to an address that passes the same check without the step that removes tracking, 8 s in all and 512 KiB
+  of the body. Only status 200 with `text/html` or `application/xhtml+xml` counts.
+* When the network fails it is tried once more after 60 s. A title that is empty or equal to the link or its host is no title.
+
+```json
+{"t":"title","items":[{"id":"<clip uuid>","title":"Nearclip: one clipboard for your devices"}]}
+```
+
+* A message carries at most 50 items. A new title goes to every `title1` session that may receive the clip. A receiver applies
+  `one_line(…, 200)` and stores it when the clip is a link (`is_link` in `spec/group_rules.py`) of the current group and has no title yet, and
+  then forwards it to its other `title1` sessions. Everything else is ignored.
+* `inv` entries for `title1` peers carry `"ttl":true` on clips with a title. After processing an `inv`, a device sends its titles for the
+  listed clips without `ttl`. After sending a `clip` to a `title1` peer, it sends the title if it has one.
+
+### 14.5 What a device gets (`rules1`)
+
+A **rule** says which kinds one device of the group gets and at what times. The user sets it on any device and every device keeps to it.
+
+```json
+{"t":"rules","items":[{"device":"<id>","ts":1792800000000,"kinds":["link"],"when":{"days":[1,2,3,4,5],"from":540,"to":1080}}]}
+```
+
+* `kinds`: any of `text`, `link` (`is_link`), `image`, `file` (copied files, 12.7) and `code` (6.7). Absent: all of them. `when`: days (1 = Monday) and
+  the minutes of the day between which something has to be copied, `to` not included. `to` before `from` ends on the next day, and equal values
+  mean 24 hours. Absent: always. An item with neither removes the rule. `clean_rule` in `spec/group_rules.py` drops unknown kinds and rejects
+  malformed items.
+* Every device keeps the rules of the active members and sends them all right after `welcome`, before `inv`, and a changed one at once. The
+  rule with the greater `ts` wins and is forwarded to the other `rules1` sessions. A local change sets `ts = max(now, ts + 1)`. Rules of
+  devices that are not in the group are dropped. A device that joins or merges into a group takes the union.
+* Before a device sends a clip, an inventory entry, an announcement (6.6) or a copied batch to a peer, and before it forwards pins,
+  folders, texts or titles of a clip, it asks `allows(rule of the peer, kind, weekday, minute)` with the local ordering time of the clip in its own
+  time zone. The answer stays the same later, so what was copied outside the hours never follows. Snippets are not copied, so
+  only their kind counts.
+* A device also applies its own rule to clips and copied batches it receives, with 2 minutes of slack at both ends of the hours, because a
+  sender may be older. It drops them without a tombstone. Local policies (section 11) apply in addition.
+* What the user sends to one device by hand (`receipt`, file transfers that are no copied batch, links to open) goes there whatever the rule says.
+* When the excluded member's record says an `app` version before 1.7.0 or none, the origin also leaves it out of the clip's `recipients`
+  (section 11), so that a relay without `rules1` does not pass the clip on.
+
+### 14.6 Files that arrive by themselves
+
+This replaces the fixed limit of 30,000,000 bytes in 6.8 and 12.7. A device has two limits, the largest size it takes without asking on an
+ordinary connection (default 30,000,000 bytes) and over mobile data (default 10,000,000 bytes). Each can be 0 (never) or unlimited.
+`reception` in `spec/group_rules.py` decides for the bytes that are still missing, of a file or of a whole copied batch:
+
+| Result | Meaning |
+|---|---|
+| `accept` | taken at once, when the storage check passes |
+| `wifi` | it would be taken on an ordinary connection. It stays offered and is accepted as soon as the connection is one |
+| `ask` | waits for the user |
+
+* The connection counts as mobile data when the operating system reports the default network as metered (Android), expensive (Apple) or
+  not unrestricted (Windows) **and** the session with the sender is `remote` (section 10). Files between devices on the same network never use it.
+* The decision is repeated when the network or the session changes. A file that is on its way and would now be `wifi` pauses (`file_pause`, 6.8)
+  and continues by itself. A file the user accepts while it would use mobile data goes on over mobile data.
+* Nothing changes for the sender.
+
+### 14.7 Backup
+
+A backup is one file (`.nearclip`) with history, pinned items, snippets and their folders, locked with a password. It has no keys, no members, no settings
+and no received files, and leaves out codes and sensitive text. `spec/backup.py` is the reference and `spec/backup-vectors.json` has the vectors.
+
+```
+file      = "NCBK" || 0x01 || u32(length of header) || header || record …
+header    = {"kdf":"pbkdf2-sha256","iterations":600000,"salt":b64u(16 random bytes)}      at most 4,096 bytes
+key       = PBKDF2-HMAC-SHA256(NFC of the password in UTF-8, salt, iterations, 32 bytes)   at most 5,000,000 iterations
+record    = u32(length) || AES-256-GCM(key, nonce = 0x00000000 || u64(number of the record from 0), aad = header, plaintext)
+plaintext = 0x01 || JSON   or   0x02 || clip id (36) || u32(chunk index) || at most 1 MiB of the picture
+```
+
+Records in this order: `{"t":"backup","v":1,"created":…,"app":…,"platform":…,"clips":n,"pinned":n,"images":n}`, then for every item
+`{"t":"clip","clip":{…},"at":<local ordering time>,"pin":{"pinned":…,"ts":…},"folder":{"name":…,"ts":…},"title":…,"imageText":…,"srcName":…,"srcPlatform":…}`
+with the chunks of an image right after it, and at last `{"t":"end","clips":n}`. `clip` has the fields of 6.1 without `historyFor`, `recipients` and
+`receipt`. Fields without a value are left out.
+
+Reading fails with `format` (no backup), `version` (a newer one), `password` (the first record does not open) or `damaged` (anything else). The whole file is
+checked before anything is restored.
+
+**Restoring** an item:
+
+1. Codes and sensitive text are skipped. When the id is in the history, or an item with the same text or image, it counts as **known**: nothing is
+   added, and a pinned item pins the one that is there.
+2. An id with a tombstone gets a new UUID. The user deleted that item on some device, and restoring it is the newer wish.
+3. The item belongs to the current group, with the tokens of the current members in `historyFor`, and keeps its ordering time. Retention counts from
+   the moment it was restored. The clear marker (12.2) does not keep it out, but a later "Clear history" includes it.
+4. Pinned items are sent like new snippets (12.4) with their pin and folder. `pinTs` is the one of the backup, or now for a new id. Other
+   restored items stay on this device: they are not in `inv` and are not sent.
+
+### 14.8 Clearing the clipboard
+
+A code that Nearclip wrote to a clipboard is cleared from it when the code expires (section 11). Sensitive text (12.6) is cleared 3 minutes after Nearclip
+wrote it or, on the device where it was copied, after it was copied. Only a clipboard that still holds it is cleared, which means that the system reports
+no change since. A device that cannot see its clipboard in the background looks again when it can. "Clear them from the clipboard too" turns this off for
+sensitive text (default on).
