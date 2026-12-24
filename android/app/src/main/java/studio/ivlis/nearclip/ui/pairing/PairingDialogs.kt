@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.ui.semantics.Role
@@ -90,10 +92,19 @@ fun InviterPromptDialog(prompt: PairPromptInfo, onDecline: () -> Unit, onAdd: ()
         icon = { DeviceAvatar(prompt.platform, size = 48.dp) },
         title = { Text(if (prompt.merge) stringResource(R.string.pair_merge_title) else stringResource(R.string.pair_inviter_title, prompt.name), textAlign = TextAlign.Center) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(if (prompt.merge) prompt.name + "\n" + stringResource(R.string.pair_merge_body) else stringResource(R.string.pair_inviter_body, prompt.name), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(16.dp))
                 PairingCode(prompt.sas)
+                // Members of this group that are away move when they connect again (DESIGN §8.7).
+                if (prompt.waiting.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.pair_merge_waiting, prompt.waiting.joinToString(", ")),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = onAdd) { Text(stringResource(if (prompt.merge) R.string.pair_merge else R.string.add)) } },
@@ -221,6 +232,7 @@ fun PairingFlowDialogs(
                 "no_ticket" -> stringResource(R.string.pair_error_no_ticket, name)
                 "invite_here" -> stringResource(R.string.pair_error_invite_here)
                 "group_conflict" -> stringResource(R.string.pair_error_group_conflict)
+                "group_changed" -> stringResource(R.string.pair_error_group_changed)
                 "declined" -> stringResource(R.string.pair_error_declined, name)
                 "unreachable", "io" -> stringResource(R.string.pair_error_unreachable, name)
                 "busy" -> stringResource(R.string.pair_error_busy, name)

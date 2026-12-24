@@ -8,13 +8,13 @@ import android.widget.Toast
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.runtime.Nearclip
 
-/** Pause / Resume from the persistent notification; Decline from the pairing notification; Copy from a code. */
+/** Resume from the persistent notification, and at the end of a pause; Decline from the pairing notification; Copy from a code. */
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val rt = Nearclip.get(context)
         when (intent.action) {
-            ACTION_PAUSE -> rt.setPaused(true)
             ACTION_RESUME -> rt.setPaused(false)
+            ACTION_PAUSE_OVER -> rt.resumeIfDue()
             ACTION_DECLINE_PAIRING -> rt.engine.answerPairPrompt(false)
             ACTION_COPY_CODE -> {
                 val copied = intent.getStringExtra(EXTRA_CLIP_ID)?.let { rt.copyCode(it) } == true
@@ -25,8 +25,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_PAUSE = "studio.ivlis.nearclip.action.PAUSE"
         const val ACTION_RESUME = "studio.ivlis.nearclip.action.RESUME"
+        const val ACTION_PAUSE_OVER = "studio.ivlis.nearclip.action.PAUSE_OVER"
         const val ACTION_DECLINE_PAIRING = "studio.ivlis.nearclip.action.DECLINE_PAIRING"
         const val ACTION_COPY_CODE = "studio.ivlis.nearclip.action.COPY_CODE"
         const val EXTRA_CLIP_ID = "studio.ivlis.nearclip.extra.CLIP_ID"

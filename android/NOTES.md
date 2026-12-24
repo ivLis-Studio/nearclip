@@ -191,4 +191,32 @@ welcome + member LWW merge before deciding on bye removed.
 - Verified: :core:test including newerWaitingCopyReplacesOlder; R8 release signed with the upload key launched,
   rotated and resumed on AVD nearclip_pixel_api36 without a crash.
 
+## Nearclip 1.6 (2026-12-24, PROTOCOL §5.3 and §13, DESIGN §8)
+
+- Core: model/TextTools, model/ImageLocation, model/ImageText, engine/OpenRequests; battery, image text and connection
+  check in NearclipEngine. The CLI has every command and event of §13. Tests: TextToolsTest, ImageLocationTest,
+  DeviceFeaturesTest, MergeTest (merges of 5.3), with the base class EngineTest.
+- Texts and photos from outside must not hurt: colors are parsed by hand and the link and email patterns do not backtrack
+  (the reference's take seconds on some texts and overflow the JVM's stack). Month names spell out both cases, because
+  Kotlin's IGNORE_CASE and Android's regex engine fold a long s to an s. TextToolsOnDeviceTest runs spec/ on the device.
+- Undo (§8.3) needs certainty about what was on the clipboard: with the focus Nearclip's mark or the timestamp, without it
+  instant capture that listened without a gap. Otherwise there is no offer.
+- Pause for a while: the end is stored. A coroutine ends it on time while the phone is awake, setAndAllowWhileIdle wakes a
+  sleeping one, and start, service start and coming to the front check it again. "Pause" on the notification opens
+  PauseActivity, which may show on the lock screen (showWhenLocked).
+- Image text: ImageTextReader starts 3 s after Nearclip comes to the front, gives a new image 8 s in which a result from
+  another device can arrive, and reads one image at a time on a thread of background priority. Results below a mean
+  confidence of 40 count as "no text": pages and screenshots gave 79-95, noise 34-54 (seen with other page modes; the one in
+  use found nothing in the test photos). Tesseract's page analysis sometimes skips a short paragraph, in "Copy text" as well.
+- FLAG_SECURE is on the activities; Compose dialogs, sheets and menus take it over when they open.
+- Found on the emulator: Android groups three link notifications by itself, and a tap on its group opens Nearclip and
+  removes all of them, so they have a group of their own. A row inserted on top of a LazyColumn is outside the viewport.
+  The old translucent theme gives a dialog black bars and no dimming (hence Theme.Nearclip.DialogOnly).
+- Verified on AVD nearclip16k (pixel_9, android-36 google_apis arm64, port 5580) against Kotlin CLIs: the features of
+  DESIGN §8 in English, German and Korean, light and dark, with letters at 200 %, App lock, and the R8 release signed with
+  the debug key. mDNS was blocked in the emulator with iptables so that it did not show up on the network.
+- Not verified: undo while instant capture listens (needs Shizuku), dragging a filled-in snippet to another app, the event
+  inside Google Calendar (it asks for an account; the intent is tested), "blocked" in the connection check on a phone
+  (unit test only), the pause dialog on the lock screen, real Doze, Android 8 to 15.
+
 

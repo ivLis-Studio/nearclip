@@ -26,6 +26,8 @@ class SendActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         runtime = Nearclip.get(this)
+        followHideCapture(runtime.settings)
+        runtime.resumeIfDue()
         if (savedInstanceState != null) {
             close()
             return

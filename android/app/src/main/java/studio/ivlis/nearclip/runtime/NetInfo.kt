@@ -18,6 +18,10 @@ import java.net.NetworkInterface
  * Go cannot enumerate interfaces inside the Android app sandbox (tailscale/tailscale#17311), Java can.
  */
 object NetInfo {
+    /** Whether the phone has a network at all: Wi-Fi, mobile data or a cable. */
+    fun isConnected(context: Context): Boolean =
+        runCatching { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null }.getOrDefault(true)
+
     fun json(context: Context): String {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val lp = runCatching { cm?.getLinkProperties(cm.activeNetwork) }.getOrNull()

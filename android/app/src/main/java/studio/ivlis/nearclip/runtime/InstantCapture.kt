@@ -49,6 +49,8 @@ data class CaptureStatus(
     val setup: CaptureSetup,
     /** Registered for clipboard changes. */
     val listening: Boolean = false,
+    /** Since when it hears about every change without a gap; 0 while it does not listen. */
+    val since: Long = 0,
     /** Shizuku is ready, but reading the clipboard through it failed on this Android build. */
     val failed: Boolean = false,
 ) {
@@ -85,6 +87,9 @@ class InstantCapture(
 
         /** A photo or a file: left to sharing or to opening Nearclip, and not marked as seen. */
         data class NotText(override val stamp: Long) : Change
+
+        /** Nothing to see: the clipboard was emptied, or the phone is locked. */
+        data object Hidden : Change { override val stamp = 0L }
     }
 
     private val builtIn = Build.VERSION.SDK_INT < 29
@@ -165,12 +170,12 @@ class InstantCapture(
         }
     }
 
-    /** What the clipboard holds after a change; null when there is nothing to do (seen, locked, a photo or file). */
+    /** What the clipboard holds after a change; null when it was seen already or could not be read. */
     suspend fun read(lastStamp: Long): Change? = withContext(dispatcher) {
         if (!wanted) return@withContext null
         val src = source ?: return@withContext null
         try {
-            val desc = src.description() ?: return@withContext null
+            val desc = src.description() ?: return@withContext Change.Hidden
             val stamp = desc.timestamp
             val extras = desc.extras
             when {
@@ -189,7 +194,7 @@ class InstantCapture(
                         !ClipboardBridge.hasText(actual) -> Change.NotText(actual.timestamp)
                         else -> ClipboardBridge.plainText(clip)?.let {
                             Change.Copied(it, actual.timestamp, clip.getItemAt(0).htmlText?.takeIf { html -> html.isNotBlank() })
-                        }
+                        } ?: Change.NotText(actual.timestamp)
                     }
                 }
             }
@@ -212,7 +217,7 @@ class InstantCapture(
             val src = source ?: connect().also { source = it }
             if (!wanted) { stop(); return }
             src.listen(listener)
-            _status.update { it.copy(listening = true) }
+            _status.update { it.copy(listening = true, since = System.currentTimeMillis()) }
             log("instant capture: listening")
         } catch (e: Throwable) {
             fail("start", e)
@@ -229,7 +234,7 @@ class InstantCapture(
         } finally {
             old?.close()
         }
-        _status.update { it.copy(listening = false) }
+        _status.update { it.copy(listening = false, since = 0) }
         log("instant capture: stopped")
     }
 
@@ -237,7 +242,7 @@ class InstantCapture(
         log("instant capture: $what failed: ${cause(e)}")
         stop()
         val setup = setup()
-        _status.update { it.copy(setup = setup, listening = false, failed = setup == CaptureSetup.READY || setup == CaptureSetup.BUILT_IN) }
+        _status.update { it.copy(setup = setup, listening = false, since = 0, failed = setup == CaptureSetup.READY || setup == CaptureSetup.BUILT_IN) }
     }
 
     private fun setup(): CaptureSetup {

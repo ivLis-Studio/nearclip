@@ -286,7 +286,7 @@ only, no Visual Studio needed).
 | Kotlin engine | `cd android && ./gradlew :core:test` |
 | C# engine | `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj` |
 | Tailnet bridge (Go, against an in-process control server) | `cd tailnet && go test ./...` |
-| **Cross-implementation interop** (Swift × Kotlin × C#, 48 scenarios incl. remote and image progress) | `python3 tools/interop/run.py` |
+| **Cross-implementation interop** (Swift × Kotlin × C#, 225 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6) | `python3 tools/interop/run.py` |
 | iOS UI flow (onboarding → pair → catch-up → send; remote; licenses) | `xcodebuild test -scheme NearclipiOS …` (see `apple/iOSUITests`) |
 | macOS acceptance demo (real app + simulated peers) | `python3 apple/tools/demo.py` |
 | Large-image progress in the real apps (a peer that sends slowly; screenshots) | `tools/acceptance/mac_transfer.py`, `windows_transfer.py`, `android_transfer.py`, `apple/tools/ios_transfer.py` |
@@ -299,13 +299,16 @@ only, no Visual Studio needed).
 <details>
 <summary><b>What has been verified</b></summary>
 
-- **Engines**: Swift 18 tests, Kotlin 29 tests, C# 47 tests, Go bridge tests — every value in `spec/test-vectors.json`
-  and `spec/otp-vectors.json` plus real localhost pairing/sync scenarios and the tailnet dialing/discovery logic.
-- **Interop**: `tools/interop/run.py` passes **48/48** scenarios across Swift × Kotlin × C# (QR and code pairing in every
+- **Engines**: Swift 85 tests, Kotlin 83 tests, C# 263 tests, Go bridge tests: every value in `spec/` (protocol, verification
+  codes, links, colors, phone numbers, dates, photo locations) plus real localhost pairing/sync scenarios and the tailnet
+  dialing/discovery logic.
+- **Interop**: `tools/interop/run.py` passes **225/225** scenarios across Swift × Kotlin × C# (QR and code pairing in every
   direction, live text in Korean + emoji, multi-chunk images, delete everywhere, catch-up after restart, removal,
   re-adding a removed device, 3-hop mesh forwarding in every permutation, image progress for every ordered pair, and
   remote: every ordered pair pairs on the LAN, comes back with remote connection on, finds the other through the
-  tailnet and syncs both ways; a verification code keeps its mark across 3-hop forwarding).
+  tailnet and syncs both ways; a verification code keeps its mark across 3-hop forwarding). New with 1.6: merging two groups
+  while a member is away or was removed before, links opened on another device, battery levels, text in images, photos
+  without their location and the connection check. The scenarios from before 1.6 also run with a 1.5.0 device on one side.
 - **1.1 in the real apps**: a real text message on the Android 16 emulator reached a peer as just the code, with nothing
   tapped; a message without a code sent nothing; an English code that Android 16 hid was reported, and after the
   one-time allowance the next one went through. The Windows toast, the macOS capsule, the Android notification and
@@ -328,7 +331,7 @@ only, no Visual Studio needed).
   apps listed a peer that was not reachable over the LAN as *Connected · Remote* and received its clip. **Against the
   real Tailscale service**: the macOS app and the Android app signed in, listed each other as *Connected · Remote* after
   the LAN path was taken away, and synced both ways over a direct WireGuard path.
-- **Not verified yet**: real phones and a real Windows PC in this pass (verification codes from real SMS and KakaoTalk
+- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 and verification codes from real SMS and KakaoTalk
   on Samsung and Pixel phones among them); two genuinely different networks (NAT traversal
   across the internet and the DERP fallback); iPhone and Windows against the real Tailscale service; battery use.
 

@@ -23,7 +23,7 @@ class SyncService : Service() {
     private var runtime: Nearclip? = null
     private var job: Job? = null
 
-    private data class Key(val paused: Boolean, val members: List<String>, val online: List<String>, val shizukuStopped: Boolean)
+    private data class Key(val paused: Boolean, val pausedUntil: Long, val members: List<String>, val online: List<String>, val shizukuStopped: Boolean)
 
     @SuppressLint("MissingPermission")
     override fun onCreate() {
@@ -43,7 +43,7 @@ class SyncService : Service() {
         job = rt.scope.launch {
             combine(rt.engine.state, rt.settings.state, rt.capture.status) { snap, st, cap ->
                 Key(
-                    st.paused, snap.otherMembers.map { it.id + it.name }, snap.otherMembers.filter { it.id in snap.online }.map { it.name },
+                    st.paused, st.pausedUntil, snap.otherMembers.map { it.id + it.name }, snap.otherMembers.filter { it.id in snap.online }.map { it.name },
                     Notifications.shizukuStopped(st, cap),
                 )
             }.distinctUntilChanged().collect {

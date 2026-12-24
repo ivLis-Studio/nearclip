@@ -10,6 +10,8 @@ import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.Base64
 import kotlin.random.Random
 import kotlin.test.Test
@@ -65,6 +67,32 @@ class ImageLocationTest {
             assertTrue(once.size <= cut.size)
             assertContentEquals(once, copied(cut))
         }
+    }
+
+    /** Only the start of a file that is no real JPEG is kept in memory, and what is behind it still arrives. */
+    @Test
+    fun largeFilesWithoutAPictureAreCopiedAsTheyAre() {
+        // An empty segment, and then only bytes that belong to none.
+        val start = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 2)
+        val zeros = 300L * 1024 * 1024
+        val input = object : InputStream() {
+            var at = 0L
+            override fun read(): Int = if (at >= start.size + zeros) -1 else (if (at < start.size) start[at.toInt()].toInt() and 0xFF else 0).also { at++ }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (at >= start.size + zeros) return -1
+                if (at < start.size) { b[off] = read().toByte(); return 1 }
+                val n = minOf(len.toLong(), start.size + zeros - at).toInt()
+                b.fill(0, off, off + n)
+                at += n
+                return n
+            }
+        }
+        var written = 0L
+        ImageLocation.copy(input, object : OutputStream() {
+            override fun write(b: Int) { written++ }
+            override fun write(b: ByteArray, off: Int, len: Int) { written += len }
+        })
+        assertEquals(start.size + zeros, written)
     }
 
     companion object {

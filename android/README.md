@@ -21,7 +21,7 @@ Android NDK; see ../tailnet/README.md). It writes `app/src/main/jniLibs/{arm64-v
 ```sh
 cd android
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-./gradlew :core:test                 # 24 tests: every spec/test-vectors.json value, loopback scenarios, tailnet dialing
+./gradlew :core:test                 # every case in spec/, engines talking over loopback, tailnet dialing
 ./gradlew :cli:installDist           # → android/cli/build/install/cli/bin/cli
 ./gradlew :app:assembleDebug         # → android/app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:assembleRelease       # R8-minified, unsigned → app/build/outputs/apk/release/
@@ -49,7 +49,8 @@ python3 tools/interop/run.py                       # swift × kotlin × dotnet: 
 
 `app/src/androidTest/…/SensitiveClipTest` runs against the real clipboard and engine: a clip a password
 manager marks `EXTRA_IS_SENSITIVE` is never recorded or sent (send-on-open and "Send clipboard"), an
-ordinary clip right after it is.
+ordinary clip right after it is. `TextToolsOnDeviceTest` repeats the text and photo cases of `spec/` on Android's own
+regular expressions, and `OcrTest` reads Korean and English with the bundled models.
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -96,21 +97,24 @@ core  ─ crypto/      Crypto.kt (P-256 ECDH, X9.63, HKDF-SHA256, AES-256-GCM, S
       ─ proto/       Framing (u32 length frames), Hello (byte-exact hello JSON), SecureChannel (nonces/counters),
                      Wire (type bytes, 1 MiB chunk frames)
       ─ model/       Group, MemberRecord (LWW merge), Clip, Tombstone, Endpoint, Platform
+                     TextTools, ImageLocation, ImageText (PROTOCOL §13; spec/ has the cases)
       ─ pairing/     PairingUri (nearclip://pair build/parse)
       ─ store/       Store abstraction, FileStore (atomic writes), KeyProtector (group-key wrapping hook)
       ─ engine/      NearclipEngine (single engine thread owns all state), MemberSession (reader/writer threads,
-                     streamed blob assembly with incremental SHA-256), Conn, Messages, Persistence, Events
+                     streamed blob assembly with incremental SHA-256), OpenRequests, Conn, Messages, Persistence,
+                     Events
       ─ tailnet/     TailnetNative (JNI to libnctailnet), Tailnet (options/status JSON, the bridge's dial proxy)
 cli   ─ Main.kt      §9 adapter around NearclipEngine + FileStore
 app   ─ runtime/     Nearclip (process-wide runtime), SettingsStore, KeystoreKeyProtector (AES-GCM key in the
                      Android Keystore wraps the group key), ClipboardBridge, Discovery (NsdManager +
                      MulticastLock), NetInfo (interfaces + default network for the tailnet node), ImageTools,
-                     Notifications, DeviceInfo
+                     Notifications, DeviceInfo, PauseTimer, BatteryMonitor, ImageTextReader, ConnectionCheck
       ─ service/     SyncService (FGS type connectedDevice), SendClipboardTileService, receivers (notification
                      actions, boot)
       ─ ui/          MainActivity + NavHost (onboarding, history, devices, settings, licenses, scan, my QR),
                      SendActivity (transparent, focus-taking: share target, PROCESS_TEXT, tile/notification sends),
-                     home/, devices/, pairing/, settings/, onboarding/, components/, theme/
+                     PauseActivity (the notification's "Pause"), home/, devices/, pairing/, settings/, onboarding/,
+                     components/, theme/
 ```
 
 **Engine.** One thread owns groups, members, history, tombstones and sessions; sockets use blocking I/O on
@@ -134,6 +138,13 @@ the app leaves the screen.
 computers show "Receiving an image from …" right away. A large image on its way here shows a card with its progress
 on top of the history; when Nearclip is not open, a quiet banner (channel "Incoming images", no sound) with the
 progress in the notification shade turns into "Copied from …" with the thumbnail.
+
+**Links from other devices.** In front, Nearclip opens an `http`, `https` or `tel:` link right away (the dialer does not
+call by itself). In the background Android needs a tap, so a notification offers it for ten minutes. Without the
+notification permission the other device hears that it failed.
+
+**Text in images.** While Nearclip is in front and not in battery saver, a low-priority thread reads up to 30 images per
+visit with the Tesseract models of "Copy text". Results are stored with the history and shared with the other devices.
 
 **Security.** The group key is stored wrapped by a non-exportable AES-256-GCM key in the Android Keystore
 (`state.json` contains `"keyProtection":"android-keystore"`). Backups and device transfer exclude app data.

@@ -268,7 +268,7 @@ Visual Studio는 필요 없습니다).
 | Kotlin 엔진 | `cd android && ./gradlew :core:test` |
 | C# 엔진 | `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj` |
 | Tailnet 브리지(Go, 프로세스 내 조정 서버 대상) | `cd tailnet && go test ./...` |
-| **구현 간 상호 운용**(Swift × Kotlin × C#, 원격·이미지 진행률 포함 48개 시나리오) | `python3 tools/interop/run.py` |
+| **구현 간 상호 운용**(Swift × Kotlin × C#, 225개 시나리오. 연결, 그룹 합치기, 동기화, 파일, 원격 연결, 1.6의 새 기능) | `python3 tools/interop/run.py` |
 | iOS UI 흐름(시작 → 연결 → 밀린 내용 → 보내기, 원격, 라이선스) | `xcodebuild test -scheme NearclipiOS …` (`apple/iOSUITests` 참고) |
 | macOS 인수 데모(실제 앱 + 가상 기기) | `python3 apple/tools/demo.py` |
 | 실제 앱의 큰 이미지 진행률(천천히 보내는 기기, 스크린샷) | `tools/acceptance/mac_transfer.py`, `windows_transfer.py`, `android_transfer.py`, `apple/tools/ios_transfer.py` |
@@ -281,12 +281,13 @@ Visual Studio는 필요 없습니다).
 <details>
 <summary><b>지금까지 검증한 것</b></summary>
 
-- **엔진**: Swift 18개, Kotlin 29개, C# 47개 테스트와 Go 브리지 테스트 — `spec/test-vectors.json`·`spec/otp-vectors.json`의 모든 값, 실제
-  localhost 연결·동기화 시나리오, 테일넷 연결·검색 로직.
-- **상호 운용**: `tools/interop/run.py`가 Swift × Kotlin × C# **48/48** 시나리오 통과(모든 방향의 QR·코드 연결, 한국어+이모지
+- **엔진**: Swift 85개, Kotlin 83개, C# 263개 테스트와 Go 브리지 테스트. `spec/`의 모든 값(프로토콜, 인증번호, 링크, 색상, 전화번호, 날짜,
+  사진 위치 정보), 실제 localhost 연결·동기화 시나리오, 테일넷 연결·검색 로직.
+- **상호 운용**: `tools/interop/run.py`가 Swift × Kotlin × C# **225/225** 시나리오 통과(모든 방향의 QR·코드 연결, 한국어+이모지
   실시간 텍스트, 여러 조각 이미지, 모든 기기에서 삭제, 재시작 후 밀린 내용, 제거, 제거한 기기 다시 추가, 모든 순열의 3단계
   메시 전달, 모든 쌍의 이미지 진행률, 원격: 모든 쌍이 LAN에서 연결한 뒤 원격 연결로 다시 만나 테일넷으로 서로를 찾고 양방향 동기화).
-  3단계 전달을 거쳐도 인증번호 표시가 유지됩니다.
+  3단계 전달을 거쳐도 인증번호 표시가 유지됩니다. 1.6에서 추가된 것은 꺼져 있거나 전에 제거된 기기가 있는 그룹 합치기, 다른 기기에서
+  링크 열기, 배터리 표시, 이미지 속 글자, 위치를 지운 사진, 연결 확인입니다. 1.6 이전 시나리오는 한쪽이 1.5.0일 때도 통과합니다.
 - **1.1 실제 앱 확인**: Android 16 에뮬레이터에 실제 문자를 보내자 아무것도 누르지 않아도 번호만 다른 기기에 도착했고, 번호
   없는 문자는 아무것도 보내지 않았습니다. Android 16이 가린 영어 인증번호는 그렇다고 알렸고, 한 번 허용한 뒤에는 다음
   번호가 전달됐습니다. Windows 알림, macOS 캡슐, Android 알림·배너, iOS 배너가 클립보드를 건드리지 않고 “복사할까요?”를
@@ -306,7 +307,7 @@ Visual Studio는 필요 없습니다).
 - **원격 연결**(일회용 Tailscale 조정 서버, 실제 tsnet·WireGuard·DERP 코드): 네 앱 모두 LAN으로 닿지 않는 기기를
   *연결됨 · 원격*으로 표시하고 클립을 받았습니다. **실제 Tailscale 서비스**: macOS 앱과 Android 앱이 로그인한 뒤, LAN
   경로를 끊자 서로를 *연결됨 · 원격*으로 표시하고 직접 WireGuard 경로로 양방향 동기화했습니다.
-- **아직 검증하지 못한 것**: 이번 확인에서의 실제 휴대폰과 실제 Windows PC(실제 휴대폰의 문자·카카오톡 인증번호 포함), 서로 다른 실제 네트워크(인터넷을 건너는 NAT 통과와
+- **아직 검증하지 못한 것**: 이번 확인에서의 실제 휴대폰과 실제 Windows PC(1.6의 새 기능, 실제 휴대폰의 문자·카카오톡 인증번호 포함), 서로 다른 실제 네트워크(인터넷을 건너는 NAT 통과와
   DERP 중계), 실제 Tailscale 서비스에서의 iPhone·Windows, 배터리 사용량.
 
 </details>

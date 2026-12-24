@@ -8,6 +8,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.runtime.Nearclip
+import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.SendActivity
 
 /** Quick Settings tile "Send clipboard" (DESIGN §5 Android). */
@@ -16,6 +17,7 @@ class SendClipboardTileService : TileService() {
         super.onStartListening()
         val tile = qsTile ?: return
         val rt = Nearclip.get(this)
+        rt.resumeIfDue()
         val snap = rt.engine.state.value
         val paused = rt.settings.value.paused
         tile.label = getString(R.string.send_clipboard)
@@ -23,7 +25,7 @@ class SendClipboardTileService : TileService() {
         tile.state = if (paused) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
         if (Build.VERSION.SDK_INT >= 29) {
             tile.subtitle = when {
-                paused -> getString(R.string.syncing_paused)
+                paused -> Format.paused(this, rt.settings.value)
                 snap.onlineCount > 0 -> resources.getQuantityString(R.plurals.devices_connected_short, snap.onlineCount, snap.onlineCount)
                 else -> getString(R.string.app_name)
             }

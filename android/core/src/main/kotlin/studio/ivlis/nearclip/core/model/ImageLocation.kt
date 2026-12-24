@@ -27,8 +27,8 @@ object ImageLocation {
     private const val GPS_DIRECTORY = 0x8825
     /** Bytes per value of the TIFF field types; index 0 is unused. */
     private val TYPE_SIZE = intArrayOf(1, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8)
-    /** Larger chunks are not read into memory when an image is copied as a stream. No camera writes one. */
-    private const val MAX_METADATA = 64L * 1024 * 1024
+    /** More is not read into memory when an image is copied as a stream. No camera writes that much. */
+    private const val MAX_METADATA = 16 * 1024 * 1024
     /** Entries that all cover a large block would take minutes. No camera writes that. */
     private const val MAX_CLEARED = 1L shl 29
 
@@ -59,8 +59,9 @@ object ImageLocation {
         return out
     }
 
-    /** The same for an image that is too large to hold in memory: copies [input] to [out] and buffers only its metadata. */
-    fun copy(input: InputStream, out: OutputStream) {
+    /** The same for an image that is too large to hold in memory: copies [source] to [out] and buffers only its metadata. */
+    fun copy(source: InputStream, out: OutputStream) {
+        val input = source.buffered()
         val start = Head()
         start.read(input, PNG.size)
         val bytes = start.toByteArray()
@@ -129,10 +130,10 @@ object ImageLocation {
         return if (xmp && d.contains(GPS, body, end)) Edit(start, end, NOTHING) else null
     }
 
-    /** Reads as far as [jpeg] would look. */
+    /** Reads as far as [jpeg] would look, but not all of a large file that only starts like a JPEG. */
     private fun readJpegHead(head: Head, input: InputStream) {
         var i = 2
-        while (head.read(input, i + 4)) {
+        while (i < MAX_METADATA && head.read(input, i + 4)) {
             i = nextSegment(i, head::u8) ?: return
             if (!head.read(input, i)) return
         }

@@ -1,6 +1,7 @@
 package studio.ivlis.nearclip.ui.home
 
 import android.content.ClipData
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,6 +11,8 @@ import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -70,10 +74,13 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -83,9 +90,11 @@ import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.engine.IncomingTransfer
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.TextAction
 import studio.ivlis.nearclip.runtime.AppSettings
 import studio.ivlis.nearclip.runtime.ImageTools
 import studio.ivlis.nearclip.runtime.Notifications
+import studio.ivlis.nearclip.runtime.Replaced
 import studio.ivlis.nearclip.ui.ClipLook
 import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.components.AvatarStack
@@ -120,7 +129,7 @@ fun rememberNow(periodMs: Long = 30_000): Long {
     return now
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     snapshot: EngineSnapshot,
@@ -156,10 +165,25 @@ fun HomeScreen(
     onDrop: (Dropped) -> Unit = {},
     /** App lock engaged: revealed sensitive items are hidden again. */
     locked: Boolean = false,
+    /** A snippet with its placeholders filled in, for everything that leaves the history (DESIGN §8.5). */
+    filled: (Clip) -> Clip = { it },
+    onCopyPlain: (Clip) -> Boolean = { false },
+    /** Copies a text made from the item, such as a color in another format. */
+    onCopyMade: (Clip, String) -> Boolean = { _, _ -> false },
+    onPerform: (TextAction, Clip) -> Unit = { _, _ -> },
+    onOpenOn: (url: String, peer: String) -> Unit = { _, _ -> },
+    /** In the order they were selected (DESIGN §8.2). */
+    onCopyTogether: (List<Clip>) -> Unit = {},
+    /** Every clip id behind the selected rows; the user has confirmed it. */
+    onDeleteSelected: (Set<String>) -> Unit = {},
+    /** What another device's clip replaced on this clipboard (DESIGN §8.3). */
+    replaced: Replaced? = null,
+    onUndoReplaced: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(HistoryFilter.All) }
     val listState = rememberLazyListState()
@@ -167,6 +191,10 @@ fun HomeScreen(
     val now = rememberNow(15_000)
     var revealed by remember(locked) { mutableStateOf(emptySet<String>()) }
     var editor by remember { mutableStateOf<SnippetEdit?>(null) }
+    var qr by remember(locked) { mutableStateOf<String?>(null) }
+    /** Clip ids in the order they were selected. */
+    var selection by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var confirmDelete by remember(locked) { mutableStateOf(false) }
     var statuses by remember { mutableStateOf(emptyMap<String, String>()) }
     var dropActive by remember { mutableStateOf(false) }
     var dropOver by remember { mutableStateOf(false) }
@@ -207,7 +235,8 @@ fun HomeScreen(
     }
 
     /** Drags an item out to another app: text (with its HTML) or the image file through Nearclip's provider. */
-    fun dragOut(clip: Clip, label: String): Boolean {
+    fun dragOut(item: Clip, label: String): Boolean {
+        val clip = filled(item)
         val data = when {
             clip.isImage -> {
                 val uri = runCatching { FileProvider.getUriForFile(context, context.packageName + ".files", blobFile(clip)) }.getOrNull()
@@ -236,7 +265,8 @@ fun HomeScreen(
                 HistoryFilter.Pinned -> c.pinned
             } &&
                 // Masked sensitive text is not searchable (DESIGN §7.1).
-                (q.isEmpty() || !c.isSensitive && c.text?.contains(q, ignoreCase = true) == true || nameOf(c).contains(q, ignoreCase = true))
+                (q.isEmpty() || !c.isSensitive && c.text?.contains(q, ignoreCase = true) == true ||
+                    c.imageText?.contains(q, ignoreCase = true) == true || nameOf(c).contains(q, ignoreCase = true))
         }
     }
     val day = Format.dayKey(now)
@@ -256,6 +286,11 @@ fun HomeScreen(
         for ((d, clips) in byDay) out.add(HistorySection(d.toString(), Format.dayTitle(context, clips.first().orderingTs, now), clips))
         out
     }
+    // Codes and masked items cannot be selected (DESIGN §8.2). A row stays selected when a newer copy takes its place.
+    fun selectable(c: Clip) = !c.isCode && (!c.isSensitive || c.id in revealed)
+    val chosen = if (selection.isEmpty()) emptyList() else selection.mapNotNull { groups.rowOf(it) }.distinctBy { it.id }.filter(::selectable)
+    val selecting = chosen.isNotEmpty()
+    BackHandler(enabled = selecting) { selection = emptyList() }
     val scrolled by remember { derivedStateOf { listState.canScrollBackward } }
     val barColor by animateColorAsState(
         if (scrolled) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
@@ -264,19 +299,25 @@ fun HomeScreen(
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     val sendLabel = stringResource(R.string.send_clipboard)
     // A new card on top of the list sits above the viewport while the list keeps its first item: bring it in.
-    LaunchedEffect(incoming?.id) {
-        if (incoming != null && listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
+    LaunchedEffect(incoming?.id, replaced, settings.paused) {
+        if ((incoming != null || replaced != null || settings.paused) && listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
     }
 
     Scaffold(
         topBar = {
             Column(Modifier.background(barColor)) {
-                TopAppBar(
+                if (selecting) SelectionBar(
+                    count = chosen.size,
+                    canCopy = chosen.any { it.isText },
+                    onCopy = { onCopyTogether(chosen); selection = emptyList() },
+                    onDelete = { confirmDelete = true },
+                    onCancel = { selection = emptyList() },
+                ) else TopAppBar(
                     title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Next to a long status or with large letters there is no room for the name: then only the logo shows.
+                        FlowRow(maxLines = 1, itemVerticalAlignment = Alignment.CenterVertically) {
                             LogoTile(30.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Text(stringResource(R.string.app_name))
+                            Text(stringResource(R.string.app_name), Modifier.padding(start = 12.dp), softWrap = false, maxLines = 1)
                         }
                     },
                     actions = {
@@ -315,7 +356,7 @@ fun HomeScreen(
             }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (!selecting) ExtendedFloatingActionButton(
                 onClick = onSendClipboard,
                 expanded = fabExpanded,
                 icon = { Sym(R.drawable.ic_content_paste_go, null) },
@@ -339,7 +380,10 @@ fun HomeScreen(
                 .fillMaxSize()
                 .then(if (locked) Modifier.clearAndSetSemantics {} else Modifier),
         ) {
-            if (settings.paused) item("paused") { PausedBanner(onResume, Modifier.animateItem()) }
+            if (settings.paused) item("paused") { PausedBanner(Format.paused(context, settings), endsByItself = settings.pausedUntil > 0, onResume, Modifier.animateItem()) }
+            if (replaced != null && snapshot.history.any { it.id == replaced.earlier }) {
+                item("replaced") { ReplacedBanner(replaced.by, onUndoReplaced, Modifier.animateItem()) }
+            }
             if (snapshot.otherMembers.isEmpty()) item("no-devices") { NoDevicesCard(onAddDevice, Modifier.animateItem()) }
             if (incoming != null) {
                 item("incoming") {
@@ -380,11 +424,13 @@ fun HomeScreen(
                     if (section.key == "pinned") {
                         // Pinned items and snippets (DESIGN §7.1): "New snippet" next to the section title.
                         Row(Modifier.animateItem().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            SectionHeader(section.title, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            TextButton(onClick = { editor = SnippetEdit(null, null) }, modifier = Modifier.padding(top = 10.dp, end = 8.dp)) {
-                                Sym(R.drawable.ic_add, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.new_snippet))
+                            SectionHeader(section.title, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(Modifier.weight(1f).padding(top = 10.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
+                                TextButton(onClick = { editor = SnippetEdit(null, null) }) {
+                                    Sym(R.drawable.ic_add, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.new_snippet))
+                                }
                             }
                         }
                     } else {
@@ -394,6 +440,7 @@ fun HomeScreen(
                 items(section.clips, key = { it.id }) { clip ->
                     val isRevealed = clip.id in revealed
                     val maskedLabel = if (clip.isSensitive && !isRevealed) sensitiveTitle(clip) else null
+                    val scannable = !clip.isSensitive && !clip.isCode && clip.isText && clip.text.orEmpty().let { it.isNotBlank() && it.length <= MAX_QR_BYTES && it.toByteArray().size <= MAX_QR_BYTES }
                     ClipRow(
                         clip = clip,
                         receipts = groups.receiptsOf(clip).mapNotNull { sent ->
@@ -413,24 +460,41 @@ fun HomeScreen(
                             } else null
                             ClipReceiptRow(label, retry, sent.id, sent.delivered, refused = !sent.delivered && sent.refused != null)
                         },
-                        onRetryClip = onRetryClip,
                         sourceName = nameOf(clip),
                         sourcePlatform = platformOf(clip),
                         now = now,
                         imageFile = if (clip.isImage) blobFile(clip) else null,
-                        onCopy = { onCopy(clip) },
-                        onTogglePin = { onSetPinned(groups.idsOf(clip), !clip.pinned) },
-                        onDelete = { onDelete(groups.idsOf(clip)) },
-                        onShare = { onShare(clip) },
-                        onSendToDevice = if (snapshot.otherMembers.isNotEmpty() && !clip.isCode) { { onSendToDevice(clip) } } else null,
-                        onOpenLink = onOpenLink,
-                        onSaveImage = { onSaveImage(clip) },
+                        actions = ItemActions(
+                            copy = { onCopy(clip) },
+                            copyPlain = { onCopyPlain(clip) },
+                            copyMade = { onCopyMade(clip, it) },
+                            perform = { onPerform(it, clip) },
+                            openLink = onOpenLink,
+                            openTargets = snapshot.otherMembers.filter { it.id in snapshot.openPeers },
+                            openOn = { url, device -> onOpenOn(url, device.id) },
+                            retry = onRetryClip,
+                            togglePin = { onSetPinned(groups.idsOf(clip), !clip.pinned) },
+                            share = { onShare(filled(clip)) },
+                            saveImage = { onSaveImage(clip) },
+                            delete = { onDelete(groups.idsOf(clip)) },
+                            toggleReveal = { revealed = if (isRevealed) revealed - clip.id else revealed + clip.id },
+                            edit = if (clip.snippet && clip.isText) { { editor = SnippetEdit(clip.id, clip.text) } } else null,
+                            copyText = if (clip.isImage) { { copyText(clip) } } else null,
+                            showQr = if (scannable) { { qr = filled(clip).text } } else null,
+                            sendToDevice = if (snapshot.otherMembers.isNotEmpty() && !clip.isCode) { { onSendToDevice(clip) } } else null,
+                            // The keyboard of a search would cover half of the list.
+                            select = if (selectable(clip)) { { focus.clearFocus(); selection = listOf(clip.id) } } else null,
+                        ),
                         revealed = isRevealed,
-                        onToggleReveal = { revealed = if (isRevealed) revealed - clip.id else revealed + clip.id },
-                        onEdit = if (clip.snippet && clip.isText) { { editor = SnippetEdit(clip.id, clip.text) } } else null,
-                        onCopyText = if (clip.isImage) { { copyText(clip) } } else null,
                         status = statuses[clip.id],
+                        found = if (query.isBlank()) null else clip.imageText?.let { foundLine(it, query.trim()) },
+                        selecting = selecting,
+                        selected = selecting && chosen.any { it.id == clip.id },
+                        onSelect = if (selectable(clip)) { { on ->
+                            selection = chosen.map { it.id }.filter { it != clip.id } + (if (on) listOf(clip.id) else emptyList())
+                        } } else null,
                         onDragStart = { dragOut(clip, maskedLabel ?: ClipLook.of(clip).let { if (it is ClipLook.Text) it.preview else clip.text.orEmpty() }) },
+                        locked = locked,
                         modifier = Modifier
                             .animateItem()
                             .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -444,6 +508,41 @@ fun HomeScreen(
     editor?.let { edit ->
         if (!locked) SnippetEditor(edit.text, onSave = { text -> editor = null; onSaveSnippet(text, edit.id) }, onDismiss = { editor = null })
     }
+    qr?.let { text -> if (!locked) QrSheet(text, onDismiss = { qr = null }) }
+    if (confirmDelete && selecting && !locked) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            icon = { Sym(R.drawable.ic_delete, null) },
+            title = { Text(stringResource(R.string.delete_selected_title, chosen.size.toString())) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDeleteSelected(chosen.flatMap { groups.idsOf(it) }.toSet())
+                    selection = emptyList()
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+/** Takes the place of the top bar while items are selected (DESIGN §8.2). With the space under it, it is as high as that one. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionBar(count: Int, canCopy: Boolean, onCopy: () -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
+    TopAppBar(
+        // TalkBack says the new number after every tap.
+        title = { Text(stringResource(R.string.selected_count, count.toString()), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
+        navigationIcon = { IconButton(onClick = onCancel) { Sym(R.drawable.ic_close, stringResource(R.string.cancel)) } },
+        actions = {
+            // With images only there is nothing to put together.
+            IconButton(onClick = onCopy, enabled = canCopy) { Sym(R.drawable.ic_content_copy, stringResource(R.string.copy_together)) }
+            IconButton(onClick = onDelete) { Sym(R.drawable.ic_delete, stringResource(R.string.action_delete)) }
+        },
+        expandedHeight = TopAppBarDefaults.TopAppBarExpandedHeight - 8.dp,
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    )
+    Spacer(Modifier.height(8.dp))
 }
 
 /** "Drop to send to your devices" over the history while something is dragged over Nearclip. */
@@ -549,7 +648,7 @@ private fun DeviceStatusChip(snapshot: EngineSnapshot, paused: Boolean, onOpenDe
 }
 
 @Composable
-private fun PausedBanner(onResume: () -> Unit, modifier: Modifier = Modifier) {
+private fun PausedBanner(title: String, endsByItself: Boolean, onResume: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.tertiaryContainer,
         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -560,10 +659,28 @@ private fun PausedBanner(onResume: () -> Unit, modifier: Modifier = Modifier) {
             Sym(R.drawable.ic_pause, null)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.syncing_paused), style = MaterialTheme.typography.titleSmall)
-                Text(stringResource(R.string.paused_banner_body), style = MaterialTheme.typography.bodySmall)
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(if (endsByItself) R.string.notification_paused_text else R.string.paused_banner_body), style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = onResume) { Text(stringResource(R.string.resume)) }
+        }
+    }
+}
+
+/** "MacBook Pro replaced your clipboard · Undo", for two minutes (DESIGN §8.3). */
+@Composable
+private fun ReplacedBanner(device: String, onUndo: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = RoundedCornerShape(24.dp),
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(Modifier.padding(start = 20.dp, top = 6.dp, bottom = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Sym(R.drawable.ic_content_paste, null)
+            Spacer(Modifier.width(16.dp))
+            Text(stringResource(R.string.clipboard_replaced, device), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall.copy(hyphens = Hyphens.Auto))
+            TextButton(onClick = onUndo) { Text(stringResource(R.string.clipboard_undo)) }
         }
     }
 }

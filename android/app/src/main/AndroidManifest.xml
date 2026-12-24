@@ -99,6 +99,16 @@
             </intent-filter>
         </activity>
 
+        <!-- "Pause" on the persistent notification: for how long? It shows nothing private, so it also works on the lock screen. -->
+        <activity
+            android:name=".ui.PauseActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:taskAffinity="studio.ivlis.nearclip.pause"
+            android:theme="@style/Theme.Nearclip.DialogOnly" />
+
         <service
             android:name=".service.SyncService"
             android:exported="false"

@@ -22,6 +22,35 @@ import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.ui.theme.Brand
 
 /**
+ * Any text as a QR code (DESIGN §8.1): plain black modules without the app glyph, so that a long text stays readable. Less
+ * error correction above 400 bytes keeps the modules large enough for a camera.
+ */
+@Composable
+fun PlainQrCode(content: String, description: String, modifier: Modifier = Modifier) {
+    val matrix = remember(content) {
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        // Naming the encoding adds a header some scanners do not know; plain ASCII does without.
+        val hints = if (bytes.size == content.length) emptyMap() else mapOf(EncodeHintType.CHARACTER_SET to "UTF-8")
+        Encoder.encode(content, if (bytes.size > 400) ErrorCorrectionLevel.L else ErrorCorrectionLevel.M, hints).matrix
+    }
+    Canvas(
+        modifier
+            .aspectRatio(1f)
+            .semantics { contentDescription = description },
+    ) {
+        val quiet = 4
+        val n = matrix.width + quiet * 2
+        // Whole pixels per module: no gray edges between them.
+        val cell = (size.width / n).toInt().coerceAtLeast(1).toFloat()
+        val start = ((size.width - cell * n) / 2).toInt() + quiet * cell
+        drawRect(Color.White)
+        for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
+            if (matrix.get(x, y).toInt() == 1) drawRect(Color.Black, Offset(start + x * cell, start + y * cell), Size(cell, cell))
+        }
+    }
+}
+
+/**
  * QR code as specified in DESIGN §4.2: Iris modules on white, rounded quiet zone, app glyph in the centre.
  * Error correction H keeps the code readable with the logo on top.
  */
