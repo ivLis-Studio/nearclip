@@ -335,6 +335,25 @@
     <div class="frows">
       <div class="frow">
         <div class="ftext">
+          <h3 data-t="feat.queue.t">Fill in forms without the back and forth.</h3>
+          <p data-t="feat.queue.d">On your computer, copy the name, the number and the address one after another, then paste as usual. Each paste takes the next one, and a small card shows what comes next.</p>
+        </div>
+        <div class="fviz">
+          <div class="queue-demo" id="queue-demo" data-step="1" aria-hidden="true">
+            <div class="q-form">
+              <span><small data-t="feat.queue.l1">Name</small><b data-t="feat.queue.v1">Alex Kim</b></span>
+              <span><small data-t="feat.queue.l2">Phone</small><b data-t="feat.queue.v2">+1 415 555 0132</b></span>
+              <span><small data-t="feat.queue.l3">Address</small><b data-t="feat.queue.v3">12 Harbor Street</b></span>
+            </div>
+            <div class="q-card">
+              <p><b data-t="feat.queue.card">Paste in order</b><small id="queue-count">1/3</small></p>
+              <ul><li data-t="feat.queue.v1">Alex Kim</li><li data-t="feat.queue.v2">+1 415 555 0132</li><li data-t="feat.queue.v3">12 Harbor Street</li></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="frow">
+        <div class="ftext">
           <h3 data-t="feat.img.t">Big photos, no guessing.</h3>
           <p data-t="feat.img.d">Copy a large image and your other devices show it coming at once — size and progress first, then the picture, ready to paste. Up to 32 MB.</p>
         </div>
@@ -349,7 +368,7 @@
       <div class="frow">
         <div class="ftext">
           <h3 data-t="feat.hist.t">One history, on every device.</h3>
-          <p data-t="feat.hist.d">Search it, filter it, pin what you reuse. Delete a clip once and it's gone from all of them.</p>
+          <p data-t="feat.hist.d">Search it, filter it by device or date, pin what you reuse and sort it into folders. Delete a clip once and it's gone from all of them.</p>
         </div>
         <div class="fviz">
           <div class="hist-demo" aria-hidden="true">
@@ -369,19 +388,23 @@
       <li><span class="no">03</span><div><h3 data-t="feat.3.t">Passwords stay put</h3><p data-t="feat.3.d">Anything your password manager marks private is never synced. Ignore apps, pause for 15 minutes or an hour, or hide Nearclip while you share your screen.</p></div></li>
       <li><span class="no">04</span><div><h3 data-t="feat.4.t">Keyboard first</h3><p data-t="feat.4.d"><kbd>⌃⌘V</kbd> on a Mac, <kbd>Win</kbd> <kbd>Alt</kbd> <kbd>V</kbd> on Windows: find a clip, press Return, done.</p></div></li>
       <li><span class="no">05</span><div><h3 data-t="feat.5.t">Text, images, files</h3><p data-t="feat.5.d">Text up to 4 MB, links, colors and pictures, and the files you copy in Finder or File Explorer.</p></div></li>
-      <li><span class="no">06</span><div><h3 data-t="feat.6.t">Always know the source</h3><p data-t="feat.6.d">"Copied from iPhone" — a quiet note tells you every time a clip arrives.</p></div></li>
+      <li><span class="no">06</span><div><h3 data-t="feat.6.t">Always know the source</h3><p data-t="feat.6.d">"Copied from iPhone" — a quiet note tells you every time a clip arrives, and your history remembers which app on your computer it came from.</p></div></li>
       <li><span class="no">07</span><div><h3 data-t="feat.7.t">Feels at home</h3><p data-t="feat.7.d">Light and dark, seven languages, and each platform's own look and controls.</p></div></li>
       <li><span class="no">08</span><div><h3 data-t="feat.8.t">Open source</h3><p data-t="feat.8.d">MIT licensed. Read the protocol, run the tests, build it yourself.</p></div></li>
       <li><span class="no">09</span><div><h3 data-t="feat.9.t">Formatting comes along</h3><p data-t="feat.9.d">Bold text, links and tables survive the trip into apps that support them.</p></div></li>
       <li><span class="no">10</span><div><h3 data-t="feat.10.t">Pins and snippets, everywhere</h3><p data-t="feat.10.d">Pin a clip or save a snippet once, and it's on every device.</p></div></li>
-      <li><span class="no">11</span><div><h3 data-t="feat.11.t">Card numbers stay hidden</h3><p data-t="feat.11.d">Card numbers, API keys and private keys are masked and deleted everywhere after 10 minutes. Lock your history with Face ID, Touch ID, Windows Hello or your fingerprint.</p></div></li>
-      <li><span class="no">12</span><div><h3 data-t="feat.12.t">Text in pictures</h3><p data-t="feat.12.d">Search your history for words in a screenshot, or copy the text out of any image. It's read on your own devices and never uploaded.</p></div></li>
+      <li><span class="no">11</span><div><h3 data-t="feat.11.t">Card numbers stay hidden</h3><p data-t="feat.11.d">Card numbers, API keys and private keys are masked, cleared from the clipboard after 3 minutes and deleted everywhere after 10. Lock your history with Face ID, Touch ID, Windows Hello or your fingerprint.</p></div></li>
+      <li><span class="no">12</span><div><h3 data-t="feat.12.t">Text in pictures</h3><p data-t="feat.12.d">Search your history for words in a screenshot, copy the text out of any image, or open the QR code in it. It's all read on your own devices and never uploaded.</p></div></li>
       <li><span class="no">13</span><div><h3 data-t="feat.13.t">Open it over there</h3><p data-t="feat.13.d">Send a link straight to another device's browser, or start a call on your phone from a number on your computer.</p></div></li>
-      <li><span class="no">14</span><div><h3 data-t="feat.14.t">Overwritten? Undo.</h3><p data-t="feat.14.d">When a copy from another device replaces yours, one click brings it back.</p></div></li>
+      <li><span class="no">14</span><div><h3 data-t="feat.14.t">Overwritten? Undo.</h3><p data-t="feat.14.d">When a copy from another device replaces yours, one click brings it back. So does a clip you deleted by mistake.</p></div></li>
       <li><span class="no">15</span><div><h3 data-t="feat.15.t">From text to action</h3><p data-t="feat.15.d">Call a number, write an email, open a map or add a date to your calendar, right from the clip.</p></div></li>
       <li><span class="no">16</span><div><h3 data-t="feat.16.t">Several at once</h3><p data-t="feat.16.d">Pick a few clips and copy them as one, or delete them together.</p></div></li>
       <li><span class="no">17</span><div><h3 data-t="feat.17.t">For phones without Nearclip</h3><p data-t="feat.17.d">Show any text or link as a QR code and scan it with any camera.</p></div></li>
       <li><span class="no">18</span><div><h3 data-t="feat.18.t">Tells you why</h3><p data-t="feat.18.d">If a device won't connect, the connection check finds the reason and shows the fix.</p></div></li>
+      <li><span class="no">19</span><div><h3 data-t="feat.19.t">Only links for the office</h3><p data-t="feat.19.d">Choose what each device gets and at what times. Set it once and all your devices keep to it.</p></div></li>
+      <li><span class="no">20</span><div><h3 data-t="feat.20.t">One shortcut, one text</h3><p data-t="feat.20.d">Give a pinned address or reply its own shortcut and paste it into any app on your computer.</p></div></li>
+      <li><span class="no">21</span><div><h3 data-t="feat.21.t">Files where you want them</h3><p data-t="feat.21.d">Received files go straight to your folder. On mobile data, large ones wait for Wi-Fi.</p></div></li>
+      <li><span class="no">22</span><div><h3 data-t="feat.22.t">Take it with you</h3><p data-t="feat.22.d">Back up history and pins in one file locked with a password, and restore it on any of your devices.</p></div></li>
     </ol>
   </div>
 </section>

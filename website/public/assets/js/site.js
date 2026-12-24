@@ -249,6 +249,15 @@
   var codes = $("#codes-stage");
   if (!calm) onScreen(codes, 0.4, function (seen) { codes.classList.toggle("play", seen); });
 
+  // ---- paste in order: every beat fills in the next field and moves the card on
+  var qd = $("#queue-demo"), qdTimer = 0;
+  function setQueue(step) { qd.dataset.step = step; $("#queue-count").textContent = step + "/3"; }
+  function runQueue(step) {
+    setQueue(step);
+    qdTimer = setTimeout(function () { runQueue((step + 1) % 4); }, step === 3 ? 2400 : 1300);
+  }
+  if (!calm) onScreen(qd, 0.5, function (seen) { clearTimeout(qdTimer); if (seen) runQueue(0); });
+
   // ---- the image-progress toast: announced, counting up, then "Copied from iPhone"
   var td = $("#toast-demo"), tdRun = 0, tdTimer = 0, tdInView = false;
   function finishToast() {
