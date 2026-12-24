@@ -1,0 +1,16 @@
+• Der Reihe nach einsetzen: Kopiere auf dem Mac mehreres, setze wie gewohnt ein, und alles kommt nacheinander an.
+• Tastenkürzel für fixierte Einträge holen oft benutzte Texte hervor (Mac).
+• Groß anzeigen: Kopiere nur einen Teil eines langen Textes oder zoome in ein Bild.
+• Filtere den Verlauf nach Gerät und Datum.
+• Ordner für fixierte Einträge sehen auf allen Geräten gleich aus.
+• Kopiere den Inhalt eines QR-Codes in einem Bild oder öffne seinen Link.
+• Löschen lässt sich rückgängig machen.
+• Text und Bilder lassen sich unterschiedlich lange behalten.
+• Sichere Verlauf und fixierte Einträge in einer Datei mit Passwort und stelle sie auf jedem Gerät wieder her.
+• Lege fest, was ein Gerät erhält und wann. Einmal eingestellt, halten sich alle deine Geräte daran.
+• Empfangene Dateien landen direkt in einem Ordner deiner Wahl.
+• Bestimme, bis zu welcher Größe Dateien ohne Nachfrage ankommen, im WLAN und über mobile Daten.
+• Sende auf dem Mac über das Teilen-Menü, das Dienste-Menü und Kurzbefehle.
+• Kopierte Kartennummern und API-Schlüssel verschwinden nach 3 Minuten aus der Zwischenablage.
+• Titel von Links lassen sich in den Einstellungen einschalten.
+Aktualisiere alle deine Geräte, damit Ordner und Regeln überall gleich funktionieren.

@@ -1,0 +1,80 @@
+import os
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.modules.setdefault("jwt", types.ModuleType("jwt"))  # only signs the requests, and there are none here
+import appstore_submit
+
+
+class Connect:
+    """The part of App Store Connect that ensure_version talks to."""
+    dry_run = False
+
+    def __init__(self, *versions):
+        self.versions = {str(i): {"id": str(i), "attributes": {"versionString": name, "appStoreState": state}}
+                         for i, (name, state) in enumerate(versions)}
+        self.changes = []
+
+    def call(self, method, path, body=None, params=None):
+        params = params or {}
+        if method == "GET" and path.endswith("/appStoreVersions"):
+            wanted = params.get("filter[versionString]")
+            return {"data": [v for v in self.versions.values() if wanted in (None, v["attributes"]["versionString"])]}
+        if method == "GET" and path == "/reviewSubmissions":
+            waiting = any(v["attributes"]["appStoreState"] == "WAITING_FOR_REVIEW" for v in self.versions.values())
+            return {"data": [{"id": "s"}] if waiting else []}
+        if method == "GET":
+            return {"data": self.versions[path.rsplit("/", 1)[-1]]}
+        attributes = body["data"]["attributes"]
+        self.changes.append((method, path, attributes))
+        if path == "/reviewSubmissions/s":
+            for v in self.versions.values():
+                if v["attributes"]["appStoreState"] == "WAITING_FOR_REVIEW":
+                    v["attributes"]["appStoreState"] = "DEVELOPER_REJECTED"
+        elif method == "PATCH":
+            self.versions[path.rsplit("/", 1)[-1]]["attributes"].update(attributes)
+        return {"data": {"id": "new"}}
+
+
+@patch("builtins.print")
+class EnsureVersionTest(unittest.TestCase):
+    def ensure(self, connect, **options):
+        return appstore_submit.ensure_version(connect, "app", "IOS", "1.7.0", **options)
+
+    def test_creates_a_version_when_none_is_on_its_way(self, _):
+        connect = Connect(("1.6.0", "READY_FOR_SALE"), ("1.5.0", "REPLACED_WITH_NEW_VERSION"))
+        self.assertEqual(self.ensure(connect), "new")
+        self.assertEqual([c[:2] for c in connect.changes], [("POST", "/appStoreVersions")])
+
+    def test_uses_the_version_that_is_there(self, _):
+        connect = Connect(("1.7.0", "PREPARE_FOR_SUBMISSION"), ("1.6.0", "READY_FOR_SALE"))
+        self.assertEqual(self.ensure(connect), "0")
+        self.assertEqual(connect.changes, [])
+
+    def test_a_rejected_version_becomes_this_one(self, _):
+        connect = Connect(("1.6.0", "REJECTED"), ("1.5.0", "READY_FOR_SALE"))
+        self.assertEqual(self.ensure(connect), "0")
+        self.assertEqual(connect.changes, [("PATCH", "/appStoreVersions/0", {"versionString": "1.7.0"})])
+
+    def test_a_waiting_version_is_only_taken_back_when_asked(self, _):
+        connect = Connect(("1.6.0", "WAITING_FOR_REVIEW"), ("1.5.0", "READY_FOR_SALE"))
+        with self.assertRaises(SystemExit):
+            self.ensure(connect)
+        self.assertEqual(connect.changes, [])
+        self.assertEqual(self.ensure(connect, replace_waiting=True), "0")
+        self.assertEqual(connect.changes, [("PATCH", "/reviewSubmissions/s", {"canceled": True}),
+                                           ("PATCH", "/appStoreVersions/0", {"versionString": "1.7.0"})])
+
+    def test_a_version_in_review_is_left_alone(self, _):
+        for state in ("IN_REVIEW", "PENDING_DEVELOPER_RELEASE", "PROCESSING_FOR_APP_STORE"):
+            connect = Connect(("1.6.0", state), ("1.5.0", "READY_FOR_SALE"))
+            with self.assertRaises(SystemExit):
+                self.ensure(connect, replace_waiting=True)
+            self.assertEqual(connect.changes, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

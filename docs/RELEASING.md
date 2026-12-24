@@ -14,7 +14,8 @@ windows/packaging/Package.appxmanifest (`1.4.0.0`). Write the notes:
 | File | Used for |
 |---|---|
 | docs/releases/<version>.md | GitHub release notes |
-| docs/releases/<version>/play/whatsnew-<locale> | Google Play "What's new" (≤ 500 characters each), also used for the Microsoft Store |
+| docs/releases/<version>/play/whatsnew-<locale> | Google Play "What's new" (≤ 500 characters each) |
+| docs/releases/<version>/microsoft/whatsnew-<locale> | Microsoft Store "What's new" (≤ 1,500 characters each), same locale names. Without this folder the Google Play texts are used |
 | docs/releases/<version>/app-store/<locale>.txt | App Store "What's New" for iOS and macOS. No other companies' platforms in there (guideline 2.3.10) |
 
 ## One-time setup: repository secrets
@@ -60,10 +61,12 @@ build directly. Avoid uploading an already used build number.
 * **App Store** — archives NearclipiOS and NearclipAppStore, exports them with tools/release/ExportOptions-AppStore.plist
   (destination upload), then tools/release/appstore_submit.py waits for processing, copies the export-compliance answer of
   the previous build, creates or reuses the App Store version, sets "What's New" and submits both platforms. Run it with
-  `--dry-run` first to see what it would change.
+  `--dry-run` first to see what it would change. App Store Connect takes one version on its way per platform: an earlier one
+  that was rejected or never submitted becomes this one, and so does one that still waits for review, whose submission is taken
+  back first. While an earlier version is in review the job stops. Retry it with `selected_only` when that version is out.
 * **Microsoft Store** — publishes the direct-download zips, packs the Store MSIX bundle with windows/scripts/package-msix.ps1
   and uploads it as a draft with the Microsoft Store CLI (`msstore publish --noCommit`). tools/release/microsoft_notes.py
-  then sets "What's new" in every listing language from docs/releases/<version>/play/whatsnew-*, and `msstore submission
+  then sets "What's new" in every listing language from docs/releases/<version>/microsoft (or play), and `msstore submission
   publish` submits the draft when asked. If only the texts fail, the package is still released and the job shows a warning.
 
 Every job keeps its outputs as workflow artifacts, and the last job attaches the direct downloads to the draft GitHub release.

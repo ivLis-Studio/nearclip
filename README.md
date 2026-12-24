@@ -37,13 +37,13 @@ https://github.com/user-attachments/assets/d8bc854c-e50d-4059-b01a-d28369d9fb0b
 
 <p align="center"><sub>39 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
-## New in 1.6
+## New in 1.7
 
-Open a link straight on another device, and put your clipboard back when a copy from another device replaced it. Search
-finds the words in your screenshots, several clips copy as one, and a phone number, address or date in a clip starts the
-call, the map or the calendar. Snippets fill in the date and time, links lose their tracking and photos their location,
-a QR code hands text to a phone without Nearclip, and the connection check says why a device is not connected. See the
-[1.6 release notes](docs/releases/1.6.0.md).
+Copy several things on your computer, paste as usual, and they go in one after another. A shortcut pastes a pinned text
+into any app. Space opens a clip large, history filters by device and date, and pinned items sort into folders that look
+the same everywhere. You decide what each device gets and when, where received files go and how large they may be on
+mobile data. A deletion can be undone, history backs up into one file with a password, and Nearclip is in the share menus
+of the Mac and Windows. See the [1.7 release notes](docs/releases/1.7.0.md).
 
 ## Copy on one. Paste on any other.
 
@@ -88,21 +88,29 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 ## Features
 
 - **Real-time sync** of text (up to 4 MB), links, colors and images (up to 32 MB, PNG or JPEG).
+- **Paste in order.** On a computer, copy a name, a number and an address one after another, then press ⌘V or Ctrl+V three
+  times. A small card shows what comes next and lets you skip, step back or reorder. Nothing listens to your keyboard, and
+  no permission is needed. **Shortcuts for pinned items** paste a text you use often into any app.
 - **Copied files, ready to paste.** Copy files or a folder in Finder or File Explorer and paste them on your other
-  computer (up to 200 MB at a time; more than 30 MB waits for a click on the receiving side). Phones can receive them too.
+  computer (up to 200 MB at a time). Phones can receive them too. You choose the folder received files go to and how large
+  they may be to arrive without asking, on Wi-Fi and on mobile data.
 - **Formatting comes along.** Bold text, links and tables travel as HTML and RTF next to the plain text.
 - **Big images show up right away.** The copying device announces an image before it encodes it, so the others show
   *Receiving an image from iPhone…* with the size and a progress bar at once — in the toast on computers, as a card in
   the phone apps, as a quiet banner on Android in the background — and the same place turns into *Copied from iPhone*.
-- **One shared history** on every device: search, filters (Text · Links · Images · Pinned), drag and drop, delete
-  everywhere. **Pins and snippets** sync too: pin a clip or save a snippet once and it is on every device. Snippets fill in
-  today's date, the time, the weekday or your last copied text when you copy them.
+- **One shared history** on every device: search, filters by kind, device and date, a large view, drag and drop, delete
+  everywhere with an undo. Clips from a computer show the app they came from, and links can show their titles (off by
+  default). **Pins and snippets** sync too, with the folders you sort them into. Snippets fill in today's date, the time,
+  the weekday or your last copied text when you copy them.
 - **Text in images.** Search your history for the words in a screenshot, or copy the text out of any image. It is
   recognized on your own devices (Vision on Apple devices, Windows.Media.Ocr on Windows, Tesseract on Android), which
-  share the result with each other. Nothing is uploaded.
+  share the result with each other. QR codes in images open or copy the same way. Nothing is uploaded.
 - **Open on another device.** Send a link straight to the browser of another device, or start a call on your phone from
   a number on your computer. For a phone without Nearclip, show any text or link as a QR code.
 - **Undo.** When a copy from another device replaces what you had copied, one click puts yours back.
+- **What each device gets.** Only links for the office PC, and only during working hours: set it once on any device and all
+  of them keep to it.
+- **Backup.** History and pinned items in one file, encrypted with a password, to restore on any of your devices.
 - **More than copying.** Call a number, write an email, open a map or add a date to your calendar right from a clip. Pick
   several clips and copy them as one. Copy without formatting, without link tracking, or a color as HEX, RGB or HSL.
 - **Connection check.** Finds out why a device is not connected and shows the button that fixes it. The device list shows
@@ -126,10 +134,11 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
   `EXTRA_IS_SENSITIVE`), computers can ignore apps, and every device can pause, also for just 15 minutes or an hour.
   Copied photos leave without the place they were taken, and Nearclip can stay out of screen sharing and recordings.
 - **Sensitive info, handled.** Card numbers, API keys, private keys and Korean registration numbers you copy are masked
-  in history and deleted from every device after 10 minutes. **App lock** asks for Touch ID, Face ID, Windows Hello or
-  the phone's screen lock before showing history.
+  in history, cleared from the clipboard after 3 minutes and deleted from every device after 10. **App lock** asks for
+  Touch ID, Face ID, Windows Hello or the phone's screen lock before showing history.
 - **Quick access.** iPhone: a Recent widget, a Control Center control and Shortcuts actions; Android: a home-screen
-  widget and the Quick Settings tile.
+  widget and the Quick Settings tile; Mac: the share menu, the Services menu and Shortcuts; Windows: the share sheet
+  (Microsoft Store edition).
 - **Feels at home.** Liquid Glass on macOS 26, Mica on Windows 11, Material You on Android; light and dark; English,
   Korean, Japanese, Chinese (Simplified and Traditional), Spanish and German; keyboard-first desktop panels.
 

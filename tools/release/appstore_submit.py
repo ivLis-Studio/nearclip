@@ -7,6 +7,8 @@
 --notes is a directory with one <locale>.txt per App Store locale (en-US.txt, ko.txt): the "What's New" text.
 The build must already be uploaded (the release workflow exports with destination upload); the script waits until
 App Store Connect has processed it. Export compliance is copied from the platform's previous build, never guessed.
+App Store Connect has room for one version on its way per platform. An earlier one that was not submitted or was rejected
+becomes this one. With --replace-waiting, so does one that still waits for review: its submission is taken back first.
 --dry-run reads everything and prints the changes it would make. Needs: pip install pyjwt cryptography
 """
 import argparse, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
@@ -17,6 +19,9 @@ API = "https://api.appstoreconnect.apple.com/v1"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 NOT_EDITABLE = {"WAITING_FOR_REVIEW", "IN_REVIEW", "PENDING_DEVELOPER_RELEASE", "PROCESSING_FOR_APP_STORE",
                 "READY_FOR_SALE", "PENDING_APPLE_RELEASE", "READY_FOR_DISTRIBUTION"}
+EDITABLE = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"}
+OUT = {"READY_FOR_SALE", "READY_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE",
+       "DEVELOPER_REMOVED_FROM_SALE", "NOT_APPLICABLE"}
 
 
 class Api:
@@ -91,14 +96,50 @@ def ensure_export_compliance(api, app, platform, build):
                                                          "attributes": {"usesNonExemptEncryption": answer}}})
 
 
-def ensure_version(api, app, platform, version):
+def state_of(version):
+    return version["attributes"].get("appStoreState") or version["attributes"].get("appVersionState")
+
+
+def take_back(api, app, platform, version, timeout=900, pause=15):
+    """Cancels the submission a version waits in, and waits until the version can be changed."""
+    waiting = api.call("GET", "/reviewSubmissions", params={
+        "filter[app]": app, "filter[platform]": platform, "filter[state]": "WAITING_FOR_REVIEW", "limit": 5})["data"]
+    if not waiting:
+        raise SystemExit(f"{platform}: no submission waits for review")
+    for submission in waiting:
+        api.call("PATCH", f"/reviewSubmissions/{submission['id']}", {"data": {
+            "type": "reviewSubmissions", "id": submission["id"], "attributes": {"canceled": True}}})
+    if api.dry_run:
+        return
+    deadline = time.time() + timeout
+    while state_of(api.call("GET", f"/appStoreVersions/{version['id']}")["data"]) not in EDITABLE:
+        if time.time() > deadline:
+            raise SystemExit(f"{platform}: the submission was cancelled, but the version cannot be changed yet. Run this again later.")
+        time.sleep(pause)
+
+
+def ensure_version(api, app, platform, version, replace_waiting=False):
     found = api.call("GET", f"/apps/{app}/appStoreVersions",
                      params={"filter[platform]": platform, "filter[versionString]": version, "limit": 1})["data"]
     if found:
-        state = found[0]["attributes"].get("appStoreState") or found[0]["attributes"].get("appVersionState")
+        state = state_of(found[0])
         if state in NOT_EDITABLE:
             raise SystemExit(f"{platform} {version} is already {state}")
         return found[0]["id"]
+    recent = api.call("GET", f"/apps/{app}/appStoreVersions", params={"filter[platform]": platform, "limit": 10})["data"]
+    for other in recent:
+        state, name = state_of(other), other["attributes"]["versionString"]
+        if state in OUT:
+            continue
+        if state == "WAITING_FOR_REVIEW" and replace_waiting:
+            print(f"  {platform}: taking {name} back, it still waits for review")
+            take_back(api, app, platform, other)
+        elif state not in EDITABLE:
+            raise SystemExit(f"{platform} {name} is {state}, so {version} has to wait until it is out")
+        print(f"  {platform}: version {name} becomes {version}")
+        api.call("PATCH", f"/appStoreVersions/{other['id']}", {"data": {
+            "type": "appStoreVersions", "id": other["id"], "attributes": {"versionString": version}}})
+        return other["id"]
     print(f"  {platform}: creating App Store version {version}")
     created = api.call("POST", "/appStoreVersions", {"data": {
         "type": "appStoreVersions", "attributes": {"platform": platform, "versionString": version},
@@ -151,6 +192,7 @@ def main():
     ap.add_argument("--key-id", required=True)
     ap.add_argument("--issuer", required=True)
     ap.add_argument("--timeout", type=int, default=3600, help="seconds to wait for build processing")
+    ap.add_argument("--replace-waiting", action="store_true", help="take back an earlier version that still waits for review")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     api = Api(args.key, args.key_id, args.issuer, args.dry_run)
@@ -159,7 +201,7 @@ def main():
         print(f"{platform} {args.version} ({build_number})")
         build = wait_for_build(api, args.app, args.version, build_number, platform, args.timeout)
         ensure_export_compliance(api, args.app, platform, build)
-        version_id = ensure_version(api, args.app, platform, args.version)
+        version_id = ensure_version(api, args.app, platform, args.version, args.replace_waiting)
         api.call("PATCH", f"/appStoreVersions/{version_id}/relationships/build",
                  {"data": {"type": "builds", "id": build["id"]}})
         set_whats_new(api, version_id, args.notes)

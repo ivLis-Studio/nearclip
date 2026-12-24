@@ -4,8 +4,9 @@
     python3 tools/release/microsoft_notes.py --version 1.6.0 --app 9PNQ3Z9S83QS [--dry-run]
 
 Run it after "msstore publish ... --noCommit" created the draft with the new package, and before the draft is submitted. The
-texts are docs/releases/VERSION/play/whatsnew-*; a language without one gets the English text. Nothing else in the draft
-changes. Credentials: MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET (docs/RELEASING.md).
+texts are docs/releases/VERSION/microsoft/whatsnew-*, or the ones for Google Play when a version has none of its own. A
+language without one gets the English text. Nothing else in the draft changes. Credentials: MS_TENANT_ID, MS_CLIENT_ID,
+MS_CLIENT_SECRET (docs/RELEASING.md).
 """
 import argparse, json, os, sys, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
@@ -28,6 +29,11 @@ def notes(folder):
     if "en-us" not in out:
         raise SystemExit(f"no {folder}/whatsnew-en-US")
     return out
+
+
+def folder_of(release):
+    own = release / "microsoft"
+    return own if own.is_dir() else release / "play"
 
 
 def apply(submission, texts):
@@ -64,7 +70,7 @@ def main():
     ap.add_argument("--app", required=True)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
-    texts = notes(ROOT / "docs/releases" / args.version / "play")
+    texts = notes(folder_of(ROOT / "docs/releases" / args.version))
     tenant = os.environ["MS_TENANT_ID"]
     token = request("POST", f"https://login.microsoftonline.com/{tenant}/oauth2/token", form={
         "grant_type": "client_credentials", "client_id": os.environ["MS_CLIENT_ID"],
