@@ -67,13 +67,16 @@ public static class WireJson
 
     public static byte[] Bye(string reason) => Object(w => { w.WriteString("t", "bye"); w.WriteString("reason", reason); });
 
-    public static byte[] Welcome(MemberRecord device, IEnumerable<MemberRecord> members, IEnumerable<Endpoint> addrs, bool extended = false) => Object(w =>
+    /// <param name="imageText">"Search text in images" is on: only then is <c>imgtext1</c> advertised (PROTOCOL.md §13.1).</param>
+    public static byte[] Welcome(MemberRecord device, IEnumerable<MemberRecord> members, IEnumerable<Endpoint> addrs, bool extended = false,
+        bool imageText = true) => Object(w =>
     {
         w.WriteString("t", "welcome");
         if (extended)
         {
             w.WriteStartArray("features");
-            foreach (var feature in Features) w.WriteStringValue(feature);
+            foreach (var feature in Features)
+                if (imageText || feature != "imgtext1") w.WriteStringValue(feature);
             w.WriteEndArray();
         }
         w.WritePropertyName("device"); WriteMember(w, device);
@@ -83,9 +86,10 @@ public static class WireJson
         w.WriteEndArray();
     });
 
-    /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1).</summary>
+    /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1, §13.1).</summary>
     public static readonly string[] Features =
-        ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1"];
+        ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1",
+            "open1", "status1", "imgtext1"];
 
     /// <param name="clear">The stored clear marker for a <c>clear1</c> peer: its id and its age (PROTOCOL.md §12.2).</param>
     public static byte[] Inventory(IEnumerable<InvEntry> clips, IEnumerable<IdTs> dels, (string Id, long AgeMs)? clear = null) => Object(w =>
@@ -100,6 +104,7 @@ public static class WireJson
             if (c.AgeMs is { } age) w.WriteNumber("ageMs", age);
             if (c.Pinned is { } pinned) w.WriteBoolean("pinned", pinned);
             if (c.PinTs is { } pinTs) w.WriteNumber("pinTs", pinTs);
+            if (c.Read == true) w.WriteBoolean("txt", true);
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -187,6 +192,62 @@ public static class WireJson
     {
         w.WriteString("t", "members");
         w.WritePropertyName("members"); WriteMembers(w, members);
+    });
+
+    /// <summary>Asks a device to open a link (PROTOCOL.md §13.2).</summary>
+    public static byte[] Open(string id, string url, long ageMs) => Object(w =>
+    {
+        w.WriteString("t", "open");
+        w.WriteString("id", id);
+        w.WriteString("url", url);
+        w.WriteNumber("ageMs", ageMs);
+    });
+
+    public static byte[] OpenAnswer(string id, OpenResult result) => Object(w =>
+    {
+        w.WriteString("t", "open_result");
+        w.WriteString("id", id);
+        w.WriteString("result", OpenResultName(result));
+    });
+
+    public static string OpenResultName(OpenResult result) => result switch
+    {
+        OpenResult.Opened => "opened",
+        OpenResult.Tap => "tap",
+        OpenResult.Refused => "refused",
+        _ => "failed",
+    };
+
+    /// <summary>Any other value counts as a failure (PROTOCOL.md §13.2).</summary>
+    public static OpenResult ReadOpenResult(string? name) => name switch
+    {
+        "opened" => OpenResult.Opened,
+        "tap" => OpenResult.Tap,
+        "refused" => OpenResult.Refused,
+        _ => OpenResult.Failed,
+    };
+
+    /// <summary>This device's battery (PROTOCOL.md §13.3).</summary>
+    public static byte[] Status(BatteryStatus battery) => Object(w =>
+    {
+        w.WriteString("t", "status");
+        w.WriteNumber("battery", battery.Level);
+        w.WriteBoolean("charging", battery.Charging);
+    });
+
+    /// <summary>Text recognized in images (PROTOCOL.md §13.4).</summary>
+    public static byte[] ImageText(IEnumerable<(string Id, string Text)> items) => Object(w =>
+    {
+        w.WriteString("t", "imgtext");
+        w.WriteStartArray("items");
+        foreach (var (id, text) in items)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", id);
+            w.WriteString("text", text);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
     });
 
     /// <param name="group">With <paramref name="roster"/>, lets the other side see what the sender would lose by joining

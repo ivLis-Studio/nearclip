@@ -98,6 +98,13 @@ internal class MemberSession(
     var supportsRefusals = false
     var supportsPins = false
     var supportsFileClip = false
+    /** PROTOCOL §13.1: open1, status1, imgtext1. */
+    var supportsOpen = false
+    var supportsStatus = false
+    var supportsImageText = false
+    /** The battery level sent last on this session, and when (PROTOCOL §13.3). */
+    var batterySent: Battery? = null
+    var batterySentAt = 0L
     var registered = false
     val requested = HashSet<String>()
 
@@ -225,6 +232,7 @@ internal class MemberSession(
                     if (!more) {
                         cur.close()
                         cursor = null
+                        engine.onBlobSent(this, cur.job.clipId)
                     }
                 }
             }

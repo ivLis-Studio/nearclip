@@ -48,7 +48,7 @@ public final class NearclipNode: @unchecked Sendable {
         }
     }
 
-    private struct Discovered {
+    struct Discovered {
         var id: String
         var name: String
         var platform: String
@@ -94,8 +94,8 @@ public final class NearclipNode: @unchecked Sendable {
     private var sessions = Set<PeerSession>()
     var online: [String: PeerSession] = [:]
     private var dialing: [String: Date] = [:]
-    private var backoff: [String: (next: Date, delay: TimeInterval)] = [:]
-    private var discovered: [String: Discovered] = [:]
+    var backoff: [String: (next: Date, delay: TimeInterval)] = [:]
+    private(set) var discovered: [String: Discovered] = [:]
     private var ticket: Ticket?
     private var codeSession: PeerSession?
     private var codeAttempts: [Date] = []
@@ -103,7 +103,7 @@ public final class NearclipNode: @unchecked Sendable {
     private var joinSession: PeerSession?
     private var pairingMode = false
     var paused = false
-    private var running = false
+    private(set) var running = false
     private var timer: DispatchSourceTimer?
     var newestLocalTs: Int64 = 0
     /// "Sync images": off refuses incoming images (PROTOCOL.md §12.3).
@@ -111,6 +111,18 @@ public final class NearclipNode: @unchecked Sendable {
     /// "Receive copied files automatically" (§12.7).
     var autoReceiveCopiedFiles = true
     private var lastRepair: [String: String] = [:]
+    /// "Open links from my devices", and links on their way to and from other devices (§13.2).
+    var opensLinks = true
+    var sentLinks: [String: SentLink] = [:]
+    var askedLinks: [AskedLink] = []
+    /// This device's own battery (§13.3).
+    var battery: BatteryStatus?
+    /// "Search text in images" (§13.4).
+    var readsImageText = true
+    /// "Remove location from photos" (§13.5).
+    private var removesPhotoLocation = true
+    /// The connection check in progress (§13.6).
+    var check: RunningCheck?
 
     /// A live image arriving from another device (PROTOCOL.md §6.6). The same clip can come through several
     /// sessions (forwarding); the transfer ends when one of them delivers it or all of them are gone.
@@ -211,7 +223,8 @@ public final class NearclipNode: @unchecked Sendable {
             var state = store.state
             state.members = memberList()
             return ShareSeed(state: try JSONEncoder().encode(state), groupId: state.groupId, groupKey: groupKey,
-                             deviceName: deviceName, model: config.model, appVersion: config.appVersion, members: memberList().filter { !$0.removed && $0.id != deviceId }, paused: paused, images: images, remote: tailnetStatus.isRunning ? tailnetStatus : nil)
+                             deviceName: deviceName, model: config.model, appVersion: config.appVersion, members: memberList().filter { !$0.removed && $0.id != deviceId }, paused: paused, images: images, remote: tailnetStatus.isRunning ? tailnetStatus : nil,
+                             removesPhotoLocation: removesPhotoLocation)
         }
     }
     func borrowShareRoute(_ status: TailnetStatus) { queue.sync { tailnetStatus = status } }
@@ -314,11 +327,14 @@ public final class NearclipNode: @unchecked Sendable {
 
     @discardableResult
     public func sendImage(_ data: Data, mime: String, width: Int? = nil, height: Int? = nil, id: String? = nil, recipients: [String]? = nil, requestReceipt: Bool = false) -> StoredClip? {
-        queue.sync {
+        // A large image takes a moment to go through: here, while the queue stays free.
+        let image = withoutLocation(data)
+        let sha = image.count <= Wire.maxImage ? Hex.encode(NCCrypto.sha256(image)) : ""
+        return queue.sync {
             let announcedId = id?.lowercased()
             if let a = announcedId { announced[a] = nil }
-            guard !data.isEmpty else { cancelAnnouncement(announcedId); return nil }
-            guard data.count <= Wire.maxImage else {
+            guard !image.isEmpty else { cancelAnnouncement(announcedId); return nil }
+            guard image.count <= Wire.maxImage else {
                 cancelAnnouncement(announcedId)
                 emit(.tooLarge(kind: "image"))
                 return nil
@@ -326,9 +342,17 @@ public final class NearclipNode: @unchecked Sendable {
             var cid = newNearclipId()
             if let a = announcedId, UUID(uuidString: a) != nil, !store.has(a), store.state.tombstones[a] == nil { cid = a }
             let c = Clip(id: cid, ts: currentMs(), src: deviceId, kind: "image",
-                         mime: mime, size: data.count, sha: Hex.encode(NCCrypto.sha256(data)), w: width, h: height, recipients: recipients, receipt: requestReceipt ? true : nil)
-            return produce(c, blob: data)
+                         mime: mime, size: image.count, sha: sha, w: width, h: height, recipients: recipients, receipt: requestReceipt ? true : nil)
+            return produce(c, blob: image)
         }
+    }
+
+    /// "Remove location from photos" (PROTOCOL.md §13.5): images from this device leave it without the place they were taken.
+    public func setRemovesPhotoLocation(_ on: Bool) { queue.async { self.removesPhotoLocation = on } }
+
+    /// Not on the node queue: it goes through the whole image.
+    func withoutLocation(_ image: Data) -> Data {
+        queue.sync { removesPhotoLocation } ? ImageLocation.removed(from: image) : image
     }
 
     /// Tells the other devices that an image was just copied here, before it is encoded (PROTOCOL.md §6.6), so they
@@ -620,7 +644,8 @@ public final class NearclipNode: @unchecked Sendable {
                      members: memberList(), online: Set(online.keys), lastSeen: store.state.lastSeen,
                      history: store.history, nearby: nearbyList(), port: port, paused: paused,
                      addresses: LocalAddresses.ipv4(), routes: online.mapValues { $0.route },
-                     remoteEnabled: remoteEnabled, tailnet: tailnetStatus, repair: repairStates())
+                     remoteEnabled: remoteEnabled, tailnet: tailnetStatus, repair: repairStates(),
+                     batteries: online.compactMapValues(\.battery), waiting: followers)
     }
 
     func emit(_ e: NodeEvent) {
@@ -699,7 +724,8 @@ public final class NearclipNode: @unchecked Sendable {
         l.start(queue: queue)
     }
 
-    private static func truncateUTF8(_ s: String, _ limit: Int) -> String {
+    static func truncateUTF8(_ s: String, _ limit: Int) -> String {
+        guard s.utf8.count > limit else { return s }
         var out = ""
         var used = 0
         for ch in s {
@@ -758,6 +784,11 @@ public final class NearclipNode: @unchecked Sendable {
             if name.isEmpty, case .service(let n, _, _, _) = r.endpoint { name = n }
             map[id] = Discovered(id: id, name: name, platform: txt["pf"] ?? "", gt: txt["gt"] ?? "", pm: txt["pm"] == "1", endpoint: r.endpoint)
         }
+        setDiscovered(map)
+    }
+
+    /// The devices seen on the network now. Unit tests run without Bonjour and call this themselves.
+    func setDiscovered(_ map: [String: Discovered]) {
         let previous = discovered
         discovered = map
         for d in map.values where isReachable(d) {
@@ -902,7 +933,7 @@ public final class NearclipNode: @unchecked Sendable {
         store.saveSoon()
     }
 
-    private func tick() {
+    func tick() {
         guard running else { return }
         let now = Date()
         if let t = ticket, t.expires <= now {
@@ -914,6 +945,7 @@ public final class NearclipNode: @unchecked Sendable {
         prune()
         prunePrevious()
         updateRepair()
+        for s in online.values { sendBattery(to: s) }
         guard !paused else { return }
         for (id, rec) in store.members where id != deviceId && !rec.removed && online[id] == nil && dialing[id] == nil {
             let b = backoff[id] ?? (next: .distantPast, delay: 10)
@@ -1075,12 +1107,19 @@ public final class NearclipNode: @unchecked Sendable {
         guard s.peerId != nil else { s.close(); return }
         if s.handover != nil {
             // Only this device's own record: the peer must not mix the new group's members into its old list.
-            s.sendJSON(WelcomeMsg(device: ownRecord, members: [], addrs: ownEndpoints()))
+            s.sendJSON(welcome(members: []))
             return
         }
         // Removal is decided after both welcomes were merged (PROTOCOL §4.3): a re-added device carries a
         // newer record of itself than a member that was offline when it was re-added.
-        s.sendJSON(WelcomeMsg(device: ownRecord, members: memberList(), addrs: ownEndpoints()))
+        s.sendJSON(welcome(members: memberList()))
+    }
+
+    private func welcome(members: [MemberRecord]) -> WelcomeMsg {
+        var m = WelcomeMsg(device: ownRecord, members: members, addrs: ownEndpoints())
+        // With the search in images off the others do not send their results here (§13.1).
+        if !readsImageText { m.features?.removeAll { $0 == "imgtext1" } }
+        return m
     }
 
     func sessionWelcome(_ s: PeerSession, _ msg: WelcomeMsg) {
@@ -1111,6 +1150,9 @@ public final class NearclipNode: @unchecked Sendable {
         s.supportsReceipt2 = msg.features?.contains("receipt2") == true
         s.supportsPins = msg.features?.contains("pin1") == true
         s.supportsFileClips = msg.features?.contains("fileclip1") == true
+        s.supportsOpen = msg.features?.contains("open1") == true
+        s.supportsStatus = msg.features?.contains("status1") == true
+        s.supportsImageText = msg.features?.contains("imgtext1") == true
         var device = msg.device
         device.id = pid
         mergeMembers((msg.members ?? []) + [device], from: s)
@@ -1120,6 +1162,8 @@ public final class NearclipNode: @unchecked Sendable {
         backoff[pid] = nil
         sendInventory(s)
         offerFiles(to: s)
+        sendBattery(to: s)
+        finishCheckIfConnected()
     }
 
     private func registerOnline(_ s: PeerSession) -> Bool {
@@ -1130,6 +1174,7 @@ public final class NearclipNode: @unchecked Sendable {
             let oldClient = existing.role == .client ? deviceId : pid
             if newClient < oldClient {
                 online[pid] = s
+                s.battery = existing.battery
                 existing.bye("duplicate")
                 return true
             }
@@ -1178,6 +1223,14 @@ public final class NearclipNode: @unchecked Sendable {
             if let m = try? dec.decode(MembersMsg.self, from: json) { mergeMembers(m.members ?? [], from: s) }
         case "incoming":
             if let m = try? dec.decode(IncomingMsg.self, from: json) { handleIncoming(m, from: s) }
+        case "open":
+            if let m = try? dec.decode(OpenMsg.self, from: json) { receiveOpen(m, from: s) }
+        case "open_result":
+            if let m = try? dec.decode(OpenResultMsg.self, from: json) { receiveOpenResult(m, from: s) }
+        case "status":
+            if let m = try? dec.decode(StatusMsg.self, from: json) { receiveStatus(m, from: s) }
+        case "imgtext":
+            if let m = try? dec.decode(ImageTextMsg.self, from: json) { receiveImageTexts(m, from: s) }
         case "error":
             if let m = try? dec.decode(ErrorMsg.self, from: json) { log("peer error \(m.code ?? "") \(m.msg ?? "")") }
         default:
@@ -1196,6 +1249,7 @@ public final class NearclipNode: @unchecked Sendable {
         sessions.remove(s)
         let key = ObjectIdentifier(s)
         for (id, t) in transfers where t.sessions.contains(key) { dropTransfer(id, session: s, reason: "disconnected") }
+        failLinks(of: s)
         if s.role == .client, s.mode == .member {
             if let pid = s.expectedPeerId { dialing[pid] = nil }
             if let pid = s.peerId { dialing[pid] = nil }
@@ -1204,6 +1258,7 @@ public final class NearclipNode: @unchecked Sendable {
             online[pid] = nil
             store.state.lastSeen[pid] = currentMs()
             store.saveSoon()
+            if s.battery != nil { emit(.peerStatus(pid, nil)) }
             emit(.peerDown(pid))
             emit(.fileTransfersChanged)
             updateRepair()
@@ -1215,6 +1270,7 @@ public final class NearclipNode: @unchecked Sendable {
         if joinSession === s { joinSession = nil }
         // The member may still use a group this device merged out of (§5.3).
         if s.role == .client, s.mode == .member, s.closeError == .remote("group_mismatch"), let pid = s.expectedPeerId {
+            check?.mismatched.insert(pid)
             let keys = handoverKeys(for: pid)
             let tried = s.handover.flatMap { last in keys.firstIndex { $0.id == last.id } }
             if let next = tried.map({ keys.dropFirst($0 + 1).first }) ?? keys.first {
@@ -1309,6 +1365,7 @@ public final class NearclipNode: @unchecked Sendable {
                 offset = end
                 index += 1
             }
+            if let stored { sendImageTexts([stored], to: s) }
         } else {
             s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age, pin: pin))
         }
@@ -1316,7 +1373,11 @@ public final class NearclipNode: @unchecked Sendable {
 
     /// One chunk now and the next one when it would have gone out at `config.blobPace` (demos and tests).
     private func sendChunksPaced(clipId: String, blob: Data, offset: Int, index: UInt32, to s: PeerSession) {
-        guard offset < blob.count, sessions.contains(s), !s.conn.isClosed else { return }
+        guard sessions.contains(s), !s.conn.isClosed else { return }
+        guard offset < blob.count else {
+            if let stored = store.clip(clipId) { sendImageTexts([stored], to: s) }
+            return
+        }
         let end = min(offset + Wire.chunkSize, blob.count)
         s.sendChunk(clipId: clipId, index: index, data: blob.subdata(in: offset..<end))
         let delay = Double(end - offset) / Double(max(1, config.blobPace))
@@ -1557,6 +1618,7 @@ public final class NearclipNode: @unchecked Sendable {
             // Elapsed time for `clear1` peers (§12.2), pin state for `pin1` peers (§12.4).
             if s.supportsClear { e.ageMs = max(0, now - sc.orderingTs) }
             if s.supportsPins, let ts = sc.pinTs, ts > 0 { e.pinned = sc.pinned; e.pinTs = ts }
+            if s.supportsImageText, sc.imageText != nil { e.txt = true }
             return e
         }
         var clips = Array(store.history.lazy.filter { $0.orderingTs >= now - 7 * 86_400_000 && offered($0) }.prefix(200).map(entry))
@@ -1586,16 +1648,20 @@ public final class NearclipNode: @unchecked Sendable {
         if ownRecord.historyToken != nil && !s.supportsFreshHistory { return }
         let now = currentMs()
         var want: [String] = []
+        var unread: [StoredClip] = []
         for entry in m.clips ?? [] {
             let id = entry.id.lowercased()
             if let sc = store.clip(id) {
                 if s.supportsClipReceipts { sendClipReceipt(sc, to: s) }
                 if s.supportsPins, let pinned = entry.pinned, let ts = entry.pinTs, ts > 0 { applyPin(PinItem(id: id, pinned: pinned, ts: ts), from: s) }
+                if entry.txt != true { unread.append(sc) }
             } else if wants(entry, now: now) {
                 want.append(id)
             }
         }
         if !want.isEmpty { s.sendJSON(WantMsg(ids: want)) }
+        // Texts of images that the other device has not read (§13.4).
+        sendImageTexts(unread, to: s)
     }
 
     /// Whether to request an inventory entry this device lacks: not deleted here, within retention and newer than the
@@ -1734,6 +1800,9 @@ public final class NearclipNode: @unchecked Sendable {
     }
 
     // MARK: - Members that have not followed a merge yet (PROTOCOL.md §5.3)
+
+    /// Members of groups this device left that have not been seen in the current one.
+    var followers: Set<String> { Set((store.state.previous ?? []).flatMap(\.waiting)) }
 
     /// Keys of previous groups `id` may still use, oldest first.
     func handoverKeys(for id: String) -> [GroupKeys] {
@@ -1987,7 +2056,7 @@ public final class NearclipNode: @unchecked Sendable {
     }
 
     /// Dials a member whose address was just learned. An attempt at an old address may still be waiting for its timeout.
-    private func dialNow(_ pid: String) {
+    func dialNow(_ pid: String) {
         for s in sessions where s.role == .client && s.mode == .member && s.expectedPeerId == pid && !s.isMember { s.close() }
         dialing[pid] = nil
         backoff[pid] = nil

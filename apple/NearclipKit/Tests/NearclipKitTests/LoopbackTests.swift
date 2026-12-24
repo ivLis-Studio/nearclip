@@ -47,6 +47,12 @@ final class Peer {
         lock.lock(); cursor = events.count; lock.unlock()
     }
 
+    /// How many events since the last mark match.
+    func count(_ match: (NodeEvent) -> Bool) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return events[cursor...].filter(match).count
+    }
+
     /// Waits for the next event (after previously consumed ones) matching `match`.
     @discardableResult
     func wait<T>(_ what: String, timeout: TimeInterval = 15, _ match: (NodeEvent) -> T?) -> T? {

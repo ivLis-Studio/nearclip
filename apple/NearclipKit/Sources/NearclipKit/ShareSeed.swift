@@ -12,6 +12,8 @@ public struct ShareSeed: Codable, Sendable {
     public var paused: Bool
     public var images: Bool
     public var remote: TailnetStatus?
+    /// "Remove location from photos" (PROTOCOL.md §13.5). Seeds from 1.5 do not have it: on.
+    public var removesPhotoLocation: Bool?
 }
 
 public final class MemorySecretStore: SecretStore {
@@ -32,6 +34,10 @@ public extension NearclipNode {
         let node = try NearclipNode(config: .init(stateDirectory: directory, deviceName: seed.deviceName, platform: "ios", model: seed.model, appVersion: seed.appVersion,
                                                port: 0, bonjour: true, secretStore: secrets))
         if let remote = seed.remote { node.borrowShareRoute(remote) }
+        node.setRemovesPhotoLocation(seed.removesPhotoLocation ?? true)
+        // It is only there to send: nothing in it opens links or searches images.
+        node.setOpensLinks(false)
+        node.setReadsImageText(false)
         return node
     }
 }

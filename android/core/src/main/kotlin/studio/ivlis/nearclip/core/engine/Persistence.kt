@@ -212,6 +212,7 @@ internal object Persistence {
                     sensitive = c.str("sensitive"),
                     snippet = c.bool("snippet") == true,
                     refused = c.str("refused"),
+                    imageText = c.str("imageText"),
                 ).let { clip ->
                     // A pin from before pins synced (1.3) has no pinTs: it counts as the oldest possible pin change, so it is
                     // advertised and a later change on another device still wins (PROTOCOL §12.4). The next save keeps it.
@@ -266,6 +267,7 @@ internal object Persistence {
                     c.sensitive?.let { put("sensitive", it) }
                     if (c.snippet) put("snippet", true)
                     c.refused?.let { put("refused", it) }
+                    c.imageText?.let { put("imageText", it) }
                 },
             )
         }

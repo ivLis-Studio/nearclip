@@ -64,6 +64,7 @@ internal sealed class NodeStore : IDisposable
         public string? Refused { get; set; }
         /// <summary>The clip's <c>html</c> / <c>rtf</c> live in <c>blobs/&lt;id&gt;.fmt</c>.</summary>
         public bool FormatFile { get; set; }
+        public string? ImageText { get; set; }
     }
 
     sealed class PersistedHistory
@@ -138,7 +139,7 @@ internal sealed class NodeStore : IDisposable
                 // later pin or unpin on another device still wins (PROTOCOL.md §12.4). Saved with the next snapshot.
                 var pinTs = pc.Pinned && clip.IsPinnable && pc.PinTs <= 0 ? 1 : pc.PinTs;
                 var sc = new StoredClip(clip, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly, pc.LocalOrder, pc.Delivered,
-                    pinTs, pc.Refused);
+                    pinTs, pc.Refused, pc.ImageText);
                 if (_byId.TryAdd(sc.Id, sc)) _history.Add(sc);
             }
             _history.Sort((a, b) => b.OrderingTs.CompareTo(a.OrderingTs));
@@ -205,6 +206,7 @@ internal sealed class NodeStore : IDisposable
 
     public bool Has(string id) => _byId.ContainsKey(id);
     public StoredClip? Get(string id) => _byId.GetValueOrDefault(id);
+    public bool HasBlob(string id) => File.Exists(RawBlobPath(id));
 
     public void Add(StoredClip clip, byte[]? blob)
     {
@@ -299,6 +301,7 @@ internal sealed class NodeStore : IDisposable
                 Clip = clip, GroupId = c.GroupId, Pinned = c.Pinned, ReceivedAt = c.ReceivedAt, SrcName = c.SrcName,
                 SrcPlatform = c.SrcPlatform, LocalOnly = c.LocalOnly, TextFile = textFile,
                 LocalOrder = c.LocalOrder, Delivered = c.Delivered, PinTs = c.PinTs, Refused = c.Refused, FormatFile = formatFile,
+                ImageText = c.ImageText,
             });
         }
         var stateBytes = JsonSerializer.SerializeToUtf8Bytes(State, JsonOptions);

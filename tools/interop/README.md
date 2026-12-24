@@ -8,8 +8,11 @@ every ordered pair of implementations:
 * **pair-code** — numeric comparison: one decline, then accept; catch-up of an earlier clip; rename gossip.
 * **add-device** — initiate from an existing member, verify decline and a wrong code leave the group intact,
   then add a third member and test forwarding and restart.
-* **merge** — join two pairs by code and QR, test the offline guard, both confirmations, history isolation,
-  four-way membership and direct communication between the original outer peers after restart.
+* **merge** — join two pairs by code and QR, test both confirmations, history isolation, four-way membership and direct
+  communication between the original outer peers after restart.
+* **merge-away**, **merge-known**, **merge-removed**, **rejoin** — merging while a member is away (it follows when it
+  reconnects, whichever side dials), with a device that was removed earlier or is still listed in a group it left, the
+  old key stopping as soon as someone who knows it is removed, and pairing a member that missed a key rotation.
 * **mesh forward** — A ⇄ B ⇄ C where A and C never connect directly: clips and deletes must be
   forwarded by B (every permutation of three implementations).
 * **readd** — A removes C and adds it again while B is offline; when C later meets B, which still holds C's old
@@ -37,6 +40,17 @@ Section 12 of PROTOCOL.md (1.4) adds, for every ordered pair:
   and, after a newer clip, arrives without `apply`.
 * **repair** — a member that was offline while another member was removed is reported as needing pairing again until
   it pairs again.
+
+Section 13 (1.6):
+
+* **open** — X asks Y to open a link: opened, tap, refused by the setting, by the policy and after ten requests, `tel:` only
+  on phones, nothing but web links otherwise, and a failure when Y is not connected. No link becomes a clip.
+* **battery** — a level arrives, a change of 2 % does not, and a new session starts with the current level.
+* **photo** — a JPEG arrives without its location (`spec/image-location-vectors.json`), and unchanged with the setting off.
+* **image-text** — on A - B - C a result reaches C through B, also after C was away. The first result stays, card numbers
+  are dropped, long texts are cut.
+* **check** — connected, off, back again, needing pairing again and following a merge.
+* **text-tools** — every CLI gives the results of `spec/text-tools.json`.
 
 ```sh
 python3 tools/interop/run.py                 # auto-detects built CLIs

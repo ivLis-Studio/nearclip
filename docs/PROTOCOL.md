@@ -938,7 +938,8 @@ received files on that device. This is local; nothing is sent.
 ### 13.1 Features
 
 `welcome.features` additionally advertises `open1` (13.2), `status1` (13.3) and `imgtext1` (13.4). These messages travel only
-on the registered session with a peer that advertised the feature. Only `imgtext` is forwarded.
+on the registered session with a peer that advertised the feature. Only `imgtext` is forwarded. A device whose "Search text
+in images" is off does not advertise `imgtext1`.
 
 ### 13.2 Opening a link on another device (`open1`)
 
@@ -952,10 +953,10 @@ on the registered session with a peer that advertised the feature. Only `imgtext
   non-empty host, or `tel:` followed by 3–20 characters of `0-9 + * #`.
 * The receiver answers `refused` when the URL is not valid, "Open links from my devices" is off, its policy for the
   sender has receiving off, `clamp(ageMs)` is over 60 s, or the sender asked more than 10 times in a minute. Computers
-  refuse `tel:`. Otherwise the app opens the link and the answer is `opened`, or `tap` when the user has to tap a
-  notification first (Android in the background).
+  refuse `tel:`. Otherwise the app opens the link and the answer is `opened`, `tap` when the user has to tap a
+  notification first (Android in the background), or `failed` when the system could not open it.
 * An `id` seen in the last 10 minutes gets the same answer again and is not opened twice.
-* The sender reports a failure when no answer arrives within 5 s or the session closes.
+* The sender reports a failure when no answer arrives within 5 s, the session closes or `result` has any other value.
 
 ### 13.3 Battery level (`status1`)
 
@@ -964,8 +965,9 @@ on the registered session with a peer that advertised the feature. Only `imgtext
 ```
 
 Devices with a battery send this after the `welcome` exchange and again when `charging` changes or `battery` (0–100) moved by
-5 or more since the last message, at most once a minute per session. Receivers keep it in memory while the session is
-open. Devices without a battery send nothing.
+5 or more since the last message, at most once a minute per session: a change within that minute is sent when it is over.
+Receivers keep it in memory while the session is open and ignore levels outside 0–100. Devices without a battery send
+nothing.
 
 ### 13.4 Text in images (`imgtext1`)
 
@@ -977,7 +979,7 @@ encrypted like the rest of the history, and shared with the other devices so tha
 ```
 
 * `text` is at most 8,192 bytes of UTF-8 (cut at a character boundary), lines joined with `\n`. The empty string means
-  that the image was read and has no usable text.
+  that the image was read and has no usable text. A message carries at most 50 items.
 * When the sensitive-text detector (12.6) matches the whole text or any of its lines, the text is replaced by the empty
   string before it is stored or sent.
 * A new result goes to every `imgtext1` session that may receive the clip (6.1, section 11, `historyFor`). A receiver
@@ -992,7 +994,9 @@ encrypted like the rest of the history, and shared with the other devices so tha
 With "Remove location from photos" on (default), the origin removes GPS metadata from an image clip **before** computing
 `size` and `sha`. `spec/image_location.py` is the reference and `spec/image-location-vectors.json` has the vectors: the
 EXIF GPS directory is emptied in place, XMP packets that mention GPS are dropped, and metadata that cannot be parsed is
-dropped as a whole. The picture data is copied unchanged, so nothing is recompressed. Files (6.8, 12.7) are never changed.
+dropped as a whole. The picture data is copied unchanged, so nothing is recompressed. A copied image that is too large for
+a clip and goes as a file transfer instead is treated the same way. Other files (6.8, 12.7) are never changed. Apps that
+compare a copied image with the newest clip by its bytes compare the image without its location.
 
 ### 13.6 Connection check
 
@@ -1013,7 +1017,8 @@ passed. The state of a member is the first that applies:
 in `spec/text-tools.json`.
 
 * **links**: a text that is one `http(s)` link, without tracking parameters. The rest of the link is not re-encoded. With
-  "Remove tracking from links" on (default off), a link copied on this device is cleaned before it becomes a clip.
+  "Remove tracking from links" on (default off), a link copied on this device is cleaned before it is compared with the
+  newest clip and becomes a clip itself, without its HTML and RTF, which would still carry the original link.
 * **colors**: `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, `rgb()`, `rgba()`, `hsl()` and `hsla()` as HEX, RGB and HSL.
 * **placeholders**: `{date}`, `{time}`, `{weekday}` and `{clipboard}` in snippets. They are stored and synced as written and
   replaced on the device that copies the snippet, in its language. `{clipboard}` is the newest text in the history of the

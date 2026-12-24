@@ -54,6 +54,13 @@ final class PeerSession: Hashable {
     var supportsReceipt2 = false
     var supportsPins = false
     var supportsFileClips = false
+    /// PROTOCOL.md §13: `open1`, `status1`, `imgtext1`.
+    var supportsOpen = false
+    var supportsStatus = false
+    var supportsImageText = false
+    /// The peer's battery level, and the last one this device sent it (§13.3).
+    var battery: BatteryStatus?
+    var sentBattery: (status: BatteryStatus, at: Int64)?
     var peerId: String?
     var peerName: String?
     var peerPlatform: String?

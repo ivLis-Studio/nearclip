@@ -24,12 +24,14 @@ internal object Msg {
     val PONG: JsonObject = buildJsonObject { put("t", "pong") }
     val PAIR_DECLINE: JsonObject = buildJsonObject { put("t", "pair_decline") }
 
-    /** welcome.features (PROTOCOL §6.8, §11, §12.1). */
-    val FEATURES = listOf("policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1")
+    const val IMAGE_TEXT = "imgtext1"
+    /** welcome.features (PROTOCOL §6.8, §11, §12.1, §13.1). */
+    val FEATURES = listOf("policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1",
+        "open1", "status1", IMAGE_TEXT)
 
-    fun welcome(device: MemberRecord, members: List<MemberRecord>, addrs: List<Endpoint>, extended: Boolean = false) = buildJsonObject {
+    fun welcome(device: MemberRecord, members: List<MemberRecord>, addrs: List<Endpoint>, features: List<String>) = buildJsonObject {
         put("t", "welcome")
-        if (extended) putJsonArray("features") { FEATURES.forEach { add(JsonPrimitive(it)) } }
+        putJsonArray("features") { features.forEach { add(JsonPrimitive(it)) } }
         put("device", device.toJson())
         putJsonArray("members") { members.forEach { add(it.toJson()) } }
         putJsonArray("addrs") { addrs.forEach { add(it.toJson()) } }
@@ -108,6 +110,33 @@ internal object Msg {
     }
 
     fun error(code: String) = buildJsonObject { put("t", "error"); put("code", code) }
+
+    /** Asks a device to open a link (PROTOCOL §13.2). */
+    fun open(id: String, url: String) = buildJsonObject {
+        put("t", "open")
+        put("id", id)
+        put("url", url)
+        put("ageMs", 0)
+    }
+
+    fun openResult(id: String, result: OpenResult) = buildJsonObject {
+        put("t", "open_result")
+        put("id", id)
+        put("result", result.wire)
+    }
+
+    /** This device's battery (PROTOCOL §13.3). */
+    fun status(battery: Battery) = buildJsonObject {
+        put("t", "status")
+        put("battery", battery.level)
+        put("charging", battery.charging)
+    }
+
+    /** Recognized text of images (PROTOCOL §13.4). */
+    fun imageText(clips: List<Clip>) = buildJsonObject {
+        put("t", "imgtext")
+        putJsonArray("items") { clips.forEach { c -> add(buildJsonObject { put("id", c.id); put("text", c.imageText) }) } }
+    }
 
     /** [group] and [roster] let the other side see what the sender would lose by joining (PROTOCOL §5.3). */
     fun pairRequest(device: MemberRecord, offer: Boolean = false, roster: List<MemberRecord> = emptyList(), group: String? = null) = buildJsonObject {

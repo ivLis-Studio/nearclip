@@ -1216,12 +1216,231 @@ def scenario_repair(x_impl, x_cmd, y_impl, y_cmd, tmp):
     finally:
         a.quit(); b.quit(); c.quit()
 
+# ---- PROTOCOL.md section 13 (1.6) ----
+
+def vectors(name):
+    with open(os.path.join(ROOT, "spec", name), encoding="utf-8") as f:
+        return json.load(f)
+
+def scenario_text_tools(impl, cmd, tmp):
+    """13.7: the CLI gives the results of spec/text-tools.json."""
+    x = Peer(impl, cmd, f"{impl}-tools", state=tempfile.mkdtemp(dir=tmp))
+    data = vectors("text-tools.json")
+    fill, actions = data["placeholders"], data["actions"]
+    cases = [("link", c, {}) for c in data["links"]] + [("color", c, {}) for c in data["colors"]] + \
+            [("fill", c, {"values": fill["values"]}) for c in fill["cases"]] + [("actions", c, {"today": actions["today"]}) for c in actions["cases"]]
+    try:
+        for fn, case, extra in cases:
+            got = query(x, "text_tools", "text_tools", fn=fn, text=case["in"], **extra).get("out")
+            assert got == case["out"], f"{fn}({case['in']!r}) = {got!r}, expected {case['out']!r}"
+    finally:
+        x.quit()
+
+def scenario_open(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """13.2: X asks Y to open a link. Y answers, refuses what is not a web link or a call for a phone, and has the last word."""
+    x = Peer(x_impl, x_cmd, f"{x_impl}-asker", state=tempfile.mkdtemp(dir=tmp))
+    y = Peer(y_impl, y_cmd, f"{y_impl}-opener", state=tempfile.mkdtemp(dir=tmp))
+
+    def ask(url):
+        y.mark()
+        return query(x, "open", "open_result", peer=y.id, url=url)["result"]
+
+    def asked():
+        return [e for e in y.events[y.cursor:] if e.get("ev") == "open_request"]
+
+    try:
+        pair_qr(x, y)
+        phone = next(m for m in query(x, "members", "members")["members"] if m["id"] == y.id)["platform"] in ("android", "ios")
+        link = f"https://example.com/기사?id={tag()}&q=a%20b#part"
+        assert ask(link) == "opened"
+        ev = y.expect("request", lambda e: e.get("ev") == "open_request")
+        assert ev.get("url") == link and ev.get("from") == x.id, ev
+        y.send(cmd="open_answer", result="tap")
+        assert ask("http://example.com") == "tap"
+        y.send(cmd="open_answer", result="opened")
+        got = ask("tel:+82105550123")
+        assert (got, len(asked())) == (("opened", 1) if phone else ("refused", 0)), f"tel: {got}, {asked()}"
+        for bad in ("file:///etc/passwd", "javascript:alert(1)", "https://", "https://example.com/a b", "nearclip://pair?v=1", "tel:1;2", "https://example.com/" + "a" * 8200):
+            got = ask(bad)
+            assert got in ("refused", "failed") and not asked(), f"{bad[:40]}: {got}, {asked()}"
+        assert not any(c.get("text") == link for p in (x, y) for c in history_ids(p)), "an opened link became a clip"
+        y.send(cmd="open_links", on=False)
+        time.sleep(0.2)
+        assert ask(link) == "refused" and not asked(), "opened although the setting is off"
+        y.send(cmd="open_links", on=True)
+        query(y, "policy", "policy", peer=x.id, receive=False)
+        assert ask(link) == "refused" and not asked(), "opened although receiving from X is off"
+        query(y, "policy", "policy", peer=x.id, receive=True)
+        answers = [ask(f"https://example.com/{i}") for i in range(12)]
+        assert answers[-1] == "refused", f"no limit: {answers}"
+        x.mark()
+        y.quit()
+        x.expect("Y offline", lambda e: e.get("ev") == "peer_down" and e.get("id") == y.id, timeout=15)
+        assert ask(link) == "failed", "asked a device that is not connected"
+    finally:
+        x.quit(); y.quit()
+
+def scenario_battery(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """13.3: a level reaches the other device, small changes do not, and a new session starts with the current one."""
+    x = Peer(x_impl, x_cmd, f"{x_impl}-battery", state=tempfile.mkdtemp(dir=tmp))
+    y = Peer(y_impl, y_cmd, f"{y_impl}-watcher", state=tempfile.mkdtemp(dir=tmp))
+
+    def status():
+        return y.expect("battery", lambda e: e.get("ev") == "peer_status" and e.get("id") == x.id and e.get("battery") is not None, timeout=10)
+
+    try:
+        x.send(cmd="battery", level=82, charging=False)
+        pair_qr(x, y)
+        ev = status()
+        assert (ev["battery"], ev["charging"]) == (82, False), ev
+        y.mark()
+        x.send(cmd="battery", level=80, charging=False)
+        deliver(x, y)
+        assert not any(e.get("ev") == "peer_status" for e in y.events[y.cursor:]), "a change of 2 % was sent"
+        y.mark()
+        x.quit()
+        y.expect("X offline", lambda e: e.get("ev") == "peer_down" and e.get("id") == x.id, timeout=15)
+        x.restart()
+        y.mark()
+        x.send(cmd="battery", level=35, charging=True)
+        x.send(cmd="connect", host="127.0.0.1", port=y.port)
+        ev = status()
+        assert (ev["battery"], ev["charging"]) == (35, True), ev
+    finally:
+        x.quit(); y.quit()
+
+PHOTO = None
+
+def photo_with_location():
+    """A small real JPEG whose EXIF block has coordinates, and the same picture without them."""
+    global PHOTO
+    if PHOTO is None:
+        sys.path.insert(0, os.path.join(ROOT, "spec"))
+        import image_location
+        case = next(c for c in vectors("image-location-vectors.json")["cases"] if c["name"] == "jpeg exif big endian")
+        PHOTO = (base64.b64decode(case["in"]), base64.b64decode(case["out"]))
+        assert image_location.without_location(PHOTO[0]) == PHOTO[1] != PHOTO[0]
+    return PHOTO
+
+def send_image(src, dst, data, tmp, mime="image/png", **more):
+    """Sends image bytes from src and returns the clip event on dst."""
+    path = os.path.join(tmp, f"{uuid.uuid4()}.bin")
+    with open(path, "wb") as f:
+        f.write(data)
+    dst.mark()
+    src.send(cmd="send_image", path=path, mime=mime, **more)
+    return dst.expect("image", lambda e: e.get("ev") == "clip" and e.get("kind") == "image", timeout=30)
+
+def scenario_photo(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """13.5: a copied photo arrives without its location; with the setting off it arrives as it is."""
+    x = Peer(x_impl, x_cmd, f"{x_impl}-photo", state=tempfile.mkdtemp(dir=tmp))
+    y = Peer(y_impl, y_cmd, f"{y_impl}-viewer", state=tempfile.mkdtemp(dir=tmp))
+    original, clean = photo_with_location()
+    try:
+        pair_qr(x, y)
+        ev = send_image(x, y, original, tmp, mime="image/jpeg")
+        assert (ev["sha"], ev["size"]) == (hashlib.sha256(clean).hexdigest(), len(clean)), "the location was sent"
+        assert all(c.get("sha") != hashlib.sha256(original).hexdigest() for c in history_ids(x)), "the location stays in the history"
+        x.send(cmd="photo_location", remove=False)
+        ev = send_image(x, y, original, tmp, mime="image/jpeg")
+        assert ev["sha"] == hashlib.sha256(original).hexdigest(), "changed although the setting is off"
+    finally:
+        x.quit(); y.quit()
+
+def image_text(peer, cid):
+    return next((c.get("imageText") for c in history_ids(peer) if c["id"] == cid), None)
+
+def scenario_image_text(impls, tmp):
+    """13.4 on A - B - C, where A and C never connect: a result travels through B, also to a device that was away, and
+    anything sensitive in it is dropped before it leaves."""
+    a, b, c = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp)) for (impl, cmd), name in zip(impls, ("A", "B", "C"))]
+    try:
+        pair_qr(b, a)
+        go_offline(a, b)
+        pair_qr(b, c)
+        c.listen = free_port(); c.restart()          # A never learns where C is
+        a.restart()
+        a.send(cmd="connect", host="127.0.0.1", port=b.port)
+        c.send(cmd="connect", host="127.0.0.1", port=b.port)
+        for p in (a, c):
+            b.expect(f"{p.name} up", lambda e: e.get("ev") == "peer_up" and e.get("id") == p.id)
+        cid = send_image(a, c, os.urandom(40_000), tmp)["id"]
+        c.mark()
+        a.send(cmd="image_text", id=cid, text="Invoice 2026-113\r\nTotal 42,000원")
+        ev = c.expect("text of the image", lambda e: e.get("ev") == "image_text" and e.get("id") == cid)
+        assert ev["text"] == "Invoice 2026-113\nTotal 42,000원", ev
+        assert all(image_text(p, cid) == ev["text"] for p in peers)
+        a.send(cmd="image_text", id=cid, text="another result")
+        time.sleep(0.5)
+        assert image_text(c, cid) == ev["text"], "a result was replaced"
+        card = send_image(a, c, os.urandom(40_000), tmp)["id"]
+        c.mark()
+        a.send(cmd="image_text", id=card, text="Card\n4242 4242 4242 4242\nJunseo")
+        assert c.expect("empty result", lambda e: e.get("ev") == "image_text" and e.get("id") == card)["text"] == "", "sensitive text left the device"
+        long = send_image(a, c, os.urandom(40_000), tmp)["id"]
+        c.mark()
+        a.send(cmd="image_text", id=long, text="가" * 5000)
+        assert c.expect("cut result", lambda e: e.get("ev") == "image_text" and e.get("id") == long)["text"] == "가" * 2730
+        # C misses a result and gets it when it is back, and keeps it.
+        go_offline(c, b)
+        away = send_image(a, b, os.urandom(40_000), tmp)["id"]
+        a.send(cmd="image_text", id=away, text="while away")
+        wait_until("result on B", lambda: image_text(b, away) == "while away", timeout=10)
+        c.restart()
+        c.send(cmd="connect", host="127.0.0.1", port=b.port)
+        wait_until("result on C", lambda: image_text(c, away) == "while away", timeout=20)
+        c.restart()
+        assert image_text(c, cid) == ev["text"], "the result was not stored"
+    finally:
+        for p in peers: p.quit()
+
+def scenario_check(impls, tmp):
+    """13.6: the check names connected devices, ones that are off, ones that need pairing again and ones that follow a merge."""
+    a, b, c = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp)) for (impl, cmd), name in zip(impls, ("A", "B", "C"))]
+    peers = [a, b, c]
+
+    def check(p):
+        t0 = time.monotonic()
+        found = {m["id"]: m for m in query(p, "check", "check", timeout=15)["members"]}
+        return found, time.monotonic() - t0
+
+    try:
+        pair_qr(a, b); pair_qr(a, c)
+        found, took = check(a)
+        assert {m["state"] for m in found.values()} == {"connected"} and set(found) == {b.id, c.id}, found
+        assert found[b.id].get("route") == "lan" and took < 3, (found, took)
+        go_offline(c, a)
+        found, took = check(a)
+        assert (found[b.id]["state"], found[c.id]["state"]) == ("connected", "missing") and took < 9, (found, took)
+        # C is back but nobody dialed it yet: the check itself reconnects it.
+        c.listen = c.port; c.restart()
+        found, _ = check(a)
+        assert found[c.id]["state"] == "connected", found
+        go_offline(c, a)
+        a.send(cmd="remove", peer=b.id)
+        b.expect("left", lambda e: e.get("ev") == "left", timeout=15)
+        c.restart()
+        found, _ = check(a)
+        assert found[c.id]["state"] == "pairing", found
+        # A device that was away during a merge.
+        x = Peer(*impls[1], "X", state=tempfile.mkdtemp(dir=tmp)); y = Peer(*impls[2], "Y", state=tempfile.mkdtemp(dir=tmp))
+        peers += [x, y]
+        pair_qr(x, y)
+        go_offline(y, x)
+        c.quit(); a.send(cmd="remove", peer=c.id)
+        pair_qr(a, b)
+        approve(a, x)
+        found, _ = check(x)
+        assert found[y.id]["state"] == "waiting" and found[a.id]["state"] == "connected", found
+    finally:
+        for p in peers: p.quit()
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--impl", action="append", default=[], help="name=command")
     ap.add_argument("--only", default="")
     ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,merge,merge-away,merge-known,merge-removed,rejoin,add-device,mesh,readd,remote,"
-                                                    "clear,clear-pins,pins,refused,rich,sensitive,fileclip,repair")
+                                                    "clear,clear-pins,pins,refused,rich,sensitive,fileclip,repair,text-tools,open,battery,photo,image-text,check")
     ap.add_argument("--keep", action="store_true", help="keep temp state dirs")
     args = ap.parse_args()
     impls = detect()
@@ -1254,6 +1473,11 @@ def main():
         cases.append((f"sensitive     {xi:>6} sends   {yi:<6}", scenario_sensitive, (xi, xc, yi, yc, tmp)))
         cases.append((f"copied files  {xi:>6} copies  {yi:<6}", scenario_fileclip, (xi, xc, yi, yc, tmp)))
         cases.append((f"repair        {xi:>6} rotates {yi:<6}", scenario_repair, (xi, xc, yi, yc, tmp)))
+        cases.append((f"open link     {xi:>6} asks    {yi:<6}", scenario_open, (xi, xc, yi, yc, tmp)))
+        cases.append((f"battery       {xi:>6} tells   {yi:<6}", scenario_battery, (xi, xc, yi, yc, tmp)))
+        cases.append((f"photo         {xi:>6} sends   {yi:<6}", scenario_photo, (xi, xc, yi, yc, tmp)))
+        if xi == yi:
+            cases.append((f"text tools    {xi:>6}", scenario_text_tools, (xi, xc, tmp)))
     if len(names) >= 3:
         for perm in itertools.permutations(names, 3):
             cases.append(("mesh forward  " + " -> ".join(p[0] for p in perm), scenario_mesh, (list(perm), tmp)))
@@ -1274,13 +1498,16 @@ def main():
         cases.append(("merge known   " + " / ".join(p[0] for p in group), scenario_merge_known, (group, tmp)))
         cases.append(("merge removed " + " / ".join(p[0] for p in group), scenario_merge_removed, (group, tmp)))
         cases.append(("rejoin        " + " / ".join(p[0] for p in perm), scenario_rejoin, (list(perm), tmp)))
+        cases.append(("image text    " + " - ".join(p[0] for p in perm), scenario_image_text, (list(perm), tmp)))
+        cases.append(("check         " + " / ".join(p[0] for p in perm), scenario_check, (list(perm), tmp)))
     if args.scenarios:
         wanted = {"merge": scenario_merge, "merge-away": scenario_merge_away, "merge-known": scenario_merge_known,
                   "merge-removed": scenario_merge_removed, "rejoin": scenario_rejoin, "add-device": scenario_add_device, "pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
                   "readd": scenario_readd, "remote": scenario_remote, "files": scenario_files, "file-recovery": scenario_file_recovery,
                   "clip-receipts": scenario_clip_receipts, "clear": scenario_clear, "clear-pins": scenario_clear_pins, "pins": scenario_pins,
                   "refused": scenario_refused, "rich": scenario_rich, "sensitive": scenario_sensitive,
-                  "fileclip": scenario_fileclip, "repair": scenario_repair}
+                  "fileclip": scenario_fileclip, "repair": scenario_repair, "text-tools": scenario_text_tools, "open": scenario_open,
+                  "battery": scenario_battery, "photo": scenario_photo, "image-text": scenario_image_text, "check": scenario_check}
         keep = {wanted[s] for s in args.scenarios.split(",") if s in wanted}
         cases = [c for c in cases if c[1] in keep]
     failed = 0

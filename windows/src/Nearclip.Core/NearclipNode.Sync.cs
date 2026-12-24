@@ -94,6 +94,7 @@ public sealed partial class NearclipNode
             uint index = 0;
             for (var offset = 0; offset < blob.Length; offset += Wire.ChunkSize, index++)
                 s.SendChunk(c.Id, index, blob.AsSpan(offset, Math.Min(Wire.ChunkSize, blob.Length - offset)));
+            if (stored is not null) SendImageText([stored], s);
         }
         else
         {
@@ -380,11 +381,12 @@ public sealed partial class NearclipNode
     {
         var now = Now();
         var gid = GroupId;
-        // clear1 peers get every entry's age (§12.2), pin1 peers its pin state (§12.4).
+        // clear1 peers get every entry's age (§12.2), pin1 peers its pin state (§12.4), imgtext1 peers hear which images were read (§13.4).
         InvEntry Entry(StoredClip c) => new(c.Id, c.OrderingTs,
             s.SupportsClear ? now - Math.Min(c.OrderingTs, now) : null,
             s.SupportsPins && c.PinTs > 0 ? c.Pinned : null,
-            s.SupportsPins && c.PinTs > 0 ? c.PinTs : null);
+            s.SupportsPins && c.PinTs > 0 ? c.PinTs : null,
+            s.SupportsImageText && c.ImageText is not null ? true : null);
         var eligible = _store.History.Where(c => c.GroupId == gid && !c.LocalOnly && CanSend(c.Clip, s)).ToList();
         var regular = eligible.Where(c => c.OrderingTs >= now - 7 * Wire.DayMs).Take(200).ToList();
         var clips = regular.Select(Entry).ToList();
@@ -406,7 +408,7 @@ public sealed partial class NearclipNode
 
     static List<InvEntry> ReadInventory(JsonElement o) =>
         Arr(o, "clips").Where(x => x.ValueKind == JsonValueKind.Object && Guid.TryParseExact(Str(x, "id"), "D", out _))
-            .Select(x => new InvEntry(Ids.Norm(Str(x, "id")), Long(x, "ts") ?? 0, Long(x, "ageMs"), Bool(x, "pinned"), Long(x, "pinTs")))
+            .Select(x => new InvEntry(Ids.Norm(Str(x, "id")), Long(x, "ts") ?? 0, Long(x, "ageMs"), Bool(x, "pinned"), Long(x, "pinTs"), Bool(x, "txt")))
             .ToList();
 
     void HandleInventory(JsonElement o, PeerSession s)
@@ -442,6 +444,8 @@ public sealed partial class NearclipNode
             .Distinct()
             .ToList();
         if (want.Count > 0) s.SendJson(Want(want));
+        // The peer has these images and no text for them (§13.4).
+        SendImageText(advertised.Where(x => x.Read != true).Select(x => x.Id).Distinct().Select(_store.Get).OfType<StoredClip>(), s);
     }
 
     void HandleWant(JsonElement o, PeerSession s)
@@ -589,6 +593,7 @@ public sealed partial class NearclipNode
             s.Detached = true;
             s.Bye(reason == "removed" ? "shutdown" : "leaving");
         }
+        foreach (var id in _online.Keys.ToList()) ForgetSession(id);
         _online.Clear();
         _dialing.Clear();
         _backoff.Clear();
@@ -833,6 +838,7 @@ public sealed partial class NearclipNode
             o.Detached = true;
             o.Bye("leaving");
         }
+        foreach (var id in _online.Keys.ToList()) ForgetSession(id);
         _online.Clear();
         _dialing.Clear();
         _backoff.Clear();

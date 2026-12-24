@@ -94,6 +94,12 @@ internal sealed class PeerSession
     public bool SupportsReceipt2 { get; private set; }
     public bool SupportsPins { get; private set; }
     public bool SupportsFileClips { get; private set; }
+    /// <summary>PROTOCOL.md §13.1: opening links, battery levels, text in images.</summary>
+    public bool SupportsOpen { get; private set; }
+    public bool SupportsStatus { get; private set; }
+    public bool SupportsImageText { get; private set; }
+    /// <summary>The battery level the peer was told last, and when (§13.3).</summary>
+    public (BatteryStatus Battery, long At)? SentBattery { get; set; }
     public string? PeerId { get; private set; }
     public string? PeerName { get; private set; }
     public string? PeerPlatform { get; private set; }
@@ -728,6 +734,9 @@ internal sealed class PeerSession
                     SupportsReceipt2 = HasFeature(o, "receipt2");
                     SupportsPins = HasFeature(o, "pin1");
                     SupportsFileClips = HasFeature(o, "fileclip1");
+                    SupportsOpen = HasFeature(o, "open1");
+                    SupportsStatus = HasFeature(o, "status1");
+                    SupportsImageText = HasFeature(o, "imgtext1");
                     _node.SessionWelcome(this, PeerRecord, ReadMembers(o, "members"), ReadEndpoints(o, "addrs"));
                     return;
                 }

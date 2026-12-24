@@ -27,6 +27,7 @@ internal sealed class TestPeer : IDisposable
     readonly object _lock = new();
     readonly FakeClock? _clock;
     readonly IDiscovery? _discovery;
+    readonly string _platform;
     List<NodeEvent> _events = [];
     int _cursor;
 
@@ -35,12 +36,13 @@ internal sealed class TestPeer : IDisposable
     public NearclipNode Node { get; private set; }
     public string Id => Node.DeviceId;
 
-    public TestPeer(string name, string? dir = null, FakeClock? clock = null, IDiscovery? discovery = null)
+    public TestPeer(string name, string? dir = null, FakeClock? clock = null, IDiscovery? discovery = null, string platform = "cli")
     {
         Name = name;
         Dir = dir ?? Path.Combine(Path.GetTempPath(), "nearclip-test-" + Guid.NewGuid().ToString("N"));
         _clock = clock;
         _discovery = discovery;
+        _platform = platform;
         Node = Make();
         Node.Start();
     }
@@ -51,7 +53,7 @@ internal sealed class TestPeer : IDisposable
         {
             StateDirectory = Dir,
             DeviceName = Name,
-            Platform = "cli",
+            Platform = _platform,
             AppVersion = "test",
             Port = 0,
             SecretStore = new FileSecretStore(Path.Combine(Dir, "secrets")),
@@ -137,5 +139,26 @@ internal sealed class TestPeer : IDisposable
     {
         Node.Dispose();
         try { Directory.Delete(Dir, true); } catch (Exception) { }
+    }
+
+    /// <summary>Pairs by QR ticket and waits until both are connected.</summary>
+    public static void Pair(TestPeer inviter, TestPeer joiner)
+    {
+        _ = inviter.Port;
+        inviter.Mark();
+        joiner.Mark();
+        joiner.Node.Join(inviter.Node.CreateTicket().Invite);
+        joiner.Wait<NodeEvent.PeerUp>("joiner connected", e => e.Member.Id == inviter.Id);
+        inviter.Wait<NodeEvent.PeerUp>("inviter connected", e => e.Member.Id == joiner.Id);
+    }
+
+    public static void Until(Func<bool> condition, string what, double seconds = 15)
+    {
+        var end = DateTime.UtcNow.AddSeconds(seconds);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > end) throw new XunitException("timed out waiting for " + what);
+            Thread.Sleep(20);
+        }
     }
 }

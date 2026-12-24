@@ -1,25 +1,30 @@
 package studio.ivlis.nearclip.cli
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import studio.ivlis.nearclip.core.engine.EngineConfig
 import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.FileTransfer
 import studio.ivlis.nearclip.core.engine.NearclipEngine
+import studio.ivlis.nearclip.core.engine.OpenResult
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.SensitiveText
+import studio.ivlis.nearclip.core.model.TextTools
 import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
 import studio.ivlis.nearclip.core.proto.bool
 import studio.ivlis.nearclip.core.proto.int
+import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.FileStore
 import studio.ivlis.nearclip.core.tailnet.TailnetOptions
@@ -30,6 +35,7 @@ import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.PrintStream
+import java.time.LocalDate
 import kotlin.system.exitProcess
 
 /**
@@ -49,7 +55,7 @@ private fun emit(obj: JsonObject) {
 
 private fun log(s: String) = synchronized(err) { err.println(s) }
 
-/** [history]: the extra fields of a history entry (PROTOCOL §9, §12). */
+/** [history]: the extra fields of a history entry (PROTOCOL §9, §12, §13). */
 private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = false) = buildJsonObject {
     if (ev != null) put("ev", ev)
     put("id", c.id)
@@ -68,7 +74,10 @@ private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = fa
     c.sensitive?.let { put("sensitive", it) }
     if (c.snippet) put("snippet", true)
     if (c.pinned) put("pinned", true)
-    if (history) c.refused?.let { put("refused", it) }
+    if (history) {
+        c.refused?.let { put("refused", it) }
+        c.imageText?.let { put("imageText", it) }
+    }
 }
 
 private fun membersJson(list: List<MemberRecord>, repair: Map<String, String>) = buildJsonObject {
@@ -79,6 +88,21 @@ private fun membersJson(list: List<MemberRecord>, repair: Map<String, String>) =
 private fun usage(): Nothing {
     log("usage: cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]]")
     exitProcess(2)
+}
+
+/** A text tool's result in the form of spec/text-tools.json (PROTOCOL §13.7). */
+private fun textTool(o: JsonObject): JsonElement {
+    val text = requireNotNull(o.str("text")) { "text_tools needs text" }
+    return when (val fn = o.str("fn")) {
+        "link" -> TextTools.cleanLink(text)?.let(::JsonPrimitive) ?: JsonNull
+        "color" -> TextTools.color(text)?.let { c -> buildJsonObject { put("hex", c.hex); put("rgb", c.rgb); put("hsl", c.hsl) } } ?: JsonNull
+        "fill" -> JsonPrimitive(TextTools.fill(text, o.obj("values").orEmpty().mapValues { (_, v) -> (v as? JsonPrimitive)?.contentOrNull.orEmpty() }))
+        "actions" -> {
+            val today = o.str("today")?.let(LocalDate::parse) ?: LocalDate.now()
+            JsonArray(TextTools.actions(text, today).map { a -> buildJsonObject { put("kind", a.kind.wire); put("value", a.value) } })
+        }
+        else -> throw IllegalArgumentException("unknown text tool $fn")
+    }
 }
 
 private fun tailnetJson(st: TailnetStatus) = buildJsonObject {
@@ -129,7 +153,7 @@ fun main(args: Array<String>) {
         TailnetOptions(d, controlUrl = tailnetControl, logPath = File(d, "tailnet.log").absolutePath, testMode = tailnetControl != null)
     }
     val engine = try {
-        NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.4.0", port = port,
+        NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.6.0", port = port,
             tailnet = tailnet, repairGraceMs = 0))
     } catch (e: Exception) {
         log("init failed: ${e}")
@@ -137,6 +161,8 @@ fun main(args: Array<String>) {
     }
 
     var lastTailnet = ""
+    // How this peer answers when it is asked to open a link (PROTOCOL §9 open_answer).
+    var openAnswer = OpenResult.OPENED
     engine.listener = { ev ->
         when (ev) {
             is EngineEvent.Ready -> emit(buildJsonObject {
@@ -170,6 +196,14 @@ fun main(args: Array<String>) {
                 }.start()
             }
             is EngineEvent.Left -> emit(buildJsonObject { put("ev", "left"); put("reason", ev.reason) })
+            is EngineEvent.OpenRequest -> {
+                emit(buildJsonObject { put("ev", "open_request"); put("from", ev.from); put("url", ev.url) })
+                engine.answerOpen(ev.id, openAnswer)
+            }
+            is EngineEvent.PeerStatus -> emit(buildJsonObject {
+                put("ev", "peer_status"); put("id", ev.id); put("battery", ev.battery?.level); put("charging", ev.battery?.charging)
+            })
+            is EngineEvent.ImageTextStored -> emit(buildJsonObject { put("ev", "image_text"); put("id", ev.id); put("text", ev.text) })
             is EngineEvent.TooLarge -> emit(buildJsonObject { put("ev", "error"); put("msg", "too large: ${ev.kind}") })
             is EngineEvent.TailnetChanged -> {
                 val key = "${ev.status.state}|${ev.status.ip}|${ev.status.peers.size}"
@@ -316,6 +350,31 @@ fun main(args: Array<String>) {
                     emit(buildJsonObject { put("ev", "announced"); put("id", id) })
                 }
                 "cancel_image" -> o.str("id")?.let { engine.cancelImage(it) }
+                "open" -> {
+                    val peer = o.str("peer")
+                    val url = o.str("url")
+                    if (peer == null || url == null) emit(buildJsonObject { put("ev", "error"); put("msg", "open needs peer and url") })
+                    else engine.openLink(url, on = peer) { emit(buildJsonObject { put("ev", "open_result"); put("result", it.wire) }) }
+                }
+                "open_answer" -> openAnswer = OpenResult.of(o.str("result"))
+                "open_links" -> o.bool("on")?.let(engine::setOpensLinks)
+                "battery" -> engine.setBattery(o.int("level"), o.bool("charging") == true)
+                "image_text" -> {
+                    val id = o.str("id")
+                    val text = o.str("text")
+                    if (id == null || text == null) emit(buildJsonObject { put("ev", "error"); put("msg", "image_text needs id and text") })
+                    else engine.storeImageText(text, id)
+                }
+                "photo_location" -> o.bool("remove")?.let(engine::setRemovesPhotoLocation)
+                "check" -> engine.checkConnections { members ->
+                    emit(buildJsonObject {
+                        put("ev", "check")
+                        put("members", JsonArray(members.map { m ->
+                            buildJsonObject { put("id", m.id); put("state", m.state.wire); m.route?.let { put("route", it.wire) } }
+                        }))
+                    })
+                }
+                "text_tools" -> emit(buildJsonObject { put("ev", "text_tools"); put("out", textTool(o)) })
                 "delete" -> o.str("id")?.let { engine.delete(listOf(it)) }
                 "remove" -> o.str("peer")?.let { engine.removeMember(it) }
                 "rename" -> o.str("name")?.let { engine.rename(it) }

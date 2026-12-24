@@ -76,6 +76,11 @@ public sealed partial class NearclipNode
 
     // ================================================================ pins and snippets (§12.4)
 
+    /// <summary>The text for <c>{clipboard}</c> in a snippet (PROTOCOL.md §13.7): the newest one of the group that is neither a
+    /// snippet, a code nor sensitive.</summary>
+    public string? NewestText() => Q.Invoke(() => _store.History
+        .FirstOrDefault(c => c.GroupId == GroupId && c.Clip is { IsText: true, IsSnippet: false, IsCode: false, IsSensitive: false })?.Clip.Text);
+
     /// <summary>Pins or unpins a clip on every device that has it. Codes and sensitive text cannot be pinned.</summary>
     public void SetPinned(string id, bool pinned) => Q.Post(() =>
     {

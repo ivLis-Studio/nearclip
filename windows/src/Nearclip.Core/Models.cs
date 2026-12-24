@@ -23,6 +23,11 @@ public static class Wire
     public const long MaxBatchBytes = 200_000_000;
     /// <summary>Clamp for elapsed times on the wire (PROTOCOL.md §12.1).</summary>
     public const long MaxAgeMs = 30 * DayMs;
+    /// <summary>A link to open on another device, in UTF-8 bytes (PROTOCOL.md §13.2).</summary>
+    public const int MaxOpenUrl = 8192;
+    /// <summary>Text recognized in an image, in UTF-8 bytes, and items per message (PROTOCOL.md §13.4).</summary>
+    public const int MaxImageText = 8192;
+    public const int MaxImageTextItems = 50;
 }
 
 /// <summary>A listener endpoint (<c>{"h":"192.168.0.12","p":45821}</c>).</summary>
@@ -81,7 +86,8 @@ public sealed record Clip(
 
 /// <summary>A clip in local history. <see cref="GroupId"/> is the group it belongs to; <see cref="LocalOnly"/> clips
 /// (too large to sync) are never advertised. <see cref="PinTs"/> is the time of the last pin change (0: never, §12.4);
-/// <see cref="Refused"/> the reason the recipient of a manual clip gave for not taking it (§12.3).</summary>
+/// <see cref="Refused"/> the reason the recipient of a manual clip gave for not taking it (§12.3);
+/// <see cref="ImageText"/> the text recognized in an image (§13.4; empty: it has none, null: not read yet).</summary>
 public sealed record StoredClip(
     Clip Clip,
     string GroupId,
@@ -93,7 +99,8 @@ public sealed record StoredClip(
     long? LocalOrder = null,
     bool? Delivered = null,
     long PinTs = 0,
-    string? Refused = null)
+    string? Refused = null,
+    string? ImageText = null)
 {
     public long OrderingTs => LocalOrder ?? Math.Min(Clip.Ts, ReceivedAt > 0 ? ReceivedAt : Clip.Ts);
     public string Id => Clip.Id;
@@ -106,14 +113,38 @@ public sealed record StoredClip(
 
 public sealed record IdTs(string Id, long Ts);
 
-/// <summary>An entry of <c>inv.clips</c>: <see cref="AgeMs"/> for <c>clear1</c> peers (§12.2), pin state for <c>pin1</c> peers (§12.4).</summary>
-public sealed record InvEntry(string Id, long Ts, long? AgeMs = null, bool? Pinned = null, long? PinTs = null);
+/// <summary>An entry of <c>inv.clips</c>: <see cref="AgeMs"/> for <c>clear1</c> peers (§12.2), pin state for <c>pin1</c> peers (§12.4),
+/// <see cref="Read"/> (<c>txt</c>) for <c>imgtext1</c> peers: the image's text is known (§13.4).</summary>
+public sealed record InvEntry(string Id, long Ts, long? AgeMs = null, bool? Pinned = null, long? PinTs = null, bool? Read = null);
 
 /// <summary>Local storage shown in Settings (PROTOCOL.md §12.9).</summary>
 public sealed record StorageUsage(int Files, long FileBytes, int Images, long ImageBytes);
 
 /// <summary>A copied batch offered to other computers (PROTOCOL.md §12.7): its id and the transfer ids of its offers.</summary>
 public sealed record CopiedBatch(string Batch, IReadOnlyList<string> Ids);
+
+/// <summary>A battery level, 0–100 (PROTOCOL.md §13.3).</summary>
+public sealed record BatteryStatus(int Level, bool Charging);
+
+/// <summary>What became of a link another device was asked to open (PROTOCOL.md §13.2). <see cref="Tap"/>: its user has to
+/// tap a notification first.</summary>
+public enum OpenResult { Opened, Tap, Refused, Failed }
+
+/// <summary>What a connection check found (PROTOCOL.md §13.6).</summary>
+public enum MemberState
+{
+    Connected,
+    /// <summary>Follows a merge when it connects (§5.3).</summary>
+    Waiting,
+    /// <summary>Has to be paired again.</summary>
+    Pairing,
+    /// <summary>DNS-SD shows it, but no connection opens.</summary>
+    Blocked,
+    /// <summary>Nothing answers at any known address.</summary>
+    Missing,
+}
+
+public sealed record MemberCheck(string Id, MemberState State, PeerRoute? Route = null);
 
 public sealed record NearbyDevice(string Id, string Name, string Platform, bool PairingMode);
 
@@ -187,6 +218,10 @@ public abstract record NodeEvent
     public sealed record PairFailed(string Reason, string? PeerName) : NodeEvent;
     public sealed record PeerUp(MemberRecord Member, PeerRoute Route = PeerRoute.Lan) : NodeEvent;
     public sealed record PeerDown(string Id) : NodeEvent;
+    /// <summary>A connected device told its battery level; null: it is no longer known (PROTOCOL.md §13.3).</summary>
+    public sealed record PeerStatus(string Id, BatteryStatus? Battery) : NodeEvent;
+    /// <summary>A device asks to open a link here (PROTOCOL.md §13.2). The app answers with <see cref="NearclipNode.AnswerOpen"/>.</summary>
+    public sealed record OpenRequest(string Id, string Url, string From) : NodeEvent;
     /// <summary><paramref name="Local"/>: produced on this device. <paramref name="Apply"/>: a live clip from another device
     /// that is newer than anything copied here, i.e. it should go to the system clipboard.</summary>
     public sealed record ClipAdded(StoredClip Clip, bool Live, bool Apply, bool Local) : NodeEvent;
@@ -257,4 +292,8 @@ public sealed record NodeSnapshot(
     bool RemoteEnabled,
     TailnetStatus Tailnet,
     /// <summary>Members that need pairing again: <c>rekey</c> or <c>mismatch</c> (PROTOCOL.md §12.8).</summary>
-    IReadOnlyDictionary<string, string> Repair);
+    IReadOnlyDictionary<string, string> Repair,
+    /// <summary>Battery levels of connected members (PROTOCOL.md §13.3).</summary>
+    IReadOnlyDictionary<string, BatteryStatus> Batteries,
+    /// <summary>Members that follow a merge the next time they connect (PROTOCOL.md §5.3).</summary>
+    IReadOnlySet<string> Waiting);

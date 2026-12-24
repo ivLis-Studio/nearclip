@@ -24,7 +24,10 @@ import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.Group
+import studio.ivlis.nearclip.core.model.ImageLocation
+import studio.ivlis.nearclip.core.model.ImageText
 import studio.ivlis.nearclip.core.model.MemberRecord
+import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.SyncPolicy
 import studio.ivlis.nearclip.core.model.Tombstone
@@ -70,6 +73,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -128,6 +132,9 @@ class NearclipEngine(
 
     private class PairAccept(val groupId: String, val key: ByteArray, val device: MemberRecord, val members: List<MemberRecord>)
 
+    /** A running connection check, and the members that turned out to use another key meanwhile (PROTOCOL §13.6). */
+    private class ConnectionCheck(val completion: (List<MemberCheck>) -> Unit) { val mismatched = HashSet<String>() }
+
     // ---- threads ----
     @Volatile private var engineThread: Thread? = null
     private val exec = ScheduledThreadPoolExecutor(1) { r ->
@@ -169,6 +176,13 @@ class NearclipEngine(
     private val transfers = HashMap<String, Transfer>()
     /** Images this device announced and has not sent or cancelled yet. */
     private val announced = HashMap<String, Long>()
+    private val opens = OpenRequests(clock, takesCalls = config.platform == Platform.ANDROID || config.platform == Platform.IOS) { id, url, from ->
+        emit(EngineEvent.OpenRequest(id, url, from))
+    }
+    /** This device's battery, and what the connected members told about theirs (PROTOCOL §13.3). */
+    private var battery: Battery? = null
+    private val batteries = HashMap<String, Battery>()
+    private val checks = ArrayList<ConnectionCheck>()
     private var tickTask: ScheduledFuture<*>? = null
     private var saveTask: ScheduledFuture<*>? = null
     private var persistDirty = false
@@ -176,6 +190,10 @@ class NearclipEngine(
     private var retentionDays = config.retentionDays
     private var maxItems = config.maxItems
     private var syncImages = config.syncImages
+    /** "Search text in images" (PROTOCOL §13.4). */
+    private var readsImageText = true
+    /** "Remove location from photos" (PROTOCOL §13.5); read on the threads that send images. */
+    @Volatile private var removesPhotoLocation = true
     private var lastPrune = 0L
     private var localAddresses = config.localAddresses()
 
@@ -281,13 +299,16 @@ class NearclipEngine(
 
     fun snapshot(): EngineSnapshot = call { buildSnapshot() }
 
-    /** Run on an I/O dispatcher. Only the journal and protocol messages use the engine thread. */
-    fun queueFile(input: InputStream, name: String, peer: String): String {
+    /**
+     * Run on an I/O dispatcher. Only the journal and protocol messages use the engine thread. [image]: a copied or shared image
+     * that is too large for a clip; it goes without its location like a clip would (PROTOCOL §13.5). Files are never changed.
+     */
+    fun queueFile(input: InputStream, name: String, peer: String, image: Boolean = false): String {
         val original = call {
             requireFileDestination(peer)
             group.id
         }
-        val (id, size, sha) = fileTransfers.stage(input)
+        val (id, size, sha) = if (image && removesPhotoLocation) stageWithoutLocation(input) else fileTransfers.stage(input)
         return try {
             call {
                 check(group.id == original) { "the paired group changed" }
@@ -297,6 +318,16 @@ class NearclipEngine(
         } catch (e: Exception) {
             fileTransfers.discardStage(id)
             throw e
+        }
+    }
+
+    private fun stageWithoutLocation(input: InputStream): Triple<String, Long, String> {
+        val copy = store.newTempFile()
+        try {
+            copy.outputStream().buffered().use { ImageLocation.copy(input, it) }
+            return copy.inputStream().use(fileTransfers::stage)
+        } finally {
+            copy.delete()
         }
     }
 
@@ -470,7 +501,10 @@ class NearclipEngine(
         return produce(c, live = false)
     }
 
-    /** Adds an image clip from encoded PNG/JPEG bytes. Heavy work (hashing, writing the blob) runs on the caller's thread. */
+    /**
+     * Adds an image clip from encoded PNG/JPEG bytes, without the place it was taken unless that setting is off (PROTOCOL §13.5).
+     * Heavy work (hashing, writing the blob) runs on the caller's thread.
+     */
     fun sendImage(bytes: ByteArray, mime: String, width: Int? = null, height: Int? = null, id: String? = null, recipient: String? = null, requestReceipt: Boolean = false): SendResult {
         // [id]: from announceImage (PROTOCOL §6.6). Never reuse an id that already names a blob here.
         val announcedId = normalizeId(id)
@@ -478,13 +512,14 @@ class NearclipEngine(
             if (announcedId != null) post { if (announced.remove(announcedId) != null) sendCancel(announcedId) }
             return SendResult(null, 0, paused = paused)
         }
+        val data = if (removesPhotoLocation) ImageLocation.remove(bytes) else bytes
         val normalizedMime = if (mime.lowercase() == "image/jpeg" || mime.lowercase() == "image/jpg") "image/jpeg" else "image/png"
         val draft = Clip(
-            id = newId(), ts = 0, src = deviceId, kind = ClipKind.IMAGE, mime = normalizedMime, size = bytes.size.toLong(),
-            sha = Hex.encode(Crypto.sha256(bytes)), w = width?.takeIf { it > 0 }, h = height?.takeIf { it > 0 }, groupId = "",
+            id = newId(), ts = 0, src = deviceId, kind = ClipKind.IMAGE, mime = normalizedMime, size = data.size.toLong(),
+            sha = Hex.encode(Crypto.sha256(data)), w = width?.takeIf { it > 0 }, h = height?.takeIf { it > 0 }, groupId = "",
         ).let { d -> if (announcedId != null && !blobFile(d.copy(id = announcedId)).exists()) d.copy(id = announcedId) else d }
         val fileName = Persistence.blobFileName(draft)
-        store.writeFile(fileName, bytes)
+        store.writeFile(fileName, data)
         return call {
             val wasAnnounced = announcedId != null && announced.remove(announcedId) != null
             if (paused) {
@@ -492,7 +527,7 @@ class NearclipEngine(
                 if (wasAnnounced) sendCancel(announcedId!!)
                 return@call SendResult(null, 0, paused = true)
             }
-            val tooLarge = bytes.size > Clip.MAX_IMAGE_BYTES
+            val tooLarge = data.size > Clip.MAX_IMAGE_BYTES
             if (tooLarge) {
                 emit(EngineEvent.TooLarge(ClipKind.IMAGE))
                 if (wasAnnounced) sendCancel(announcedId!!)
@@ -501,7 +536,7 @@ class NearclipEngine(
             var c = draft
             if (index.containsKey(c.id) || st.tombstones.containsKey(c.id)) {
                 c = c.copy(id = newId())
-                store.writeFile(Persistence.blobFileName(c), bytes)
+                store.writeFile(Persistence.blobFileName(c), data)
                 store.delete(fileName)
             }
             produce(
@@ -610,6 +645,84 @@ class NearclipEngine(
     }
 
     fun setSyncImages(on: Boolean) = post { syncImages = on }
+
+    /** "Remove location from photos" (PROTOCOL §13.5), on by default. */
+    fun setRemovesPhotoLocation(on: Boolean) { removesPhotoLocation = on }
+
+    /**
+     * "Search text in images" (PROTOCOL §13.4), on by default. Off: results stored here are deleted, results from other devices
+     * are ignored, and sessions from now on do not offer imgtext1.
+     */
+    fun setReadsImageText(on: Boolean) = post {
+        if (readsImageText == on) return@post
+        readsImageText = on
+        if (!on) history.filter { it.imageText != null }.forEach { replaceClip(it.copy(imageText = null)) }
+    }
+
+    /** Images of the current group that are stored here and were not read yet, newest first (PROTOCOL §13.4). */
+    fun imagesWithoutText(limit: Int): List<Clip> = call {
+        if (!readsImageText) return@call emptyList()
+        history.asSequence()
+            .filter { it.isImage && it.groupId == group.id && it.imageText == null && store.hasFile(Persistence.blobFileName(it)) }
+            .take(limit).toList()
+    }
+
+    /** Stores what this device read in an image, and shares it (PROTOCOL §13.4). The first result of an image stays. */
+    fun storeImageText(text: String, id: String) {
+        val normalized = ImageText.normalize(text)
+        post { keepImageTexts(listOf(id.lowercase() to normalized), from = null) }
+    }
+
+    /** What {clipboard} in a snippet stands for (PROTOCOL §13.7). */
+    fun newestText(): String? = call {
+        history.firstOrNull { it.groupId == group.id && it.isText && !it.snippet && !it.isCode && !it.isSensitive }?.text
+    }
+
+    /** "Open links from my devices" (PROTOCOL §13.2), on by default. */
+    fun setOpensLinks(on: Boolean) = post { opens.opensLinks = on }
+
+    /** Whether [peer] is connected and can be asked to open a link. */
+    fun supportsOpen(peer: String): Boolean = call { online[peer]?.supportsOpen == true }
+
+    /**
+     * Asks a connected device to open a link (PROTOCOL §13.2). [completion] runs once, on the engine thread: with the device's
+     * answer, or [OpenResult.FAILED] when none came in time or its session closed.
+     */
+    fun openLink(url: String, on: String, completion: (OpenResult) -> Unit) = post {
+        val s = normalizeId(on)?.let { online[it] }
+        if (s == null || !s.supportsOpen || !filePolicy(s.peerId).send) {
+            completion(OpenResult.FAILED)
+            return@post
+        }
+        val id = opens.send(url, s, completion)
+        later(config.openTimeoutMs) { opens.expire(id) }
+    }
+
+    /** What became of an [EngineEvent.OpenRequest]. */
+    fun answerOpen(id: String, result: OpenResult) = post { opens.answer(id, result) { online[it]?.takeIf { s -> s.supportsOpen } } }
+
+    /** This device's battery in percent, or null without one (PROTOCOL §13.3). The engine decides when the others hear about it. */
+    fun setBattery(level: Int?, charging: Boolean = false) = post {
+        battery = level?.takeIf { it in 0..100 }?.let { Battery(it, charging) }
+        online.values.forEach(::sendBattery)
+    }
+
+    /**
+     * Forgets all back-off, dials every disconnected member at once and reports where each one stands (PROTOCOL §13.6): when all
+     * are connected, or after 6 s. [completion] runs on the engine thread.
+     */
+    fun checkConnections(completion: (List<MemberCheck>) -> Unit) = post {
+        val check = ConnectionCheck(completion)
+        checks.add(check)
+        if (!running || paused) {
+            finishCheck(check)
+            return@post
+        }
+        backoff.clear()
+        tick()
+        finishChecksWhenConnected()
+        if (check in checks) later(config.checkTimeoutMs) { finishCheck(check) }
+    }
 
     fun createTicket(): TicketInfo = call {
         val secret = Crypto.random(16)
@@ -823,6 +936,11 @@ class NearclipEngine(
         try { exec.schedule({ s.close() }, ms, TimeUnit.MILLISECONDS) } catch (_: RejectedExecutionException) { s.close() }
     }
 
+    /** Runs [task] on the engine thread after [ms]. */
+    private fun later(ms: Long, task: () -> Unit) {
+        try { exec.schedule({ runTask(task) }, ms, TimeUnit.MILLISECONDS) } catch (_: RejectedExecutionException) {}
+    }
+
     private fun emit(e: EngineEvent) {
         try { listener?.invoke(e) } catch (_: Throwable) {}
         _events.tryEmit(e)
@@ -877,6 +995,9 @@ class NearclipEngine(
             filePolicy(item.peer).let { if (item.outgoing) it.send else it.receive }
         },
         repair = repairStates(clock()),
+        waiting = st.previous.flatMap { it.waiting }.filter { !online.containsKey(it) && handoverGroups(it).isNotEmpty() }.toSet(),
+        openPeers = online.values.filter { it.supportsOpen && filePolicy(it.peerId).send }.map { it.peerId }.toSet(),
+        batteries = HashMap(batteries),
     )
 
     /**
@@ -1230,6 +1351,7 @@ class NearclipEngine(
         }
         expireTransfers(now)
         fileTransfers.tick(group.id) { session, peer -> filePeer(session) && filePolicy(peer).receive }
+        online.values.forEach(::sendBattery)
         val wall = System.currentTimeMillis()
         for (s in sessions.toList()) {
             if (s.closed) continue
@@ -1298,6 +1420,7 @@ class NearclipEngine(
                 }
                 post {
                     if (peerId != null) dialing.remove(peerId)
+                    if (mismatch && peerId != null) checks.forEach { it.mismatched.add(peerId) }
                     if (session != null) attach(session) else if (mismatch && peerId != null) dialPrevious(peerId, creds)
                 }
             }
@@ -1340,15 +1463,17 @@ class NearclipEngine(
             return
         }
         sessions.add(s)
+        // Whoever does not read images here does not get results either (PROTOCOL §13.1).
+        val features = if (readsImageText) Msg.FEATURES else Msg.FEATURES - Msg.IMAGE_TEXT
         if (s.handover != null) {
             // Only this device's own record: the peer must not mix the new group's members into its old list (§5.3).
-            s.sendJson(Msg.welcome(ownRecord, emptyList(), ownEndpoints(), extended = true))
+            s.sendJson(Msg.welcome(ownRecord, emptyList(), ownEndpoints(), features))
             s.start()
             return
         }
         // Removal is decided after both welcomes are merged (PROTOCOL §4.3): a re-added device carries a newer
         // record of itself than a member that was offline while it was re-added.
-        s.sendJson(Msg.welcome(ownRecord, memberList(), ownEndpoints(), extended = true))
+        s.sendJson(Msg.welcome(ownRecord, memberList(), ownEndpoints(), features))
         s.start()
     }
 
@@ -1502,6 +1627,10 @@ class NearclipEngine(
                         null
                     }
                     "incoming" -> { handleIncoming(s, obj); null }
+                    "open", "open_result", "status", "imgtext" -> {
+                        if (online[s.peerId] === s) handleDeviceMessage(s, t, obj)
+                        null
+                    }
                     "error" -> { log("peer ${s.shortPeer} error: ${obj.str("code")} ${obj.str("msg") ?: ""}"); null }
                     else -> null
                 }
@@ -1542,12 +1671,17 @@ class NearclipEngine(
     /** Reader thread: the session dropped an image transfer (bad chunk, checksum mismatch, too many at once). */
     internal fun onBlobDropped(s: MemberSession, clipId: String, reason: String) = post { dropTransfer(clipId, s, reason) }
 
+    /** Writer thread: the last chunk of an image is out. What the image says follows it (PROTOCOL §13.4). */
+    internal fun onBlobSent(s: MemberSession, clipId: String) = post { index[clipId]?.let { sendImageTexts(s, listOf(it)) } }
+
     internal fun onSessionClosed(s: MemberSession) = post {
         fileTransfers.disconnected(s)
+        opens.disconnected(s)
         sessions.remove(s)
         for (id in transfers.filterValues { s.sid in it.sessions }.keys.toList()) dropTransfer(id, s, "disconnected")
         if (online[s.peerId] === s) {
             online.remove(s.peerId)
+            forgetBattery(s.peerId)
             st.lastSeen[s.peerId] = clock()
             markPersist()
             emit(EngineEvent.PeerDown(s.peerId))
@@ -1585,6 +1719,9 @@ class NearclipEngine(
         s.supportsRefusals = "receipt2" in features
         s.supportsPins = "pin1" in features
         s.supportsFileClip = "fileclip1" in features
+        s.supportsOpen = "open1" in features
+        s.supportsStatus = "status1" in features
+        s.supportsImageText = Msg.IMAGE_TEXT in features
         s.welcomed = true
         rememberEndpoints(s, obj)
         mergeMembers(parseMembers(obj) + device, s)
@@ -1595,9 +1732,11 @@ class NearclipEngine(
         }
         if (!registerOnline(s)) return
         backoff.remove(s.peerId)
+        sendBattery(s)
         flushPendingLive(s)
         sendInventory(s)
         fileTransfers.connected(s, group.id, filePolicy(s.peerId).send)
+        finishChecksWhenConnected()
     }
 
     private fun flushPendingLive(s: MemberSession) {
@@ -2067,6 +2206,7 @@ class NearclipEngine(
                     put("pinned", c.pinned)
                     put("pinTs", c.pinTs)
                 }
+                if (s.supportsImageText && c.imageText != null) put("txt", true)
             }
         }
         // Tombstones of a clear stay out for clear1 peers: the marker clears there and keeps their pins (PROTOCOL §12.2).
@@ -2078,7 +2218,7 @@ class NearclipEngine(
         s.sendJson(Msg.inv(clips, dels, clear))
     }
 
-    private class InvEntry(val id: String, val ts: Long, val ageMs: Long?, val pinned: Boolean?, val pinTs: Long?)
+    private class InvEntry(val id: String, val ts: Long, val ageMs: Long?, val pinned: Boolean?, val pinTs: Long?, val hasText: Boolean)
 
     private fun handleInventory(s: MemberSession, obj: JsonObject) {
         // The clear marker comes before deletions and clips (PROTOCOL §12.2).
@@ -2090,11 +2230,13 @@ class NearclipEngine(
         val now = clock()
         val entries = obj.arr("clips")?.objects().orEmpty().mapNotNull { o ->
             val id = normalizeId(o.str("id")) ?: return@mapNotNull null
-            InvEntry(id, o.long("ts") ?: return@mapNotNull null, o.long("ageMs"), o.bool("pinned"), o.long("pinTs"))
+            InvEntry(id, o.long("ts") ?: return@mapNotNull null, o.long("ageMs"), o.bool("pinned"), o.long("pinTs"), o.bool("txt") == true)
         }
         // Pin state of the clips stored here (PROTOCOL §12.4).
         val pins = entries.mapNotNull { e -> if (e.pinned != null && e.pinTs != null && index.containsKey(e.id)) applyPin(e.id, e.pinned, e.pinTs) else null }
         if (pins.isNotEmpty()) sendPins(pins, exclude = s)
+        // Images the peer has not read and this device has (PROTOCOL §13.4).
+        sendImageTexts(s, entries.filter { !it.hasText }.mapNotNull { index[it.id] })
         if (ownRecord.historyToken != null && !s.supportsFreshHistory) return
         val cutoff = if (retentionDays > 0) now - retentionDays * DAY else 0L
         if (s.supportsClipReceipts) entries.forEach { entry -> index[entry.id]?.let { sendClipReceipt(s, it) } }
@@ -2224,6 +2366,95 @@ class NearclipEngine(
         }
     }
 
+    // ---- links, battery and text in images (PROTOCOL §13) ----
+
+    /** A message of §13 on the registered session. Only peers that advertised the feature send it. */
+    private fun handleDeviceMessage(s: MemberSession, type: String, obj: JsonObject) {
+        when (type) {
+            "open" -> if (s.supportsOpen) opens.handleRequest(s, obj, receives = filePolicy(s.peerId).receive)
+            "open_result" -> if (s.supportsOpen) opens.handleResult(s, obj)
+            "status" -> if (s.supportsStatus) {
+                val level = obj.long("battery")?.takeIf { it in 0..100 }?.toInt() ?: return
+                val told = Battery(level, obj.bool("charging") == true)
+                if (batteries.put(s.peerId, told) != told) emit(EngineEvent.PeerStatus(s.peerId, told))
+            }
+            "imgtext" -> if (s.supportsImageText) {
+                keepImageTexts(obj.arr("items")?.objects().orEmpty().take(IMAGE_TEXTS).mapNotNull { o ->
+                    val image = unreadImage(o.str("id")) ?: return@mapNotNull null
+                    val text = o.str("text")?.takeIf(ImageText::fits) ?: return@mapNotNull null
+                    image.id to ImageText.normalize(text)
+                }, from = s)
+            }
+        }
+    }
+
+    /**
+     * Tells a member this device's battery after the welcome, and again when charging changed or the level moved by 5, at most
+     * once a minute (PROTOCOL §13.3). [tick] sends a change that had to wait.
+     */
+    private fun sendBattery(s: MemberSession) {
+        val now = clock()
+        val own = battery ?: return
+        if (!s.supportsStatus) return
+        val last = s.batterySent
+        if (last != null) {
+            if (own.charging == last.charging && abs(own.level - last.level) < BATTERY_STEP) return
+            if (now - s.batterySentAt in 0 until BATTERY_INTERVAL_MS) return
+        }
+        s.batterySent = own
+        s.batterySentAt = now
+        s.sendJson(Msg.status(own))
+    }
+
+    private fun forgetBattery(id: String) {
+        if (batteries.remove(id) != null) emit(EngineEvent.PeerStatus(id, null))
+    }
+
+    /** An image of this group without a result. Everything else in an imgtext message is ignored (PROTOCOL §13.4). */
+    private fun unreadImage(id: String?): Clip? =
+        normalizeId(id)?.let { index[it] }?.takeIf { readsImageText && it.isImage && it.groupId == group.id && it.imageText == null }
+
+    /** Stores new results and passes them on. */
+    private fun keepImageTexts(items: List<Pair<String, String>>, from: MemberSession?) {
+        val stored = ArrayList<Clip>()
+        for ((id, text) in items) {
+            val updated = unreadImage(id)?.copy(imageText = text) ?: continue
+            replaceClip(updated)
+            stored.add(updated)
+            emit(EngineEvent.ImageTextStored(id, text))
+        }
+        for (s in online.values) if (s !== from) sendImageTexts(s, stored)
+    }
+
+    /** Sends the results of those [clips] that have one and that the peer may receive. */
+    private fun sendImageTexts(s: MemberSession, clips: List<Clip>) {
+        if (!s.supportsImageText || s.closed) return
+        val items = clips.filter { it.imageText != null && it.groupId == group.id && !it.localOnly && canSend(it, s) }
+        for (part in items.chunked(IMAGE_TEXTS)) s.sendJson(Msg.imageText(part))
+    }
+
+    // ---- connection check (PROTOCOL §13.6) ----
+
+    private fun finishChecksWhenConnected() {
+        if (checks.isEmpty() || roster(deviceId).any { !online.containsKey(it.id) }) return
+        checks.toList().forEach(::finishCheck)
+    }
+
+    private fun finishCheck(check: ConnectionCheck) {
+        if (!checks.remove(check)) return
+        val repair = repairStates(clock())
+        check.completion(roster(deviceId).map { m ->
+            val session = online[m.id]
+            when {
+                session != null -> MemberCheck(m.id, MemberCheck.State.CONNECTED, if (session.remote) PeerRoute.REMOTE else PeerRoute.LAN)
+                handoverGroups(m.id).isNotEmpty() -> MemberCheck(m.id, MemberCheck.State.WAITING)
+                m.id in repair || m.id in check.mismatched -> MemberCheck(m.id, MemberCheck.State.PAIRING)
+                discovered[m.id]?.groupTag == group.tag -> MemberCheck(m.id, MemberCheck.State.BLOCKED)
+                else -> MemberCheck(m.id, MemberCheck.State.MISSING)
+            }
+        })
+    }
+
     // ---- members ----
 
     private fun parseMembers(obj: JsonObject): List<MemberRecord> =
@@ -2280,6 +2511,7 @@ class NearclipEngine(
     private fun closeAllSessions(reason: String) {
         for (s in sessions.toList()) s.bye(reason)
         online.clear()
+        batteries.keys.toList().forEach(::forgetBattery)
         dialing.clear()
         backoff.clear()
     }
@@ -2763,5 +2995,9 @@ class NearclipEngine(
         const val TRANSFER_TIMEOUT_MS = 60_000L
         /** Pin changes remembered for clips that are not stored yet (PROTOCOL §12.4). */
         private const val MAX_PENDING_PINS = 1000
+        /** Results in one imgtext message (PROTOCOL §13.4). */
+        private const val IMAGE_TEXTS = 50
+        private const val BATTERY_STEP = 5
+        private const val BATTERY_INTERVAL_MS = 60_000L
     }
 }

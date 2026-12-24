@@ -101,7 +101,7 @@ object ClipKind {
 /**
  * A clip as stored locally. The wire fields are those of PROTOCOL §6.1; [groupId], [pinned], [receivedAt],
  * [sourceName], [sourcePlatform], [localOnly] and [refused] never leave the device ([pinned] and [pinTs] travel as the
- * pin state of §12.4).
+ * pin state of §12.4, [imageText] in messages of its own, §13.4).
  */
 data class Clip(
     val id: String,
@@ -139,6 +139,8 @@ data class Clip(
     val snippet: Boolean = false,
     /** Why the recipient of this manual clip did not store it (PROTOCOL §12.3), until a retry or a receipt. */
     val refused: String? = null,
+    /** What an image says (PROTOCOL §13.4): null until it was read, "" when it has no usable text. */
+    val imageText: String? = null,
 ) {
     val orderingTs: Long get() = localOrder ?: minOf(ts, receivedAt.takeIf { it > 0 } ?: ts)
     val isImage: Boolean get() = kind == ClipKind.IMAGE

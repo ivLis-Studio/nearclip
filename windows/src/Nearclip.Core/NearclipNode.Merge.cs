@@ -163,6 +163,9 @@ public sealed partial class NearclipNode
     /// <summary>Advertised with this group's tag, or with a previous group's tag by a member that can still follow.</summary>
     bool IsReachable(Discovered d) => d.Gt == GroupTag || HandoverKeys(d.Id).Any(k => k.Tag == d.Gt);
 
+    HashSet<string> WaitingMembers() => _store.State.Previous.SelectMany(g => g.Waiting)
+        .Where(id => _store.Members.GetValueOrDefault(id) is { Removed: false }).ToHashSet();
+
     /// <summary>Gives a member that still uses a previous group the current one. It reconnects with the new key.</summary>
     void HandOver(PeerSession s, string pid, GroupKeys keys, bool supported)
     {

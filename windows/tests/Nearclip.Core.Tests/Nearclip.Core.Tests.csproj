@@ -17,5 +17,8 @@
     <None Include="..\..\..\spec\test-vectors.json" Link="test-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Sensitive-text cases every implementation must agree on (spec/sensitive.py, PROTOCOL.md §12.6). -->
     <None Include="..\..\..\spec\sensitive-vectors.json" Link="sensitive-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Text tools and photos without their location (spec/text_tools.py, spec/image_location.py, PROTOCOL.md §13.5, §13.7). -->
+    <None Include="..\..\..\spec\text-tools.json" Link="text-tools.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\spec\image-location-vectors.json" Link="image-location-vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

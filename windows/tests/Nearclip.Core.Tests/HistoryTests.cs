@@ -1,8 +1,8 @@
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Xunit;
 using Xunit.Sdk;
+using static Nearclip.Core.Tests.TestPeer;
 
 namespace Nearclip.Core.Tests;
 
@@ -22,26 +22,6 @@ public sealed class HistoryTests : IDisposable
     public void Dispose()
     {
         foreach (var p in _peers) p.Dispose();
-    }
-
-    static void Pair(TestPeer inviter, TestPeer joiner)
-    {
-        _ = inviter.Port;
-        inviter.Mark();
-        joiner.Mark();
-        joiner.Node.Join(inviter.Node.CreateTicket().Invite);
-        joiner.Wait<NodeEvent.PeerUp>("joiner connected", e => e.Member.Id == inviter.Id);
-        inviter.Wait<NodeEvent.PeerUp>("inviter connected", e => e.Member.Id == joiner.Id);
-    }
-
-    static void Until(Func<bool> condition, string what, double seconds = 15)
-    {
-        var end = DateTime.UtcNow.AddSeconds(seconds);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > end) throw new XunitException("timed out waiting for " + what);
-            Thread.Sleep(20);
-        }
     }
 
     static StoredClip? Find(TestPeer p, string id) => p.Node.Snapshot().History.FirstOrDefault(c => c.Id == id);
@@ -612,86 +592,5 @@ public sealed class HistoryTests : IDisposable
             ["v"] = "1", ["id"] = c.Id, ["nm"] = "Repair C", ["pf"] = "cli", ["gt"] = "0123456789abcdef",
         }, [new Endpoint("127.0.0.1", 9)]));
         a.Wait<NodeEvent.MembersChanged>("mismatch", e => e.Repair?.GetValueOrDefault(c.Id) == "mismatch");
-    }
-
-    // ---------------------------------------------------------------- scripted member
-
-    /// <summary>A member session the test drives by hand (PROTOCOL.md §4): it has the group key, so the node takes it as a
-    /// member. Its welcome advertises no features at all (an older device: no clear1, no pin1) or every feature of this
-    /// build. It reads what the node sends and sends what the test gives it.</summary>
-    sealed class ScriptedMember : IDisposable
-    {
-        readonly TcpClient _tcp;
-        readonly NetworkStream _stream;
-        readonly FrameCipher _send;
-        readonly FrameCipher _recv;
-
-        public string Id { get; } = Ids.New();
-
-        public ScriptedMember(TestPeer node, bool features)
-        {
-            var key = node.Node.GroupKey;
-            _tcp = new TcpClient("127.0.0.1", node.Port) { NoDelay = true };
-            _stream = _tcp.GetStream();
-            using var eph = new EphemeralKey();
-            var hello = WireJson.HelloMember(Id, NcCrypto.GroupTag(key), eph.PublicX963, NcCrypto.Random(16));
-            _stream.Write(Framing.Encode(hello));
-            var reply = Read(10) ?? throw new XunitException("no hello from " + node.Name);
-            using var doc = JsonDocument.Parse(reply);
-            if (WireJson.Str(doc.RootElement, "t") != "hello") throw new XunitException("expected hello: " + Encoding.UTF8.GetString(reply));
-            var z = eph.SharedSecret(B64u.Decode(WireJson.Str(doc.RootElement, "e")) ?? []);
-            var okm = NcCrypto.Hkdf(z, NcCrypto.AuthKey(key), [.. Encoding.UTF8.GetBytes("nearclip-session"), .. NcCrypto.Sha256(hello, reply)], 64);
-            _send = new FrameCipher(okm[..32]);
-            _recv = new FrameCipher(okm[32..]);
-            var now = Clock.NowMs();
-            var me = new MemberRecord(Id, features ? "Current device" : "Older device", "cli", null, "test", now, now, false);
-            Send(WireJson.Welcome(me, [], [], extended: features));
-        }
-
-        byte[]? Read(double seconds)
-        {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
-            return Framing.ReadAsync(_stream, cts.Token).GetAwaiter().GetResult();
-        }
-
-        public void Send(byte[] json)
-        {
-            var plain = new byte[json.Length + 1];
-            plain[0] = Wire.TypeJson;
-            json.CopyTo(plain, 1);
-            _stream.Write(Framing.Encode(_send.Seal(plain)));
-        }
-
-        /// <summary>The next message of this type from the node; other messages are skipped.</summary>
-        public JsonElement Next(string type, double seconds = 15)
-        {
-            var end = DateTime.UtcNow.AddSeconds(seconds);
-            while (true)
-            {
-                var left = end - DateTime.UtcNow;
-                if (left <= TimeSpan.Zero) throw new XunitException("timed out waiting for " + type);
-                byte[] frame;
-                try { frame = Read(left.TotalSeconds) ?? throw new XunitException("the node closed the session before " + type); }
-                catch (OperationCanceledException) { throw new XunitException("timed out waiting for " + type); }
-                var plain = _recv.Open(frame);
-                if (plain.Length == 0 || plain[0] != Wire.TypeJson) continue;
-                using var doc = JsonDocument.Parse(plain.AsMemory(1));
-                if (WireJson.Str(doc.RootElement, "t") == type) return doc.RootElement.Clone();
-            }
-        }
-
-        /// <summary>Returns once the node has handled everything sent before (it answers a ping in order).</summary>
-        public void Sync()
-        {
-            Send(WireJson.Simple("ping"));
-            Next("pong");
-        }
-
-        public void Dispose()
-        {
-            _tcp.Dispose();
-            _send.Dispose();
-            _recv.Dispose();
-        }
     }
 }
