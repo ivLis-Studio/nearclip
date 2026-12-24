@@ -389,6 +389,9 @@ internal sealed class AppHost
         if (Flyout is { IsOpen: false }) Flyout.ToggleNearTray(_tray.Bounds());
     }
 
+    /// <summary>The history opened or closed, in the corner where the toasts are.</summary>
+    public void HistoryMoved() => _toast?.HistoryMoved();
+
     /// <summary>Inviter side of code pairing: a dialog in the Add-device window, or a small always-on-top window.</summary>
     void ShowPairPrompt(PairPrompt prompt) => ShowPairPrompt(prompt, preview: false);
 

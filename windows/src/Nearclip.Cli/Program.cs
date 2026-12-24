@@ -13,6 +13,7 @@ var port = 0;
 string? tailnetDir = null;
 string? tailnetControl = null;
 var platform = "cli";
+var appVersion = "1.4.0";
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
@@ -24,6 +25,7 @@ for (var i = 0; i < args.Length; i++)
         case "--tailnet-control" when i + 1 < args.Length: tailnetControl = args[++i]; break;
         // Demo flag, like the Swift CLI: look like that kind of device.
         case "--platform" when i + 1 < args.Length: platform = args[++i]; break;
+        case "--app-version" when i + 1 < args.Length: appVersion = args[++i]; break;
         default: Usage(); break;
     }
 }
@@ -101,7 +103,7 @@ try
         StateDirectory = Path.GetFullPath(stateDir!),
         DeviceName = name,
         Platform = platform,
-        AppVersion = "1.4.0",
+        AppVersion = appVersion,
         Model = "dotnet",
         Port = port,
         SecretStore = new FileSecretStore(Path.Combine(Path.GetFullPath(stateDir!), "secrets")),

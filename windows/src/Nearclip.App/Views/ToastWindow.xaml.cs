@@ -314,14 +314,13 @@ public sealed partial class ToastWindow : Window
     const double ToastWidth = 340;
     /// <summary>With the Undo button.</summary>
     const double UndoWidth = 420;
+    double _width, _height;
 
     void Present(string accessibleName, TimeSpan? hideAfter, double height = 62, double width = ToastWidth)
     {
         AutomationProperties.SetName(Root, accessibleName);
-        var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
-        var area = WindowHelper.WorkAreaAtCursor();
-        int w = (int)(width * scale), h = (int)(height * scale), gap = (int)(12 * scale);
-        AppWindow.MoveAndResize(new RectInt32(area.Right - w - gap, area.Bottom - h - gap, w, h));
+        (_width, _height) = (width, height);
+        Place();
         if (!AppWindow.IsVisible)
         {
             AppWindow.Show(false);
@@ -343,6 +342,30 @@ public sealed partial class ToastWindow : Window
         }
         Native.SetWindowPos(WindowHelper.Hwnd(this), Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         if (hideAfter is { } d) _timer.Restart(d); else _timer.Stop();
+    }
+
+    /// <summary>In the corner above the taskbar, or above the history when that is open there.</summary>
+    void Place()
+    {
+        var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
+        var area = WindowHelper.WorkAreaAtCursor();
+        int w = (int)(_width * scale), h = (int)(_height * scale), gap = (int)(12 * scale);
+        int x = area.Right - w - gap, y = area.Bottom - h - gap;
+        if (AppHost.Current.Flyout is { IsOpen: true, AppWindow: { } history })
+        {
+            var above = history.Position.Y - gap - h;
+            var covers = x < history.Position.X + history.Size.Width && x + w > history.Position.X && y < history.Position.Y + history.Size.Height;
+            if (covers && above >= area.Top) y = above;
+        }
+        AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
+    }
+
+    /// <summary>The history opened or closed. It shows what a notice says, so only a code and a running transfer stay.</summary>
+    internal void HistoryMoved()
+    {
+        if (!AppWindow.IsVisible) return;
+        if (AppHost.Current.Flyout is { IsOpen: true } && _kind is not (Kind.Code or Kind.Transfer)) Dismiss();
+        else Place();
     }
 
     async Task LoadThumb(StoredClip sc)

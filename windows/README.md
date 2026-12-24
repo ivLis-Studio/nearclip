@@ -50,7 +50,8 @@ The 1.4 additions (PROTOCOL.md §12) are there too: `clear`, `pin`, `snippet`, `
 `<name>.zip`), `accept_batch`, `usage`, `detect`, `send_text` with `html`/`rtf` (the CLI always runs the
 sensitive-text detector), the `file_batch` event (the batch is exported to `<state>/batches/<batch>/`) and the new
 fields of `clip`, `history` and `members`. Copied files are received automatically, and the repair grace is 0 so
-`members` reports `repair` at once. `--platform <name>` sets the platform the peer announces (default `cli`).
+`members` reports `repair` at once. `--platform <name>` sets the platform the peer announces (default `cli`) and
+`--app-version <version>` its Nearclip version (default 1.4.0).
 
 For 1.6 (PROTOCOL.md §13) it has `open`, `open_answer`, `open_links`, `battery`, `image_text`, `photo_location`, `check` and
 `text_tools`, and reports `open_result`, `open_request`, `peer_status`, `image_text` and `check`. It opens nothing itself: it

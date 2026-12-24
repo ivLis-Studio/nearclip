@@ -24,6 +24,7 @@ LONG_NAME = "Maximilian Schwarzenbergers Galaxy Tab S10 Ultra im Wohnzimmer"
 DINNER = "Dinner with Anna on December 31, 2027 at 7:30 PM. Call 415-555-0132 or write to anna@example.com"
 PLACE = "우리집: 서울특별시 종로구 세종대로 175"
 LINK = "https://example.com/article?id=7&utm_source=share&utm_medium=social"
+CLEAN_LINK = "https://example.com/article?id=7"
 COLOR = "rgb(242, 100, 52)"
 RICH = "Quarterly report: revenue is up 12 %"
 CARD = "4111 1111 1111 1111"
@@ -84,10 +85,10 @@ class App:
     def elements(self):
         return [e for window in self.windows() for e in desktop.elements(window)]
 
-    def find(self, id=None, name=None, kind=None):
-        """The first visible control with this automation id, name or type."""
+    def find(self, id=None, name=None, kind=None, anywhere=False):
+        """The first visible control with this automation id, name or type; anywhere: also one that has to be scrolled into view."""
         for e in self.elements():
-            if (id is None or e.id == id) and (name is None or e.name == name) and (kind is None or e.kind == kind) and not e.offscreen and any(e.size):
+            if (id is None or e.id == id) and (name is None or e.name == name) and (kind is None or e.kind == kind) and (anywhere or not e.offscreen and any(e.size)):
                 return e
 
     def expect(self, id=None, name=None, kind=None, timeout=10):
@@ -111,7 +112,12 @@ class App:
 
     def press(self, key, *arguments):
         """Clicks the button with this text."""
-        self.click(self.expect(name=self.text(key, *arguments), kind="Button"))
+        name = self.text(key, *arguments)
+        button = wait(f"button {name}", lambda: self.find(name=name, kind="Button", anywhere=True))
+        if button.offscreen:
+            button.pattern("ScrollItem").ScrollIntoView()
+            time.sleep(0.4)
+        self.click(self.expect(name=name, kind="Button"))
 
     def close(self, window):
         desktop.user32.PostMessageW(window.handle, 0x10, 0, 0)
@@ -128,7 +134,15 @@ class App:
 
     def row(self, text):
         """The item of the history whose title starts like this."""
-        return wait(f"item '{text}'", lambda: next((e for e in self.elements() if e.kind == "ListItem" and e.name.startswith(text) and not e.offscreen), None))
+        def look():
+            for e in self.elements():
+                if e.kind == "ListItem" and not e.id and e.name.startswith(text):
+                    if not e.offscreen and e.size[1] > 40:
+                        return e
+                    e.pattern("ScrollItem").ScrollIntoView()
+                    time.sleep(0.3)
+                    return None
+        return wait(f"item '{text}'", look)
 
     def menu(self, row):
         """Opens the menu of an item. The entries by name."""
@@ -138,7 +152,18 @@ class App:
         return self.entries()
 
     def entries(self):
-        return {e.name: e for e in self.elements() if e.kind == "MenuItem" and not e.offscreen and any(e.size)}
+        """The menu entries in view, without those of the title bar."""
+        return {e.name: e for e in self.elements() if e.kind == "MenuItem" and not e.offscreen and any(e.size) and e.name != "System"}
+
+    def choose(self, key, *arguments):
+        """Clicks the menu entry with this text."""
+        self.click(self.expect(name=self.text(key, *arguments), kind="MenuItem"))
+        time.sleep(0.3)
+
+    def close_menu(self):
+        while self.entries():
+            keys("esc", pause=0.4)
+        assert self.find("Search"), "Esc in a menu closed the history"
 
 
 class Run:
@@ -147,8 +172,8 @@ class Run:
         self.clipboard = desktop.Clipboard()
         self.peers, self.failures = [], []
 
-    def peer(self, name, kind):
-        peer = Peer("dotnet", f"{shlex.quote(str(self.cli))} --platform {kind}", name)
+    def peer(self, name, kind, version="1.6.0"):
+        peer = Peer("dotnet", f"{shlex.quote(str(self.cli))} --platform {kind} --app-version {version}", name)
         self.peers.append(peer)
         return peer
 
@@ -162,7 +187,7 @@ class Run:
         self.app.start(language)
         for peer in on:
             peer.expect("the app", named("peer_up"), timeout=30)
-        desktop.move(960, 40)
+        park()
         return self.app
 
     def shot(self, name, *windows, margin=0):
@@ -226,6 +251,11 @@ def check_all_visible(window):
             raise AssertionError(f"{window} has to be scrolled")
 
 
+def park():
+    """The mouse out of the way: a toast waits while it is over it."""
+    desktop.move(960, 40)
+
+
 def nothing_sent(peer, seconds=1.5):
     """No clip reached the peer since its last mark."""
     time.sleep(seconds)
@@ -233,14 +263,14 @@ def nothing_sent(peer, seconds=1.5):
     assert not sent, f"sent to {peer.name}: {sent}"
 
 
-def invoice():
+def picture_of(lines):
     """A picture with text in it."""
     picture = Image.new("RGB", (900, 420), "white")
     draw = ImageDraw.Draw(picture)
     draw.rectangle((0, 0, 900, 90), fill="#264653")
-    for i, line in enumerate(INVOICE):
+    for i, line in enumerate(lines):
         draw.text((40, 22 + i * 130), line, fill="white" if i == 0 else "black", font=ImageFont.truetype("segoeui.ttf", 44))
-    path = Path(tempfile.gettempdir()) / "nearclip-invoice.png"
+    path = Path(tempfile.mkdtemp(prefix="nearclip-picture-")) / "picture.png"
     picture.save(path)
     return str(path)
 
@@ -375,6 +405,7 @@ def toasts(run):
     check_buttons(toast, "UndoButton")
     assert clipboard.text() == "Sent from the phone"
     app.click("UndoButton")
+    park()
     wait("earlier text on the clipboard", lambda: clipboard.text() == "My own copy")
     app.expect(name=app.text("ClipboardRestored"))
     run.shot("toast-restored", app.window(holding="TitleText"), margin=12)
@@ -382,8 +413,10 @@ def toasts(run):
 
     phone.send(cmd="send_text", text="Sent from the phone again")
     wait("clip on the clipboard", lambda: clipboard.text() == "Sent from the phone again")
+    app.window(holding="TitleText")
     app.history()
     app.expect("UndoButton")
+    assert not app.find("TitleText"), "the toast shows behind the history"
     run.shot("history-replaced")
     phone.mark()
     keys("ctrl+z")
@@ -391,6 +424,11 @@ def toasts(run):
     app.expect(name=app.text("ClipboardRestored"))
     run.shot("history-restored")
     nothing_sent(phone)
+    # A new clip while the history is open: the toast keeps clear of it.
+    phone.send(cmd="send_text", text="Third text from the phone")
+    app.expect("TitleText")
+    run.shot("history-toast")
+    assert app.window(holding="TitleText").rect[3] <= app.window(holding="Search").rect[1], "the toast covers the history"
     keys("esc")
     app.gone()
 
@@ -400,6 +438,7 @@ def toasts(run):
     run.shot("toast-code", toast, margin=12)
     check_buttons(toast, "CopyButton", "NotNowButton")
     app.click("CopyButton")
+    park()
     wait("code on the clipboard", lambda: clipboard.text() == "482913")
     app.gone()
 
@@ -415,7 +454,7 @@ def fill_history(run):
     phone, clipboard = run.phone, run.clipboard
     for text in (DINNER, PLACE, LINK, COLOR):
         phone.send(cmd="send_text", text=text)
-    phone.send(cmd="send_image", path=invoice(), mime="image/png")
+    phone.send(cmd="send_image", path=picture_of(INVOICE), mime="image/png")
     image = next(clip for clip in history_ids(phone) if clip["kind"] == "image")
     phone.send(cmd="image_text", id=image["id"], text="\n".join(INVOICE))
     phone.send(cmd="send_text", text=RICH, html="<p>Quarterly report: revenue is <b>up 12 %</b></p>")
@@ -425,33 +464,417 @@ def fill_history(run):
     phone.expect("card number", is_clip(text=CARD))
 
 
+def center(window):
+    left, top, right, bottom = window.rect
+    return (left + right) // 2, (top + bottom) // 2
+
+
 def history(run):
     """The history with every kind of item, their menus, and links on other devices."""
     app, phone, clipboard = run.begin(), run.phone, run.clipboard
     fill_history(run)
+    app.gone()
     window = app.history()
     run.shot("history")
-    desktop.scroll(*window_center(window), -30)
+    desktop.scroll(*center(window), -30)
     run.shot("history-end")
-    desktop.scroll(*window_center(window), 30)
-    for name, text in (("snippet", "Hello, see you"), ("card", "Card number"), ("rich", RICH), ("image", app.text("Kind_Image")), ("color", COLOR),
-                       ("link", "example.com"), ("place", PLACE), ("dinner", DINNER[:20])):
+    desktop.scroll(*center(window), 30)
+    delete, select, qr, send, pin = (app.text(key) for key in ("DeleteEverywhere", "Select", "ShowQr", "Files_SendToDevice", "Pin"))
+    copy, call = app.text("Copy"), [app.text("ActionCallOn", name) for name in ("Pixel 9", LONG_NAME)]
+    for name, text, wanted in (
+            ("snippet", "Hello, see you", [copy, app.text("Edit"), qr, send, app.text("Unpin"), select, delete]),
+            ("card", "Card number", [copy, app.text("Show"), send, delete]),
+            ("rich", RICH, [copy, app.text("CopyPlain"), qr, send, pin, select, delete]),
+            ("image", "Image, from", [copy, app.text("CopyText"), send, pin, select, delete]),
+            ("color", COLOR, [copy, app.text("CopyAs"), qr, send, pin, select, delete]),
+            ("link", "example.com", [copy, app.text("CopyClean"), app.text("OpenLink"), app.text("OpenOn"), qr, send, pin, select, delete]),
+            ("place", PLACE[:4], [copy, app.text("ActionMaps"), qr, send, pin, select, delete]),
+            ("dinner", DINNER[:20], [copy, app.text("ActionCalendar", "Dec 31, 2027 7:30 PM"), *call, qr, send, pin, select, delete])):
         entries = app.menu(app.row(text))
         run.shot(f"menu-{name}")
-        print(" ", name, list(entries), flush=True)
-        for submenu in ("CopyAs", "OpenOn", "Files_SendToDevice"):
-            if name in ("color", "link") and app.text(submenu) in entries and not (name == "color" and submenu == "Files_SendToDevice"):
-                app.click(entries[app.text(submenu)])
-                time.sleep(0.5)
-                run.shot(f"menu-{name}-{submenu}")
-        keys("esc", "esc") if app.find(name=app.text("DeleteEverywhere"), kind="MenuItem") else None
-        if not app.find("Search"):
-            app.history()
+        assert [entry.replace("\u202f", " ") for entry in entries] == wanted, f"the menu of {name} has {list(entries)}"
+        app.close_menu()
+
+    app.menu(app.row(COLOR))
+    app.choose("CopyAs")
+    run.shot("menu-copy-as")
+    assert {"#F26434", COLOR, "hsl(15, 88%, 58%)"} <= app.entries().keys(), list(app.entries())
+    app.click(app.entries()["#F26434"])
+    wait("color on the clipboard", lambda: clipboard.text() == "#F26434")
+    app.gone()
+
+    app.history()
+    app.menu(app.row("example.com"))
+    app.choose("OpenOn")
+    run.shot("menu-open-on")
+    phone.mark()
+    app.click(app.entries()["Pixel 9"])
+    assert phone.expect("link to open", named("open_request"))["url"] == LINK
+    app.expect(name=app.text("OpenOnDone", "Pixel 9"))
+    run.shot("opened-on")
+    app.menu(app.row("example.com"))
+    app.choose("CopyClean")
+    wait("clean link on the clipboard", lambda: clipboard.text() == CLEAN_LINK)
+    app.gone()
+
+    app.history()
+    app.menu(app.row("example.com"))
+    app.choose("ShowQr")
+    code = app.window(app.text("ShowQr"))
+    run.shot("qr-link", code, margin=12)
+    keys("esc")
+    app.gone()
 
 
-def window_center(window):
+def selecting(run):
+    """Several items with Ctrl+click, Shift+click and the keyboard: copied together, and deleted after a question."""
+    app, phone, clipboard = run.begin(), run.phone, run.clipboard
+    for text in ("One", "Two", "Three", "Four", "Five"):
+        phone.send(cmd="send_text", text=text)
+    wait("clips", lambda: clipboard.text() == "Five")
+    window = app.history()
+
+    def selected(count):
+        app.expect("PickCount", app.text("SelectedCount", count))
+
+    app.click(app.row("Four"), holding="ctrl")
+    selected(1)
+    app.click(app.row("Two"), holding="ctrl")
+    selected(2)
+    run.shot("select-ctrl")
+    app.click(app.row("Five"), holding="shift")
+    selected(4)
+    park()
+    run.shot("select-shift")
+    check_buttons(window, "PickCopy", "PickDelete", "PickCancel")
+    phone.mark()
+    app.click("PickCopy")
+    together = "Four\r\nTwo\r\nThree\r\nFive"
+    wait("texts on the clipboard", lambda: clipboard.text() == together)
+    phone.expect("texts together", is_clip(text=together, live=True))
+    app.expect(name=app.text("CopiedTogether", 4))
+    run.shot("select-copied")
+    assert not app.find("PickCount")
+
+    keys("down", "ctrl+space", "down", "space")
+    selected(2)
+    run.shot("select-keys")
+    keys("ctrl+a", pause=0.5)
+    run.shot("select-all")
+    keys("esc")
+    wait("end of selecting", lambda: app.find("StatusText") and not app.find("PickCount"))
+
+    app.menu(app.row("One"))
+    app.choose("Select")
+    selected(1)
+    app.click(app.row("Two"))
+    selected(2)
+    app.click("PickDelete")
+    app.expect(name=app.text("DeleteSelectedTitle", 2))
+    run.shot("select-delete")
+    phone.mark()
+    app.click("PrimaryButton")
+    wait("two deletions", lambda: sum(e.get("ev") == "deleted" for e in phone.events[phone.cursor:]) == 2)
+    wait("the end of the rows", lambda: not any(e.kind == "ListItem" and e.name.startswith(("One", "Two")) for e in app.elements()))
+    run.shot("select-deleted")
+
+
+def pausing(run):
+    """A pause with a time from the history and from the icon in the notification area."""
+    app, phone = run.begin(), run.phone
+    app.history()
+    app.click("FooterPause")
+    app.expect(name=app.text("Pause15"), kind="MenuItem")
+    run.shot("pause-menu")
+    app.close_menu()
+    app.click("MoreButton")
+    app.expect(name=app.text("PauseSyncing"), kind="MenuItem")
+    run.shot("more-menu")
+    app.choose("PauseSyncing")
+    app.expect(name=app.text("Pause15"), kind="MenuItem")
+    run.shot("more-menu-pause")
+    phone.mark()
+    app.choose("Pause15")
+    phone.expect("goodbye", named("peer_down", id=run.id))
+    app.expect("ResumeButton")
+    run.shot("paused")
+    app.run("--show", "settings:general")
+    app.expect("NavGeneral")
+    time.sleep(0.6)
+    run.shot("paused-settings")
+    app.close(app.window(holding="NavGeneral"))
+    app.history()
+    phone.mark()
+    app.click("ResumeButton")
+    phone.expect("the app again", named("peer_up", id=run.id), timeout=30)
+    keys("esc")
+    app.gone()
+
+    taskbar = next(x for x in desktop.windows() if x.kind == "Shell_TrayWnd")
+    icons = {e.name: e for e in desktop.elements(taskbar) if e.kind == "Button"}
+    print("  taskbar", list(icons), flush=True)
+    if not any(name.startswith("Nearclip") for name in icons):
+        desktop.click(*next(e for name, e in icons.items() if "Hidden" in name).center)
+
+    def icon():
+        return next((e for x in desktop.windows() if "Overflow" in x.kind or x.kind == "Shell_TrayWnd" for e in desktop.elements(x)
+                     if e.name.startswith("Nearclip")), None)
+    found = wait("icon in the notification area", icon)
+    time.sleep(0.5)
+    desktop.picture().save(run.shots / "tray.png")
+    desktop.click(*wait("icon in the notification area", icon).center, "right")
+    app.expect(name=app.text("Menu_Open"), kind="MenuItem")
+    time.sleep(0.4)
+    run.shot("tray-menu", margin=20)
+    app.click(app.expect(name=app.text("PauseSyncing"), kind="MenuItem"))
+    app.expect(name=app.text("Pause60"), kind="MenuItem")
+    time.sleep(0.4)
+    run.shot("tray-menu-pause", margin=20)
+    phone.mark()
+    app.click(app.expect(name=app.text("Pause60"), kind="MenuItem"))
+    phone.expect("goodbye", named("peer_down", id=run.id))
+
+
+def whole_page(run, name):
+    """Pictures of a settings page from top to bottom."""
+    window = run.app.window(holding="NavGeneral")
+    time.sleep(0.6)
     left, top, right, bottom = window.rect
-    return (left + right) // 2, (top + bottom) // 2
+    middle = right - 200, (top + bottom) // 2
+    desktop.move(right - 200, top + 20)
+    for part in range(5):
+        run.shot(f"{name}-{part}", window)
+        before = desktop.picture(window.rect).tobytes()
+        desktop.scroll(*middle, -4)
+        desktop.move(right - 200, top + 20)
+        time.sleep(0.6)
+        if desktop.picture(window.rect).tobytes() == before:
+            break
+
+
+def settings(run):
+    """The settings with devices, their batteries, and everything new in 1.6."""
+    app = run.begin()
+    run.phone.send(cmd="battery", level=64, charging=True)
+    run.tablet.send(cmd="battery", level=18, charging=False)
+    time.sleep(1)
+    for page in ("general", "devices", "privacy", "history"):
+        app.run("--show", f"settings:{page}")
+        whole_page(run, f"settings-{page}")
+    app.run("--show", "settings:devices")
+    app.expect(name=app.text("CheckTitle"))
+    names = {e.name for e in app.elements()}
+    assert {"· 64%", "· 18%"} <= names, "a battery level is missing"
+
+
+def checking(run):
+    """The connection check: all is well, an old version, a device that is off, the firewall, a pause."""
+    app = run.begin()
+    firewall("allow", app.exe)
+    app.run("--show", "settings:devices")
+    app.expect("NavDevices")
+    app.press("CheckTitle")
+    app.expect(name=app.text("CheckOk"), timeout=20)
+    run.shot("check-ok")
+
+    run.tablet.quit()
+    firewall("block", app.exe)
+    app.press("CheckAgain")
+    app.expect(name=app.text("CheckNotFound", LONG_NAME), timeout=20)
+    run.shot("check-problems")
+    app.press("FixAllow")
+    wait("end of the firewall problem", lambda: app.find(name=app.text("CheckNotFound", LONG_NAME)) and not app.find(name=app.text("CheckFirewall")), 30)
+    run.shot("check-missing")
+    app.click("CloseButton")
+    run.tablet.cmd = run.tablet.cmd.replace("--app-version 1.6.0", "--app-version 1.5.0")
+    run.tablet.restart()
+    run.tablet.expect("the app", named("peer_up"), timeout=30)
+    time.sleep(0.5)
+    app.press("CheckTitle")
+    app.expect(name=app.text("CheckOldVersion", LONG_NAME, "1.5.0"))
+    run.shot("check-old-version")
+    app.click("CloseButton")
+
+
+def firewall(action, program):
+    """The only rule for this program from now on."""
+    rules = ["netsh", "advfirewall", "firewall"]
+    subprocess.run([*rules, "delete", "rule", "name=all", "dir=in", f"program={program}"], capture_output=True)
+    subprocess.run([*rules, "add", "rule", "name=Nearclip test", "dir=in", f"action={action}", f"program={program}", "profile=any"], check=True, capture_output=True)
+
+
+def snippets(run):
+    """A new snippet with all four placeholders, and what copying it writes."""
+    app, phone, clipboard = run.begin(), run.phone, run.clipboard
+    phone.send(cmd="send_text", text="the newest text")
+    wait("clip on the clipboard", lambda: clipboard.text() == "the newest text")
+    app.history()
+    app.click("FilterPinned")
+    app.click(app.expect(name=app.text("NewSnippet"), kind="Text"))
+    app.expect(name=app.text("InsertLabel"))
+    run.shot("snippet-new")
+    desktop.type_text("On , ")
+    keys("left", "left")
+    app.press("InsertDate")
+    keys("end")
+    for key in ("InsertTime", "InsertWeekday", "InsertClipboard"):
+        app.press(key)
+        desktop.type_text(" ")
+    park()
+    run.shot("snippet-filled")
+    box = next(e for e in app.elements() if e.kind == "Edit" and e.name == app.text("NewSnippet"))
+    text = box.pattern("Value").CurrentValue
+    assert text == "On {date}, {time} {weekday} {clipboard} ", text
+    app.press("Save")
+    row = app.row("On {date}")
+    run.shot("snippet-saved")
+    app.click(row)
+    copied = wait("filled snippet on the clipboard", lambda: (clipboard.text() or "").startswith("On ") and clipboard.text())
+    print("  copied:", copied, flush=True)
+    assert "{" not in copied and copied.rstrip().endswith("the newest text"), copied
+
+
+def searching(run):
+    """Text in an image is found, also what this PC has read by itself."""
+    app, phone = run.begin(), run.phone
+    phone.mark()
+    phone.send(cmd="send_image", path=picture_of(("Boarding pass", "Seoul ICN to Berlin BER", "Seat 27A, Gate 12")), mime="image/png")
+    seen = phone.expect("text read on this PC", named("image_text"), timeout=40)
+    print("  read:", seen["text"].splitlines(), flush=True)
+    app.history()
+    desktop.type_text("berlin")
+    app.row(app.text("FoundInImage", "Seoul"))
+    run.shot("search-image")
+
+
+def capturing(run):
+    """Hidden in screen sharing: gone from a screenshot, menus and dialogs too, and back when it is off."""
+    app, phone = run.begin(), run.phone
+    phone.send(cmd="send_text", text=DINNER)
+    app.expect("TitleText")
+    app.gone()
+    empty = desktop.picture()
+
+    def same(rect):
+        return ImageChops.difference(desktop.picture(rect), empty.crop(rect)).getbbox() is None
+
+    app.run("--show", "settings:privacy")
+    window = app.window(holding="NavGeneral")
+    switch = app.expect(name=app.text("SettingHideCapture"), kind="Button")
+    assert not same(window.rect)
+    app.click(switch)
+    wait("empty screenshot", lambda: same(window.rect))
+    desktop.picture().save(run.shots / "hidden.png")
+    assert app.find("NavGeneral"), "the window closed"
+    app.close(window)
+    history = app.history()
+    app.menu(app.row(DINNER[:20]))
+    rects = [x.rect for x in app.windows()]
+    assert len(rects) > 1 and all(same(rect) for rect in rects), "the history or its menu shows in a screenshot"
+    app.close_menu()
+    keys("esc")
+    app.gone()
+    app.run("--show", "prompt:Pixel 9")
+    prompt = app.window(" — Nearclip")
+    assert same(prompt.rect), "the prompt shows in a screenshot"
+    app.click("DeclineButton")
+    app.gone()
+    app.run("--show", "settings:privacy")
+    window = app.window(holding="NavGeneral")
+    assert same(window.rect), "a new window shows in a screenshot"
+    app.click(app.expect(name=app.text("SettingHideCapture"), kind="Button"))
+    wait("the window in a screenshot", lambda: not same(window.rect))
+    run.shot("shown-again", window)
+
+
+def locked(run):
+    """With App lock on, nothing of the history shows (Debug builds only)."""
+    app, phone = run.begin(), run.phone
+    app.run("--debug-lock")
+    app.run("--show", "flyout")
+    app.expect("UnlockButton")
+    run.shot("locked-history")
+    keys("esc")
+    app.gone()
+    phone.send(cmd="send_text", text="Nothing for other eyes")
+    app.expect(name=app.text("Toast_NewItemFrom", "Pixel 9"))
+    run.shot("locked-toast", app.window(holding="TitleText"), margin=12)
+    assert not any("other eyes" in e.name for e in app.elements())
+    app.run("--debug-lock", "off")
+
+
+def tour(run, name, language, theme):
+    """What is new in 1.6 in another language, theme, text size or scaling."""
+    app, phone, tablet, clipboard = run.begin(language, theme), run.phone, run.tablet, run.clipboard
+    clipboard.copy(f"Copied on this PC, {name}")
+    phone.expect("own copy", is_clip(text=f"Copied on this PC, {name}"))
+    tablet.send(cmd="send_text", text=DINNER)
+    app.expect("UndoButton")
+    toast = app.window(holding="TitleText")
+    run.shot(f"{name}-toast", toast, margin=12)
+    check_buttons(toast, "UndoButton")
+    phone.send(cmd="send_text", text=LINK)
+    wait("link on the clipboard", lambda: clipboard.text() == LINK)
+    window = app.history()
+    app.expect("UndoButton")
+    run.shot(f"{name}-history", window)
+    check_buttons(window, "UndoButton")
+    app.click("UndoButton")
+    app.expect(name=app.text("ClipboardRestored"))
+    app.menu(app.row("example.com"))
+    app.choose("OpenOn")
+    run.shot(f"{name}-menu-link")
+    app.close_menu()
+    app.menu(app.row(DINNER[:20]))
+    run.shot(f"{name}-menu-text")
+    app.close_menu()
+
+    app.click(app.row(DINNER[:20]), holding="ctrl")
+    app.click(app.row("example.com"))
+    app.expect("PickCount", app.text("SelectedCount", 2))
+    park()
+    run.shot(f"{name}-select", window)
+    check_buttons(window, "PickCopy", "PickDelete", "PickCancel")
+    app.click("PickDelete")
+    app.expect(name=app.text("DeleteSelectedTitle", 2))
+    run.shot(f"{name}-delete", window)
+    check_buttons(window, "PrimaryButton", "CloseButton")
+    app.click("CloseButton")
+    app.click("PickCancel")
+
+    app.click("FilterPinned")
+    app.click(app.expect(name=app.text("NewSnippet"), kind="Text"))
+    app.expect(name=app.text("InsertLabel"))
+    run.shot(f"{name}-snippet", window)
+    check_buttons(window, "PrimaryButton", "CloseButton")
+    app.click("CloseButton")
+    app.click("FilterAll")
+    app.menu(app.row("example.com"))
+    app.choose("ShowQr")
+    code = app.window(app.text("ShowQr"))
+    run.shot(f"{name}-qr", code, margin=12)
+    app.click(app.expect(name=app.text("Done"), kind="Button"))
+    app.gone()
+
+    app.history()
+    app.click("FooterPause")
+    app.expect(name=app.text("Pause15"), kind="MenuItem")
+    run.shot(f"{name}-pause-menu")
+    app.choose("Pause15")
+    app.expect("ResumeButton")
+    park()
+    run.shot(f"{name}-paused", window)
+    phone.mark()
+    app.click("ResumeButton")
+    phone.expect("the app again", named("peer_up", id=run.id), timeout=30)
+    for page in ("general", "devices", "privacy", "history"):
+        app.run("--show", f"settings:{page}")
+        whole_page(run, f"{name}-settings-{page}")
+    app.run("--show", "settings:devices")
+    app.press("CheckTitle")
+    wait("result of the check", lambda: app.find(name="Pixel 9") and not app.find(name=app.text("CheckRunning")), 20)
+    run.shot(f"{name}-check", app.window(holding="NavGeneral"))
+    check_buttons(app.window(holding="NavGeneral"), "PrimaryButton", "CloseButton")
 
 
 def main():
@@ -486,8 +909,17 @@ def main():
         desktop.set_text_size(100)
         step("windows", windows)
         step("pairing", pairing)
-        step("toasts", toasts)
-        step("history", history)
+        for function in (toasts, history, selecting, pausing, settings, checking, snippets, searching, capturing, locked):
+            step(function.__name__, function)
+        step("tour-dark", tour, "dark", "en-US", "dark")
+        step("tour-korean", tour, "korean", "ko-KR", "light")
+        step("tour-german", tour, "german", "de-DE", "dark")
+        desktop.set_text_size(200)
+        step("tour-large", tour, "large", "de-DE", "light")
+        desktop.set_text_size(100)
+        if desktop.set_scale(150):
+            step("tour-scaled", tour, "scaled", "en-US", "light")
+            desktop.set_scale(100)
     finally:
         try:
             app.stop()

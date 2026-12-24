@@ -175,6 +175,7 @@ public sealed partial class FlyoutWindow : Window
         AppWindow.Show();
         Activate();
         Native.SetForegroundWindow(WindowHelper.Hwnd(this));
+        Host.HistoryMoved();
         Animate(fromBelow);
         if (Model.IsLocked) UnlockButton.Focus(FocusState.Programmatic);
         else
@@ -211,6 +212,7 @@ public sealed partial class FlyoutWindow : Window
     {
         if (!AppWindow.IsVisible) return;
         AppWindow.Hide();
+        Host.HistoryMoved();
         DropOverlay.Visibility = Visibility.Collapsed;
         EndPicking();
         Model.HistoryHidden();
@@ -298,20 +300,23 @@ public sealed partial class FlyoutWindow : Window
         MenuResume.Visibility = paused ? Visibility.Visible : Visibility.Collapsed;
         PausedBar.Title = Model.PausedText;
         PausedBar.Message = Model.IsPausedForAWhile ? "" : Loc.S("Paused_Body");
-        PausedBar.IsOpen = paused;
-        if (Model.Replaced is { } replaced) ReplacedBar.Message = Loc.F("ClipboardReplaced", replaced.Device);
-        ReplacedBar.IsOpen = Model.Replaced is not null;
+        Open(PausedBar, paused);
+        if (Model.Replaced is { } replaced) ReplacedText.Text = Loc.F("ClipboardReplaced", replaced.Device);
+        ReplacedBar.Visibility = Model.Replaced is null ? Visibility.Collapsed : Visibility.Visible;
         if (Model.Notice is { } n)
         {
             NoticeBar.Message = n.Text;
             NoticeBar.Severity = n.Tone switch { NoticeTone.Warning => InfoBarSeverity.Warning, NoticeTone.Success => InfoBarSeverity.Success, _ => InfoBarSeverity.Informational };
-            NoticeBar.IsOpen = true;
         }
-        else
-        {
-            NoticeBar.IsOpen = false;
-        }
+        Open(NoticeBar, Model.Notice is not null);
         BuildDeviceStack();
+    }
+
+    /// <summary>A bar that is only closed still takes up its margin.</summary>
+    static void Open(InfoBar bar, bool open)
+    {
+        bar.IsOpen = open;
+        bar.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void BuildDeviceStack()
