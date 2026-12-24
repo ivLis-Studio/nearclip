@@ -1,5 +1,6 @@
 package studio.ivlis.nearclip.ui
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -19,8 +20,8 @@ import studio.ivlis.nearclip.runtime.Nearclip
 import studio.ivlis.nearclip.ui.theme.NearclipTheme
 
 /**
- * The single activity: history, devices, pairing and settings; handles nearclip://pair links. A FragmentActivity for
- * App lock's BiometricPrompt.
+ * The single activity: history, devices, pairing and settings; handles nearclip://pair links and .nearclip backups. A
+ * FragmentActivity for App lock's BiometricPrompt.
  */
 class MainActivity : FragmentActivity() {
     private val routeRequests = Channel<String>(Channel.BUFFERED)
@@ -65,8 +66,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
         // Android only lets the focused app read the clipboard: this is where "send on open" happens.
-        if (hasFocus && checkOnFocus) {
+        runtime.onFocus()
+        if (checkOnFocus) {
             checkOnFocus = false
             runtime.onAppOpened()
         }
@@ -75,8 +78,14 @@ class MainActivity : FragmentActivity() {
     private fun handleIntent(intent: Intent?) {
         intent ?: return
         if (intent.action == Intent.ACTION_VIEW) {
-            val uri = intent.data?.toString()?.let { PairingUri.parse(it) }
-            if (uri != null) runtime.openPairingLink(uri)
+            val data = intent.data
+            if (data?.scheme == ContentResolver.SCHEME_CONTENT) {
+                // From the recent apps it would come again, without the permission to read it.
+                if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) runtime.backups.request(data)
+            } else {
+                val uri = data?.toString()?.let { PairingUri.parse(it) }
+                if (uri != null) runtime.openPairingLink(uri)
+            }
         }
         intent.getStringExtra(EXTRA_ROUTE)?.let { routeRequests.trySend(it) }
     }

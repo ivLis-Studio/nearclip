@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -28,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -144,7 +146,7 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier, color: Color = Ma
 fun EmptyState(
     @DrawableRes icon: Int,
     title: String,
-    body: String,
+    body: String?,
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
 ) {
@@ -165,13 +167,15 @@ fun EmptyState(
         }
         Spacer(Modifier.height(20.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        if (body != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
         if (action != null) {
             Spacer(Modifier.height(20.dp))
             action()
@@ -200,7 +204,10 @@ fun SettingsRow(
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: (() -> Unit)? = null,
-    role: Role? = null,
+    /** The row is a switch and says that it is on or off. Null for other rows. */
+    checked: Boolean? = null,
+    /** Something else has to be on for this to matter: grayed out. */
+    enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Surface(
@@ -210,16 +217,23 @@ fun SettingsRow(
     ) {
         Row(
             Modifier
-                .then(if (onClick != null) Modifier.clickable(role = role, onClick = onClick) else Modifier)
+                .then(
+                    when {
+                        checked != null -> Modifier.toggleable(checked, enabled = enabled && onClick != null, role = Role.Switch) { onClick?.invoke() }
+                        onClick != null -> Modifier.clickable(enabled = enabled, onClick = onClick)
+                        else -> Modifier
+                    },
+                )
                 .heightIn(min = 64.dp)
                 .padding(PaddingValues(horizontal = 20.dp, vertical = 14.dp)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val alpha = if (enabled) 1f else 0.38f
             if (icon != null) {
-                Sym(icon, null, Modifier.size(24.dp), tint = iconTint)
+                Sym(icon, null, Modifier.size(24.dp).alpha(alpha), tint = iconTint)
                 Spacer(Modifier.width(18.dp))
             }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).alpha(alpha)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = titleColor)
                 if (summary != null) {
                     Spacer(Modifier.height(2.dp))

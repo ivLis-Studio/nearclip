@@ -1,11 +1,17 @@
 package studio.ivlis.nearclip.ui
 
 import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -32,13 +39,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -154,6 +164,7 @@ fun FileTransferScreen(snapshot: EngineSnapshot, engine: NearclipEngine, onBack:
                     count = maxOf(first.batchCount, files.size),
                     device = device,
                     size = Formatter.formatFileSize(context, maxOf(first.batchTotal, files.sumOf { it.size })),
+                    waitsForWifi = files.any { it.waitReason == "wifi" },
                     onReceive = {
                         scope.launch {
                             val accepted = withContext(Dispatchers.IO) { engine.acceptBatch(batch) }
@@ -210,14 +221,15 @@ fun FileTransferScreen(snapshot: EngineSnapshot, engine: NearclipEngine, onBack:
     })
 }
 
-/** "2 files copied on MacBook Pro · 4.5 MB" with Receive and Decline. */
+/** "2 files copied on MacBook Pro · 4.5 MB" with Receive and Decline. One that waits for Wi-Fi starts by itself there (DESIGN §9.14). */
 @Composable
-private fun BatchCard(count: Int, device: String, size: String, onReceive: () -> Unit, onDecline: () -> Unit) {
+private fun BatchCard(count: Int, device: String, size: String, waitsForWifi: Boolean, onReceive: () -> Unit, onDecline: () -> Unit) {
     Card {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(pluralStringResource(R.plurals.copied_batch, count, count, device, size), style = MaterialTheme.typography.titleMedium)
+            if (waitsForWifi) Text(stringResource(R.string.transfer_wait_wifi), style = MaterialTheme.typography.labelMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onReceive) { Text(stringResource(R.string.batch_receive)) }
+                Button(onClick = onReceive) { Text(stringResource(if (waitsForWifi) R.string.receive_now else R.string.batch_receive)) }
                 TextButton(onClick = onDecline) { Text(stringResource(R.string.decline)) }
             }
         }
@@ -227,16 +239,31 @@ private fun BatchCard(count: Int, device: String, size: String, onReceive: () ->
 @Composable
 private fun TransferCard(item: FileTransfer, snapshot: EngineSnapshot, engine: NearclipEngine, library: Boolean,
                  onFailure: (Int) -> Unit, onDelete: () -> Unit, onSave: () -> Unit) {
+    val context = LocalContext.current
     val peer = snapshot.otherMembers.firstOrNull { it.id == item.peer }
     FileTransferCard(item, peer?.name ?: stringResource(R.string.unknown_device), item.peer in snapshot.online && !snapshot.paused,
         unsupported = item.peer in snapshot.online && engine.supportsFiles(item.peer) == false,
         library = library,
-        onAccept = { if (!engine.acceptFile(item.id)) onFailure(R.string.transfer_accept_failed) },
+        onAccept = {
+            // The rest of a copied batch waits for the same reason.
+            val accepted = item.batch?.let { batch -> engine.acceptBatch(batch).all { it.second } } ?: engine.acceptFile(item.id)
+            if (!accepted) onFailure(R.string.transfer_accept_failed)
+        },
         onCancel = { engine.cancelFile(item.id) },
         onRemove = { engine.dismissFile(item.id) },
         onRetry = { if (!engine.retryFile(item.id)) onFailure(R.string.transfer_queue_failed) },
         onDelete = onDelete, onSave = onSave,
+        onOpen = item.savedTo?.let { place -> { if (!openSaved(context, place.toUri())) onFailure(R.string.file_open_failed) } },
     )
+}
+
+/** Opens a file in the folder the user chose (DESIGN §9.13), or shows the folder when no app opens such files. False when it is gone. */
+private fun openSaved(context: Context, file: Uri): Boolean {
+    fun open(uri: Uri, type: String?) = runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }.isSuccess
+    val type = runCatching { context.contentResolver.getType(file) }.getOrNull() ?: return false
+    return open(file, type) || open(DocumentsContract.buildDocumentUriUsingTree(file, DocumentsContract.getTreeDocumentId(file)), Document.MIME_TYPE_DIR)
 }
 
 @Composable
@@ -252,10 +279,14 @@ private fun FileTransferCard(
     onRetry: () -> Unit,
     onDelete: () -> Unit,
     onSave: () -> Unit,
+    /** It is in the folder the user chose, and Nearclip has no copy of it. */
+    onOpen: (() -> Unit)?,
 ) {
+    val waitsForWifi = item.waitReason == "wifi"
     val detail = when (item.waitReason) {
         "policy" -> R.string.transfer_policy_paused
         "peer_policy" -> R.string.transfer_peer_paused
+        "wifi" -> R.string.transfer_wait_wifi
         "stalled" -> R.string.transfer_checking
         else -> when (item.status) {
         "waiting" -> if (unsupported) R.string.transfer_update else if (online) R.string.transfer_waiting_acceptance else R.string.transfer_waiting_device
@@ -269,7 +300,13 @@ private fun FileTransferCard(
     }
     val format = Formatter.formatFileSize(LocalContext.current, item.size)
     Card {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(
+            Modifier
+                .then(if (onOpen == null) Modifier else Modifier.clickable(onClickLabel = stringResource(R.string.action_open, item.name), role = Role.Button, onClick = onOpen))
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
             Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text("$device · $format", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (item.status == "active" && item.size > 0) {
@@ -277,12 +314,17 @@ private fun FileTransferCard(
                 val transferred = Formatter.formatFileSize(LocalContext.current, item.bytes)
                 Text("$transferred / $format", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(stringResource(detail), style = MaterialTheme.typography.labelMedium)
+            if (onOpen == null) Text(stringResource(detail), style = MaterialTheme.typography.labelMedium)
+            else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Sym(R.drawable.ic_open_in_new, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.file_saved_to, item.savedIn.orEmpty()), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (item.status == "offered") {
-                    Button(onClick = onAccept) { Text(stringResource(R.string.transfer_accept)) }
+                    Button(onClick = onAccept) { Text(stringResource(if (waitsForWifi) R.string.receive_now else R.string.transfer_accept)) }
                     TextButton(onClick = onCancel) { Text(stringResource(R.string.transfer_decline)) }
                 } else if (!item.terminal) {
+                    if (waitsForWifi) Button(onClick = onAccept) { Text(stringResource(R.string.receive_now)) }
                     TextButton(onClick = onCancel) { Text(stringResource(android.R.string.cancel)) }
                 } else {
                     if (library) {

@@ -2,6 +2,7 @@ package studio.ivlis.nearclip.ui.settings
 
 import android.content.Intent
 import androidx.core.net.toUri
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -58,6 +59,7 @@ import studio.ivlis.nearclip.runtime.AppSettings
 import studio.ivlis.nearclip.runtime.CaptureSetup
 import studio.ivlis.nearclip.runtime.CaptureStatus
 import studio.ivlis.nearclip.runtime.CodeStatus
+import studio.ivlis.nearclip.runtime.OcrLanguage
 import studio.ivlis.nearclip.ui.Actions
 import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.PauseDialog
@@ -91,6 +93,11 @@ class SettingsActions(
     val setAppLock: (Boolean) -> Unit = {},
     /** Storage (PROTOCOL §12.9): deletes every received file on this device. */
     val deleteReceivedFiles: () -> Unit = {},
+    /** Where received files go, null for Nearclip itself (DESIGN §9.13). */
+    val chooseFilesFolder: (Uri?) -> Unit = {},
+    /** Backup (DESIGN §9.11). */
+    val createBackup: () -> Unit = {},
+    val restoreBackup: () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -107,6 +114,10 @@ fun SettingsScreen(
     codesRestricted: Boolean = false,
     codesCommand: String = "",
     storage: StorageUsage? = null,
+    /** Nothing can be written to the folder for received files. */
+    filesFolderFailing: Boolean = false,
+    /** There is something in the history. */
+    canBackUp: Boolean = true,
     /** Biometrics or a screen lock is set up (checked again whenever Settings is shown). */
     lockAvailable: () -> Boolean = { true },
     /** App lock engaged: nothing opens over the lock screen. */
@@ -114,7 +125,9 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    var retentionOpen by rememberSaveable { mutableStateOf(false) }
+    var textRetentionOpen by rememberSaveable { mutableStateOf(false) }
+    var imageRetentionOpen by rememberSaveable { mutableStateOf(false) }
+    var languagesOpen by rememberSaveable { mutableStateOf(false) }
     var clearOpen by rememberSaveable { mutableStateOf(false) }
     var captureOpen by rememberSaveable { mutableStateOf(false) }
     var codesOpen by rememberSaveable { mutableStateOf(false) }
@@ -122,6 +135,7 @@ fun SettingsScreen(
     var notificationsOk by rememberSaveable { mutableStateOf(true) }
     var lockAfterOpen by rememberSaveable { mutableStateOf(false) }
     var deleteFilesOpen by rememberSaveable { mutableStateOf(false) }
+    var fileSetting by rememberSaveable { mutableStateOf<FileSetting?>(null) }
     var pauseOpen by rememberSaveable { mutableStateOf(false) }
     var canLock by remember { mutableStateOf(true) }
     LifecycleResumeEffect(Unit) {
@@ -135,14 +149,15 @@ fun SettingsScreen(
     }
 
     @Composable
-    fun toggle(title: Int, summary: Int?, icon: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+    fun toggle(title: Int, summary: Int?, icon: Int, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
         SettingsRow(
             title = stringResource(title),
             summary = summary?.let { stringResource(it) },
             icon = icon,
             onClick = { onChange(!checked) },
-            role = Role.Switch,
-            trailing = { Switch(checked = checked, onCheckedChange = null) },
+            checked = checked,
+            enabled = enabled,
+            trailing = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         )
     }
 
@@ -182,6 +197,7 @@ fun SettingsScreen(
                     toggle(R.string.receive_copied_files, R.string.receive_copied_files_summary, R.drawable.ic_folder_zip, settings.receiveCopiedFiles) { v ->
                         actions.update { it.copy(receiveCopiedFiles = v) }
                     }
+                    FilesFolderRow(settings.filesFolder, filesFolderFailing, onOpen = { fileSetting = FileSetting.FOLDER })
                     CodeForwardingRow(
                         settings, codes,
                         onOpen = { codesOpen = true },
@@ -191,6 +207,16 @@ fun SettingsScreen(
                         },
                     )
                 }
+            }
+            item("receive") {
+                SectionHeader(stringResource(R.string.receive_auto))
+                SettingsGroup { ReceiveRows(settings, onOpen = { fileSetting = it }) }
+                Text(
+                    stringResource(R.string.receive_auto_info),
+                    Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
             if (remoteAvailable) {
                 item("remote") {
@@ -246,6 +272,10 @@ fun SettingsScreen(
                     toggle(R.string.detect_sensitive, R.string.detect_sensitive_summary, R.drawable.ic_visibility_off, settings.detectSensitive) { v ->
                         actions.update { it.copy(detectSensitive = v) }
                     }
+                    toggle(
+                        R.string.setting_clear_sensitive, R.string.setting_clear_sensitive_info, R.drawable.ic_content_paste_off,
+                        settings.clearSensitive, enabled = settings.detectSensitive,
+                    ) { v -> actions.update { it.copy(clearSensitive = v) } }
                     AppLockRows(settings, canLock, onSwitch = actions.setAppLock, onLockAfter = { lockAfterOpen = true })
                     toggle(R.string.setting_hide_capture, R.string.setting_hide_capture_info, R.drawable.ic_visibility_lock, settings.hideCapture) { v ->
                         actions.update { it.copy(hideCapture = v) }
@@ -256,14 +286,29 @@ fun SettingsScreen(
                 SectionHeader(stringResource(R.string.section_history))
                 SettingsGroup {
                     SettingsRow(
-                        title = stringResource(R.string.keep_history),
+                        title = stringResource(R.string.retention_text),
                         summary = stringResource(retentionLabel(settings.retentionDays)),
                         icon = R.drawable.ic_history,
-                        onClick = { retentionOpen = true },
+                        onClick = { textRetentionOpen = true },
                     )
+                    SettingsRow(
+                        title = stringResource(R.string.retention_images),
+                        summary = stringResource(retentionLabel(settings.retentionImageDays)),
+                        icon = R.drawable.ic_image,
+                        onClick = { imageRetentionOpen = true },
+                    )
+                    toggle(R.string.setting_link_titles, R.string.setting_link_titles_info, R.drawable.ic_link, settings.linkTitles) { v ->
+                        actions.update { it.copy(linkTitles = v) }
+                    }
                     toggle(R.string.setting_image_search, R.string.setting_image_search_info, R.drawable.ic_image_search, settings.searchImages) { v ->
                         actions.update { it.copy(searchImages = v) }
                     }
+                    SettingsRow(
+                        title = stringResource(R.string.ocr_languages),
+                        summary = languageNames(OcrLanguage.chosen(context, settings)),
+                        icon = R.drawable.ic_translate,
+                        onClick = { languagesOpen = true },
+                    )
                     SettingsRow(
                         title = stringResource(R.string.clear_history),
                         summary = stringResource(R.string.clear_history_summary),
@@ -272,6 +317,19 @@ fun SettingsScreen(
                         iconTint = MaterialTheme.colorScheme.error,
                         onClick = { clearOpen = true },
                     )
+                }
+            }
+            item("backup") {
+                SectionHeader(stringResource(R.string.backup_title))
+                SettingsGroup {
+                    SettingsRow(
+                        title = stringResource(R.string.backup_create),
+                        summary = stringResource(R.string.backup_info),
+                        icon = R.drawable.ic_archive,
+                        enabled = canBackUp,
+                        onClick = actions.createBackup,
+                    )
+                    SettingsRow(title = stringResource(R.string.backup_restore), icon = R.drawable.ic_settings_backup_restore, onClick = actions.restoreBackup)
                 }
             }
             item("storage") {
@@ -317,36 +375,15 @@ fun SettingsScreen(
     if (pauseOpen && !locked) {
         PauseDialog(onPause = { actions.setPaused(true, it); pauseOpen = false }, onDismiss = { pauseOpen = false })
     }
-    if (retentionOpen) {
-        var choice by rememberSaveable { mutableIntStateOf(settings.retentionDays) }
-        AlertDialog(
-            onDismissRequest = { retentionOpen = false },
-            title = { Text(stringResource(R.string.keep_history)) },
-            text = {
-                Column {
-                    for (days in listOf(1, 7, 30, 0)) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .selectable(selected = choice == days, onClick = { choice = days }, role = Role.RadioButton)
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = choice == days, onClick = null)
-                            Spacer(Modifier.padding(start = 12.dp))
-                            Text(stringResource(retentionLabel(days)), style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    actions.update { it.copy(retentionDays = choice) }
-                    retentionOpen = false
-                }) { Text(stringResource(R.string.ok)) }
-            },
-            dismissButton = { TextButton(onClick = { retentionOpen = false }) { Text(stringResource(R.string.cancel)) } },
-        )
+    fileSetting?.takeIf { !locked }?.let { FileSettingDialog(it, settings, actions, onDismiss = { fileSetting = null }) }
+    if (textRetentionOpen) {
+        RetentionDialog(R.string.retention_text, settings.retentionDays, onDismiss = { textRetentionOpen = false }) { days -> actions.update { it.copy(retentionDays = days) } }
+    }
+    if (imageRetentionOpen) {
+        RetentionDialog(R.string.retention_images, settings.retentionImageDays, onDismiss = { imageRetentionOpen = false }) { days -> actions.update { it.copy(retentionImageDays = days) } }
+    }
+    if (languagesOpen) {
+        LanguagesDialog(OcrLanguage.chosen(context, settings), onDismiss = { languagesOpen = false }) { languages -> actions.update { it.copy(ocrLanguages = languages) } }
     }
     if (clearOpen) {
         AlertDialog(
@@ -453,6 +490,35 @@ fun retentionLabel(days: Int): Int = when (days) {
     else -> R.string.retention_forever
 }
 
+/** How long text with links or images are kept (DESIGN §9.10). */
+@Composable
+private fun RetentionDialog(title: Int, current: Int, onDismiss: () -> Unit, onChoose: (Int) -> Unit) {
+    var choice by rememberSaveable { mutableIntStateOf(current) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(title)) },
+        text = {
+            Column {
+                for (days in listOf(1, 7, 30, 0)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = choice == days, onClick = { choice = days }, role = Role.RadioButton)
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = choice == days, onClick = null)
+                        Spacer(Modifier.padding(start = 12.dp))
+                        Text(stringResource(retentionLabel(days)), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onChoose(choice); onDismiss() }) { Text(stringResource(R.string.ok)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
 /** "Pause syncing": the row asks for how long, the switch pauses until it is turned off again (DESIGN §8.4). */
 @Composable
 private fun PauseRow(settings: AppSettings, onOpen: () -> Unit, onSwitch: (Boolean) -> Unit) {
@@ -489,16 +555,15 @@ private fun lockAfterLabel(minutes: Int): Int = when (minutes) {
  */
 @Composable
 private fun AppLockRows(settings: AppSettings, available: Boolean, onSwitch: (Boolean) -> Unit, onLockAfter: () -> Unit) {
-    val title = stringResource(R.string.app_lock)
     val on = settings.appLock && available
     val switchable = available || settings.appLock
     SettingsRow(
-        title = title,
+        title = stringResource(R.string.app_lock),
         summary = stringResource(if (available) R.string.app_lock_summary else R.string.app_lock_unavailable),
         icon = R.drawable.ic_lock,
         onClick = if (switchable) ({ onSwitch(!settings.appLock) }) else null,
-        role = Role.Switch,
-        trailing = { Switch(checked = settings.appLock, onCheckedChange = null, enabled = switchable, modifier = Modifier.semantics { contentDescription = title }) },
+        checked = settings.appLock,
+        trailing = { Switch(checked = settings.appLock, onCheckedChange = null, enabled = switchable) },
     )
     if (on) {
         SettingsRow(

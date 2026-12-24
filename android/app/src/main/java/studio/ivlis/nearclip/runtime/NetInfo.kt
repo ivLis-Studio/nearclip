@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -21,6 +22,15 @@ object NetInfo {
     /** Whether the phone has a network at all: Wi-Fi, mobile data or a cable. */
     fun isConnected(context: Context): Boolean =
         runCatching { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null }.getOrDefault(true)
+
+    /** Whether the system reports the default network as metered: mobile data, or the hotspot of another phone (PROTOCOL §14.6). */
+    fun isMetered(context: Context): Boolean = runCatching {
+        context.getSystemService(ConnectivityManager::class.java)?.let { it.getNetworkCapabilities(it.activeNetwork) }?.let(::isMetered)
+    }.getOrNull() ?: false
+
+    /** An operator can lift the metering for a while, which counts like Wi-Fi (Android 11+). */
+    private fun isMetered(caps: NetworkCapabilities): Boolean = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+        !(Build.VERSION.SDK_INT >= 30 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED))
 
     fun json(context: Context): String {
         val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -53,15 +63,24 @@ object NetInfo {
         }.toString()
     }
 
-    /** Calls [onChange] whenever the default network or its addresses change. */
-    fun watch(context: Context, onChange: () -> Unit) {
+    /** Calls [onChange] whenever the default network or its addresses change, and [onMetered] when a network is metered and the one before was not, or the other way round. */
+    fun watch(context: Context, onMetered: (Boolean) -> Unit, onChange: () -> Unit) {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                private var metered: Boolean? = null
+
                 override fun onAvailable(network: Network) = onChange()
                 override fun onLost(network: Network) = onChange()
                 override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = onChange()
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = Unit
+
+                // Comes with every new network, and with every change of the signal.
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    val now = isMetered(caps)
+                    if (now == metered) return
+                    metered = now
+                    onMetered(now)
+                }
             })
         }
     }

@@ -67,7 +67,7 @@ private val libraries = listOf(
     Library("Material Symbols", "Google"),
     Library("Tesseract OCR", "Google Inc. and the Tesseract contributors"),
     Library("Tesseract4Android", "Adaptech s.r.o., Robert Pösel; Google Inc.; Robert Theis"),
-    Library("tessdata_fast (Korean, English)", "Google Inc. and the Tesseract contributors"),
+    Library("tessdata_fast (English, Korean, Japanese, Chinese, Spanish, German)", "Google Inc. and the Tesseract contributors"),
 )
 
 /** Used only by the opt-in "Bring copies into Nearclip instantly". */

@@ -38,7 +38,8 @@ object Actions {
     }
 
     fun openLink(context: Context, url: String): Boolean = try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
+        // Browsers register for the scheme in lower case, and QR codes often are in capitals.
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri().normalizeScheme()).addCategory(Intent.CATEGORY_BROWSABLE))
         true
     } catch (_: Exception) {
         false
@@ -49,7 +50,6 @@ object Actions {
      * itself. Null for everything else, whatever the engine let through.
      */
     fun linkIntent(url: String): Intent? = when {
-        // Browsers register for the scheme in lower case.
         OpenUrl.isLink(url) -> Intent(Intent.ACTION_VIEW, url.toUri().normalizeScheme()).addCategory(Intent.CATEGORY_BROWSABLE)
         OpenUrl.isCall(url) -> dial(url.substringAfter(':'))
         else -> null

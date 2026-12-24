@@ -44,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.OpenResult
@@ -52,12 +53,15 @@ import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.runtime.CodeForwarding
 import studio.ivlis.nearclip.runtime.Nearclip
 import studio.ivlis.nearclip.runtime.PairingUi
+import studio.ivlis.nearclip.runtime.Removal
 import studio.ivlis.nearclip.runtime.SendOutcome
 import studio.ivlis.nearclip.runtime.UiMessage
 import studio.ivlis.nearclip.ui.devices.DevicesScreen
+import studio.ivlis.nearclip.ui.home.ClipGroups
 import studio.ivlis.nearclip.ui.home.Dropped
 import studio.ivlis.nearclip.ui.home.HomeScreen
 import studio.ivlis.nearclip.ui.home.findActivity
+import studio.ivlis.nearclip.ui.home.rememberHistoryFilters
 import studio.ivlis.nearclip.ui.onboarding.OnboardingScreen
 import studio.ivlis.nearclip.ui.pairing.AddDeviceSheet
 import studio.ivlis.nearclip.ui.pairing.ConnectByAddressDialog
@@ -67,9 +71,13 @@ import studio.ivlis.nearclip.ui.pairing.PairingFlowDialogs
 import studio.ivlis.nearclip.ui.pairing.PairHistoryDialog
 import studio.ivlis.nearclip.core.engine.DiscoveredService
 import studio.ivlis.nearclip.ui.pairing.ScanScreen
+import studio.ivlis.nearclip.ui.settings.BackupSheet
 import studio.ivlis.nearclip.ui.settings.LicensesScreen
 import studio.ivlis.nearclip.ui.settings.SettingsActions
 import studio.ivlis.nearclip.ui.settings.SettingsScreen
+import studio.ivlis.nearclip.ui.settings.rememberBackupDialogs
+import studio.ivlis.nearclip.ui.view.LargeView
+import studio.ivlis.nearclip.ui.view.LargeViewActions
 
 object Routes {
     const val ONBOARDING = "onboarding"
@@ -80,6 +88,9 @@ object Routes {
     const val LICENSES = "licenses"
     const val SCAN = "scan"
     const val MY_QR = "my_qr"
+    /** The large view of the clip with this id (DESIGN §9.3). */
+    const val VIEW = "view/{id}"
+    fun view(id: String) = "view/$id"
     /** Not a destination: opens the Add-device sheet. */
     const val ADD_DEVICE = "add_device"
 }
@@ -91,7 +102,9 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     val resources by rememberUpdatedState(LocalResources.current)
     val snapshot by runtime.engine.state.collectAsStateWithLifecycle()
     val settings by runtime.settings.state.collectAsStateWithLifecycle()
-    val pending by runtime.pendingDeletes.collectAsStateWithLifecycle()
+    val hidden by runtime.removals.hidden.collectAsStateWithLifecycle()
+    val removal by runtime.removals.waiting.collectAsStateWithLifecycle()
+    val qrCodes by runtime.qrCodes.found.collectAsStateWithLifecycle()
     val pairing by runtime.pairing.collectAsStateWithLifecycle()
     val incoming by runtime.incoming.collectAsStateWithLifecycle()
     val replaced by runtime.replaced.collectAsStateWithLifecycle()
@@ -100,6 +113,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     val locked = lockState && settings.onboardingDone
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
+    val filters = rememberHistoryFilters()
     val scope = rememberCoroutineScope()
     var addDeviceOpen by rememberSaveable { mutableStateOf(false) }
     var addressOpen by rememberSaveable { mutableStateOf(false) }
@@ -111,10 +125,13 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     var codeOffer by remember { mutableStateOf<UiMessage.CodeArrived?>(null) }
     /** Files dropped on the history wait for a device to be picked (DESIGN §7.1). */
     var droppedFiles by remember { mutableStateOf<Dropped?>(null) }
+    val backup = rememberBackupDialogs(runtime, covers = locked || !settings.onboardingDone)
     val start = remember { if (runtime.settings.value.onboardingDone) Routes.HOME else Routes.ONBOARDING }
 
     fun show(message: String, action: String? = null, duration: SnackbarDuration = SnackbarDuration.Short, onAction: () -> Unit = {}) {
         scope.launch {
+            // "Undo" stays for its 5 seconds (DESIGN §9.9).
+            runtime.removals.waiting.first { it == null }
             snackbar.currentSnackbarData?.dismiss()
             val r = snackbar.showSnackbar(message, actionLabel = action, duration = duration)
             if (r == SnackbarResult.ActionPerformed) onAction()
@@ -143,7 +160,8 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             if (route == Routes.ADD_DEVICE) {
                 addDeviceOpen = true
             } else if (nav.currentDestination?.route != route) {
-                nav.navigate(route) { launchSingleTop = true }
+                // Any app can send this intent, also with a place that does not exist.
+                runCatching { nav.navigate(route) { launchSingleTop = true } }
             }
         }
     }
@@ -162,10 +180,6 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 ) { runtime.undoReplaced() }
                 UiMessage.Restored -> show(resources.getString(R.string.clipboard_restored))
                 is UiMessage.Send -> show(Actions.sendMessage(context, m.outcome))
-                is UiMessage.Deleted -> show(
-                    resources.getQuantityString(R.plurals.deleted_clips, m.ids.size, m.ids.size),
-                    resources.getString(R.string.undo),
-                ) { runtime.undoDelete(m.ids) }
                 UiMessage.Removed -> show(resources.getString(R.string.removed_message))
                 is UiMessage.ImageSaved -> show(resources.getString(if (m.ok) R.string.image_saved else R.string.image_save_failed))
                 is UiMessage.TransferFailed -> show(
@@ -189,6 +203,18 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 )
             }
         }
+    }
+
+    // Goes when the deletion becomes final, and comes back after a rotation (DESIGN §9.9).
+    LaunchedEffect(removal) {
+        val message = when (val r = removal) {
+            null -> return@LaunchedEffect
+            is Removal.Items -> if (r.rows == 1) resources.getString(R.string.deleted_one) else resources.getString(R.string.deleted_many, Format.number(context, r.rows))
+            is Removal.Folder -> resources.getString(R.string.folder_deleted)
+        }
+        snackbar.currentSnackbarData?.dismiss()
+        val undone = snackbar.showSnackbar(message, resources.getString(R.string.undo), duration = SnackbarDuration.Indefinite)
+        if (undone == SnackbarResult.ActionPerformed) runtime.removals.undo()
     }
 
     // Codes expire within minutes; so does the offer.
@@ -265,7 +291,8 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             HomeScreen(
                 snapshot = snapshot,
                 settings = settings,
-                pendingDeletes = pending,
+                hidden = hidden,
+                filters = filters,
                 snackbarHost = snackbar,
                 nameOf = { runtime.sourceName(it, snapshot) },
                 platformOf = { c ->
@@ -294,15 +321,16 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 onResume = { runtime.setPaused(false) },
                 onCopy = { runtime.applyToClipboard(it, announce = false) },
                 onSetPinned = { ids, pinned -> runtime.setPinned(ids, pinned) },
-                onDelete = { runtime.deleteWithUndo(it) },
+                onDelete = { ids, rows -> runtime.removals.start(Removal.Items(ids, rows)) },
                 onShare = { Actions.share(context, it, if (it.isImage) runtime.engine.blobFile(it) else null) },
                 onOpenLink = { Actions.openLink(context, it) },
                 onSaveImage = { saveImage(it) },
+                onViewLarge = { nav.navigate(Routes.view(it.id)) { launchSingleTop = true } },
                 incoming = incoming,
                 incomingName = incoming?.let { t ->
                     snapshot.members.firstOrNull { it.id == t.from }?.name?.takeIf { it.isNotBlank() }
                 } ?: resources.getString(R.string.unknown_device),
-                onSaveSnippet = { text, editing -> scope.launch { runtime.saveSnippet(text, editing) } },
+                onSaveSnippet = { text, editing, folder -> scope.launch { runtime.saveSnippet(text, editing, folder) } },
                 onCopyText = { runtime.copyText(it) },
                 onDrop = { dropped ->
                     scope.launch {
@@ -329,9 +357,33 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 onPerform = { action, clip -> Actions.perform(context, action, clip.text.orEmpty()) },
                 onOpenOn = { url, peer -> runtime.openOn(url, peer) },
                 onCopyTogether = { runtime.copyTogether(it) },
-                onDeleteSelected = { runtime.engine.delete(it) },
                 replaced = replaced,
                 onUndoReplaced = { runtime.undoReplaced() },
+                qrCodes = qrCodes,
+                onMoveToFolder = runtime::moveToFolder,
+                onRenameFolder = runtime::renameFolder,
+                onDeleteFolder = { runtime.removals.start(Removal.Folder(it)) },
+                onFoldFolder = runtime::setFolderClosed,
+            )
+        }
+        composable(Routes.VIEW) { entry ->
+            val id = entry.arguments?.getString("id").orEmpty()
+            // What its row shows. When it was deleted somewhere or has expired, the view goes too.
+            val clip = remember(snapshot.history, id) { ClipGroups.of(snapshot.history).rowOf(id) }
+            if (clip == null) LaunchedEffect(Unit) { nav.popBackStack(Routes.VIEW, inclusive = true) }
+            else if (!locked) LargeView(
+                clip = clip,
+                sourceName = runtime.sourceName(clip, snapshot),
+                picture = if (clip.isImage) runtime.engine.blobFile(clip) else null,
+                qrCode = clip.sha?.let { qrCodes[it] }?.ifEmpty { null },
+                actions = LargeViewActions(
+                    copy = { runtime.applyToClipboard(clip, announce = false) },
+                    copyPart = { runtime.copyPart(it) },
+                    copyText = { runtime.copyText(clip) },
+                    copyQrCode = { runtime.copyMade(it, clip) },
+                    openLink = { Actions.openLink(context, it) },
+                ),
+                onBack = { nav.popBackStack() },
             )
         }
         composable(Routes.TRANSFERS) { FileTransferScreen(snapshot, runtime.engine) { nav.popBackStack() } }
@@ -353,6 +405,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             val signingIn by runtime.tailnetSigningIn.collectAsStateWithLifecycle()
             val capture by runtime.capture.status.collectAsStateWithLifecycle()
             val codes by runtime.codes.status.collectAsStateWithLifecycle()
+            val filesFolderFailing by runtime.receivedFiles.failing.collectAsStateWithLifecycle()
             var storageVersion by remember { mutableIntStateOf(0) }
             val storage by produceState<StorageUsage?>(null, snapshot.history.size, snapshot.fileTransfers.size, storageVersion) {
                 value = runtime.storageUsage()
@@ -393,6 +446,9 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                             storageVersion++
                         }
                     },
+                    chooseFilesFolder = { runtime.receivedFiles.choose(it) },
+                    createBackup = backup.create,
+                    restoreBackup = backup.restore,
                 ),
                 onBack = { nav.popBackStack() },
                 tailnet = snapshot.tailnet,
@@ -403,6 +459,8 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 codesRestricted = CodeForwarding.mayBeRestricted(context),
                 codesCommand = CodeForwarding.adbCommand(context),
                 storage = storage,
+                filesFolderFailing = filesFolderFailing,
+                canBackUp = snapshot.history.isNotEmpty(),
                 lockAvailable = { runtime.lock.available() },
                 locked = locked,
             )
@@ -471,6 +529,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             runtime.pairWithNearby(device, includeHistory)
         }
     }
+    if (!locked) BackupSheet(runtime.backups, onSave = backup.save)
     snapshot.prompt?.takeIf { !locked }?.let { prompt ->
         InviterPromptDialog(
             prompt,

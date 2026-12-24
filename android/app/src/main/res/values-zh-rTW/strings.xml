@@ -305,7 +305,6 @@
     <string name="connected_same_network">已連線 · 同一網路</string>
     <string name="connected_remote">已連線 · 遠端</string>
     <string name="section_history">記錄</string>
-    <string name="keep_history">記錄保留時間</string>
     <string name="retention_1">1 天</string>
     <string name="retention_7">7 天</string>
     <string name="retention_30">30 天</string>
@@ -344,9 +343,6 @@
     </plurals>
     <plurals name="sent_to_devices">
         <item quantity="other">等待傳送到 %d 台裝置</item>
-    </plurals>
-    <plurals name="deleted_clips">
-        <item quantity="other">已刪除 %d 個項目</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="other">%d 分鐘前</item>
@@ -501,7 +497,6 @@
     <string name="copy_together">一起複製</string>
     <string name="copied_together">已一起複製 %1$s 項</string>
     <string name="images_left_out">圖片未包含在內。</string>
-    <string name="delete_selected_title">要從所有裝置刪除所選的 %1$s 項嗎？</string>
     <string name="clipboard_undo">復原</string>
     <string name="clipboard_replaced">%1$s 取代了你的剪貼簿</string>
     <string name="clipboard_restored">已恢復之前複製的內容</string>
@@ -642,4 +637,6 @@
     <string name="ocr_languages_info">讀取這些語言的文字。選擇越多，耗時越長。</string>
     <string name="setting_clear_sensitive">同時從剪貼簿清除</string>
     <string name="setting_clear_sensitive_info">複製 3 分鐘後清除；如果期間複製了其他內容則保留。</string>
+    <string name="file_open_failed">無法開啟檔案。</string>
+    <string name="restore_incomplete">未能回復所有項目。請檢查可用的儲存空間，然後再試一次。</string>
 </resources>

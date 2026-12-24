@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.PersistableBundle
 import android.text.Html
 import androidx.core.content.FileProvider
@@ -32,14 +33,22 @@ class ClipboardBridge(private val context: Context) {
 
     data class Image(val uri: Uri, val mime: String, override val stamp: Long, override val ours: Boolean, override val sensitive: Boolean) : Content
 
+    /** What can be told about the clipboard without reading it: Nearclip's mark ("" for something copied elsewhere) and the timestamp. */
+    data class Seen(val mark: String, val stamp: Long) {
+        constructor(desc: ClipDescription) : this(desc.extras?.getString(EXTRA_ORIGIN) ?: "", desc.timestamp)
+    }
+
     /** Timestamp of the current clip without reading its content (no "pasted from clipboard" toast). */
-    fun stamp(): Long? = try { cm.primaryClipDescription?.timestamp } catch (_: Exception) { null }
+    fun stamp(): Long? = seen()?.stamp
 
     /**
      * Nearclip's own mark on the clipboard: the id of the clip it wrote, or "" for something copied elsewhere. Null while Android
      * hides the clipboard. Like [stamp], this does not read the content.
      */
-    fun mark(): String? = try { cm.primaryClipDescription?.let { it.extras?.getString(EXTRA_ORIGIN) ?: "" } } catch (_: Exception) { null }
+    fun mark(): String? = seen()?.mark
+
+    /** Null while Android hides the clipboard, and when it is empty. */
+    fun seen(): Seen? = try { cm.primaryClipDescription?.let(::Seen) } catch (_: Exception) { null }
 
     fun read(): Content? {
         val clip = try { cm.primaryClip } catch (_: Exception) { null } ?: return null
@@ -65,11 +74,12 @@ class ClipboardBridge(private val context: Context) {
     fun writeText(text: String, clipId: String, sensitive: Boolean = false, html: String? = null): Boolean =
         set(if (html != null) ClipData.newHtmlText(LABEL, text, html) else ClipData.newPlainText(LABEL, text), clipId, sensitive)
 
-    fun clearCode(id: String, text: String, written: Long?) {
-        if (written == null || stamp() != written) return
-        val clip = try { cm.primaryClip } catch (_: Exception) { null } ?: return
-        if (clip.description.extras?.getString(EXTRA_ORIGIN) != id || clip.itemCount != 1 || clip.getItemAt(0).text?.toString() != text) return
-        if (android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+    /** Empties the clipboard. Like writing, Android allows it in the background too. */
+    fun clear() {
+        try {
+            if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+        } catch (_: Exception) {
+        }
     }
 
     fun writeImage(file: File, clipId: String): Boolean {

@@ -305,7 +305,6 @@
     <string name="connected_same_network">Conectado · Misma red</string>
     <string name="connected_remote">Conectado · Remoto</string>
     <string name="section_history">Historial</string>
-    <string name="keep_history">Conservar historial durante</string>
     <string name="retention_1">1 día</string>
     <string name="retention_7">7 días</string>
     <string name="retention_30">30 días</string>
@@ -350,11 +349,6 @@
         <item quantity="one">En cola para %d dispositivo</item>
         <item quantity="other">En cola para %d dispositivos</item>
         <item quantity="many">En cola para %d dispositivos</item>
-    </plurals>
-    <plurals name="deleted_clips">
-        <item quantity="one">Clip eliminado</item>
-        <item quantity="other">%d clips eliminados</item>
-        <item quantity="many">%d clips eliminados</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="one">hace %d min</item>
@@ -521,7 +515,6 @@
     <string name="copy_together">Copiar juntos</string>
     <string name="copied_together">Copiados juntos: %1$s</string>
     <string name="images_left_out">Las imágenes se han omitido.</string>
-    <string name="delete_selected_title">¿Eliminar los elementos seleccionados de todos los dispositivos? (%1$s)</string>
     <string name="clipboard_undo">Deshacer</string>
     <string name="clipboard_replaced">%1$s ha sustituido tu portapapeles</string>
     <string name="clipboard_restored">Tu copia anterior está de vuelta</string>
@@ -662,4 +655,6 @@
     <string name="ocr_languages_info">Nearclip lee texto en estos idiomas. Cuantos más elijas, más tarda.</string>
     <string name="setting_clear_sensitive">Borrarla también del portapapeles</string>
     <string name="setting_clear_sensitive_info">A los 3 minutos de copiarla, salvo que hayas copiado otra cosa.</string>
+    <string name="file_open_failed">No se pudo abrir el archivo.</string>
+    <string name="restore_incomplete">No se ha restaurado todo. Revisa el espacio disponible y vuelve a intentarlo.</string>
 </resources>

@@ -2,7 +2,6 @@ package studio.ivlis.nearclip
 
 import android.content.ClipData
 import android.content.Intent
-import android.content.ClipboardManager
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.test.core.app.ActivityScenario
@@ -22,7 +21,7 @@ class InstantCaptureTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val runtime = Nearclip.get(context)
-    private val clipboard = context.getSystemService(ClipboardManager::class.java)
+    private val clipboard = systemClipboard()
 
     private fun onMain(block: () -> Unit) = instrumentation.runOnMainSync(block)
     private fun historyContains(text: String) = runtime.engine.state.value.history.any { it.text == text }

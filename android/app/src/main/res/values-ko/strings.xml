@@ -305,7 +305,6 @@
     <string name="connected_same_network">연결됨 · 같은 네트워크</string>
     <string name="connected_remote">연결됨 · 원격</string>
     <string name="section_history">기록</string>
-    <string name="keep_history">기록 보관 기간</string>
     <string name="retention_1">1일</string>
     <string name="retention_7">7일</string>
     <string name="retention_30">30일</string>
@@ -344,9 +343,6 @@
     </plurals>
     <plurals name="sent_to_devices">
         <item quantity="other">기기 %d대로 전송 대기 중</item>
-    </plurals>
-    <plurals name="deleted_clips">
-        <item quantity="other">클립 %d개 삭제됨</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="other">%d분 전</item>
@@ -501,7 +497,6 @@
     <string name="copy_together">한 번에 복사</string>
     <string name="copied_together">%1$s개를 한 번에 복사했어요</string>
     <string name="images_left_out">이미지는 빠졌어요.</string>
-    <string name="delete_selected_title">선택한 %1$s개를 모든 기기에서 삭제할까요?</string>
     <string name="clipboard_undo">되돌리기</string>
     <string name="clipboard_replaced">%1$s에서 온 복사로 클립보드가 바뀌었어요</string>
     <string name="clipboard_restored">이전에 복사한 내용으로 되돌렸어요</string>
@@ -642,4 +637,6 @@
     <string name="ocr_languages_info">고른 언어의 글자를 읽어요. 많이 고를수록 오래 걸려요.</string>
     <string name="setting_clear_sensitive">클립보드에서도 지우기</string>
     <string name="setting_clear_sensitive_info">복사하고 3분이 지나면 지워요. 그사이 다른 걸 복사했다면 건드리지 않아요.</string>
+    <string name="file_open_failed">파일을 열지 못했어요.</string>
+    <string name="restore_incomplete">모두 복원하지는 못했어요. 남은 저장 공간을 확인한 뒤 다시 시도하세요.</string>
 </resources>

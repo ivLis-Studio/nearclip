@@ -16,8 +16,11 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,9 +36,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxDefaults
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +88,7 @@ import studio.ivlis.nearclip.ui.components.Sym
 import studio.ivlis.nearclip.ui.components.platformIcon
 import studio.ivlis.nearclip.ui.theme.Brand
 import studio.ivlis.nearclip.ui.theme.LocalReduceMotion
+import studio.ivlis.nearclip.ui.theme.largeLetters
 import java.io.File
 
 /** A sent manual clip under its row: received, waiting or refused (PROTOCOL §12.3), with a retry. */
@@ -105,6 +111,8 @@ fun ClipRow(
     status: String? = null,
     /** The line of an image's text that history search found, in place of its size (DESIGN §8.6). */
     found: String? = null,
+    /** Its folder, shown while searching, where the folders do not (DESIGN §9.5). */
+    folder: String? = null,
     /** While several items are selected (DESIGN §8.2) a tap selects; [onSelect] is null for items that cannot be. */
     selecting: Boolean = false,
     selected: Boolean = false,
@@ -128,7 +136,9 @@ fun ClipRow(
             copied = false
         }
     }
-    val dismissState = rememberSwipeToDismissBoxState()
+    // Not saved: a row that comes back with "Undo" is in its place again, and has not been swiped away.
+    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
+    val dismissState = remember(LocalDensity.current) { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
     val relative = Format.relative(context, clip.orderingTs, now)
     val copyLabel = stringResource(R.string.action_copy)
     val moreLabel = stringResource(R.string.more_actions)
@@ -136,18 +146,20 @@ fun ClipRow(
     val foundText = found?.let { stringResource(R.string.found_in_image, it) }
     val summary = when {
         masked -> maskedTitle ?: ""
-        look is ClipLook.Link -> look.host + look.rest
+        // Nobody wants to hear a whole address after what the page is called.
+        look is ClipLook.Link -> clip.title?.let { "$it, ${look.host}" } ?: look.address
         look is ClipLook.ColorCode -> look.code
         look is ClipLook.Text -> look.preview.take(120)
         else -> stringResource(R.string.image_title)
     }
+    val origin = sourceName + (clip.app?.let { ", $it" } ?: "")
     val description = when {
         // A tap does not copy now, so the description does not say so.
-        selecting -> "$summary, $sourceName, $relative"
-        look is ClipLook.Image -> stringResource(R.string.a11y_image_clip, sourceName, relative)
-        else -> stringResource(R.string.a11y_clip, summary, sourceName, relative)
+        selecting -> "$summary, $origin, $relative"
+        look is ClipLook.Image -> stringResource(R.string.a11y_image_clip, origin, relative)
+        else -> stringResource(R.string.a11y_clip, summary, origin, relative)
     } + (foundText?.let { ", $it" } ?: "") + (if (clip.pinned) ", " + stringResource(R.string.a11y_pinned) else "") +
-        (countdown?.let { ", $it" } ?: "") + (if (clip.snippet) ", " + stringResource(R.string.snippet_tag) else "")
+        (countdown?.let { ", $it" } ?: "") + (if (clip.snippet) ", " + stringResource(R.string.snippet_tag) else "") + (folder?.let { ", $it" } ?: "")
 
     fun confirm(done: Boolean) {
         if (done) {
@@ -247,7 +259,7 @@ fun ClipRow(
                             Text(countdown, style = MaterialTheme.typography.labelMedium, color = Brand.Warning, maxLines = 1)
                         }
                         Spacer(Modifier.height(4.dp))
-                        Caption(clip, copied, sourceName, sourcePlatform, relative, status, marked)
+                        Caption(clip, copied, sourceName, sourcePlatform, relative, status, marked, folder)
                         for (receipt in receipts) {
                             Text(receipt.label, style = MaterialTheme.typography.labelSmall,
                                 color = when {
@@ -263,7 +275,7 @@ fun ClipRow(
                         Sym(R.drawable.ic_push_pin_filled, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-                ClipMenu(entries, expanded = menuOpen, onDismiss = { menuOpen = false })
+                ClipMenu(entries, expanded = menuOpen, onDismiss = { menuOpen = false }, picture = imageFile, onPicture = actions.viewLarge)
             }
         }
     }
@@ -365,15 +377,24 @@ private fun Title(look: ClipLook, clip: Clip, imageFile: File?) {
         } else {
             Text(look.preview, style = style, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        is ClipLook.Link -> Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(look.host) }
-                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(look.rest) }
-            },
-            style = style,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        is ClipLook.Link -> {
+            val title = clip.title
+            if (title != null) {
+                // What the page is called, and under it where it is (DESIGN §9.7).
+                Text(title, style = style, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(look.address, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else {
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(look.host) }
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(look.rest) }
+                    },
+                    style = style,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         is ClipLook.ColorCode -> Text(look.code, style = style.copy(fontFamily = FontFamily.Monospace), maxLines = 1)
         is ClipLook.Image -> {
             // Senders may omit w/h; read them from the file instead.
@@ -391,10 +412,10 @@ private fun Title(look: ClipLook, clip: Clip, imageFile: File?) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Caption(clip: Clip, copied: Boolean, sourceName: String, sourcePlatform: String, relative: String, status: String?, marked: Boolean) {
+private fun Caption(clip: Clip, copied: Boolean, sourceName: String, sourcePlatform: String, relative: String, status: String?, marked: Boolean, folder: String?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        val muted = MaterialTheme.colorScheme.onSurfaceVariant
         when {
             copied -> {
                 Text(
@@ -416,31 +437,55 @@ private fun Caption(clip: Clip, copied: Boolean, sourceName: String, sourcePlatf
                     maxLines = 1,
                 )
             }
+            // What does not fit next to the tags goes under them.
+            largeLetters -> FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Tags(clip, folder, marked)
+                Origin(clip, sourceName, sourcePlatform, relative)
+            }
             else -> {
-                if (clip.snippet) {
-                    // "Snippet" tag (DESIGN §7.1).
-                    Text(
-                        stringResource(R.string.snippet_tag),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (marked) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.secondaryContainer)
-                            .padding(horizontal = 6.dp, vertical = 1.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-                Sym(platformIcon(sourcePlatform), null, Modifier.size(14.dp), tint = muted)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "${sourceName} · ${relative}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Tags(clip, folder, marked)
+                Origin(clip, sourceName, sourcePlatform, relative)
             }
         }
     }
+}
+
+/** "Snippet" (DESIGN §7.1), and the folder in search results. */
+@Composable
+private fun Tags(clip: Clip, folder: String?, marked: Boolean) {
+    if (clip.snippet) Tag(stringResource(R.string.snippet_tag), marked)
+    if (folder != null) Tag(folder, marked, Modifier.widthIn(max = 96.dp))
+}
+
+/** "MacBook Pro · Safari · 3 min ago". When there is not enough room, the app is shortened first and then the device (DESIGN §9.6). */
+@Composable
+private fun Origin(clip: Clip, sourceName: String, sourcePlatform: String, relative: String) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val style = MaterialTheme.typography.labelLarge
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Sym(platformIcon(sourcePlatform), null, Modifier.size(14.dp), tint = muted)
+        Spacer(Modifier.width(6.dp))
+        Row(Modifier.weight(1f, fill = false)) {
+            Text(sourceName, style = style, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (clip.app != null) Text(" · " + clip.app, Modifier.weight(1f, fill = false), style = style, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(" · $relative", style = style, color = muted, maxLines = 1, softWrap = false)
+    }
+}
+
+/** A word on a small plate in front of the caption. */
+@Composable
+private fun Tag(text: String, marked: Boolean, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .padding(end = 6.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (marked) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.secondaryContainer)
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    )
 }

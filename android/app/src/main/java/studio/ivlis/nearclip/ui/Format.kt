@@ -1,6 +1,7 @@
 package studio.ivlis.nearclip.ui
 
 import android.content.Context
+import android.text.format.DateUtils
 import androidx.compose.ui.graphics.Color
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.model.Clip
@@ -13,8 +14,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.util.Date
 import java.util.Locale
@@ -80,9 +79,14 @@ object Format {
         },
     )
 
-    fun fullDateTime(context: Context, ts: Long): String =
-        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale(context))
-            .format(Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()))
+    /** "Thu, Dec 25, 2026, 5:31 PM", with the hours as the phone is set. */
+    fun fullDateTime(context: Context, ts: Long): String = DateUtils.formatDateTime(
+        context, ts,
+        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL,
+    )
+
+    /** "12,480", or "12.480" in German. */
+    fun number(context: Context, value: Int): String = NumberFormat.getIntegerInstance(locale(context)).format(value)
 
     /** "5:31 PM" or "17:31", as the phone is set. */
     fun time(context: Context, ts: Long): String = android.text.format.DateFormat.getTimeFormat(context).format(Date(ts))
@@ -133,7 +137,10 @@ object Format {
 /** How a clip is presented in the history (DESIGN §4.4 row rules). */
 sealed interface ClipLook {
     data class Text(val preview: String) : ClipLook
-    data class Link(val url: String, val host: String, val rest: String) : ClipLook
+    data class Link(val url: String, val host: String, val rest: String) : ClipLook {
+        /** Without "https://" and "www.". */
+        val address: String get() = host + rest
+    }
     data class ColorCode(val code: String, val color: Color, val formats: TextColor) : ClipLook
     data object Image : ClipLook
 

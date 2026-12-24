@@ -204,6 +204,16 @@ class InstantCapture(
         }
     }
 
+    /** The clipboard without its content, seen in the background too; null while nothing listens or the phone is locked. */
+    suspend fun seen(): ClipboardBridge.Seen? = withContext(dispatcher) {
+        try {
+            source?.description()?.let(ClipboardBridge::Seen)
+        } catch (e: Throwable) {
+            fail("look", e)
+            null
+        }
+    }
+
     // ---------------------------------------------------------------- worker thread
 
     private fun sync() {

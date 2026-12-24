@@ -219,4 +219,74 @@ welcome + member LWW merge before deciding on bye removed.
   inside Google Calendar (it asks for an account; the intent is tested), "blocked" in the connection check on a phone
   (unit test only), the pause dialog on the lock screen, real Doze, Android 8 to 15.
 
+## Nearclip 1.7: engine, devices, files and backup (2026-12-25, PROTOCOL §14, DESIGN §9.11 to §9.14)
+
+- Core: model/GroupRules, model/LinkTitles, engine/Backup; rules, folders, titles and retention per kind in NearclipEngine, limits
+  and Wi-Fi in FileTransfers. The CLI has every command and event of §14. Tests: GroupRulesTest, LinkTitlesTest,
+  GroupFeaturesTest, FileReceptionTest, BackupTest.
+- Restored items have a limit of 1,000 of their own: they are older than the rest and would be the first to go. An older deletion
+  that arrives later gives one a new id. A deletion of the new id always counts, because the other clock may be behind.
+- A file for several devices is stored once and goes with the last transfer that needs it. What no transfer needs is deleted at the
+  start: when Android ended Nearclip while it took in a file, half of it used to stay for ever.
+- Received files: only the folder's own name and address are kept, with the time it was chosen. What was complete before stays in
+  Nearclip. The document being written is remembered, so what is left of it goes at the next start. A file the folder does not take
+  although it takes others stays in Nearclip until the next start and does not count as a problem of the folder.
+- Backup: Android's dialog gives access to one file, so the backup cannot be written next to it. An older backup that cannot be
+  opened for writing is left alone. PBKDF2WithHmacSHA256 takes the password as UTF-8 on Android, which GroupFeaturesOnDeviceTest
+  checks with a Korean one.
+- Rules: phones have no switch for copied files, so a rule made here keeps them on unless everything is off, like the Mac's.
+- Titles: a public name whose DNS answer points into the local network is still asked, because only a server with a valid certificate for that name ever sees the
+  request. The host is checked as it is written and as IDN.toASCII gives it: "192.168.0.１" is 192.168.0.1.
+- Images: as history the clip message goes out right before its chunks, because versions before 1.7 lose what is announced beyond 16. An image
+  that is sent again while the first attempt is on its way follows it. A receiver would take the chunks of one for those of the other.
+- Devices that send nonsense (HostileTest): times count from 1 to 2^53 - 1, 20,000 deletions and 1,000 members are kept, eight images of a
+  device are put together at a time, and a deletion that is forgotten at once is not passed on, or it would travel in circles.
+- ReceivedFilesTest and BackupsTest replace the system's providers with ContentResolver.wrap() (Android 10+), which needs no
+  permission and no dialog.
+- Verified: :core:test 144/144; interop with the final CLI 38/38 alone, 56/56 with Swift, 56/56 with C# (§14, files and copied
+  files) and 40/40 with 1.6; "check" failed once with "unreachable" while other suites ran, and passed in the seven runs after it.
+  2,500 items back up in 0.2 s and come back in 0.4 s; 696 MB of images with a heap of 200 MB. spec/backup.py reads the files of the
+  CLI. The device tests of this part passed on the JVM with Robolectric in a copy of the project, where the screens were also looked
+  at: English, German, Spanish, Japanese and Korean, light and dark, letters at 200 %, a tablet and a phone on its side.
+- Not verified: all of it on an emulator or a phone, among it the device tests, the system's dialogs, App lock before a backup,
+  opening a .nearclip file from another app, a memory card or a cloud as the folder, and a real change from Wi-Fi to mobile data.
+
+## Nearclip 1.7: history, images and links (2026-12-25, PROTOCOL §14, DESIGN §9.3 to §9.10, §9.17, §9.18)
+
+- Language models: tessdata_fast at commit 87416418657359cb625c412a48b6e1d6d41c29bd, which eng and kor came from too. The files match
+  the git blobs of that commit. Bytes and SHA-256:
+
+      eng      4113088  7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+      kor      1677415  6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2
+      jpn      2471260  1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d
+      chi_sim  2469156  a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730
+      chi_tra  2366642  529c5b5797d64b126065cd55f2bb4c7fd7b15790798091b1ff259941a829330b
+      spa      2294433  6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464
+      deu      1525436  19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d
+
+  The five new ones add 6.9 MB to the APK. Only the chosen ones are copied to app storage, all seven take 16.9 MB there.
+- Reading text: on 28 pages like those people copy (articles, chats, settings, receipts, photos of them) the search of 1.6 found 42 %
+  of the Korean text, 95 % English, 80 % Japanese and 78 % Chinese. Now it is 92, 100, 90 and 97 %. Four things made the difference.
+  The picture is gray before Tesseract gets it, because it looks at each color by itself and lost yellow chat bubbles. It is read as one
+  column. Vertical writing is not looked for, because even lines of Korean were taken for it. Only lines with a confidence of 60 or
+  more count, so ten photos without text give 0 to 3 invented characters. "Copy text" tries real columns first, for their order.
+- The first language decides for all of them how spaces are read, so an East Asian one goes first and English last. English next to
+  Traditional Chinese costs about 3 % there.
+- Median time for one page on the emulator (Mac with Apple silicon, one thread) with 1, 2 and 7 languages: English 617, 673 and
+  1226 ms, Korean and English mixed 569, 1294 and 2361 ms. OcrTest measures it with -e measure true.
+- Images that 1.6 read as empty are read once more after the update. A wrong text that 1.6 found stays: the first text counts (§13.4).
+- Large view: pictures are decoded at the size of the window, and the visible part again when it is looked at closely, so 100 megapixels
+  are sharp at 800 % without their 400 MB. A text is a TextView that lays out 32,000 characters at a time, because all of 4 MB at
+  once freezes the app for seconds.
+- Android's decoders ignore the EXIF orientation. PhotoOrientation reads it, for thumbnails as well.
+- service call clipboard 4 reads the clipboard in tests, but as the shell user (su 2000): for root Android empties it.
+- Release APK 48.6 MB instead of 40.1. The build machine had no NDK to strip libnctailnet.so, which is 1.1 MB of the difference.
+- Verified on AVD nearclip16k (pixel_9, android-36 google_apis arm64, port 5580) against Swift CLIs and a Kotlin CLI of 1.6: 42 device
+  tests, two of them against a peer of their own, the screens in Korean and English, light and dark, with letters at 200 % and on the
+  side, App lock, hiding from screenshots, titles from the real network in front and in the background, clearing after 3 minutes in
+  front and later after the background, retention with the clock two days ahead, and an update from 1.6.0 to the R8 release.
+  From the part above: a backup and a restore through the system's dialogs with a Korean password, a .nearclip file opened from the
+  Files app, App lock before both, a folder for received files that was away for a while, and a rule that keeps a link from a device.
+- Not verified: clearing the clipboard while instant capture listens (needs Shizuku), TalkBack by ear, Android 8 to 15, a real phone.
+
 

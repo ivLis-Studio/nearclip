@@ -64,6 +64,15 @@
                     android:host="pair"
                     android:scheme="nearclip" />
             </intent-filter>
+            <!-- A backup opened from another app (DESIGN 9.11). Android knows no type for .nearclip, and a content address often lacks
+                 the name of the file, so Nearclip offers itself for files of unknown type and looks into the one it gets. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="application/octet-stream"
+                    android:scheme="content" />
+            </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />

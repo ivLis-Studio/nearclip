@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -46,6 +49,7 @@ import studio.ivlis.nearclip.core.model.ContentKey
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.ImageLocation
 import studio.ivlis.nearclip.core.model.Platform
+import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.TextTools
 import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.store.FileStore
@@ -75,7 +79,6 @@ sealed interface UiMessage {
     data class CopiedFrom(val name: String, val undo: Boolean = false) : UiMessage
     data object Restored : UiMessage
     data class Send(val outcome: SendOutcome) : UiMessage
-    data class Deleted(val ids: Set<String>) : UiMessage
     data object Removed : UiMessage
     data class ImageSaved(val ok: Boolean) : UiMessage
     /** A large image that was shown arriving did not make it (PROTOCOL §6.6). */
@@ -129,9 +132,8 @@ class Nearclip private constructor(val app: Application) {
     }
     private var pairAttempt: PairAttempt? = null
     private var pairStartJob: Job? = null
-    private val _pendingDeletes = MutableStateFlow<Set<String>>(emptySet())
-    val pendingDeletes: StateFlow<Set<String>> = _pendingDeletes.asStateFlow()
-    private val deleteJobs = HashMap<Set<String>, Job>()
+    /** Deleted items and folders, which can still come back for a moment (DESIGN §9.9). */
+    val removals = Removals(scope, ::removalWaitMs, ::makeFinal)
     /** The Tailscale sign-in page was opened and the node is not running yet. */
     private val _tailnetSigningIn = MutableStateFlow(false)
     val tailnetSigningIn: StateFlow<Boolean> = _tailnetSigningIn.asStateFlow()
@@ -184,7 +186,16 @@ class Nearclip private constructor(val app: Application) {
 
     private val pauseTimer = PauseTimer(app, scope) { resumeIfDue() }
     private val battery: BatteryMonitor
-    private val imageReader: ImageTextReader
+    private val textReader: ImageReader
+    /** QR codes in image items (DESIGN §9.8). */
+    val qrCodes: QrCodes
+    private val qrReader: ImageReader
+    private val titleReader: LinkTitleReader
+    private val sweeper: ClipboardSweeper
+    /** Received files go to the user's folder (DESIGN §9.13). */
+    val receivedFiles: ReceivedFiles
+    /** Backup and restore (DESIGN §9.11). */
+    val backups: Backups
 
     init {
         // A pause for a while may have ended while Nearclip was not running (DESIGN §8.4).
@@ -195,14 +206,16 @@ class Nearclip private constructor(val app: Application) {
         val testControl = if (BuildConfig.DEBUG) {
             File(app.filesDir, "tailnet-control.txt").takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
         } else null
+        val store = FileStore(File(app.filesDir, "nearclip"), KeystoreKeyProtector())
         engine = NearclipEngine(
-            FileStore(File(app.filesDir, "nearclip"), KeystoreKeyProtector()),
+            store,
             EngineConfig(
                 platform = Platform.ANDROID,
                 defaultName = DeviceInfo.defaultName(app),
                 model = DeviceInfo.model,
                 appVersion = BuildConfig.VERSION_NAME,
                 retentionDays = s.retentionDays,
+                imageRetentionDays = s.retentionImageDays,
                 syncImages = s.syncImages,
                 liveRetryMs = 60_000,
                 // Phones take copied files only when the user asks, and keep them in the transfer list (PROTOCOL §12.7).
@@ -216,13 +229,22 @@ class Nearclip private constructor(val app: Application) {
         )
         engine.setPaused(s.paused)
         pauseTimer.schedule(s.pausedUntil)
+        engine.setMetered(NetInfo.isMetered(app))
         engine.setRemoteEnabled(s.remoteEnabled)
         engine.setInteractive(false)
         discovery = Discovery(app, engine)
         capture = InstantCapture(app, onChanged = ::onClipboardChanged, onPermissionResult = ::onCapturePermission, log = { engine.log(it) })
         codes = CodeForwarding(this)
         battery = BatteryMonitor(app) { level, charging -> engine.setBattery(level, charging) }
-        imageReader = ImageTextReader(app, engine, scope)
+        // Another device may be reading a new image already, and its result comes here as well (PROTOCOL §13.4).
+        textReader = ImageReader(app, engine, scope, settleMs = 8_000, isUnread = { c, snap -> c.imageText == null && c.groupId == snap.groupId }, read = ::readText)
+        qrCodes = QrCodes(store)
+        qrReader = ImageReader(app, engine, scope, settleMs = 1_000, isUnread = { c, _ -> qrCodes.isUnread(c) }) { qrCodes.read(it, engine.blobFile(it)) }
+        titleReader = LinkTitleReader(engine, PageReader({ app.resources.configuration.locales.let { all -> List(all.size()) { all[it] } } }), scope) { settings.value.linkTitles }
+        sweeper = ClipboardSweeper(clipboard, capture, settings, scope, onCleared = ::onClipboardCleared)
+        sweeper.look()
+        receivedFiles = ReceivedFiles(app, engine, settings, scope)
+        backups = Backups(app, engine, settings, scope)
         Notifications.ensureChannels(app)
         codes.refresh()
         scope.launch { engine.events.collect { onEvent(it) } }
@@ -234,27 +256,36 @@ class Nearclip private constructor(val app: Application) {
                 discovery.update(state.advert, state.visible, state.hasPeers, state.missingPeer)
             }
         }
-        scope.launch { settings.state.map { it.retentionDays }.distinctUntilChanged().collect { engine.setRetention(it) } }
+        scope.launch { settings.state.map { it.retentionDays to it.retentionImageDays }.distinctUntilChanged().collect { (text, images) -> engine.setRetention(text, images) } }
         scope.launch { settings.state.map { it.syncImages }.distinctUntilChanged().collect { engine.setSyncImages(it) } }
         scope.launch { settings.state.map { it.receiveCopiedFiles }.distinctUntilChanged().collect { engine.setReceiveCopiedFiles(it) } }
+        scope.launch { settings.state.map { it.receiveWifi to it.receiveMobile }.distinctUntilChanged().collect { (wifi, mobile) -> engine.setAutoReceive(wifi, mobile) } }
         scope.launch { settings.state.map { it.openLinks }.distinctUntilChanged().collect { engine.setOpensLinks(it) } }
         scope.launch { settings.state.map { it.removePhotoLocation }.distinctUntilChanged().collect { engine.setRemovesPhotoLocation(it) } }
         scope.launch {
-            settings.state.map { it.searchImages }.distinctUntilChanged().collect {
-                engine.setReadsImageText(it)
-                updateImageReader()
+            settings.state.map { it.searchImages to it.ocrLanguages }.distinctUntilChanged().collect { (on, _) ->
+                engine.setReadsImageText(on)
+                textReader.setActive(false)
+                updateImageReaders()
+            }
+        }
+        scope.launch { engine.state.map { snap -> snap.history.mapNotNullTo(HashSet()) { it.sha } }.distinctUntilChanged().collect { qrCodes.keepOnly(it) } }
+        // A folder that is gone leaves nothing behind, so that a new one with its name starts open (DESIGN §9.5).
+        scope.launch {
+            engine.state.map { snap -> snap.history.mapNotNullTo(HashSet()) { c -> c.folder.takeIf { c.pinned } } }.distinctUntilChanged().collect { present ->
+                if (!present.containsAll(settings.value.closedFolders)) settings.update { s -> s.copy(closedFolders = s.closedFolders intersect present) }
             }
         }
         scope.launch { engine.state.map { it.running && !it.paused && it.onlineCount > 0 }.distinctUntilChanged().collect { battery.setWanted(it) } }
         scope.launch { settings.state.collect { updateCaptureWanted() } }
         // The home-screen widget follows history and App lock (DESIGN §7.4).
         scope.launch {
-            combine(engine.state, settings.state.map { it.appLock }.distinctUntilChanged(), pendingDeletes) { snap, locked, hidden ->
-                RecentWidget.content(app, snap, locked, hidden, System.currentTimeMillis())
+            combine(engine.state, settings.state.map { it.appLock }.distinctUntilChanged(), removals.hidden) { snap, locked, hidden ->
+                RecentWidget.content(app, snap, locked, hidden.clips, System.currentTimeMillis())
             }.distinctUntilChanged().collect { RecentWidget.update(app, it) }
         }
         // Wi-Fi ↔ mobile data, new addresses: redial at once and let the embedded node re-bind (PROTOCOL §4.5, §10.4).
-        NetInfo.watch(app) {
+        NetInfo.watch(app, onMetered = { engine.setMetered(it) }) {
             scope.launch {
                 networkJob?.cancel()
                 networkJob = launch {
@@ -294,7 +325,10 @@ class Nearclip private constructor(val app: Application) {
 
     private fun setProcessVisible(visible: Boolean) {
         processVisible.value = visible
-        if (visible) resumeIfDue()
+        if (visible) {
+            resumeIfDue()
+            receivedFiles.retry()
+        }
         engine.setInteractive(visible)
         updateRunning()
     }
@@ -345,21 +379,41 @@ class Nearclip private constructor(val app: Application) {
         if (uiVisible && !wasVisible) lock.onForeground()
         else if (!uiVisible && wasVisible && !changingConfigurations) lock.onBackground()
         updateCaptureWanted()
-        updateImageReader()
-        if (visible) Notifications.cancelPairPrompt(app) else if (!uiVisible) flushDeletes()
+        updateImageReaders()
+        if (visible) Notifications.cancelPairPrompt(app) else if (!uiVisible && !changingConfigurations) removals.finish()
         // The card in the app and the notification outside it show the same transfer.
         val shown = _incoming.value
         if (uiVisible) Notifications.cancelTransfer(app) else if (shown != null) Notifications.transfer(app, deviceName(shown.from), shown)
     }
 
-    /** Images are read for search only while Nearclip is in front (DESIGN §8.6). */
-    private fun updateImageReader() = imageReader.setActive(uiVisible && settings.value.searchImages)
+    /** Images are looked into only while Nearclip is in front (DESIGN §8.6, §9.8). */
+    private fun updateImageReaders() {
+        val readsText = uiVisible && settings.value.searchImages
+        val languages = OcrLanguage.chosen(app, settings.value)
+        if (readsText && languages != settings.languagesRead) {
+            // In other languages, images that had no text may have some (DESIGN §9.17).
+            settings.languagesRead = languages
+            engine.forgetEmptyImageTexts()
+        }
+        textReader.setActive(readsText)
+        qrReader.setActive(uiVisible)
+    }
+
+    private suspend fun readText(image: Clip) {
+        val languages = OcrLanguage.chosen(app, settings.value)
+        // The same picture copied again says the same.
+        val text = engine.state.value.history.firstOrNull { it.sha == image.sha && it.imageText != null }?.imageText
+            ?: engine.blobFile(image).takeIf { it.isFile }?.let { Ocr.recognizeQuietly(app, it, languages) }?.let { Ocr.lines(it).joinToString("\n") }
+            ?: return
+        // Nothing found, and the user chose other languages meanwhile: it is read again in those.
+        if (text.isNotEmpty() || languages == OcrLanguage.chosen(app, settings.value)) engine.storeImageText(text, image.id)
+    }
 
     // ---------------------------------------------------------------- engine events
 
     private fun onEvent(e: EngineEvent) {
         when (e) {
-            is EngineEvent.ClipAdded -> if (!e.local) onIncoming(e)
+            is EngineEvent.ClipAdded -> if (e.local) titleReader.onCopied(e.clip) else onIncoming(e)
             is EngineEvent.Transfer -> onTransfer(e.transfer)
             is EngineEvent.PairPrompt -> if (!uiVisible) Notifications.showPairPrompt(app, e.prompt)
             is EngineEvent.PairPromptDismissed -> Notifications.cancelPairPrompt(app)
@@ -571,10 +625,8 @@ class Nearclip private constructor(val app: Application) {
         stamp?.let { settings.lastClipboardStamp = it }
         remember(if (text != null) ContentKey.text(text) else ContentKey.of(clip), stamp, clip.id, text?.takeIf { it != clip.text })
         if (before != null) offerUndo(before, clip)
-        if (clip.isCode) scope.launch {
-            delay((clip.ts + CODE_OFFER_MS - System.currentTimeMillis()).coerceAtLeast(0))
-            clipboard.clearCode(clip.id, clip.text ?: "", stamp)
-        }
+        if (clip.isCode) sweeper.plan(Secret(clip.id, stamp, clip.ts + CODE_OFFER_MS, isCode = true))
+        else if (clip.isSensitive) planSweep(clip.id, stamp)
         if (announce && uiVisible) _messages.tryEmit(UiMessage.CopiedFrom(sourceName(clip), undo = _replaced.value != null))
         return true
     }
@@ -583,10 +635,28 @@ class Nearclip private constructor(val app: Application) {
     private fun remember(key: String?, stamp: Long?, clip: String? = null, filled: String? = null) {
         held.value = Held(key, stamp, clip, filled)
         _replaced.value = null
+        sweeper.forget()
     }
 
     /** What was read from the clipboard under [key] is this clip in the history. */
-    private fun rememberClip(key: String?, clip: String?) = held.update { if (key != null && it.key == key) it.copy(clip = clip) else it }
+    private fun rememberClip(key: String?, clip: Clip?) {
+        val known = held.updateAndGet { if (key != null && it.key == key) it.copy(clip = clip?.id) else it }
+        // Copied on this phone: the time runs since then (PROTOCOL §14.8).
+        if (key != null && known.key == key && clip?.isSensitive == true) planSweep(null, known.stamp, known.stamp)
+    }
+
+    /** Sensitive text is on the clipboard since [since] and has to go after 3 minutes (PROTOCOL §14.8). */
+    private fun planSweep(mark: String?, stamp: Long?, since: Long? = null) =
+        sweeper.plan(Secret(mark, stamp, (since ?: System.currentTimeMillis()) + ClipboardSweeper.SENSITIVE_MS, isCode = false))
+
+    /** Nearclip took a code or sensitive text off the clipboard. */
+    private fun onClipboardCleared() {
+        remember(null, null)
+        clipboard.stamp()?.let { settings.lastClipboardStamp = it }
+    }
+
+    /** A window of Nearclip got the focus, and with it the clipboard. */
+    fun onFocus() = sweeper.look()
 
     /**
      * Whether the clipboard holds [clip] already. Android hides the clipboard from apps in the background, so without a
@@ -687,7 +757,12 @@ class Nearclip private constructor(val app: Application) {
     /** Whether the clipboard held this already; if not, it is remembered now. */
     private fun stillHeld(key: String, stamp: Long): Boolean {
         val again = key == held.value.key
-        if (again) held.update { it.copy(stamp = stamp, at = System.currentTimeMillis()) } else remember(key, stamp)
+        if (again) {
+            held.update { it.copy(stamp = stamp, at = System.currentTimeMillis()) }
+            sweeper.copiedAgain(stamp)
+        } else {
+            remember(key, stamp)
+        }
         return again
     }
 
@@ -777,14 +852,14 @@ class Nearclip private constructor(val app: Application) {
         if (newest != null && newest.isText && System.currentTimeMillis() - newest.receivedAt < NEWEST_WINDOW_MS &&
             ContentKey.of(newest) == ContentKey.text(text)
         ) {
-            rememberClip(heldKey, newest.id)
+            rememberClip(heldKey, newest)
             return@withContext SendOutcome.AlreadySynced
         }
         engine.start()
         awaitPeers()
         // The HTML still has the original link.
         val result = engine.sendText(text, requestReceipt = requestReceipt, html = if (clean == null) html else null, detectSensitive = settings.value.detectSensitive)
-        rememberClip(heldKey, result.clip?.id)
+        rememberClip(heldKey, result.clip)
         outcome(result)
     }
 
@@ -839,7 +914,7 @@ class Nearclip private constructor(val app: Application) {
             ContentKey.of(newest) == file
         ) {
             announced?.let { engine.cancelImage(it) }
-            if (!again) rememberClip(file, newest?.id)
+            if (!again) rememberClip(file, newest)
             return@withContext SendOutcome.AlreadySynced
         }
         if (bytes.size > NearclipEngine.AUTOMATIC_TRANSFER_LIMIT) {
@@ -853,7 +928,7 @@ class Nearclip private constructor(val app: Application) {
         }
         awaitPeers()
         val result = engine.sendImage(bytes, img.mime, img.width, img.height, id = announced, requestReceipt = requestReceipt)
-        if (clipboardStamp != null) rememberClip(file, result.clip?.id)
+        if (clipboardStamp != null) rememberClip(file, result.clip)
         outcome(result)
     }
 
@@ -929,35 +1004,60 @@ class Nearclip private constructor(val app: Application) {
         for (id in ids) engine.setPinned(id, pinned)
     }
 
-    /** Hides the clips now and deletes them everywhere after the undo window (DESIGN §4.4: 4 s). */
-    fun deleteWithUndo(ids: Set<String>) {
-        if (ids.isEmpty()) return
-        _pendingDeletes.update { it + ids }
-        _messages.tryEmit(UiMessage.Deleted(ids))
-        deleteJobs[ids] = scope.launch {
-            delay(4_500)
-            commitDelete(ids)
+    /** 5 s to undo a deletion (DESIGN §9.9), or as long as the user needs according to Android's accessibility settings. */
+    private fun removalWaitMs(): Long {
+        val wait = Removals.WAIT_MS
+        if (Build.VERSION.SDK_INT < 29) return wait
+        val content = AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS
+        return app.getSystemService(AccessibilityManager::class.java)?.getRecommendedTimeoutMillis(wait.toInt(), content)?.toLong() ?: wait
+    }
+
+    /** Deletes on every device, and returns when the history shows it. */
+    private suspend fun makeFinal(removal: Removal) {
+        when (removal) {
+            is Removal.Items -> {
+                engine.delete(removal.ids)
+                awaitHistory { clips -> clips.none { it.id in removal.ids } }
+            }
+            is Removal.Folder -> {
+                val ids = clipsIn(removal.name)
+                putInFolder(ids, "")
+                awaitHistory { clips -> clips.none { it.folder == removal.name && it.id in ids } }
+            }
         }
     }
 
-    fun undoDelete(ids: Set<String>) {
-        deleteJobs.remove(ids)?.cancel()
-        _pendingDeletes.update { it - ids }
+    private suspend fun awaitHistory(isDone: (List<Clip>) -> Boolean) {
+        withTimeoutOrNull(3_000) { engine.state.first { isDone(it.history) } }
     }
 
-    private suspend fun commitDelete(ids: Set<String>) {
-        deleteJobs.remove(ids)
-        engine.delete(ids)
-        withTimeoutOrNull(3_000) { engine.state.first { snap -> snap.history.none { it.id in ids } } }
-        _pendingDeletes.update { it - ids }
+    // ---------------------------------------------------------------- folders (DESIGN §9.5)
+
+    /** Every clip that carries the name, also one that is not pinned now and would return to the folder (PROTOCOL §14.3). */
+    private fun clipsIn(folder: String): Set<String> = engine.state.value.history.filter { it.folder == folder }.map { it.id }.toSet()
+
+    /** Puts clips into a folder, or out of theirs with an empty name, on every device. */
+    private fun putInFolder(ids: Collection<String>, name: String) {
+        if (ids.isNotEmpty()) engine.setFolder(ids, name)
     }
 
-    private fun flushDeletes() {
-        for ((ids, job) in deleteJobs.toList()) {
-            job.cancel()
-            scope.launch { commitDelete(ids) }
-        }
+    /** "Move to folder": what is not pinned yet is pinned. */
+    fun moveToFolder(ids: Collection<String>, name: String) {
+        // A folder that was just deleted would take these items along.
+        removals.finish()
+        setPinned(ids, true)
+        putInFolder(ids, name)
     }
+
+    fun renameFolder(from: String, to: String) {
+        removals.finish()
+        settings.update { if (from in it.closedFolders) it.copy(closedFolders = it.closedFolders - from + to) else it }
+        putInFolder(clipsIn(from), to)
+    }
+
+    /** Folds a folder up or open, on this device only. */
+    fun setFolderClosed(name: String, closed: Boolean) =
+        settings.update { it.copy(closedFolders = if (closed) it.closedFolders + name else it.closedFolders - name) }
 
     fun saveImage(clip: Clip) {
         scope.launch {
@@ -971,13 +1071,14 @@ class Nearclip private constructor(val app: Application) {
 
     // ---------------------------------------------------------------- 1.4 history (DESIGN §7.1)
 
-    /** Saves a snippet (PROTOCOL §12.4); editing one deletes it everywhere and saves the new text. */
-    suspend fun saveSnippet(text: String, editing: String? = null): Boolean = withContext(Dispatchers.IO) {
+    /** Saves a snippet in a folder, "" for none (PROTOCOL §12.4, §14.3); editing one saves the new text and deletes the old one everywhere. */
+    suspend fun saveSnippet(text: String, editing: String? = null, folder: String = ""): Boolean = withContext(Dispatchers.IO) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return@withContext false
         engine.start()
-        val result = if (editing != null) engine.editSnippet(editing, trimmed) else engine.saveSnippet(trimmed)
-        result.clip != null
+        val saved = (if (editing != null) engine.editSnippet(editing, trimmed) else engine.saveSnippet(trimmed)).clip
+        if (saved != null && saved.folder != folder) putInFolder(listOf(saved.id), folder)
+        saved != null
     }
 
     /**
@@ -986,23 +1087,26 @@ class Nearclip private constructor(val app: Application) {
      */
     suspend fun copyText(clip: Clip): Int? {
         val file = withContext(Dispatchers.IO) { engine.blobFile(clip).takeIf { it.isFile } } ?: return null
-        val text = Ocr.recognize(app, file) ?: return null
+        val text = Ocr.recognize(app, file, OcrLanguage.chosen(app, settings.value)) ?: return null
         val lines = Ocr.lines(text)
         if (lines.isEmpty()) return 0
         return if (copyMade(lines.joinToString("\n"), clip)) lines.size else null
     }
 
     /**
-     * Copies something made from an item on this device only: recognized text, a clean link, a color in another format. Marked as
-     * Nearclip's own write, so it is not sent to the other devices, but not as the item, which says something else.
+     * Copies something made from an item on this device only: recognized text, what a QR code says, a clean link, a color in another
+     * format. Marked as Nearclip's own write, so it is not sent to the other devices, but not as the item, which says something else.
      */
     fun copyMade(text: String, clip: Clip): Boolean {
-        if (!clipboard.writeText(text, "made-" + clip.id)) return false
+        val mark = "made-" + clip.id
+        val sensitive = settings.value.detectSensitive && SensitiveText.detect(text) != null
+        if (!clipboard.writeText(text, mark, sensitive)) return false
         val stamp = clipboard.stamp()
         settings.lastClipboardStamp = stamp ?: settings.lastClipboardStamp
         settings.lastAppliedTs = System.currentTimeMillis()
         engine.noteClipboardWritten()
         remember(null, stamp)
+        if (sensitive) planSweep(mark, stamp)
         return true
     }
 
@@ -1014,15 +1118,26 @@ class Nearclip private constructor(val app: Application) {
      */
     fun copyTogether(clips: List<Clip>) {
         val texts = clips.mapNotNull { filled(it).text }
-        val text = texts.joinToString("\n")
-        if (texts.isEmpty() || !clipboard.writeText(text, "together", sensitive = clips.any { it.isSensitive })) return
+        if (texts.isEmpty() || !copyAsNew(texts.joinToString("\n"), "together", sensitive = clips.any { it.isSensitive })) return
+        _messages.tryEmit(UiMessage.CopiedTogether(texts.size, imagesLeftOut = texts.size < clips.size))
+    }
+
+    /** Puts a text from the app on this clipboard and sends it like something that was just copied. */
+    private fun copyAsNew(text: String, mark: String, sensitive: Boolean): Boolean {
+        if (!clipboard.writeText(text, mark, sensitive)) return false
         val stamp = clipboard.stamp()
         settings.lastClipboardStamp = stamp ?: settings.lastClipboardStamp
         val key = ContentKey.text(text)
         remember(key, stamp)
-        _messages.tryEmit(UiMessage.CopiedTogether(texts.size, imagesLeftOut = texts.size < clips.size))
         scope.launch { sendText(text, heldKey = key) }
+        return true
     }
+
+    // ---------------------------------------------------------------- 1.7 (DESIGN §9)
+
+    /** A part of an item, copied in the large view (DESIGN §9.3): a new copy like any other, for the other devices too. */
+    fun copyPart(text: String): Boolean =
+        text.isNotEmpty() && copyAsNew(text, "part", settings.value.detectSensitive && SensitiveText.detect(text) != null)
 
     /** "Open on…" (DESIGN §8.1): a connected device opens the link, or says why not. */
     fun openOn(url: String, peer: String) {
@@ -1055,7 +1170,7 @@ class Nearclip private constructor(val app: Application) {
     }
 
     fun widgetContent(): RecentWidget.Content =
-        RecentWidget.content(app, engine.state.value, settings.value.appLock, pendingDeletes.value, System.currentTimeMillis())
+        RecentWidget.content(app, engine.state.value, settings.value.appLock, removals.hidden.value.clips, System.currentTimeMillis())
 
     suspend fun storageUsage(): StorageUsage = withContext(Dispatchers.IO) { engine.storageUsage() }
 

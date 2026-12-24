@@ -305,7 +305,6 @@
     <string name="connected_same_network">已连接 · 同一网络</string>
     <string name="connected_remote">已连接 · 远程</string>
     <string name="section_history">历史记录</string>
-    <string name="keep_history">历史记录保留时长</string>
     <string name="retention_1">1 天</string>
     <string name="retention_7">7 天</string>
     <string name="retention_30">30 天</string>
@@ -344,9 +343,6 @@
     </plurals>
     <plurals name="sent_to_devices">
         <item quantity="other">等待发送到 %d 台设备</item>
-    </plurals>
-    <plurals name="deleted_clips">
-        <item quantity="other">已删除 %d 条内容</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="other">%d 分钟前</item>
@@ -501,7 +497,6 @@
     <string name="copy_together">一起复制</string>
     <string name="copied_together">已一起复制 %1$s 项</string>
     <string name="images_left_out">图片未包含在内。</string>
-    <string name="delete_selected_title">要从所有设备删除所选的 %1$s 项吗？</string>
     <string name="clipboard_undo">撤销</string>
     <string name="clipboard_replaced">%1$s 替换了你的剪贴板</string>
     <string name="clipboard_restored">已恢复之前复制的内容</string>
@@ -642,4 +637,6 @@
     <string name="ocr_languages_info">读取这些语言的文字。选择越多，耗时越长。</string>
     <string name="setting_clear_sensitive">同时从剪贴板清除</string>
     <string name="setting_clear_sensitive_info">复制 3 分钟后清除；如果期间复制了其他内容则保留。</string>
+    <string name="file_open_failed">无法打开文件。</string>
+    <string name="restore_incomplete">未能恢复全部内容。请检查可用存储空间，然后重试。</string>
 </resources>

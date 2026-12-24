@@ -45,7 +45,9 @@ class SendActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && intent.action == ACTION_SEND_CLIPBOARD && !started) {
+        if (!hasFocus) return
+        runtime.onFocus()
+        if (intent.action == ACTION_SEND_CLIPBOARD && !started) {
             run { runtime.sendFromClipboard() }
         }
     }

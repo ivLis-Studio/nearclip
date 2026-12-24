@@ -305,7 +305,6 @@
     <string name="connected_same_network">Verbunden · Gleiches Netzwerk</string>
     <string name="connected_remote">Verbunden · Fernverbindung</string>
     <string name="section_history">Verlauf</string>
-    <string name="keep_history">Verlauf behalten</string>
     <string name="retention_1">1 Tag</string>
     <string name="retention_7">7 Tage</string>
     <string name="retention_30">30 Tage</string>
@@ -347,10 +346,6 @@
     <plurals name="sent_to_devices">
         <item quantity="one">In Warteschlange für %d Gerät</item>
         <item quantity="other">In Warteschlange für %d Geräte</item>
-    </plurals>
-    <plurals name="deleted_clips">
-        <item quantity="one">Clip gelöscht</item>
-        <item quantity="other">%d Clips gelöscht</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="one">vor %d Min.</item>
@@ -510,7 +505,6 @@
     <string name="copy_together">Zusammen kopieren</string>
     <string name="copied_together">Zusammen kopiert: %1$s</string>
     <string name="images_left_out">Bilder wurden ausgelassen.</string>
-    <string name="delete_selected_title">Ausgewählte Einträge von allen Geräten löschen? (%1$s)</string>
     <string name="clipboard_undo">Rückgängig</string>
     <string name="clipboard_replaced">%1$s hat deine Zwischenablage ersetzt</string>
     <string name="clipboard_restored">Deine vorherige Kopie ist wieder da</string>
@@ -651,4 +645,6 @@
     <string name="ocr_languages_info">Nearclip liest Text in diesen Sprachen. Mehr Sprachen dauern länger.</string>
     <string name="setting_clear_sensitive">Auch aus der Zwischenablage löschen</string>
     <string name="setting_clear_sensitive_info">3 Minuten nach dem Kopieren, außer du hast inzwischen etwas anderes kopiert.</string>
+    <string name="file_open_failed">Datei konnte nicht geöffnet werden.</string>
+    <string name="restore_incomplete">Es wurde nicht alles wiederhergestellt. Prüfe den freien Speicherplatz und versuche es erneut.</string>
 </resources>

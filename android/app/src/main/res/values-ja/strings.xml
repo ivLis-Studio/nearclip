@@ -305,7 +305,6 @@
     <string name="connected_same_network">接続済み · 同じネットワーク</string>
     <string name="connected_remote">接続済み · リモート</string>
     <string name="section_history">履歴</string>
-    <string name="keep_history">履歴の保存期間</string>
     <string name="retention_1">1日</string>
     <string name="retention_7">7日</string>
     <string name="retention_30">30日</string>
@@ -344,9 +343,6 @@
     </plurals>
     <plurals name="sent_to_devices">
         <item quantity="other">%d台のデバイスへの送信を待機中</item>
-    </plurals>
-    <plurals name="deleted_clips">
-        <item quantity="other">%d件のクリップを削除しました</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="other">%d分前</item>
@@ -501,7 +497,6 @@
     <string name="copy_together">まとめてコピー</string>
     <string name="copied_together">%1$s件をまとめてコピーしました</string>
     <string name="images_left_out">画像は含まれていません。</string>
-    <string name="delete_selected_title">選択した%1$s件をすべてのデバイスから削除しますか？</string>
     <string name="clipboard_undo">元に戻す</string>
     <string name="clipboard_replaced">%1$sからのコピーでクリップボードが置き換わりました</string>
     <string name="clipboard_restored">前にコピーした内容に戻しました</string>
@@ -642,4 +637,6 @@
     <string name="ocr_languages_info">選んだ言語の文字を読み取ります。多く選ぶほど時間がかかります。</string>
     <string name="setting_clear_sensitive">クリップボードからも消去</string>
     <string name="setting_clear_sensitive_info">コピーから3分後に消去します。その間に別のものをコピーした場合はそのままです。</string>
+    <string name="file_open_failed">ファイルを開けませんでした。</string>
+    <string name="restore_incomplete">一部の項目を復元できませんでした。空き容量を確認してから、もう一度お試しください。</string>
 </resources>

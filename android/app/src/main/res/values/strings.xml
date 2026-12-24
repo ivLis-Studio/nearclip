@@ -306,7 +306,6 @@
     <string name="connected_same_network">Connected · Same network</string>
     <string name="connected_remote">Connected · Remote</string>
     <string name="section_history">History</string>
-    <string name="keep_history">Keep history for</string>
     <string name="retention_1">1 day</string>
     <string name="retention_7">7 days</string>
     <string name="retention_30">30 days</string>
@@ -348,10 +347,6 @@
     <plurals name="sent_to_devices">
         <item quantity="one">Queued for %d device</item>
         <item quantity="other">Queued for %d devices</item>
-    </plurals>
-    <plurals name="deleted_clips">
-        <item quantity="one">Clip deleted</item>
-        <item quantity="other">%d clips deleted</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="one">%d min ago</item>
@@ -512,7 +507,6 @@
     <string name="copy_together">Copy together</string>
     <string name="copied_together">Copied together: %1$s</string>
     <string name="images_left_out">Images were left out.</string>
-    <string name="delete_selected_title">Delete the selected items from all devices? (%1$s)</string>
     <string name="clipboard_undo">Undo</string>
     <string name="clipboard_replaced">%1$s replaced your clipboard</string>
     <string name="clipboard_restored">Your earlier copy is back</string>
@@ -653,4 +647,6 @@
     <string name="ocr_languages_info">Nearclip reads text in these languages. More languages take longer.</string>
     <string name="setting_clear_sensitive">Clear them from the clipboard too</string>
     <string name="setting_clear_sensitive_info">3 minutes after copying, unless you copied something else.</string>
+    <string name="file_open_failed">Couldn’t open the file.</string>
+    <string name="restore_incomplete">Not everything was restored. Check the available storage, then try again.</string>
 </resources>
