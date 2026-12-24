@@ -281,7 +281,7 @@ internal sealed class AppHost
             case "merge":
                 var merge = parts[0] == "merge";
                 ShowPairPrompt(new PairPrompt("00000000-0000-4000-8000-000000000000", parts.Length > 1 ? parts[1] : "Pixel 9", "android", "231291",
-                    merge, merge ? ["Galaxy S25"] : null), preview: true);
+                    merge, merge ? new[] { "Galaxy S25" } : null), preview: true);
                 break;
         }
     }
@@ -388,6 +388,9 @@ internal sealed class AppHost
     {
         if (Flyout is { IsOpen: false }) Flyout.ToggleNearTray(_tray.Bounds());
     }
+
+    /// <summary>The history opened or closed, in the corner where the toasts are.</summary>
+    public void HistoryMoved() => _toast?.HistoryMoved();
 
     /// <summary>Inviter side of code pairing: a dialog in the Add-device window, or a small always-on-top window.</summary>
     void ShowPairPrompt(PairPrompt prompt) => ShowPairPrompt(prompt, preview: false);

@@ -60,7 +60,6 @@ public sealed partial class FlyoutWindow : Window
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
         WindowHelper.SetIcon(this);
-        WindowHelper.UseBackdrop(this);
         WindowHelper.SetCorner(this, Native.DWMWCP_ROUND);
         AppWindow.Closing += (_, e) => { e.Cancel = true; Hide(); };
         Activated += (_, e) =>
@@ -79,6 +78,7 @@ public sealed partial class FlyoutWindow : Window
         ToolTipService.SetToolTip(PickDelete, Loc.S("DeleteEverywhere"));
         AutomationProperties.SetName(PickCancel, Loc.S("Cancel"));
         ToolTipService.SetToolTip(PickCancel, Loc.S("Cancel"));
+        ResumeButton.SetWrappingText(Loc.S("Resume"));
         AutomationProperties.SetAcceleratorKey(UndoButton, "Ctrl+Z");
         ToolTipService.SetToolTip(UndoButton, "Ctrl+Z");
         foreach (var choice in PauseChoices()) MenuPause.Items.Add(choice);
@@ -120,11 +120,13 @@ public sealed partial class FlyoutWindow : Window
         _openedByShortcut = false;
         _previousForeground = IntPtr.Zero;
         var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
-        int w = (int)(LogicalWidth * scale), h = (int)(LogicalHeight * scale), gap = (int)(12 * scale);
+        var growth = WindowHelper.Growth;
+        int w = (int)(LogicalWidth * growth * scale), h = (int)(LogicalHeight * growth * scale), gap = (int)(12 * scale);
         Native.POINT anchor;
         if (icon is { } r) anchor = new Native.POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
         else Native.GetCursorPos(out anchor);
         var area = Native.MonitorInfoFor(anchor).rcWork;
+        w = Math.Min(w, area.Width - 2 * gap);
         h = Math.Min(h, area.Height - 2 * gap);
         var abd = new Native.APPBARDATA { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.APPBARDATA>() };
         Native.SHAppBarMessage(Native.ABM_GETTASKBARPOS, ref abd);
@@ -159,7 +161,9 @@ public sealed partial class FlyoutWindow : Window
         _previousForeground = Native.GetForegroundWindow();
         var area = WindowHelper.WorkAreaAtCursor();
         var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
-        int w = (int)(LogicalWidth * scale), h = Math.Min((int)(LogicalHeight * scale), area.Height - (int)(24 * scale));
+        var growth = WindowHelper.Growth;
+        var gap = (int)(24 * scale);
+        int w = Math.Min((int)(LogicalWidth * growth * scale), area.Width - gap), h = Math.Min((int)(LogicalHeight * growth * scale), area.Height - gap);
         Present(new RectInt32(area.Left + (area.Width - w) / 2, area.Top + (area.Height - h) / 2, w, h), fromBelow: false);
     }
 
@@ -175,6 +179,7 @@ public sealed partial class FlyoutWindow : Window
         AppWindow.Show();
         Activate();
         Native.SetForegroundWindow(WindowHelper.Hwnd(this));
+        Host.HistoryMoved();
         Animate(fromBelow);
         if (Model.IsLocked) UnlockButton.Focus(FocusState.Programmatic);
         else
@@ -211,6 +216,7 @@ public sealed partial class FlyoutWindow : Window
     {
         if (!AppWindow.IsVisible) return;
         AppWindow.Hide();
+        Host.HistoryMoved();
         DropOverlay.Visibility = Visibility.Collapsed;
         EndPicking();
         Model.HistoryHidden();
@@ -298,20 +304,24 @@ public sealed partial class FlyoutWindow : Window
         MenuResume.Visibility = paused ? Visibility.Visible : Visibility.Collapsed;
         PausedBar.Title = Model.PausedText;
         PausedBar.Message = Model.IsPausedForAWhile ? "" : Loc.S("Paused_Body");
-        PausedBar.IsOpen = paused;
-        if (Model.Replaced is { } replaced) ReplacedBar.Message = Loc.F("ClipboardReplaced", replaced.Device);
-        ReplacedBar.IsOpen = Model.Replaced is not null;
+        Open(PausedBar, paused);
+        if (Model.Replaced is { } replaced) ReplacedText.Text = Loc.F("ClipboardReplaced", replaced.Device);
+        ReplacedBar.Visibility = Model.Replaced is null ? Visibility.Collapsed : Visibility.Visible;
         if (Model.Notice is { } n)
         {
             NoticeBar.Message = n.Text;
             NoticeBar.Severity = n.Tone switch { NoticeTone.Warning => InfoBarSeverity.Warning, NoticeTone.Success => InfoBarSeverity.Success, _ => InfoBarSeverity.Informational };
-            NoticeBar.IsOpen = true;
         }
-        else
-        {
-            NoticeBar.IsOpen = false;
-        }
+        NoticeCard.Visibility = Model.Notice is null ? Visibility.Collapsed : Visibility.Visible;
+        NoticeBar.IsOpen = Model.Notice is not null;
         BuildDeviceStack();
+    }
+
+    /// <summary>A bar that is only closed still takes up its margin.</summary>
+    static void Open(InfoBar bar, bool open)
+    {
+        bar.IsOpen = open;
+        bar.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void BuildDeviceStack()
@@ -413,6 +423,8 @@ public sealed partial class FlyoutWindow : Window
     {
         var ctrl = Down(VirtualKey.Control);
         var focused = FocusManager.GetFocusedElement(Content.XamlRoot);
+        // An open menu has keys of its own, which come by here first.
+        if (focused is MenuFlyoutItemBase or MenuFlyoutPresenter) return;
         var inSearch = focused is TextBox;
         if (Model.IsLocked)
         {
@@ -425,6 +437,9 @@ public sealed partial class FlyoutWindow : Window
         if (_keepOpen) return;
         // A button reached with Tab is pressed.
         if (e.Key is VirtualKey.Enter or VirtualKey.Space && focused is ButtonBase { FocusState: FocusState.Keyboard }) return;
+        // The search follows a moment after the last letter. A key pressed before that already means what was typed.
+        if (focused is TextBox search && (ctrl || e.Key is VirtualKey.Enter or VirtualKey.Down or VirtualKey.Up or VirtualKey.Delete || (Picking && e.Key == VirtualKey.Space)))
+            Find(search.Text);
         var selected = List.SelectedItem as ClipItem;
         switch (e.Key)
         {
@@ -498,9 +513,12 @@ public sealed partial class FlyoutWindow : Window
         if (!Picking && i >= 0 && i < _flat.Count) CopyItem(_flat[i]);
     }
 
-    void Search_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    void Search_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => Find(sender.Text ?? "");
+
+    void Find(string query)
     {
-        _query = sender.Text ?? "";
+        if (query == _query) return;
+        _query = query;
         Refresh();
         SelectFirst();
     }
@@ -723,7 +741,8 @@ public sealed partial class FlyoutWindow : Window
         {
             XamlRoot = Content.XamlRoot,
             RequestedTheme = ((FrameworkElement)Content).ActualTheme,
-            Content = new TextBlock { Text = Loc.F("DeleteSelectedTitle", items.Count), TextWrapping = TextWrapping.Wrap },
+            // A plain text as the title ends after two lines.
+            Title = new TextBlock { Text = Loc.F("DeleteSelectedTitle", items.Count), TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = Loc.S("Delete"),
             CloseButtonText = Loc.S("Cancel"),
             DefaultButton = ContentDialogButton.Close,
@@ -743,11 +762,14 @@ public sealed partial class FlyoutWindow : Window
         Search.Focus(FocusState.Programmatic);
     }
 
-    /// <summary>The menu key on a row. The menu belongs to the row's content, which does not have the focus.</summary>
+    /// <summary>A right click, a long press or the menu key on a row.</summary>
     void List_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
     {
-        if (e.TryGetPosition(sender, out _) || e.OriginalSource is not ListViewItem { ContentTemplateRoot: ClipRowView { ContextFlyout: { } menu } row }) return;
-        menu.ShowAt(row);
+        var node = e.OriginalSource as DependencyObject;
+        while (node is not (null or ListViewItem)) node = VisualTreeHelper.GetParent(node);
+        if (node is not ListViewItem { Content: ClipItem item } row) return;
+        if (e.TryGetPosition(row, out var pointer)) ClipMenu.For(item).ShowAt(row, pointer);
+        else ClipMenu.For(item).ShowAt(row);
         e.Handled = true;
     }
 

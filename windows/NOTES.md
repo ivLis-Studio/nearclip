@@ -316,12 +316,31 @@ Verified on the Mac:
   Win32 and real engines on 127.0.0.1: undo, ways to copy, links, snippets, selecting with keys and clicks, pause, image text,
   connection check.
 
-To look at on Windows, as none of it has been on a screen:
+Seen on Windows Server 2025 (x64 Debug, hosted runner, `tools/acceptance/windows_ci.py`, 2026-12-24). It has Segoe Fluent Icons
+and Segoe UI Variable, shows Mica as a plain color, and recognizes English text only. Found and fixed there:
 
-- Pairing prompt: `--show prompt:<long name>` and `--show merge:<long name>`, German, text size 200 %, 100–200 % scaling.
-- Undo toast (420 wide) and the notices in the history; the selection bar in one and in two lines; check marks in the rows.
-- Ctrl+click, Shift+click and the menu key on a row; whether typing goes to the search after a click in the list.
-- QR window, connection check, snippet buttons at the cursor, dark mode and high contrast of all of these.
-- Hide in screen sharing in a real call or recording, menus included. Battery saver, waking from sleep during a timed pause,
-  the .ics file in Outlook and the Windows calendar, Windows.Media.Ocr in the background.
+- A MenuFlyout whose `Items` are replaced in `Opening` shows its new entries the second time, but clicks on them do nothing. The
+  menu of a row is a new one each time (`List_ContextRequested`).
+- `Root_PreviewKeyDown` also gets the keys of an open menu: Esc closed the history and the arrows moved the list. It leaves them
+  alone while the focus is in a menu.
+- PointerExited does not always come after a click on a button that disappears. The toast stayed for good after Undo, so it asks
+  for the position of the pointer when its time is up.
+- A click on a toast button also reaches `Root_Tapped` afterwards, when the kind of the toast has changed already: Copy on a code
+  opened the history.
+- The frame of a borderless window is 16 × 8, mostly invisible. The toast counted 2 for it and cut off the lower edge of its
+  buttons.
+- A closed InfoBar still takes up its margin. At 360 wide it puts its button below the text.
+- The AutoSuggestBox reports a change a moment after the last letter. Enter right after typing copied the item selected before.
+- Text size 200 % was drawn into windows of the usual size. They grow with it now, up to 1.5 times (`WindowHelper.Growth`).
+- A Mica backdrop fades to the new theme when its window shows: windows flashed white in dark mode. A hidden window gets a new
+  backdrop with the theme.
+- A contrast theme calls `OnDefaultSystemBackdropConfigurationChanged`, whose base method throws. The toast also stayed white.
+- Nothing in the QR window had the focus, so Esc did not close it. Done takes the focus once it is loaded.
+
+Still open, as the runner cannot show it: dragging rows out and dropping things on the history (no drag began there, where
+everything runs as an administrator), Hide in screen sharing in a real call or recording (screenshots leave the windows and
+their menus out), battery saver,
+a PC with a battery, waking from sleep during a timed pause, no network at all, the .ics file in a calendar app (the file is
+right; the runner has no app for it), text recognition in other languages than English, Windows Hello, Mica, 200 % scaling
+(the runner offers up to 175 %, 150 % was seen), Windows 10 and ARM64.
 

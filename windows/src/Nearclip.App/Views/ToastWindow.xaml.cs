@@ -24,7 +24,6 @@ public sealed partial class ToastWindow : Window
     enum Kind { None, Copied, Received, Transfer, Failed, Code, Restored, Opened }
 
     readonly DispatcherTimerLike _timer;
-    bool _hover;
     Kind _kind;
     string? _transferId;
     /// <summary>A transfer the user clicked away: its progress no longer brings the toast back (its arrival still does).</summary>
@@ -153,7 +152,7 @@ public sealed partial class ToastWindow : Window
         NotNowButton.Content = Loc.S("Toast_NotNow");
         _kind = Kind.Code;
         _transferId = null;
-        Present(TitleText.Text + " " + CodeText.Text, TimeSpan.FromMilliseconds(Math.Clamp(sc.Clip.Ts + 180_000 - Clock.NowMs(), 1, 60_000)), MeasureHeight());
+        Present(TitleText.Text + " " + CodeText.Text, TimeSpan.FromMilliseconds(Math.Clamp(sc.Clip.Ts + 180_000 - Clock.NowMs(), 1, 60_000)));
     }
 
     /// <summary>Copy on a code offer: the code goes to this PC's clipboard, and the toast says so.</summary>
@@ -195,14 +194,6 @@ public sealed partial class ToastWindow : Window
         ThumbBorder.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>The height the content needs at the toast's width (the title can wrap).</summary>
-    double MeasureHeight(double width = ToastWidth)
-    {
-        const int border = 2; // the window has a thin one
-        Root.Measure(new Windows.Foundation.Size(width - 2 * border, double.PositiveInfinity));
-        return Math.Max(62, Math.Ceiling(Root.DesiredSize.Height) + border);
-    }
-
     void OfferUndo(StoredClip? sc)
     {
         _undo = sc;
@@ -233,7 +224,7 @@ public sealed partial class ToastWindow : Window
         ProgressRow.Visibility = Visibility.Collapsed;
         ThumbBorder.Visibility = Visibility.Collapsed;
         _kind = Kind.Restored;
-        Present(TitleText.Text, TimeSpan.FromSeconds(2.5), MeasureHeight());
+        Present(TitleText.Text, TimeSpan.FromSeconds(2.5));
         Narration.Say(TitleText, TitleText.Text);
     }
 
@@ -285,8 +276,7 @@ public sealed partial class ToastWindow : Window
         {
             OfferUndo(sc);
             AllowTwoLines();
-            var width = UndoWidth * Math.Min(WindowHelper.TextScale, 1.4);
-            Present(name, TimeSpan.FromSeconds(5), MeasureHeight(width), width);
+            Present(name, TimeSpan.FromSeconds(5), UndoWidth * WindowHelper.Growth);
             name += ". " + Loc.S("ClipboardUndo");
         }
         else Present(name, TimeSpan.FromSeconds(2.5));
@@ -314,14 +304,18 @@ public sealed partial class ToastWindow : Window
     const double ToastWidth = 340;
     /// <summary>With the Undo button.</summary>
     const double UndoWidth = 420;
+    const double MinHeight = 62;
+    double _width, _height;
 
-    void Present(string accessibleName, TimeSpan? hideAfter, double height = 62, double width = ToastWidth)
+    /// <summary>Shows the toast at this width, as high as its content needs.</summary>
+    void Present(string accessibleName, TimeSpan? hideAfter, double width = ToastWidth)
     {
         AutomationProperties.SetName(Root, accessibleName);
-        var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
-        var area = WindowHelper.WorkAreaAtCursor();
-        int w = (int)(width * scale), h = (int)(height * scale), gap = (int)(12 * scale);
-        AppWindow.MoveAndResize(new RectInt32(area.Right - w - gap, area.Bottom - h - gap, w, h));
+        var frame = WindowHelper.Frame(this);
+        Root.Measure(new Windows.Foundation.Size(width - frame.Width, double.PositiveInfinity));
+        (_width, _height) = (width, Math.Max(MinHeight, Math.Ceiling(Root.DesiredSize.Height) + frame.Height + 1));
+        Root.InvalidateMeasure();
+        Place();
         if (!AppWindow.IsVisible)
         {
             AppWindow.Show(false);
@@ -345,6 +339,30 @@ public sealed partial class ToastWindow : Window
         if (hideAfter is { } d) _timer.Restart(d); else _timer.Stop();
     }
 
+    /// <summary>In the corner above the taskbar, or above the history when that is open there.</summary>
+    void Place()
+    {
+        var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
+        var area = WindowHelper.WorkAreaAtCursor();
+        int w = (int)(_width * scale), h = (int)(_height * scale), gap = (int)(12 * scale);
+        int x = area.Right - w - gap, y = area.Bottom - h - gap;
+        if (AppHost.Current.Flyout is { IsOpen: true, AppWindow: { } history })
+        {
+            var above = history.Position.Y - gap - h;
+            var covers = x < history.Position.X + history.Size.Width && x + w > history.Position.X && y < history.Position.Y + history.Size.Height;
+            if (covers && above >= area.Top) y = above;
+        }
+        AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
+    }
+
+    /// <summary>The history opened or closed. It shows what a notice says, so only a code and a running transfer stay.</summary>
+    internal void HistoryMoved()
+    {
+        if (!AppWindow.IsVisible) return;
+        if (AppHost.Current.Flyout is { IsOpen: true } && _kind is not (Kind.Code or Kind.Transfer)) Dismiss();
+        else Place();
+    }
+
     async Task LoadThumb(StoredClip sc)
     {
         var img = await Thumbnails.GetAsync(sc.Id, AppHost.Current.Node.BlobPath(sc.Id), 96);
@@ -355,26 +373,35 @@ public sealed partial class ToastWindow : Window
 
     void HideIfIdle()
     {
-        if (_code is { } code && code.Clip.IsExpired(Clock.NowMs())) _hover = false;
-        if (_hover) { _timer.Restart(TimeSpan.FromSeconds(1)); return; }
+        var expired = _code is { } code && code.Clip.IsExpired(Clock.NowMs());
+        if (PointerIsOver && !expired) { _timer.Restart(TimeSpan.FromSeconds(1)); return; }
         _kind = Kind.None;
         _code = null;
         AppWindow.Hide();
     }
 
-    void Root_PointerEntered(object sender, PointerRoutedEventArgs e) => _hover = true;
-
-    void Root_PointerExited(object sender, PointerRoutedEventArgs e) => _hover = false;
+    /// <summary>Asked for when the time is up: PointerExited does not always come after a click on a button that goes away.</summary>
+    bool PointerIsOver
+    {
+        get
+        {
+            Native.GetCursorPos(out var pointer);
+            int x = pointer.X - AppWindow.Position.X, y = pointer.Y - AppWindow.Position.Y;
+            return x >= 0 && y >= 0 && x < AppWindow.Size.Width && y < AppWindow.Size.Height;
+        }
+    }
 
     void Root_Tapped(object sender, TappedRoutedEventArgs e)
     {
+        // A button's own click comes by here afterwards.
+        var source = e.OriginalSource as DependencyObject;
+        if (IsWithin(source, UndoButton) || IsWithin(source, CodeButtons)) return;
         if (_kind == Kind.Code)
         {
             // Clicking a code offer anywhere but its buttons copies it, like Copy.
-            if (!IsWithin(e.OriginalSource as DependencyObject, CodeButtons)) CopyCode();
+            CopyCode();
             return;
         }
-        if (IsWithin(e.OriginalSource as DependencyObject, UndoButton)) return;
         if (_kind == Kind.Transfer) _dismissedTransfer = _transferId;
         Dismiss();
         AppHost.Current.ToastClicked();

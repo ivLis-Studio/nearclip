@@ -11,6 +11,8 @@ internal sealed partial class ActiveMicaBackdrop : SystemBackdrop
 {
     MicaController? _controller;
     SystemBackdropConfiguration? _config;
+    /// <summary>What a plain Mica would use here. Windows keeps it up to date.</summary>
+    SystemBackdropConfiguration? _default;
     FrameworkElement? _root;
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop connectedTarget, XamlRoot xamlRoot)
@@ -18,8 +20,10 @@ internal sealed partial class ActiveMicaBackdrop : SystemBackdrop
         base.OnTargetConnected(connectedTarget, xamlRoot);
         if (!MicaController.IsSupported()) return;
         _config = new SystemBackdropConfiguration { IsInputActive = true };
+        _default = GetDefaultSystemBackdropConfiguration(connectedTarget, xamlRoot);
         _root = xamlRoot.Content as FrameworkElement;
         UpdateTheme();
+        FollowContrast();
         if (_root is not null) _root.ActualThemeChanged += (_, _) => UpdateTheme();
         _controller = new MicaController { Kind = MicaKind.Base };
         _controller.SetSystemBackdropConfiguration(_config);
@@ -36,6 +40,17 @@ internal sealed partial class ActiveMicaBackdrop : SystemBackdrop
             _ => SystemBackdropTheme.Default,
         };
     }
+
+    /// <summary>Contrast themes have a background color of their own.</summary>
+    void FollowContrast()
+    {
+        if (_config is null || _default is null) return;
+        _config.IsHighContrast = _default.IsHighContrast;
+        _config.HighContrastBackgroundColor = _default.HighContrastBackgroundColor;
+    }
+
+    /// <summary>Not passed on: the base method throws at the call that comes when a contrast theme is turned on or off.</summary>
+    protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot) => FollowContrast();
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
     {

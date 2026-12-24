@@ -60,7 +60,7 @@ internal sealed class ConnectionCheckDialog
         running.Children.Add(new ProgressRing { IsActive = true, Width = 18, Height = 18 });
         running.Children.Add(new TextBlock { Text = Loc.S("CheckRunning"), Style = Themed.Style("TextSecondary"), VerticalAlignment = VerticalAlignment.Center });
         _list.Children.Add(running);
-        IReadOnlyList<CheckFinding>? findings = null;
+        List<CheckFinding>? findings = null;
         try { findings = await Model.CheckConnectionAsync(); }
         catch (Exception e) { Log.Write("connection check: " + e); }
         _running = false;

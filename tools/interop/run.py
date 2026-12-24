@@ -42,7 +42,7 @@ def detect():
             found["kotlin"] = shlex.quote(p); break
     for path in ["windows/artifacts/cli/Nearclip.Cli", "windows/src/Nearclip.Cli/bin/Release/net10.0/Nearclip.Cli",
                  "windows/src/Nearclip.Cli/bin/Debug/net10.0/Nearclip.Cli"]:
-        p = os.path.join(ROOT, path)
+        p = os.path.join(ROOT, path) + (".exe" if os.name == "nt" else "")
         if os.path.exists(p):
             found["dotnet"] = shlex.quote(p); break
     return found
@@ -60,11 +60,11 @@ class Peer:
         self.start()
 
     def start(self):
-        args = f"{self.cmd} --state {shlex.quote(self.state)} --name {shlex.quote(self.name)} --port {self.listen}"
+        args = shlex.split(self.cmd) + ["--state", self.state, "--name", self.name, "--port", str(self.listen)]
         if self.tailnet:
-            args += f" --tailnet {shlex.quote(os.path.join(self.state, 'tailnet'))} --tailnet-control {shlex.quote(control_url())}"
-        self.proc = subprocess.Popen(args, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, text=True, bufsize=1)
+            args += ["--tailnet", os.path.join(self.state, "tailnet"), "--tailnet-control", control_url()]
+        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, encoding="utf-8", bufsize=1)
         threading.Thread(target=self._read, args=(self.proc.stdout, False), daemon=True).start()
         threading.Thread(target=self._read, args=(self.proc.stderr, True), daemon=True).start()
         ready = self.expect("ready", lambda e: e.get("ev") == "ready", timeout=60)

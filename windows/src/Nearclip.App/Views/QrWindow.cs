@@ -35,7 +35,6 @@ internal sealed class QrWindow : Window
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
         WindowHelper.SetIcon(this);
-        WindowHelper.UseBackdrop(this);
         WindowHelper.SetCorner(this, Native.DWMWCP_ROUND);
 
         var scale = WindowHelper.Scale(this);
@@ -60,14 +59,19 @@ internal sealed class QrWindow : Window
         });
         _done.Click += (_, _) => Dismiss();
         content.Children.Add(_done);
-        content.KeyDown += (_, e) =>
+        content.Loaded += (_, _) =>
+        {
+            WindowHelper.FitToContent(this, _width);
+            _done.Focus(FocusState.Programmatic); // it cannot take the focus before
+        };
+        var root = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        root.KeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Escape) return;
             e.Handled = true;
             Dismiss();
         };
-        content.Loaded += (_, _) => WindowHelper.FitToContent(this, _width);
-        Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Content = root;
         Activated += (_, e) =>
         {
             if (e.WindowActivationState == WindowActivationState.Deactivated && DateTime.UtcNow - _shownAt > TimeSpan.FromMilliseconds(300)) Dismiss();
@@ -79,7 +83,6 @@ internal sealed class QrWindow : Window
         WindowHelper.FitToContent(this, _width);
         _shownAt = DateTime.UtcNow;
         WindowHelper.BringToFront(this);
-        _done.Focus(FocusState.Programmatic);
     }
 
     public void Dismiss()

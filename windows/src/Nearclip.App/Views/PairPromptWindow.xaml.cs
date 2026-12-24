@@ -72,7 +72,7 @@ public sealed partial class PairPromptWindow : Window
         Root.Loaded += (_, _) => Fit();
     }
 
-    void Fit() => WindowHelper.FitToContent(this, (_prompt.Merge ? 460 : 380) * Math.Min(WindowHelper.TextScale, 1.5));
+    void Fit() => WindowHelper.FitToContent(this, (_prompt.Merge ? 460 : 380) * WindowHelper.Growth);
 
     public void Present()
     {
