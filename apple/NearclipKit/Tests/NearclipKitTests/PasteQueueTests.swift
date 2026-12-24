@@ -234,8 +234,9 @@ final class PasteQueueTests: XCTestCase {
     // MARK: Noticing a paste
 
     private func signal(command: Bool = false, v: Bool? = nil, hidden: Bool = false, key: TimeInterval = 100, up: TimeInterval = 100, modifier: TimeInterval = 100,
-                        changes: Int = 0, click: TimeInterval = 100) -> PasteSignal {
-        PasteSignal(commandDown: command, pasteKeyDown: v, keysHidden: hidden, sinceKey: key, sinceKeyUp: up, sinceModifier: modifier, sinceClick: click, modifierChanges: changes)
+                        keys: Int = 0, changes: Int = 0, click: TimeInterval = 100) -> PasteSignal {
+        PasteSignal(commandDown: command, pasteKeyDown: v, keysHidden: hidden, sinceKey: key, sinceKeyUp: up, sinceModifier: modifier, sinceClick: click,
+                    keyPresses: keys, modifierChanges: changes)
     }
 
     /// Whether an app that asks for an item that has been there for `age` seconds pastes it.
@@ -313,6 +314,29 @@ final class PasteQueueTests: XCTestCase {
             // A letter after ⌘ was let go.
             XCTAssertFalse(isPressed(down, signal(v: v, key: 0.05, up: 0.03, modifier: 0.1, changes: 42)))
         }
+    }
+
+    func testAPasswordTypedByHandIsNoPaste() {
+        // It ends with a capital letter, and a click leads to the next field. The count stands still while it is typed and has everything afterwards.
+        for v in [false, nil] {
+            var p = PastePromise(formats: [], at: 10)
+            p.look(signal(v: v, key: 1, up: 0.95, modifier: 3, keys: 100, changes: 40), at: 19)
+            p.look(signal(v: v, hidden: true, key: 2, up: 1.95, modifier: 4, keys: 100, changes: 40), at: 20)
+            p.look(signal(v: v, key: 0.6, up: 0.52, modifier: 0.5, keys: 108, changes: 44, click: 0.02), at: 20.01)
+            XCTAssertFalse(p.isPressed)
+        }
+    }
+
+    func testVStillDownAfterCommand() {
+        // ⌘ is let go first, and all of it happens while nobody looks. A V without ⌘ is a letter.
+        var p = PastePromise(formats: [], at: 10)
+        p.look(signal(v: false, key: 1, keys: 100, changes: 40), at: 19)
+        p.look(signal(v: true, key: 0.02, up: 1, modifier: 0.005, keys: 101, changes: 42), at: 19.03)
+        XCTAssertTrue(p.isPressed)
+        var letter = PastePromise(formats: [], at: 10)
+        letter.look(signal(v: false, key: 1, keys: 100, changes: 40), at: 19)
+        letter.look(signal(v: true, key: 0.02, up: 1, modifier: 0.5, keys: 101, changes: 40), at: 19.03)
+        XCTAssertFalse(letter.isPressed)
     }
 
     func testWhereAnotherAppHasReadTheItem() {
@@ -462,26 +486,28 @@ final class PasteQueueTests: XCTestCase {
 
     /// Which items an app gets that reads the clipboard `first` ms after each of its pastes and again `later` ms after that, as Chrome
     /// does. The keys and clicks have their times in ms. Nearclip looks every 10 ms. Which ms that is must not matter, and neither
-    /// whether the system says that V is down. `hidden`: all of it in fields for passwords.
+    /// whether the system says that V is down, nor that a busy Mac takes a break of up to 4 ms between the clock and the keys.
+    /// Nearclip counts the keys first, so that one pressed in that moment can be missing from the count.
+    /// `hidden`: all of it in fields for passwords.
     private func items(_ inputs: [(at: Int, Input)], pastes: [Int], first: Int, later: Int, hidden: Bool = false, line: UInt = #line) -> [[Int]] {
-        let results = (0..<20).map { way -> [[Int]] in
+        let results = (0..<100).map { way -> [[Int]] in
             var command = false, v = false, last = (key: -9000, up: -9000, modifier: -9000, click: -9000)
-            var changes = 0, item = 1, promise = PastePromise(formats: ["text"], at: 0), got = pastes.map { _ in [Int]() }
+            var keys = 0, changes = 0, item = 1, promise = PastePromise(formats: ["text"], at: 0), got = pastes.map { _ in [Int]() }
             for ms in 0..<(pastes.last! + 2000) {
-                let now = Double(ms) / 1000
+                let now = Double(ms - (ms * 7 + way / 20) % 5) / 1000, counted = keys
                 for (_, input) in inputs.filter({ $0.at == ms }) {
                     switch input {
                     case .command(let down): (command, last.modifier, changes) = (down, ms, changes + 1)
                     case .v(let down):
                         v = down
-                        if down { last.key = ms } else { last.up = ms }
-                    case .tab(let down): if down { last.key = ms } else { last.up = ms }
+                        if down { (last.key, keys) = (ms, keys + 1) } else { last.up = ms }
+                    case .tab(let down): if down { (last.key, keys) = (ms, keys + 1) } else { last.up = ms }
                     case .click: last.click = ms
                     }
                 }
                 func since(_ then: Int) -> TimeInterval { Double(ms - then) / 1000 }
-                let signal = signal(command: command, v: way < 10 ? v : nil, hidden: hidden, key: since(hidden ? -9000 : last.key), up: since(hidden ? -9000 : last.up),
-                                    modifier: since(last.modifier), changes: changes, click: since(last.click))
+                let signal = signal(command: command, v: way % 20 < 10 ? v : nil, hidden: hidden, key: since(hidden ? -9000 : last.key), up: since(hidden ? -9000 : last.up),
+                                    modifier: since(last.modifier), keys: hidden ? 0 : way / 20 % 2 == 0 ? keys : counted, changes: changes, click: since(last.click))
                 if ms % 10 == way % 10 {
                     promise.look(signal, at: now)
                     if promise.isThrough(at: now) {

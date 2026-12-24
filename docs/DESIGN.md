@@ -557,7 +557,7 @@ at that moment, the paste keys were just pressed or the mouse was just clicked, 
 
 | | Keys | Mouse |
 |---|---|---|
-| macOS | a key was pressed with ⌘ in the last 0.5 s (`NSEvent.modifierFlags` with `CGEventSource.secondsSinceLastEventType`, many times a second while the card is open, because a busy app asks when ⌘ is up again) | the last left click is at most 1 s old |
+| macOS | a key was pressed with ⌘ in the last 0.5 s (`NSEvent.modifierFlags` with `CGEventSource.secondsSinceLastEventType` and `counterForEventType`, many times a second while the card is open, because a busy app asks when ⌘ is up again) | the last left click is at most 1 s old |
 | Windows | Ctrl and V, or Shift and Insert, are down or went down in the last 0.5 s (`GetAsyncKeyState` 100 times a second while the card is open) | the same with the left button, 1 s |
 
 * After a paste the card ticks the item off at once, but the next one only takes its place on the clipboard when somebody needs it: when the paste modifier (⌘, or Ctrl or Shift)
@@ -565,6 +565,8 @@ at that moment, the paste keys were just pressed or the mouse was just clicked, 
   any case. The system reports a format only the first time it is read. Chrome and everything made with it read it again for the same paste, up to 0.3 s later, and would
   find the next item, or nothing at all.
 * After a request that was no paste the item is promised again after 80 ms, or 200 ms when the app takes only some of the formats.
+* On a Mac a key is new when its time or the count of pressed keys says so. The times alone miss one now and then: the clock is read a moment before the keys, and a busy Mac takes a break in
+  between. After a password field the count has caught up with what was typed there, so there only the time counts.
 * Some places hide the keys. In a password field on a Mac (`IsSecureEventInputEnabled`) ⌘ alone counts, or a request later than 0.5 s after the item was put there. A Windows program with
   more rights than Nearclip, such as a terminal that runs as an administrator, hides keys and clicks: its own request counts when there was any input after the item was put there and
   within the last second (`GetLastInputInfo`), and the next item follows 120 ms after the last request. When it cannot be told who asks, or another program reads every change, the card

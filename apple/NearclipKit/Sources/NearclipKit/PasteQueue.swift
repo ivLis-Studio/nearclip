@@ -153,23 +153,25 @@ public struct PasteSignal: Equatable, Sendable {
     /// Seconds since the last key was pressed and since one was let go, since a modifier key last went down or up, since the last
     /// left click and since the last one with another button.
     public var sinceKey, sinceKeyUp, sinceModifier, sinceClick, sinceOtherClick: TimeInterval
-    /// How often a modifier key has gone down or up, counted by the system.
-    public var modifierChanges: Int
+    /// How often a key was pressed, and how often a modifier key has gone down or up, counted by the system.
+    public var keyPresses, modifierChanges: Int
 
     public init(commandDown: Bool, pasteKeyDown: Bool? = nil, keysHidden: Bool = false, sinceKey: TimeInterval, sinceKeyUp: TimeInterval = .infinity,
-                sinceModifier: TimeInterval = .infinity, sinceClick: TimeInterval, sinceOtherClick: TimeInterval = .infinity, modifierChanges: Int = 0) {
+                sinceModifier: TimeInterval = .infinity, sinceClick: TimeInterval, sinceOtherClick: TimeInterval = .infinity, keyPresses: Int = 0,
+                modifierChanges: Int = 0) {
         self.commandDown = commandDown; self.pasteKeyDown = pasteKeyDown; self.keysHidden = keysHidden
         self.sinceKey = sinceKey; self.sinceKeyUp = sinceKeyUp; self.sinceModifier = sinceModifier
-        self.sinceClick = sinceClick; self.sinceOtherClick = sinceOtherClick; self.modifierChanges = modifierChanges
+        self.sinceClick = sinceClick; self.sinceOtherClick = sinceOtherClick
+        self.keyPresses = keyPresses; self.modifierChanges = modifierChanges
     }
 
     /// ⌘ and V are down. Where the keys are hidden, ⌘ is all there is to see without permission.
     var isPaste: Bool { commandDown && (pasteKeyDown ?? keysHidden) }
 
-    /// Whether the last key, which nobody has looked at yet, may have been V together with ⌘: when it is up again already, or the
-    /// system does not say. `before`: what was seen last.
+    /// Whether the last key, which nobody has looked at yet, may have been V together with ⌘: when it is V and still down, is up again
+    /// already, or the system does not say. `before`: what was seen last.
     func mayBePaste(after before: PasteSignal?) -> Bool {
-        guard pasteKeyDown == nil || sinceKeyUp < sinceKey else { return false }
+        guard pasteKeyDown != false || sinceKeyUp < sinceKey else { return false }
         guard sinceModifier < sinceKey else { return commandDown }
         // ⌘ was down before the key, or went down and up again with it. A letter followed by ⇧ or ⌘ is no paste.
         guard let before else { return true }
@@ -229,7 +231,11 @@ public struct PastePromise {
     /// again or stays down when V is up, or there is a click.
     public mutating func look(_ signal: PasteSignal, at now: TimeInterval) {
         let key = now - signal.sinceKey
-        if signal.isPaste && seen?.isPaste != true { pressed = now } else if key > looked && signal.mayBePaste(after: seen) { pressed = max(pressed, key) }
+        // Whether nobody has looked at the last key yet. The times alone do not always say so: the clock is read a little before the keys,
+        // and longer before them on a busy Mac, so that a new key can seem to be from before the last look. After a password field the count
+        // has caught up with everything that was typed there, which was no paste.
+        let isNew = key > looked || seen.map { !$0.keysHidden && $0.keyPresses != signal.keyPresses } == true
+        if signal.isPaste && seen?.isPaste != true { pressed = now } else if isNew && signal.mayBePaste(after: seen) { pressed = max(pressed, key) }
         (looked, seen) = (now, signal)
         guard let asked else { return }
         if !signal.commandDown {

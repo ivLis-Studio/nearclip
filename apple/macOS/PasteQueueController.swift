@@ -352,17 +352,20 @@ extension PasteSignal {
     /// The keyboard and the mouse as they are now.
     @MainActor static var now: PasteSignal {
         func since(_ type: CGEventType) -> TimeInterval { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: type) }
+        func count(_ type: CGEventType) -> Int { Int(CGEventSource.counterForEventType(.combinedSessionState, eventType: type)) }
+        // First of all: a key that is pressed in between is looked at twice then, and not missed.
+        let keyPresses = count(.keyDown)
         return PasteSignal(commandDown: NSEvent.modifierFlags.contains(.command),
                            pasteKeyDown: MacSystem.isAccessibilityTrusted ? CGEventSource.keyState(.combinedSessionState, key: MacSystem.pasteKey) : nil,
                            keysHidden: IsSecureEventInputEnabled(), sinceKey: since(.keyDown), sinceKeyUp: since(.keyUp), sinceModifier: since(.flagsChanged),
                            sinceClick: since(.leftMouseUp), sinceOtherClick: min(since(.rightMouseUp), since(.otherMouseUp)),
-                           modifierChanges: Int(CGEventSource.counterForEventType(.combinedSessionState, eventType: .flagsChanged)))
+                           keyPresses: keyPresses, modifierChanges: count(.flagsChanged))
     }
 
     /// For the log.
     var words: String {
         func ms(_ since: TimeInterval) -> Int { Int(min(since, 99) * 1000) }
-        return "⌘ \(commandDown ? "down" : "up"), V \(pasteKeyDown.map { $0 ? "down" : "up" } ?? "unknown"), key \(ms(sinceKey)) ms ago, up \(ms(sinceKeyUp)), modifier \(modifierChanges) \(ms(sinceModifier))\(keysHidden ? ", keys hidden" : "")"
+        return "⌘ \(commandDown ? "down" : "up"), V \(pasteKeyDown.map { $0 ? "down" : "up" } ?? "unknown"), key \(keyPresses) \(ms(sinceKey)) ms ago, up \(ms(sinceKeyUp)), modifier \(modifierChanges) \(ms(sinceModifier))\(keysHidden ? ", keys hidden" : "")"
     }
 }
 

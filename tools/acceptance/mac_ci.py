@@ -962,9 +962,9 @@ def clicking(run):
         wait("the earlier text on the clipboard", lambda: desktop.text() == before)
 
 
-def many(run):
+def many(run, trusted):
     """Twelve lines pasted one right after the other: none is lost, and none comes twice."""
-    app, lines, wrong = run.begin(), [f"Line {n:02}" for n in range(1, 13)], []
+    app, lines, wrong = run.begin(trusted=trusted), [f"Line {n:02}" for n in range(1, 13)], []
     for browser in Page.BUNDLES:
         with Page(browser, first="d") as form:
             card = app.collect(lines)
@@ -975,9 +975,9 @@ def many(run):
     assert not wrong, f"not everything arrived in {wrong}"
 
 
-def fresh(run):
+def fresh(run, trusted):
     """The first paste into a browser that has only just started is the slowest: it must not be lost either. Some pages read the text themselves first."""
-    app, wrong = run.begin(), []
+    app, wrong = run.begin(trusted=trusted), []
     for reads in (False, True):
         for browser in Page.BUNDLES:
             card = app.collect(PERSON)
@@ -989,9 +989,9 @@ def fresh(run):
     assert not wrong, f"not everything arrived in {wrong}"
 
 
-def rapid(run):
+def rapid(run, trusted):
     """Whoever is quick gets the next item as well: V a moment after ⌘, V again and again with ⌘ held down, and Edit > Paste twice in a row."""
-    app, wrong = run.begin(), []
+    app, wrong = run.begin(trusted=trusted), []
 
     def paste(what, items, work, found):
         """Pastes the items in one go and looks at what arrived."""
@@ -1994,8 +1994,12 @@ def build(folder, app, cli):
 
 
 STEPS = {
-    "looking-around": looking_around, "pairing": pairing, "pasting": pasting, "many": many, "fresh": fresh, "rapid": rapid, "clicking": clicking, "arranging": arranging,
-    "pictures": pictures, "interrupted": interrupted,
+    "looking-around": looking_around, "pairing": pairing, "pasting": pasting,
+    # Without the permission to control the computer, as in the edition of the App Store, the system does not say that V is down.
+    "many": lambda run: many(run, True), "many-untrusted": lambda run: many(run, False),
+    "fresh": lambda run: fresh(run, True), "fresh-untrusted": lambda run: fresh(run, False),
+    "rapid": lambda run: rapid(run, True), "rapid-untrusted": lambda run: rapid(run, False),
+    "clicking": clicking, "arranging": arranging, "pictures": pictures, "interrupted": interrupted,
     "secret": lambda run: secret(run, True), "secret-untrusted": lambda run: secret(run, False),
     "reading": lambda run: reading(run, True), "reading-untrusted": lambda run: reading(run, False),
     "shortcuts": lambda run: shortcuts(run, True), "shortcuts-untrusted": lambda run: shortcuts(run, False),

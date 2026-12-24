@@ -311,7 +311,7 @@ only, no Visual Studio needed).
 <details>
 <summary><b>What has been verified</b></summary>
 
-- **Engines**: Swift 196 tests, Kotlin 199 tests, C# 448 tests, Go bridge tests: every value in `spec/` (protocol, verification
+- **Engines**: Swift 203 tests, Kotlin 199 tests, C# 448 tests, Go bridge tests: every value in `spec/` (protocol, verification
   codes, links, colors, phone numbers, dates, photo locations, folder names, rules, link titles, backups) plus real localhost
   pairing/sync scenarios, damaged and hostile data from other devices, and the tailnet dialing/discovery logic. The functions that all
   three engines share were also compared with each other on random input.
