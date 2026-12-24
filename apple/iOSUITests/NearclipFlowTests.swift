@@ -240,6 +240,7 @@ final class NearclipFlowTests: XCTestCase {
 
         // A snippet that fills in the date.
         app.buttons["Pinned"].firstMatch.tap()
+        sleep(1)
         app.buttons["history.newSnippet"].firstMatch.tap()
         let editor = app.textViews["snippet.text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))

@@ -81,6 +81,8 @@ struct HomeView: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(.compact)
+            // While the bar below changes its height, iOS does not draw the list behind it.
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .navigationTitle(picked == nil ? Text(verbatim: "Nearclip") : Text("\(String(pickedItems.count)) selected"))
             .navigationBarTitleDisplayMode(picked == nil ? .automatic : .inline)
             .navigationDestination(for: AppRoute.self) { route in
@@ -151,8 +153,13 @@ struct HomeView: View {
                     if env.toast == nil, let t = env.model.shownTransfer {
                         TransferOverlay(transfer: t, name: env.model.deviceName(t.from), symbol: env.model.deviceSymbol(t.from))
                     }
-                    ToastOverlay(toast: env.toast) { env.undoReplaced() }
                     if picked != nil { copyTogetherButton(pickedItems) } else { SendBar(env: env) }
+                }
+                // On top of the history: as part of the bar, it would move the whole screen when it comes and goes.
+                .background(alignment: .top) {
+                    ToastOverlay(toast: env.toast) { env.undoReplaced() }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .alignmentGuide(.top) { $0[.bottom] + 10 }
                 }
                 .animation(.spring(duration: 0.35), value: env.model.shownTransfer?.id)
                 .animation(.spring(duration: 0.4), value: env.codeOffer?.id)
