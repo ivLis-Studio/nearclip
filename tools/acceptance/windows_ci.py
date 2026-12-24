@@ -941,6 +941,71 @@ def dragging(run):
         subprocess.run(["taskkill", "/f", "/im", "msedge.exe"], capture_output=True)
 
 
+def diagnose(run):
+    app, phone, clipboard = run.begin(), run.phone, run.clipboard
+    phone.send(cmd="send_text", text=LINK)
+    wait("link", lambda: clipboard.text() == LINK)
+    app.gone()
+
+    def outcome(what):
+        time.sleep(1.2)
+        print("  ", what, "| clipboard", clipboard.text(), "| menu open", bool(app.entries()), "| history open", bool(app.find("Search")),
+              "| selecting", bool(app.find("PickCount")), flush=True)
+        if app.entries():
+            app.close_menu()
+        if app.find("PickCount"):
+            app.click("PickCancel")
+
+    app.history()
+    app.menu(app.row("example.com"))
+    app.choose("Select")
+    outcome("first menu, Select")
+    app.menu(app.row("example.com"))
+    app.choose("Select")
+    outcome("second menu, Select")
+    app.menu(app.row("example.com"))
+    app.choose("CopyClean")
+    outcome("third menu, CopyClean")
+    clipboard.copy("something else")
+    time.sleep(1)
+    app.history() if not app.find("Search") else None
+    app.menu(app.row("example.com"))
+    app.choose("OpenOn")
+    app.click(app.entries()["Pixel 9"])
+    time.sleep(1)
+    app.menu(app.row("example.com"))
+    app.choose("CopyClean")
+    outcome("CopyClean after a submenu was used")
+    app.history() if not app.find("Search") else None
+    app.menu(app.row("example.com"))
+    app.choose("OpenOn")
+    app.close_menu()
+    app.menu(app.row("example.com"))
+    app.choose("Select")
+    outcome("Select after a submenu was closed")
+    keys("esc", "esc")
+
+    phone.send(cmd="send_text", text="drag me")
+    wait("clip", lambda: clipboard.text() == "drag me")
+    app.gone()
+    app.history()
+    x, y = app.row("drag me").center
+    for name, path in (("slow", [(0, 0), (0, 3), (0, 8), (-10, 15), (-40, 20), (-90, 20), (-200, 0)]), ("sideways", [(0, 0), (-3, 0), (-8, 0), (-20, 0), (-60, 0), (-200, 0)])):
+        desktop.move(x, y)
+        time.sleep(0.4)
+        desktop._send(desktop._Input(0, desktop._Union(mouse=desktop._Mouse(0, 0, 0, 2, 0, None))))
+        time.sleep(0.3)
+        for i, (dx, dy) in enumerate(path):
+            desktop.move(x + dx, y + dy)
+            time.sleep(0.25)
+        desktop.picture((1200, 400, 1920, 1080)).save(run.shots / f"drag-{name}.png")
+        print("  ", name, [str(w) for w in desktop.windows()][:4], flush=True)
+        desktop._send(desktop._Input(0, desktop._Union(mouse=desktop._Mouse(0, 0, 0, 4, 0, None))))
+        outcome("drag " + name)
+        if not app.find("Search"):
+            app.history()
+
+
 def tour(run, name, language, theme):
     """What is new in 1.6 in another language, theme, text size or scaling."""
     app, phone, tablet, clipboard = run.begin(language, theme), run.phone, run.tablet, run.clipboard
@@ -1094,6 +1159,7 @@ def main():
         step("windows", windows)
         step("flashes", flashes)
         step("pairing", pairing)
+        step("diagnose", diagnose)
         for function in (toasts, history, selecting, keyboard, calendar, pausing, settings, checking, snippets, searching, capturing, locked, dragging):
             step(function.__name__, function)
         step("tour-dark", tour, "dark", "en-US", "dark")
