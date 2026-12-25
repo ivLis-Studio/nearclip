@@ -1731,7 +1731,8 @@ def along_the_bottom(run):
         app.saying("Pinned in %@", "Work")
         run.screen("bottom-dropped")
         card = app.clip_card("First").center
-        desktop("drag", at=card, way=[[700, height - 520], [600, height - 100]])
+        # A hand waits until the row is out of the way, which takes a slow Mac a moment.
+        desktop("drag", at=card, way=[[700, height - 520], [600, height - 100]], rest=1.2)
         written("First")
         app.gone(row)
         assert notes.in_front

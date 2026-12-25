@@ -194,8 +194,8 @@ func click(_ at: CGPoint, right: Bool, count: Int, _ held: [String]) {
     }
 }
 
-/// In small steps, like a hand, with a rest before letting go.
-func drag(_ from: CGPoint, _ way: [CGPoint]) {
+/// In small steps, like a hand, with a rest at each place and before letting go.
+func drag(_ from: CGPoint, _ way: [CGPoint], rest: TimeInterval) {
     mouse(.mouseMoved, from)
     pause(0.15)
     mouse(.leftMouseDown, from)
@@ -208,7 +208,7 @@ func drag(_ from: CGPoint, _ way: [CGPoint]) {
             pause(0.02)
         }
         at = to
-        pause(0.3)
+        pause(rest)
     }
     mouse(.leftMouseUp, at)
 }
@@ -400,7 +400,8 @@ func answer(_ command: Fields) throws -> Any {
     case "type": type(try word("text"))
     case "move": mouse(.mouseMoved, try point("at"))
     case "click": click(try point("at"), right: command["right"] as? Bool ?? false, count: command["count"] as? Int ?? 1, held)
-    case "drag": drag(try point("at"), try (command["way"] as? [[Double]])?.map { CGPoint(x: $0[0], y: $0[1]) } ?? [point("to")])
+    case "drag":
+        drag(try point("at"), try (command["way"] as? [[Double]])?.map { CGPoint(x: $0[0], y: $0[1]) } ?? [point("to")], rest: command["rest"] as? Double ?? 0.3)
     case "input": return useInput(try word("id")) ?? NSNull()
     case "scroll":
         mouse(.mouseMoved, try point("at"))

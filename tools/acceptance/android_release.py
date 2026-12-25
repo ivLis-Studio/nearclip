@@ -449,6 +449,7 @@ class Release:
         p.tap(t("new_snippet"))
         self.snippet = "Kind regards from the release test"
         p.type(self.snippet)
+        p.find(lambda n: self.snippet in n.text, "all of the snippet")  # A slow emulator still types when the command is done.
         self.peer.mark()
         p.tap(t("save"))
         self.peer.expect("the snippet", is_clip(text=self.snippet), timeout=30)
