@@ -41,6 +41,8 @@ final class PanelState {
     var dragged: String?
     /// How far the wheel of a mouse has turned, for the row of cards.
     var wheel: CGFloat = 0
+    /// The filters and folders above them, when there are more than there is room for.
+    @ObservationIgnored let folderLine = RowScroller()
 
     struct Said: Equatable {
         var id: String

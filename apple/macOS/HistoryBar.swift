@@ -16,6 +16,8 @@ struct HistoryBar: View {
 
     /// The height of the window.
     static let room = MacSettings.barHeights.upperBound + 60
+    /// From the upper edge to the cards.
+    static let upperLine: CGFloat = 54
     private static let smallHeight: CGFloat = 140
     /// Lower than this the cards become single lines.
     private static let turn: CGFloat = 216
@@ -159,7 +161,7 @@ private struct UpperLine: View {
             }
             HStack(spacing: 4) {
                 ScrollViewReader { line in
-                    ScrollView(.horizontal) { HStack(spacing: 4) { filtersAndFolders } }
+                    ScrollView(.horizontal) { HStack(spacing: 4) { filtersAndFolders }.background(RowScroller.Probe(scroller: state.folderLine)) }
                         .scrollIndicators(.never)
                         // With the keys one may be chosen that is out of sight.
                         .onChange(of: state.folder) {
@@ -356,17 +358,20 @@ private struct UpperEdge: View {
     }
 }
 
-/// Moves the row of cards. SwiftUI only learned to do that by the point with macOS 15.
+/// Moves the row of cards, or the folders. SwiftUI only learned to do that by the point with macOS 15.
 @MainActor
-private final class RowScroller {
-    weak var probe: NSView?
+final class RowScroller {
+    fileprivate weak var probe: NSView?
     /// Where it is on its way to, and since when.
     private var goal: (x: CGFloat, since: Date) = (0, .distantPast)
 
-    var offset: CGFloat { -goal.since.timeIntervalSinceNow < 0.25 ? goal.x : probe?.enclosingScrollView?.contentView.bounds.minX ?? 0 }
+    private var scroll: NSScrollView? { probe?.enclosingScrollView }
+    var offset: CGFloat { -goal.since.timeIntervalSinceNow < 0.25 ? goal.x : scroll?.contentView.bounds.minX ?? 0 }
+    /// How far it can go.
+    var end: CGFloat { scroll.map { max(($0.documentView?.frame.width ?? 0) - $0.contentView.bounds.width, 0) } ?? 0 }
 
     func move(to x: CGFloat, isAnimated: Bool = true) {
-        guard let scroll = probe?.enclosingScrollView, abs(x - offset) > 0.5 else { return }
+        guard let scroll, abs(x - offset) > 0.5 else { return }
         goal = (x, Date())
         let clip = scroll.contentView, place = NSPoint(x: x, y: clip.bounds.minY)
         if isAnimated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {

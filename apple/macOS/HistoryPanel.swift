@@ -337,10 +337,15 @@ final class HistoryPanelController {
         eventMonitor = nil
     }
 
-    /// The wheel of a mouse only knows up and down. A trackpad moves the cards sideways by itself.
+    /// The wheel of a mouse only knows up and down. A trackpad moves the cards and the folders sideways by itself.
     private func turn(_ e: NSEvent) -> Bool {
         guard state.isBar, !state.hasDialog, e.phase.isEmpty, e.momentumPhase.isEmpty, abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX) else { return false }
-        state.wheel -= e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 46)
+        let turned = -e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 46), folders = state.folderLine
+        if e.locationInWindow.y > HistoryBar.height(settings) - HistoryBar.upperLine, folders.end > 0 {
+            folders.move(to: min(max(folders.offset + turned, 0), folders.end))
+        } else {
+            state.wheel += turned
+        }
         return true
     }
 
