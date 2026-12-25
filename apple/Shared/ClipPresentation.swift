@@ -115,8 +115,8 @@ struct PairHistoryToggle: View {
     var body: some View {
         Toggle(isOn: $includeHistory) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Import recent clipboard history")
-                Text("Off: only sync items copied after pairing.")
+                Text("Bring the whole history along")
+                Text("Without it, this device only gets what you copy from now on.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

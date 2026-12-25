@@ -343,7 +343,8 @@ final class PasteboardMonitor: ClipboardWriter {
         }
     }
 
-    private func clear() {
+    /// Leaves nothing there.
+    func clear() {
         pb.clearContents()
         lastChange = pb.changeCount
         forget(lastChange)

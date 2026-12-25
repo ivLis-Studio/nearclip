@@ -68,7 +68,11 @@ struct ClipCard: View {
         .overlay(shape.strokeBorder(Color.primary.opacity(isHovered ? 0.2 : 0.09)))
         .shadow(color: .black.opacity(isRaised ? 0.16 : 0.08), radius: isRaised ? 9 : 4, y: 2)
         .background {
-            if isSelected { RoundedRectangle(cornerRadius: radius + 5, style: .continuous).strokeBorder(Brand.iris, lineWidth: 3).padding(-6) }
+            if isSelected {
+                let ring = RoundedRectangle(cornerRadius: radius + 5, style: .continuous)
+                ring.fill(Brand.iris.opacity(state.glowing == item.id ? 0.4 : 0)).padding(-6)
+                ring.strokeBorder(Brand.iris, lineWidth: 3).padding(-6)
+            }
         }
     }
 

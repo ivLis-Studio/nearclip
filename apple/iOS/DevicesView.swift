@@ -132,7 +132,7 @@ struct DevicesView: View {
             .confirmationDialog(Text("Remove ‘\(confirmRemove?.name ?? "")’?"), isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), titleVisibility: .visible) {
                 Button("Remove", role: .destructive) { if let m = confirmRemove { model.remove(m) } }
             } message: {
-                Text("It will stop syncing. Encryption keys will change. Devices that are offline or running an older version must be paired again.")
+                Text("It stops syncing, and the encryption keys change. Your other devices get the new ones by themselves, even if they are off right now. Only versions before 1.9 have to be paired again.")
             }
             .confirmationDialog(Text("Leave your devices?"), isPresented: $confirmLeave, titleVisibility: .visible) {
                 Button("Leave", role: .destructive) { model.leaveGroup() }

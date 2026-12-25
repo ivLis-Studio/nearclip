@@ -845,6 +845,8 @@ its ids. Every new control has an accessibility label, works with the keyboard o
 * `sorting_existing` with the number of items is a check box, off at first, shown when there are any. Saving with it on sorts them.
 * Without a folder or a condition, saving is off and `sorting_needs` stands there. `sorting_delete` says `sorting_delete_info` and asks nothing.
 * `sorting_old_devices` names devices of the group from before 1.9.
+* A folder that comes into being through a rule is closed at first, on every device. In the popup and on phones the items of closed folders stand in the history at their time, with the sign and the name of
+  the folder, except where only pinned items show. So what was just copied is at the top, as always, and does not vanish into a folder.
 
 ### 11.5 Kinds and days (PROTOCOL 16.5, 16.7)
 
@@ -890,3 +892,10 @@ its ids. Every new control has an accessibility label, works with the keyboard o
 * On the devices page, under Remote connection: `nearby_title` with the mark `beta`, off at first, `nearby_info` and on iPhone and iPad `nearby_open`. Turning it on asks for the permission of the system. Under it stands one line with
   `nearby_off`, `nearby_denied` (with a button to the settings of the system) or `nearby_unsupported` when one of them applies, or else `nearby_looking` while a member is not connected.
 * A device that is connected this way says `connected_nearby`, and its page `nearby_waits`.
+
+### 11.13 See-through windows (Windows)
+
+* The history in both looks, the card for pasting in order, the toasts and the large view let what is behind them shine through, blurred, as on a Mac: the acrylic of the system with a tint of its own
+  for light and dark. It stays like that while the window does not have the focus. Cards and rows are a little more solid than the window, so that every text keeps a contrast of 4.5:1 over a white and
+  over a black background.
+* With "Transparency effects" off, in battery saver, with high contrast, in a remote session and on systems without it, the windows have a solid color as before. They follow a change while they are open.

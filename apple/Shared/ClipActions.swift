@@ -127,6 +127,15 @@ extension AppModel {
         guard !clip.isCode, !clip.isSensitive, let text = filled(clip).text, !text.isEmpty, text.utf8.count <= 1000 else { return nil }
         return text
     }
+
+    // MARK: Pieces (PROTOCOL.md §16.6)
+
+    /// The lines or cells of a text. Nobody pastes the ones of a text with megabytes one by one.
+    func pieces(of item: ClipItem) -> [String] {
+        let clip = item.clip.clip
+        guard !clip.isCode, let text = filled(clip).text, text.utf8.count <= 1_000_000 else { return [] }
+        return TextKinds.pieces(text)
+    }
 }
 
 /// Something to do with a phone number, an address, a link or a date in a text.
@@ -231,6 +240,10 @@ struct ClipMenuActions {
     /// Asks for the name of a new folder for these items.
     var newFolder: ([ClipItem]) -> Void
     var editKeywords: (ClipItem) -> Void
+    /// Shows an item where it stands in the whole history. nil while nothing hides the rest of it (DESIGN.md §11.7).
+    var showAround: () -> ((ClipItem) -> Void)?
+    /// Starts "Paste in order" with the lines or cells of a text (DESIGN.md §11.8); nil on phones.
+    var split: ((ClipItem) -> Void)?
 }
 
 /// The menu of an item, in one order on every device (DESIGN.md §8.1). A view of its own, so that the text is only looked
@@ -246,11 +259,12 @@ struct ClipMenu<Share: View>: View {
         let content = ClipContent.of(clip)
         let masked = model.isMasked(item)
         let pastesAsRule = actions.pastesAsRule()
+        let pieces = actions.split == nil || masked ? 0 : model.pieces(of: item).count
         if pastesAsRule { pasteButton }
         Button("Copy", systemImage: "doc.on.doc") { actions.copy(item) }
         if !pastesAsRule { pasteButton }
         Button("View larger", systemImage: "arrow.up.left.and.arrow.down.right") { actions.viewLarge(item) }
-        if clip.html != nil || clip.rtf != nil {
+        if item.clip.hasFormats {
             Button("Copy as plain text", systemImage: "textformat") { actions.copyOther(item) { model.copyPlain(item) } }
         }
         if case .link = content, let clean = clip.text.flatMap(TextTools.cleanLink) {
@@ -303,8 +317,17 @@ struct ClipMenu<Share: View>: View {
         if model.canSelect(item) {
             Button("Select", systemImage: "checkmark.circle") { actions.select(item) }
         }
+        if pieces > 1, let split = actions.split {
+            Button("Split and paste in order (\(pieces.formatted()))", systemImage: "list.number") { split(item) }
+        }
+        if let showAround = actions.showAround() {
+            Button("Show what was copied around it", systemImage: "clock.arrow.circlepath") { showAround(item) }
+        }
         Divider()
         Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.deleteWithUndo([item]) }
+        if !model.recentCopies(of: item).isEmpty {
+            Button("Take back from all devices", systemImage: "arrow.uturn.backward", role: .destructive) { model.takeBack(item) }
+        }
     }
 
     @ViewBuilder

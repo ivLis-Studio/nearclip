@@ -56,7 +56,8 @@ targetTemplates:
         LSApplicationCategoryType: public.app-category.productivity
         NSHumanReadableCopyright: "© 2026 ivLis Studio · MIT License"
         NSLocalNetworkUsageDescription: Nearclip finds and connects to your other devices on this network.
-        NSBonjourServices: [_nearclip._tcp]
+        NSBonjourServices: [_nearclip._tcp, _nearclip-p2p._tcp]
+        NSBluetoothAlwaysUsageDescription: Nearclip uses Bluetooth to reach your other devices close by when they share no network.
         CFBundleURLTypes:
           - CFBundleURLName: studio.ivlis.nearclip.pair
             CFBundleURLSchemes: [nearclip]
@@ -233,7 +234,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSLocalNetworkUsageDescription: Nearclip finds and connects to your other devices on this Wi-Fi.
-        NSBonjourServices: [_nearclip._tcp]
+        NSBonjourServices: [_nearclip._tcp, _nearclip-p2p._tcp]
+        NSBluetoothAlwaysUsageDescription: Nearclip uses Bluetooth to reach your other devices close by when they share no network.
         NSCameraUsageDescription: Nearclip uses the camera to scan the pairing code shown on your other device.
         NSFaceIDUsageDescription: Nearclip uses Face ID to unlock your history when App lock is on.
         # Add to calendar uses the system's event editor, which needs no permission; App Store Connect asks for the texts.

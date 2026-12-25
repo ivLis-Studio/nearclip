@@ -153,6 +153,8 @@ struct PasteQueueView: View {
                 } else if controller.needsSkip && !queue.isFinished {
                     note("eye.circle.fill", tint: Brand.warning,
                          Text("Another app reads the clipboard too, so Nearclip can’t tell when you paste. Press Skip after each paste."))
+                } else if let first = controller.firstPieces {
+                    note("info.circle.fill", tint: Brand.iris, Text("Only the first \(String(first)) are in the list."))
                 }
                 footer
             }

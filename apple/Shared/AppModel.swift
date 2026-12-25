@@ -39,6 +39,8 @@ protocol ClipboardWriter: AnyObject {
     @discardableResult func write(_ clip: Clip, blob: Data?, always: Bool) -> Bool
     /// Whether the clipboard still holds what Nearclip last read from it or wrote to it.
     var isKnown: Bool { get }
+    /// Leaves nothing on it, after something was taken back (DESIGN.md §11.11).
+    func clear()
 }
 
 /// What was on the clipboard until a clip from another device took its place (DESIGN.md §8.3).
@@ -85,14 +87,15 @@ final class AppModel {
     private(set) var deviceId: String
     private(set) var deviceName: String
     private(set) var platform: String
-    private(set) var members: [MemberRecord] = [] { didSet { ranks.known = [:] } }
+    private(set) var members: [MemberRecord] = [] { didSet { itemsChanged() } }
     private(set) var online: Set<String> = []
     private(set) var lastSeen: [String: Int64] = [:]
     @ObservationIgnored private var groupId = ""
-    private(set) var history: [StoredClip] = [] { didSet { rebuildItems() } }
-    private(set) var items: [ClipItem] = []
-    /// How items fit the last search. A list is drawn again and again, and some texts have megabytes to go through.
-    @ObservationIgnored private var ranks: (query: String, known: [String: HistorySearch.Rank?]) = ("", [:])
+    private(set) var history: [StoredClip] = [] { didSet { itemsChanged() } }
+    /// Goes up with everything the lists of items depend on.
+    private(set) var version = 0
+    @ObservationIgnored private var overview: Overview?
+    @ObservationIgnored let finder = HistoryFinder()
     private(set) var fileTransfers: [FileTransfer] = []
     private(set) var nearby: [NearbyDevice] = []
     private(set) var port: UInt16 = 0
@@ -107,10 +110,19 @@ final class AppModel {
     private(set) var repair: [String: String] = [:]
     /// What devices get (PROTOCOL.md §14.5): id → rule, for the ones that have one.
     private(set) var rules: [String: DeviceRule] = [:]
+    /// Folders that fill themselves (PROTOCOL.md §16.4), the first ones first.
+    private(set) var autoFolders: [AutoFolder] = []
+    /// It joined its devices without their earlier history, which it can still get (DESIGN.md §11.3).
+    private(set) var lacksHistory = false
+    /// The history of other devices while it comes in, and for a moment that all of it is here.
+    private(set) var historyProgress: HistoryProgress?
+    private(set) var isHistoryHere = false
+    @ObservationIgnored private var catchingUp = CatchingUp()
     /// Received files and images in history on this device (§12.9); refreshed by `refreshStorage()`.
     private(set) var storage: StorageUsage?
+    @ObservationIgnored private var storageTask: Task<Void, Never>?
     /// Sensitive items the user chose to show (DESIGN.md §7.1).
-    private(set) var revealed = Set<String>() { didSet { ranks.known = [:] } }
+    private(set) var revealed = Set<String>() { didSet { itemsChanged() } }
     /// App lock (DESIGN.md §7.3): history, settings and toast contents stay hidden until the user unlocks.
     private(set) var locked = false
     private(set) var unlocking = false
@@ -143,18 +155,22 @@ final class AppModel {
     @ObservationIgnored private var replacedTask: Task<Void, Never>?
     /// The history item this device's clipboard holds, as far as Nearclip knows.
     @ObservationIgnored private var onClipboard: String?
+    /// What was sent last as a copy from here.
+    @ObservationIgnored private(set) var lastSent: String?
     @ObservationIgnored private var pauseTask: Task<Void, Never>?
     @ObservationIgnored private(set) lazy var imageReader = ImageReader(model: self)
     @ObservationIgnored private lazy var previewReader = LinkPreviewReader(model: self)
     /// Where received files go (DESIGN.md §9.13).
     let filesFolder: ReceivedFilesFolder
+    /// Members that are close but share no network (DESIGN.md §11.12).
+    let nearbyDevices: NearbyDevices
     /// What a section of Settings has opened on top of it.
     var settingsDialog: SettingsDialog?
     @ObservationIgnored private let network = NWPathMonitor()
     /// The filters by device and date (DESIGN.md §9.4).
     var scope = HistoryScope()
     /// What was deleted a moment ago and can still be taken back (DESIGN.md §9.9). It is hidden everywhere already.
-    private(set) var pendingDeletion: PendingDeletion? { didSet { rebuildItems() } }
+    private(set) var pendingDeletion: PendingDeletion? { didSet { itemsChanged() } }
     @ObservationIgnored private var deletionTask: Task<Void, Never>?
     /// Name of a device that just joined through this one (inviter side).
     var justJoined: String?
@@ -175,11 +191,13 @@ final class AppModel {
         self.node = node
         self.settings = settings
         filesFolder = ReceivedFilesFolder(node: node, settings: settings)
+        nearbyDevices = NearbyDevices(node: node)
         let snap = node.snapshot()
         deviceId = snap.deviceId
         deviceName = snap.deviceName
         platform = snap.platform
         apply(snap)
+        ClipFacts.shared.prepare(history)
         fileTransfers = node.fileTransferList()
         locked = settings.appLock
         node.eventQueue = .main
@@ -203,6 +221,7 @@ final class AppModel {
         network.pathUpdateHandler = { [node] path in node.setMetered(path.isExpensive) }
         network.start(queue: .global(qos: .utility))
         node.start()
+        nearbyDevices.run(settings.nearby && !pausedForBackground)
         filesFolder.update(fileTransfers)
     }
 
@@ -308,6 +327,8 @@ final class AppModel {
         tailnet = snap.tailnet
         repair = snap.repair
         rules = snap.rules
+        autoFolders = snap.autoFolders
+        lacksHistory = snap.lacksHistory
     }
 
     // MARK: - Derived
@@ -325,6 +346,7 @@ final class AppModel {
         switch route(id) {
         case .remote: return String(localized: "Connected · Remote")
         case .lan: return String(localized: "Connected · Same network")
+        case .nearby: return String(localized: "Connected · Bluetooth")
         case nil: return String(localized: "Connected")
         }
     }
@@ -375,44 +397,12 @@ final class AppModel {
 
     /// The items of a filter. Of a search the ones that fit, the best ones first (PROTOCOL.md §15.4).
     func items(filter: HistoryFilter, query: String) -> [ClipItem] {
-        let now = nowMs()
-        let shown = (scope.isActive ? rows(in: scope) : items).filter { item in
-            let clip = item.clip.clip
-            // Expired codes and sensitive text are gone before the engine's next sweep (PROTOCOL.md §11, §12.6).
-            guard !item.clip.isExpired(at: now) else { return false }
-            switch filter {
-            case .all: return true
-            case .text: return clip.isText && !ClipContent.of(clip).isLink
-            case .links: return ClipContent.of(clip).isLink
-            case .images: return clip.isImage
-            case .pinned: return item.pinned
-            }
-        }
-        let search = HistorySearch(query)
-        guard !search.isEmpty else { return shown }
-        // What the ranks that are known already depend on.
-        _ = (members, revealed, settings.searchImages)
-        if ranks.query != query { ranks = (query, [:]) }
-        let ranked = shown.compactMap { item in rank(item, search).map { (rank: $0, item: item) } }
-        return HistorySearch.Rank.allCases.flatMap { rank in ranked.filter { $0.rank == rank }.map(\.item) }
+        finder.items(HistoryFinder.Question(filter: filter, query: query, scope: scope), of: self)
     }
 
-    private func rank(_ item: ClipItem, _ search: HistorySearch) -> HistorySearch.Rank? {
-        if let known = ranks.known[item.id] { return known }
-        let clip = item.clip.clip
-        // The text comes last, because it can be long. A masked item is found by what it shows.
-        let shown = isMasked(item) ? Self.maskedTitle(clip) : clip.text
-        let fields = [sourceName(item.clip), clip.app, item.clip.title, item.folder, clip.isImage ? String(localized: "Image") : nil,
-                      settings.searchImages ? item.clip.imageText : nil, isMasked(item) ? nil : Self.legibleAddress(clip), shown]
-        let rank = search.rank(keywords: item.keywords, fields: fields.compactMap { $0 })
-        ranks.known[item.id] = .some(rank)
-        return rank
-    }
-
-    /// A link with letters in place of their codes (PROTOCOL.md §15.4); nil when that is no other text.
-    private static func legibleAddress(_ clip: Clip) -> String? {
-        guard let text = clip.text, text.utf8.count <= 10_000, text.utf8.contains(UInt8(ascii: "%")), ClipContent.of(clip).isLink else { return nil }
-        return LinkTitles.legible(text)
+    var sourceNames: SourceNames {
+        let names = members.filter { !$0.name.isEmpty }.map { ($0.id, $0.name) }
+        return SourceNames(own: thisDeviceLabel, ownId: deviceId, members: Dictionary(names) { first, _ in first })
     }
 
     /// The line of an image's recognized text with the first word of a search that is in it (DESIGN.md §8.6).
@@ -421,20 +411,48 @@ final class AppModel {
         return Format.excerpt(found.text, around: found.range)
     }
 
-    private func rebuildItems() {
-        items = rows()
-        ranks.known = [:]
+    /// What the history comes down to. It is worked out when somebody asks for it after a change, and not for each of a hundred changes in a row.
+    private struct Overview {
+        /// One row per content.
+        var items: [ClipItem]
+        /// The folders with pinned items by name, and how many each one has.
+        var folders: [String]
+        var counts: [String: Int]
+        /// When the next verification code or sensitive text is over.
+        var firstEnd: Int64?
     }
+
+    private func itemsChanged() {
+        version += 1
+        overview = nil
+    }
+
+    private var current: Overview {
+        _ = version
+        if let overview { return overview }
+        var made = Overview(items: rows(), folders: [], counts: [:])
+        for item in made.items {
+            if let folder = item.folder { made.counts[folder, default: 0] += 1 }
+            if let end = item.clip.end { made.firstEnd = min(end, made.firstEnd ?? end) }
+        }
+        made.folders = made.counts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        overview = made
+        return made
+    }
+
+    var items: [ClipItem] { current.items }
+    var firstEnd: Int64? { current.firstEnd }
 
     /// One row per content: its newest copy, with the ids of all of them. With filters the newest copy that fits, so that the
     /// row says what was asked for.
-    private func rows(in scope: HistoryScope? = nil) -> [ClipItem] {
-        var index: [String: Int] = [:]
+    func rows(in scope: HistoryScope? = nil) -> [ClipItem] {
+        var index: [Int: Int] = [:]
         var out: [ClipItem] = []
         var fits: [Bool] = []
         /// When the keywords of each row were changed. The latest change of all copies counts.
         var changed: [Int64] = []
         out.reserveCapacity(history.count)
+        index.reserveCapacity(history.count)
         for sc in history where pendingDeletion?.clips.contains(sc.id) != true {
             let receiptPeer = sc.groupId == groupId && sc.clip.receipt == true && sc.clip.src == deviceId
                 ? sc.clip.recipients?.first : nil
@@ -473,7 +491,7 @@ final class AppModel {
     private func put(_ sc: StoredClip) -> Bool {
         let blob = sc.clip.isImage ? node.blobData(for: sc.id) : nil
         if sc.clip.isImage && blob == nil { return false }
-        clipboard?.write(filled(sc.clip), blob: blob, always: true)
+        clipboard?.write(filled(node.complete(sc)), blob: blob, always: true)
         noteOwnWrite(sc.id)
         return true
     }
@@ -506,6 +524,7 @@ final class AppModel {
         if let sc = node.sendText(clean ?? text, requestReceipt: requestReceipt, html: clean == nil ? html : nil, rtf: clean == nil ? rtf : nil,
                                   detectSensitive: settings.detectSensitive, app: app) {
             lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
+            lastSent = sc.id
             noteClipboard(sc.id)
             onActivity?()
         }
@@ -539,6 +558,7 @@ final class AppModel {
         }
         if let sc = node.sendImage(image, mime: mime, width: width, height: height, id: announced, requestReceipt: requestReceipt, app: app) {
             lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
+            lastSent = sc.id
             noteClipboard(sc.id)
             onActivity?()
         }
@@ -611,7 +631,7 @@ final class AppModel {
     /// Writes a clip from another device to the clipboard and remembers what it replaced. False when it was there already.
     private func apply(_ sc: StoredClip, blob: Data?) -> Bool {
         let earlier = clipboard?.isKnown == true ? onClipboard : nil
-        let written = clipboard?.write(sc.clip, blob: blob, always: false) ?? true
+        let written = clipboard?.write(node.complete(sc), blob: blob, always: false) ?? true
         onClipboard = sc.id
         guard written else { return false }
         replacedTask?.cancel()
@@ -637,6 +657,35 @@ final class AppModel {
             return false
         }
         return put(sc)
+    }
+
+    // MARK: - Taking back (DESIGN.md §11.11)
+
+    /// The copies of an item from the last hour, wherever they were made.
+    func recentCopies(of item: ClipItem) -> [String] {
+        let since = nowMs() - 3_600_000, ids = Set(item.ids)
+        return history.prefix { $0.orderingTs > since }.map(\.id).filter(ids.contains)
+    }
+
+    /// Deletes what was copied a moment ago on all devices and takes it off their clipboards.
+    func takeBack(_ item: ClipItem) { takeBack(ids: recentCopies(of: item)) }
+
+    func takeBack(ids: [String]) {
+        guard !ids.isEmpty else { return }
+        node.takeBack(ids: ids)
+        let old = otherMembers.filter(\.isOlder).map(\.name)
+        show(old.isEmpty ? String(localized: "Taken back, from the clipboards too")
+            : String(localized: "Taken back. \(old.formatted(.list(type: .and))) may still have it on the clipboard."),
+             symbol: "arrow.uturn.backward.circle.fill", tone: old.isEmpty ? .success : .warning)
+    }
+
+    /// Something was taken back, here or elsewhere. When the clipboard still holds it, what was there before comes back, or nothing stays there.
+    private func tookBack(_ ids: Set<String>) {
+        guard let held = onClipboard, ids.contains(held) else { return }
+        guard clipboard?.isKnown == true else { return }
+        if replaced?.by == held, undoReplaced() { return }
+        clipboard?.clear()
+        noteClipboard(nil)
     }
 
     func togglePin(_ item: ClipItem) {
@@ -712,7 +761,8 @@ final class AppModel {
     // MARK: - Folders (PROTOCOL.md §14.3, DESIGN.md §9.5)
 
     /// The folders with pinned items, sorted by name.
-    var folders: [String] { Set(items.compactMap(\.folder)).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+    var folders: [String] { current.folders }
+    func count(in folder: String) -> Int { current.counts[folder] ?? 0 }
 
     /// Also the ones that are not pinned at the moment: pinned again, they return to it.
     private func clips(in folder: String) -> [String] { history.filter { $0.folder == folder }.map(\.id) }
@@ -738,6 +788,64 @@ final class AppModel {
 
     func setOpen(_ folder: String, _ open: Bool) {
         if open { settings.closedFolders.remove(folder) } else { settings.closedFolders.insert(folder) }
+    }
+
+    /// A folder that comes into being through a rule is closed at first (DESIGN.md §11.4).
+    private func take(_ rules: [AutoFolder]) {
+        let known = Set(folders + autoFolders.map(\.folder))
+        settings.closedFolders.formUnion(Set(rules.map(\.folder)).subtracting(known))
+        autoFolders = rules
+    }
+
+    // MARK: - The whole history (PROTOCOL.md §16.3, DESIGN.md §11.3)
+
+    /// What other devices have from before this one was added.
+    func getWholeHistory() {
+        guard !connectedMembers.isEmpty else {
+            show(String(localized: "Connect one of your other devices first."), symbol: "wifi.slash", tone: .warning)
+            return
+        }
+        guard node.getWholeHistory() else {
+            show(String(localized: "Update Nearclip on the other device."), symbol: "exclamationmark.circle", tone: .warning)
+            return
+        }
+        lacksHistory = false
+        catchingUp.isWanted = true
+    }
+
+    /// How far each device is with what it sends.
+    private struct CatchingUp {
+        var devices: [String: HistoryProgress] = [:]
+        var since = Date()
+        /// The user asked for it. Otherwise it only shows when it takes a moment.
+        var isWanted = false
+        var hide: Task<Void, Never>?
+    }
+
+    private func noteProgress(_ progress: HistoryProgress?, from device: String) {
+        if catchingUp.devices.isEmpty { catchingUp.since = Date() }
+        catchingUp.devices[device] = progress
+        let all = catchingUp.devices.values
+        guard !all.isEmpty, catchingUp.isWanted || Date().timeIntervalSince(catchingUp.since) > 1 else {
+            // Known a moment longer for what comes next.
+            if all.isEmpty, historyProgress != nil { catchingUp.isWanted = true }
+            historyProgress = nil
+            return
+        }
+        isHistoryHere = false
+        historyProgress = HistoryProgress(received: all.reduce(0) { $0 + $1.received }, total: all.reduce(0) { $0 + $1.total })
+    }
+
+    private func caughtUp() {
+        guard catchingUp.devices.isEmpty, catchingUp.isWanted else { return }
+        catchingUp.isWanted = false
+        isHistoryHere = true
+        catchingUp.hide?.cancel()
+        catchingUp.hide = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.isHistoryHere = false
+        }
     }
 
     // MARK: - Snippets (PROTOCOL.md §12.4)
@@ -774,7 +882,7 @@ final class AppModel {
     }
 
     /// The masked title: "Card number •••• 4242", "API key or token", …
-    static func maskedTitle(_ clip: Clip) -> String {
+    nonisolated static func maskedTitle(_ clip: Clip) -> String {
         switch clip.sensitive {
         case "card"?:
             let digits = clip.text.flatMap { SensitiveText.cardNumber(in: $0) } ?? String((clip.text ?? "").filter { ("0"..."9").contains($0) })
@@ -1028,7 +1136,13 @@ final class AppModel {
 
     // MARK: - Storage (PROTOCOL.md §12.9)
 
-    func refreshStorage() { storage = node.storageUsage() }
+    func refreshStorage() {
+        storageTask?.cancel()
+        storageTask = Task { [weak self, node] in
+            let usage = await Task.detached(priority: .userInitiated) { node.storageUsage() }.value
+            if !Task.isCancelled { self?.storage = usage }
+        }
+    }
 
     func deleteAllReceivedFiles() {
         node.deleteAllReceivedFiles()
@@ -1163,6 +1277,12 @@ final class AppModel {
     // MARK: - Remote connection (embedded Tailscale)
 
     var remoteAvailable: Bool { node.isTailnetAvailable }
+
+    /// "Nearby over Bluetooth" (DESIGN.md §11.12).
+    func setNearby(_ on: Bool) {
+        settings.nearby = on
+        nearbyDevices.run(on)
+    }
 
     func setRemoteEnabled(_ on: Bool) {
         settings.remoteEnabled = on
@@ -1384,6 +1504,7 @@ final class AppModel {
         case .paired(_, let peerID, let name, let joined):
             pairAttempt = nil
             if joined {
+                settings.historyOfferClosed = false
                 joinState = .success(name: name, peerID: peerID)
             } else {
                 pairPrompt = nil
@@ -1458,14 +1579,24 @@ final class AppModel {
             if let r = replaced, set.contains(r.earlier) { replaced = nil }
         case .clipUpdated(let sc):
             if let i = history.firstIndex(where: { $0.id == sc.id }) { history[i] = sc }
-        case .clipsRestored(let clips):
+        case .clipsRestored(let clips), .clipsCaughtUp(let clips):
             let known = Set(history.map(\.id))
             history = (history + clips.filter { !known.contains($0.id) }).sorted { $0.orderingTs > $1.orderingTs }
+            ClipFacts.shared.prepare(clips)
             imageReader.update()
+        case .historyProgress(let device, let progress):
+            noteProgress(progress, from: device)
+        case .historyCaughtUp:
+            caughtUp()
+        case .takenBack(let ids):
+            tookBack(Set(ids))
+        case .autoFoldersChanged(let changed):
+            take(changed)
         case .rulesChanged(let changed):
             rules = changed
         case .membersChanged(let list):
             members = list
+            lacksHistory = me?.historyToken != nil
         case .nearbyChanged(let list):
             nearby = list
         case .left(let reason):

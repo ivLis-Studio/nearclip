@@ -1,20 +1,24 @@
 import NearclipKit
 import SwiftUI
 
-/// The filters of the history by device and date (DESIGN.md §9.4).
-struct HistoryScope: Equatable {
+/// The filters of the history by kind, device and date (DESIGN.md §9.4, §11.5).
+struct HistoryScope: Hashable {
     enum Period: Hashable {
         case today, yesterday, week
         /// Any moment of the day.
         case day(Date)
     }
 
+    /// What a text has to be or contain; nil for anything.
+    var kind: TextKind?
     /// Id of the device something was copied on; nil for all.
     var device: String?
     /// nil: any time.
     var period: Period?
 
-    var isActive: Bool { device != nil || period != nil }
+    var isActive: Bool { kind != nil || narrowsClips }
+    /// Not every copy of an item counts, so an item can have another time and device with it.
+    var narrowsClips: Bool { device != nil || period != nil }
 
     func contains(_ sc: StoredClip) -> Bool {
         guard device == nil || sc.clip.src == device else { return false }
@@ -39,6 +43,39 @@ extension HistoryScope.Period {
         case .yesterday: return String(localized: "Yesterday")
         case .week: return String(localized: "Last 7 days")
         case .day(let day): return day.formatted(date: .abbreviated, time: .omitted)
+        }
+    }
+}
+
+extension TextKind {
+    /// What a text can be besides a text, in the order in which the menus have it.
+    static let special: [TextKind] = [.phone, .email, .address, .account, .date, .color]
+
+    var title: String {
+        switch self {
+        case .text: return String(localized: "Text")
+        case .link: return String(localized: "Links")
+        case .image: return String(localized: "Images")
+        case .phone: return String(localized: "Phone numbers")
+        case .email: return String(localized: "Email addresses")
+        case .address: return String(localized: "Addresses")
+        case .account: return String(localized: "Account numbers")
+        case .date: return String(localized: "Dates")
+        case .color: return String(localized: "Colors")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .text: return "text.alignleft"
+        case .link: return "link"
+        case .image: return "photo"
+        case .phone: return "phone"
+        case .email: return "envelope"
+        case .address: return "mappin.and.ellipse"
+        case .account: return "building.columns"
+        case .date: return "calendar"
+        case .color: return "paintpalette"
         }
     }
 }
@@ -75,7 +112,7 @@ extension AppModel {
     }
 }
 
-/// The button with the filters by device and date, for the end of the search field. It is filled while one is on.
+/// The button with the filters by kind, device and date, for the end of the search field. It is filled while one is on.
 struct HistoryScopeButton: View {
     @Bindable var model: AppModel
     @State private var choosingDay = false
@@ -83,24 +120,9 @@ struct HistoryScopeButton: View {
 
     var body: some View {
         Menu {
-            Picker("Device", selection: $model.scope.device) {
-                Text("All devices").tag(nil as String?)
-                ForEach(model.historyDevices) { device in
-                    Label { Text(verbatim: device.name) } icon: { Image(systemName: device.symbol) }.tag(Optional(device.id))
-                }
-            }
-            Picker("Date", selection: $model.scope.period) {
-                Text("Any time").tag(nil as HistoryScope.Period?)
-                ForEach([HistoryScope.Period.today, .yesterday, .week], id: \.self) { Text(verbatim: $0.title).tag(Optional($0)) }
-                if case .day? = model.scope.period { Text(verbatim: model.scope.period?.title ?? "").tag(model.scope.period) }
-            }
-            Button("Choose a day…", systemImage: "calendar") {
+            Choices(model: model) {
                 if case .day(let chosen)? = model.scope.period { day = chosen } else { day = Date() }
                 choosingDay = true
-            }
-            if model.scope.isActive {
-                Divider()
-                Button("Clear filters", systemImage: "xmark") { model.scope = HistoryScope() }
             }
         } label: {
             Image(systemName: model.scope.isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
@@ -114,8 +136,8 @@ struct HistoryScopeButton: View {
                 #endif
         }
         .pickerStyle(.inline)
-        .accessibilityLabel(Text("Filter by device and date"))
-        .accessibilityValue(Text(verbatim: [model.scopeDevice?.name, model.scope.period?.title].compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityLabel(Text("Filter by kind, device and date"))
+        .accessibilityValue(Text(verbatim: [model.scope.kind?.title, model.scopeDevice?.name, model.scope.period?.title].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("history.scope")
         .popover(isPresented: $choosingDay, arrowEdge: .bottom) {
             #if os(iOS)
@@ -127,6 +149,35 @@ struct HistoryScopeButton: View {
             #else
             calendar
             #endif
+        }
+    }
+
+    /// A view of its own, so that the history is only looked through for its devices when the menu opens.
+    private struct Choices: View {
+        @Bindable var model: AppModel
+        let chooseDay: () -> Void
+
+        var body: some View {
+            Picker("Kind", selection: $model.scope.kind) {
+                Text("All kinds").tag(nil as TextKind?)
+                ForEach(TextKind.special, id: \.self) { kind in Label { Text(verbatim: kind.title) } icon: { Image(systemName: kind.symbol) }.tag(Optional(kind)) }
+            }
+            Picker("Device", selection: $model.scope.device) {
+                Text("All devices").tag(nil as String?)
+                ForEach(model.historyDevices) { device in
+                    Label { Text(verbatim: device.name) } icon: { Image(systemName: device.symbol) }.tag(Optional(device.id))
+                }
+            }
+            Picker("Date", selection: $model.scope.period) {
+                Text("Any time").tag(nil as HistoryScope.Period?)
+                ForEach([HistoryScope.Period.today, .yesterday, .week], id: \.self) { Text(verbatim: $0.title).tag(Optional($0)) }
+                if case .day? = model.scope.period { Text(verbatim: model.scope.period?.title ?? "").tag(model.scope.period) }
+            }
+            Button("Choose a day…", systemImage: "calendar", action: chooseDay)
+            if model.scope.isActive {
+                Divider()
+                Button("Clear filters", systemImage: "xmark") { model.scope = HistoryScope() }
+            }
         }
     }
 
@@ -153,6 +204,9 @@ struct HistoryScopeChips: View {
     let model: AppModel
 
     var body: some View {
+        if let kind = model.scope.kind {
+            chip(kind.title, kind.symbol) { model.scope.kind = nil }.accessibilityIdentifier("history.scope.kind")
+        }
         if let device = model.scopeDevice {
             chip(device.name, device.symbol) { model.scope.device = nil }.accessibilityIdentifier("history.scope.device")
         }

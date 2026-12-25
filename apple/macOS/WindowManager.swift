@@ -86,6 +86,12 @@ final class WindowManager: NSObject, NSWindowDelegate {
         onboardingWindow?.close()
     }
 
+    /// A rule for a folder, from the menu of that folder (DESIGN.md §11.4).
+    func showRule(_ draft: RuleDraft) {
+        showSettings(.keeping)
+        nav.rule = draft
+    }
+
     /// A backup that was opened in Finder (DESIGN.md §9.11).
     func showRestore(_ file: URL) {
         showSettings(.keeping)

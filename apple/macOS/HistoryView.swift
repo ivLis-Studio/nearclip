@@ -10,7 +10,7 @@ struct HistoryView: View {
     let shortcuts: Shortcuts
     let actions: PanelActions
     @State private var dropTargeted = false
-    static let searchHint = String(localized: "Search text or keywords")
+    static let searchHint = String(localized: "Search (phone, yesterday…)")
 
     var body: some View {
         // Along the bottom of the screen there is another view. App lock (DESIGN.md §7.3): nothing of the history shows until the user unlocks.
@@ -25,7 +25,7 @@ struct HistoryView: View {
     }
 
     private var history: some View {
-        let sections = state.sections(model)
+        let shown = state.shown(model)
         return VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 // They stay where they are, so that the search field can have the cursor again at once.
@@ -59,12 +59,18 @@ struct HistoryView: View {
                 }
             }
             PanelBanners(model: model, openToken: state.openToken, settings: actions.settings)
+            if state.around != nil {
+                BackToResults(model: model, state: state)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+            }
             Divider().opacity(0.5)
-            if sections.isEmpty {
+            if shown.sections.isEmpty {
                 emptyState
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                list(sections)
+                list(shown)
             }
             Divider().opacity(0.5)
             VStack(spacing: 8) {
@@ -89,21 +95,25 @@ struct HistoryView: View {
             return true
         }
         .animation(.easeOut(duration: 0.15), value: model.scope)
-        .modifier(SelectionKeeper(model: model, state: state, stops: PanelState.stops(sections)))
+        .modifier(SelectionKeeper(model: model, state: state))
     }
 
     // MARK: Header
 
     private var header: some View {
         HStack(spacing: 9) {
-            Image("BrandMark")
-                .resizable()
-                .frame(width: 22, height: 22)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .accessibilityHidden(true)
-            Text(verbatim: "Nearclip")
-                .font(.system(size: 15, weight: .semibold))
-            Spacer()
+            HStack(spacing: 9) {
+                Image("BrandMark")
+                    .resizable()
+                    .frame(width: 22, height: 22)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .accessibilityHidden(true)
+                Text(verbatim: "Nearclip")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+            }
+            // A window that stays can be moved out of the way.
+            .overlay { if state.staysOpen { WindowDragArea() } }
             DeviceStack(model: model)
                 .onTapGesture { actions.settings(.devices) }
                 .help(Text(model.statusLine))
@@ -114,6 +124,7 @@ struct HistoryView: View {
             .buttonStyle(.plain)
             .help("Transfers")
             .accessibilityLabel("Transfers")
+            KeepOpenButton(state: state).font(.system(size: 13))
             Button { actions.settings(.window) } label: { Image(systemName: "gearshape").font(.system(size: 14)).foregroundStyle(.secondary) }
                 .buttonStyle(.plain)
                 .help(Text("Settings"))
@@ -139,7 +150,7 @@ struct HistoryView: View {
     /// What the list shows from top to bottom. A line has all that its view cannot look up itself: lines that stay on screen while
     /// the list around them changes would keep what a closure has captured.
     private enum Line: Identifiable {
-        case header(PanelState.Section, isFirst: Bool)
+        case header(HistoryList.Section, isFirst: Bool)
         case folder(PinnedFolder, id: String)
         /// With its place among all rows, for the ⌘1–⌘9 hints.
         case row(ClipItem, place: Int, inFolder: Bool)
@@ -152,7 +163,7 @@ struct HistoryView: View {
             }
         }
 
-        static func all(_ sections: [PanelState.Section]) -> [Line] {
+        static func all(_ sections: [HistoryList.Section]) -> [Line] {
             var lines: [Line] = [], place = 0
             for section in sections {
                 lines.append(section.folder.map { .folder($0, id: section.id) } ?? .header(section, isFirst: lines.isEmpty))
@@ -165,34 +176,40 @@ struct HistoryView: View {
         }
     }
 
-    private func list(_ sections: [PanelState.Section]) -> some View {
+    private func list(_ shown: HistoryList) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(Line.all(sections)) { line in
+                    ForEach(Line.all(shown.sections)) { line in
                         switch line {
                         case .header(let section, let isFirst):
                             sectionHeader(section, isFirst: isFirst)
                         case .folder(let folder, let id):
-                            FolderRow(model: model, state: state, folder: folder, id: id)
+                            FolderRow(model: model, state: state, folder: folder, id: id, fill: actions.fill)
                         case .row(let item, let place, let inFolder):
                             ClipRow(model: model, state: state, item: item, place: place, shortcuts: shortcuts, actions: actions)
                                 .padding(.leading, inFolder ? 14 : 0)
                         }
                     }
+                    if shown.hasMore { Color.clear.frame(height: 1).onAppear(perform: state.makeMore).id(shown.stops.count) }
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 6)
             }
             .scrollIndicators(.automatic)
             .onChange(of: state.selection) { _, sel in
-                guard let sel else { return }
+                guard let sel, state.glowing == nil else { return }
                 withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(sel) }
+            }
+            // Into the middle, once the other list is there.
+            .onChange(of: state.around) {
+                guard let selected = state.selection else { return }
+                DispatchQueue.main.async { proxy.scrollTo(selected, anchor: .center) }
             }
         }
     }
 
-    private func sectionHeader(_ section: PanelState.Section, isFirst: Bool) -> some View {
+    private func sectionHeader(_ section: HistoryList.Section, isFirst: Bool) -> some View {
         HStack {
             Text(section.title)
                 .font(.system(size: 11, weight: .semibold))
@@ -454,7 +471,7 @@ struct ClipRow: View {
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(state.selection == item.id ? Brand.iris.opacity(0.15) : (hovering ? Color.primary.opacity(0.05) : Color.clear))
+                .fill(state.selection == item.id ? Brand.iris.opacity(state.glowing == item.id ? 0.42 : 0.15) : (hovering ? Color.primary.opacity(0.05) : Color.clear))
         )
         .overlay { if let said = state.said, said.id == item.id { SaidMark(said: said, isSmall: true).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) } }
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -503,8 +520,8 @@ struct ClipRow: View {
             Text(verbatim: Format.relative(sc.orderingTs))
                 .lineLimit(1)
                 .layoutPriority(3)
-            // The results of a search are not in their folders.
-            if !state.typed.isEmpty, let folder = item.folder {
+            // The results of a search are not in their folders, and what is in a closed one stands at its time.
+            if let folder = item.folder, !state.typed.isEmpty || state.around != nil || !model.isOpen(folder) {
                 Image(systemName: "folder.fill")
                     .font(.system(size: 9))
                     .foregroundStyle(Brand.iris)
@@ -684,12 +701,24 @@ struct PanelBanners: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Brand.iris.opacity(0.12)))
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
+            if hasNote {
+                EarlierHistoryNote(model: model)
+                    .font(.system(size: 11.5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Brand.iris.opacity(0.12)))
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, (access == .denied || access == .ask || model.notice != nil || model.replaced != nil) ? 8 : 0)
+        .padding(.bottom, (access == .denied || access == .ask || model.notice != nil || model.replaced != nil || hasNote) ? 8 : 0)
         .animation(.easeOut(duration: 0.2), value: model.notice)
         .animation(.easeOut(duration: 0.2), value: model.replaced)
+        .animation(.easeOut(duration: 0.2), value: hasNote)
     }
+
+    private var hasNote: Bool { EarlierHistoryNote.isNeeded(model) }
 
     private func undo() {
         if model.undoReplaced() { model.show(String(localized: "Your earlier copy is back"), symbol: "checkmark.circle.fill", tone: .success) }

@@ -12,13 +12,26 @@ final class PanelState {
     /// What the search field holds. SwiftUI passes a syllable of Korean on only when the next one begins.
     var query = "" { didSet { typed = query } }
     /// What can be read in the search field, with the syllable that is still being put together. This is what is looked for (DESIGN.md §10.2).
-    var typed = ""
-    var filter: HistoryFilter = .all { didSet { folder = nil } }
+    var typed = "" { didSet { if typed != oldValue { startOver() } } }
+    var filter: HistoryFilter = .all { didSet { folder = nil; startOver() } }
     /// A folder that shows in place of a filter, along the bottom.
-    var folder: String?
+    var folder: String? { didSet { startOver() } }
     var selection: String?
+    /// Goes up with every other list: its first item gets selected then, unless the way to an item led to it.
+    private(set) var lists = 0
+    @ObservationIgnored private var isPlaced = false
+    /// The filters by kind, device and date that the list is for.
+    @ObservationIgnored private var scope = HistoryScope()
     /// The selection was moved with the arrow keys after the last typing: Space belongs to the list then.
     var isBrowsing = false
+    /// So many rows or cards are made. There are more of them when the last one is reached (DESIGN.md §11.2).
+    private(set) var room = HistoryList.firstRoom
+    /// The whole history shows, with an item that was found in the middle (DESIGN.md §11.7).
+    private(set) var around: FoundBefore?
+    /// This item is lit up for a moment.
+    private(set) var glowing: String?
+    /// Neither a click elsewhere nor choosing something closes the window (DESIGN.md §11.6).
+    var staysOpen = false
     /// Bumped to put the cursor into the search field.
     var focusToken = 0
     /// Bumped whenever the panel opens so permission banners re-check the system state.
@@ -58,10 +71,29 @@ final class PanelState {
     /// Everything the last visit left behind.
     func reset() {
         query = ""
-        isBrowsing = false
+        (isBrowsing, staysOpen) = (false, false)
         (qrText, keywords, said, dragged) = (nil, nil, nil, nil)
         closeDialog()
         endPicking()
+        startOver()
+    }
+
+    private func startOver() {
+        (room, around, isPlaced) = (HistoryList.firstRoom, nil, false)
+        lists += 1
+    }
+
+    /// The list is another one now.
+    func selectFirst(_ model: AppModel) {
+        if !isPlaced { selection = flat(model).first?.id }
+        isPlaced = false
+    }
+
+    /// The user has chosen other filters, here or in a menu.
+    func follow(_ scope: HistoryScope) {
+        guard scope != self.scope else { return }
+        self.scope = scope
+        startOver()
     }
 
     enum SnippetEditing: Equatable {
@@ -69,50 +101,82 @@ final class PanelState {
         case edit(ClipItem)
     }
 
-    struct Section: Identifiable {
-        var id: String
-        var title: String
-        /// The rows under the header; none for a folder that is closed.
-        var items: [ClipItem]
-        /// Pinned items in a folder (DESIGN.md §9.5).
-        var folder: PinnedFolder?
+    /// What the list depends on. The same one is asked for many times while it is drawn and while a key is handled.
+    private struct Key: Hashable {
+        var version: Int, arrivals: Int, question: HistoryFinder.Question, folder: String?, isBar: Bool, room: Int, around: FoundBefore?, closed: Set<String>, day: Int64
+    }
+    @ObservationIgnored private var known: (key: Key, shown: HistoryList)?
+
+    /// The list, or the cards along the bottom, as far as they are made.
+    func shown(_ model: AppModel) -> HistoryList {
+        let now = nowMs(), items = found(model)
+        let key = Key(version: model.version, arrivals: model.finder.arrivals, question: HistoryFinder.Question(filter: filter, query: typed, scope: model.scope), folder: folder, isBar: isBar, room: room,
+                      around: around, closed: model.settings.closedFolders, day: HistoryDay.of(now).lowerBound)
+        // A verification code can be over at any moment.
+        let isSteady = model.firstEnd.map { $0 > now } ?? true
+        if isSteady, let known, known.key == key { return known.shown }
+        let made = make(items, room, model)
+        known = isSteady ? (key, made) : nil
+        return made
     }
 
-    func sections(_ model: AppModel) -> [Section] {
-        if isBar { return [Section(id: "row", title: "", items: row(model))] }
-        let items = model.items(filter: filter, query: typed)
+    func flat(_ model: AppModel) -> [ClipItem] { shown(model).flat }
+    /// Everything that fits, also what is not made yet.
+    func all(_ model: AppModel) -> [ClipItem] { make(found(model), .max, model).flat }
+    /// The end of the list is in sight.
+    func makeMore() { room += HistoryList.moreRoom }
+
+    private func found(_ model: AppModel) -> [ClipItem] {
+        if around != nil { return model.items }
+        return model.items(filter: folder == nil ? filter : .pinned, query: typed)
+    }
+
+    private func make(_ items: [ClipItem], _ room: Int, _ model: AppModel) -> HistoryList {
         // A search shows every match, also in folders that are closed.
-        if !typed.isEmpty {
-            return items.isEmpty ? [] : [Section(id: "results", title: filter == .pinned ? String(localized: "Pinned") : String(localized: "Results"), items: items)]
-        }
-        var out: [Section] = []
-        let pinned = model.byFolder(items.filter(\.pinned))
-        if !pinned.loose.isEmpty || !pinned.folders.isEmpty {
-            out.append(Section(id: "pinned", title: String(localized: "Pinned"), items: pinned.loose))
-            out += pinned.folders.map { Section(id: Self.stop($0.name), title: $0.name, items: model.isOpen($0.name) ? $0.items : [], folder: $0) }
-        }
-        var current: Section?
-        for item in items where !item.pinned {
-            let title = Format.daySection(item.clip.orderingTs)
-            if current?.title != title {
-                if let c = current { out.append(c) }
-                current = Section(id: "day-\(title)", title: title, items: [])
-            }
-            current?.items.append(item)
-        }
-        if let c = current { out.append(c) }
-        return out
+        let order: HistoryList.Order = around != nil && !isBar ? .days : isBar ? .plain("") : typed.isEmpty ? .usual
+            : .plain(filter == .pinned ? String(localized: "Pinned") : String(localized: "Results"))
+        return HistoryList(isBar ? cards(items, model) : items, order, onlyPinned: filter == .pinned, room: room, of: model)
     }
-
-    func flat(_ model: AppModel) -> [ClipItem] { sections(model).flatMap(\.items) }
 
     /// The cards along the bottom: pinned ones stand at their time, and by folder where only they show.
-    private func row(_ model: AppModel) -> [ClipItem] {
-        if let folder { return model.items(filter: .pinned, query: typed).filter { $0.folder == folder } }
-        let items = model.items(filter: filter, query: typed)
-        guard filter == .pinned, typed.isEmpty else { return items }
+    private func cards(_ items: [ClipItem], _ model: AppModel) -> [ClipItem] {
+        if let folder { return items.filter { $0.folder == folder } }
+        guard filter == .pinned, typed.isEmpty, around == nil else { return items }
         let pinned = model.byFolder(items)
         return pinned.loose + pinned.folders.flatMap(\.items)
+    }
+
+    // MARK: Around an item (DESIGN.md §11.7)
+
+    /// Something keeps the rest of the history away.
+    func isNarrowed(_ model: AppModel) -> Bool { !typed.isEmpty || filter != .all || folder != nil || model.scope.isActive }
+
+    /// The whole history, with this item in the middle.
+    func showAround(_ item: ClipItem, _ model: AppModel) {
+        let back = FoundBefore(query: typed, filter: filter, folder: folder, scope: model.scope, item: item.id, room: room)
+        guard let place = model.place(of: item) else { return }
+        query = ""
+        filter = .all
+        model.scope = HistoryScope()
+        go(to: model.items[place].id, in: model)
+        (around, room) = (back, place + HistoryList.firstRoom)
+        glowing = selection
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in withAnimation(.easeOut(duration: 0.5)) { self?.glowing = nil } }
+    }
+
+    /// Back to what was found.
+    func endAround(_ model: AppModel) {
+        guard let back = around else { return }
+        query = back.query
+        filter = back.filter
+        folder = back.folder
+        model.scope = back.scope
+        go(to: back.item, in: model)
+        room = back.room
+    }
+
+    private func go(to item: String?, in model: AppModel) {
+        (selection, isPlaced, isBrowsing, scope) = (item, true, true, model.scope)
     }
 
     // MARK: Filters and folders in one line
@@ -127,19 +191,12 @@ final class PanelState {
 
     // MARK: Folders between the rows
 
-    /// The header of a folder is a stop of the arrow keys like a row, so that they can open and close it.
-    private static func stop(_ folder: String) -> String { "folder/" + folder }
-
-    static func stops(_ sections: [Section]) -> [String] {
-        sections.flatMap { section in (section.folder == nil ? [] : [section.id]) + section.items.map(\.id) }
-    }
-
     /// The folder whose header is selected.
-    func selectedFolder(_ model: AppModel) -> String? { model.folders.first { Self.stop($0) == selection } }
+    func selectedFolder(_ model: AppModel) -> String? { model.folders.first { HistoryList.stop($0) == selection } }
 
     /// From a row to the header of its folder; false when it is in none.
     func selectFolder(ofSelectedIn model: AppModel) -> Bool {
-        guard let section = sections(model).first(where: { $0.folder != nil && $0.items.contains { $0.id == selection } }) else { return false }
+        guard let section = shown(model).sections.first(where: { $0.folder != nil && $0.items.contains { $0.id == selection } }) else { return false }
         selection = section.id
         return true
     }
@@ -165,7 +222,8 @@ final class PanelState {
     }
 
     func pick(_ items: [ClipItem], _ model: AppModel) {
-        picked = (picked ?? []) + items.filter { model.canSelect($0) && place(of: $0) == nil }.map(\.id)
+        let known = Set(picked ?? [])
+        picked = (picked ?? []) + items.filter { model.canSelect($0) && !$0.ids.contains(where: known.contains) }.map(\.id)
     }
 
     func endPicking() { picked = nil }
@@ -173,7 +231,9 @@ final class PanelState {
     /// The picked items that are still in the history, in the order they were picked.
     func pickedItems(_ model: AppModel) -> [ClipItem] {
         guard let picked else { return [] }
-        let items = Dictionary(model.items.flatMap { item in item.ids.map { ($0, item) } }, uniquingKeysWith: { a, _ in a })
+        let wanted = Set(picked)
+        var items: [String: ClipItem] = [:]
+        for item in model.items { for id in item.ids where wanted.contains(id) { items[id] = item } }
         return picked.compactMap { items[$0] }.filter(model.canSelect)
     }
 }
@@ -186,6 +246,8 @@ struct PanelActions {
     /// Starts "Paste in order" with the picked items, or with an empty list; ends it when it is on.
     var pasteInOrder: ([ClipItem]) -> Void
     var toggleQueue: () -> Void
+    /// Opens the rule of a folder in the settings (DESIGN.md §11.4).
+    var fill: (RuleDraft) -> Void
     var addDevice: () -> Void
     var transfers: () -> Void
     var settings: (SettingsPage) -> Void

@@ -129,7 +129,7 @@ private struct LargeViewBar: View {
         .overlay(alignment: .top) { Divider() }
         // The history below is covered, and its notices with it.
         .background(alignment: .top) {
-            ToastOverlay(toast: env.toast) { env.undoReplaced() }
+            ToastOverlay(toast: env.toast) { env.act(on: $0) }
                 .fixedSize(horizontal: false, vertical: true)
                 .alignmentGuide(.top) { $0[.bottom] + 10 }
         }
