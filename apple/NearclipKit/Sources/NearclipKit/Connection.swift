@@ -46,7 +46,7 @@ final class FramedConnection {
     private var pendingStarts = 0
     private var lastError: String?
     /// How often a dial may get a local port that is taken.
-    private static let portAttempts = 40
+    private static let portAttempts = 20
 
     init(nw: NWConnection, queue: DispatchQueue, isPeerToPeer: Bool = false) {
         self.nw = nw
@@ -133,7 +133,9 @@ final class FramedConnection {
     private func launch(_ c: DialCandidate, portAttempt: Int = 1) {
         pendingStarts -= 1
         guard !isClosed, winner == nil else { return }
-        let conn = NWConnection(to: c.endpoint, using: Self.parameters(peerToPeer: c.isPeerToPeer))
+        let params = Self.parameters(peerToPeer: c.isPeerToPeer)
+        if portAttempt > 1 { params.requiredLocalEndpoint = Self.localEndpoint(for: c.endpoint, attempt: portAttempt) }
+        let conn = NWConnection(to: c.endpoint, using: params)
         let key = ObjectIdentifier(conn)
         racers[key] = conn
         conn.stateUpdateHandler = { [weak self, weak conn] state in
@@ -146,7 +148,7 @@ final class FramedConnection {
                     self.win(conn, c)
                 }
             case .waiting(.posix(.EADDRINUSE)) where portAttempt < Self.portAttempts, .failed(.posix(.EADDRINUSE)) where portAttempt < Self.portAttempts:
-                // The system picked a local port that is still in use, which says nothing about the peer. The next one is another.
+                // The local port is still in use, which says nothing about the peer.
                 self.pendingStarts += 1
                 self.lose(conn, nil)
                 self.launch(c, portAttempt: portAttempt + 1)
@@ -159,6 +161,17 @@ final class FramedConnection {
             }
         }
         conn.start(queue: queue)
+    }
+
+    /// For an address that it was connected to a moment ago the system can choose the local port of that connection, again and again. So the next attempt brings its own.
+    private static func localEndpoint(for peer: NWEndpoint, attempt: Int) -> NWEndpoint {
+        let host: NWEndpoint.Host
+        switch peer {
+        case .hostPort(host: .ipv4, port: _): host = .ipv4(.any)
+        case .hostPort(host: .ipv6, port: _): host = .ipv6(.any)
+        default: host = attempt.isMultiple(of: 2) ? .ipv4(.any) : .ipv6(.any)
+        }
+        return .hostPort(host: host, port: NWEndpoint.Port(rawValue: .random(in: 49_152...65_535))!)
     }
 
     private func proxyHandshake(_ conn: NWConnection, request: String, candidate: DialCandidate) {

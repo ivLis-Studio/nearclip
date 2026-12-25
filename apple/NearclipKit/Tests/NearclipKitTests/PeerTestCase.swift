@@ -28,17 +28,8 @@ class PeerTestCase: XCTestCase {
         inviter.mark(); joiner.mark()
         var invite = inviter.node.createTicket().invite
         invite.hosts = ["127.0.0.1"]
-        // On a busy machine a connection to 127.0.0.1 can fail, because one like it has just been closed.
-        for _ in 0..<3 {
-            joiner.mark()
-            joiner.node.join(invite: invite)
-            let isUp = joiner.wait("\(joiner.name) joined") { event -> Bool? in
-                if case .peerUp(let m, _) = event, m.id == inviter.node.deviceId { return true }
-                if case .pairFailed("unreachable") = event { return false }
-                return nil
-            }
-            if isUp != false { break }
-        }
+        joiner.node.join(invite: invite)
+        joiner.wait("\(joiner.name) joined") { if case .peerUp(let m, _) = $0, m.id == inviter.node.deviceId { return true }; return nil }
         inviter.wait("\(joiner.name) up") { if case .peerUp(let m, _) = $0, m.id == joiner.node.deviceId { return true }; return nil }
     }
 
