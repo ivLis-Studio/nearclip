@@ -498,3 +498,81 @@ Seen on Windows Server 2025 (x64), where the package runs with the rights of an 
 
 Still open in the package: the update of an installed 1.6 (only its data was tried), a real sign-in with the startup task on, the rights of a normal user, the share sheet of
 Windows 10, content that only the other app can read, and ARM64, which is built but was not started.
+
+## 1.8: PROTOCOL §15, and keywords, search, previews of links, copying or pasting in the app (2026-12-25)
+
+New: `Search.cs`, `HistorySearch.cs` and `NearclipNode.Keywords.cs` (keywords and pictures of links) in Core. In the app `Views/KeywordEditor.cs`, `Views/ChoicePicture.xaml`,
+`Views/SettingsPages.Window.cs`, `Controls/Composition.cs`, `Controls/KeywordPanel.cs`, `Controls/WrapPanel.cs`, `Platform/FrontApp.cs`, and `Model/LinkPreviewReader.cs` in
+place of `LinkTitleReader.cs`. The row of cards (DESIGN §10.4) has its own part below.
+
+Decisions / interpretations:
+
+- What is no text in the `words` of a message is left out. "Pinned by the backup" means that the restore pins the item.
+- The picture of a link is stored like that of an image, under the id of the clip. Files that belong to no clip are deleted at start, and of the others only the first four bytes
+  are read then. A picture that cannot be decrypted counts as missing.
+- A link that got its title from 1.7 is opened once more when it is copied again, because nobody knows yet whether the page has a picture. When the network fails, nothing is
+  remembered. A picture that cannot be used counts as none.
+- Only PNG, JPEG, GIF and WebP reach the decoders of Windows, known by how they begin. A picture from another device is left alone when a side has more than 2560 pixels.
+- The AutoSuggestBox tells of a change a moment late. The text box inside it does so at once, and also while an input method is still putting a syllable together. The text is
+  taken as it is then. The field for keywords is not emptied before the input method is through, which would write the syllable again. For Japanese and Chinese, Enter and the
+  arrows stay with the input method as long as it is at work. A comma there is noticed a moment late: what was typed after it by then stays in the field.
+- The search runs in the background. Keys that mean an item (Enter, arrows, Ctrl with a letter or number) wait until it is through and then come in their order. Results are one list
+  without days or folders. Their rows name the folder.
+- AltGr comes as Ctrl and Alt. In 1.7 it chose items by their number on keyboards that have brackets on AltGr+7 to 0. Enter that is held down does something once.
+- What is chosen: the key that did it has to come up before the app in front gets the keys. Held down, it would go on there. When Alt is still down a key without meaning follows, so that no
+  menu opens in that app. `FrontApp` remembers the window for a click on the icon, when the taskbar is in front.
+- With 8 keywords the field takes no more text but keeps the cursor, so that Backspace and Enter still work.
+- With App lock on, an open dialog closes with the history. Until 1.7 it was still there the next time, in front of the lock page.
+- A row looks at the first lines of a text only. Until 1.7 a text of 4 MiB was split into all its lines for every row that was built.
+- The app hears of its own copy through the event thread of the engine, and a page can be read before that. Whether a link is still wanted is therefore asked of the engine (`Has`).
+- A click moves the cursor when the button is pressed, which ends a syllable that is still being put together, and the text has it when the button is let go of. The cross in the search box
+  is the exception: it leaves the cursor where it is, and the input method would write its syllable into the empty box. So the cursor goes away for a moment first.
+- An address shows its letters (`LinkTitles.Legible`). Until 1.7 a row unescaped all of it, also line breaks and characters that turn the direction of the text around.
+- The dialogs of Windows (ContentDialog) take the keys when they have faded in, and until then what stands first in them has the focus. Ctrl+K and a word typed at once pressed the cross
+  of the first keyword that way. `HistoryDialog` is a part of the window instead: it is there with the cursor in its field before the key that opened it is through.
+
+Verified on the Mac: unit tests (477), C# interop (40/40), and with 1.7 (190/208: the other 18 need 1.7 to know keywords and pictures, and the 1.7 edition of these scenarios passes with
+both), the type check and the XAML check. With stand-ins for WinUI and the web: the line of a row at every width, wrapping, and the reader with redirects, pages of 3 MB, pictures that are
+too large, private addresses and a network that fails. With them and real engines, the model of the app: keywords of several copies, the order of results, masked items, edited snippets,
+previews, the menu, and everything that 1.7 did. A search through 1,000 items with 20 MB of text: 90 ms in the background for the first letter, 1 to 5 ms for the next ones, and at most
+0.5 ms on the UI thread.
+
+Seen on the runner (Windows Server 2025), before there was a row of cards: all but two of the steps passed, among them previews, choosing and all five tours. `keywords` failed because of the focus in
+ContentDialog, see above. `korean` failed at its last assertion, which was wrong: ㅈ belongs to the syllable before it until a vowel comes, so the box says 곚 and not 계ㅈ.
+
+## 1.8: the history along the bottom of the screen (DESIGN §10.4) (2026-12-25)
+
+`Views/HistoryWindow*.cs` is what both looks share, taken out of `FlyoutWindow`: opening and closing, App lock, the list, keys, choosing, selecting several items, filters, dialogs and dragging. A look
+only says where everything stands, and how it comes and goes. `EmptyHistory`, `LockedView`, `PickBar`, `PickMark`, `DropOverlay`, `ClipButtons`, `HistoryDialog` and `Model/ClipWords.cs` are in both.
+New for the row: `BarWindow` (dragging a card is in `BarWindow.Drag.cs`), `BarEdge`, `FolderPill`, `ClipCardView`, `ArrivingCard`, `DialogWindow`, `LookPicture`, `Platform/AppIcons.cs`,
+`Controls/UpperLinePanel.cs`, `Controls/FirstThatFits.cs` and `Controls/MarkPanel.cs`. A card of one line is a `ClipRowView`.
+
+Decisions / interpretations:
+
+- The window is as large as what shows of the row. Everything around it belongs to the programs there, so no click has to be let through. What is higher than the row has a window of its own: menus and
+  the calendar, the dialogs, the large view, and the QR code, which stands in the middle of the screen as before. The window has no frame, which would show at the sides of the screen, but a shadow
+  (`WindowHelper.AddShadow`).
+- It stands on the work area of the screen with the mouse. When the program in front covers all of that screen, the row is at the very bottom.
+- The row slides by moving its window once per frame, on a thread in the background: Windows keeps the UI thread busy while something is being dragged, and the row has to step aside just then. It
+  comes up from behind the taskbar, once its cards have been drawn. The next way up or down ends the one before (`_way`). All the way down one line of it stays on the screen, so that it still belongs to
+  that one and its scaling. With another screen below, where it would show, or with animations off in Windows, it is there at once and does not fade, like the popup.
+- On its way out the program in front gets the keys first. The check mark on the card stays until the row is gone.
+- A card is dragged with the drag and drop of Windows. The list is not built anew meanwhile, because Windows does not say what became of a card that is gone. The pointer carries the card as one line, which
+  hides less of what is below it. When another app takes the card, the window under the pointer gets the keys. When nobody does, the row comes back with them.
+- `UpperLinePanel` shares out the upper line: what is going on, then the filters and folders, then the hints about the keys. The scroller with the folders is offered all of the room and not only what it needs
+  now, because it would not hear of a new folder otherwise. On a small screen with large text the search field takes at most 30 % of the width.
+- A click on a filter or a folder leaves the cursor in the search. What was chosen comes into view, whether with the mouse or with the keys.
+- The dialogs stand in the middle of the row and grow upwards from its lower edge, with the row dimmed behind them. A snippet or the name of a folder that is not saved yet is still there when the history opens
+  the next time, a shortcut is not. The keywords have the place of the upper line, and the other cards are dimmed.
+- A clip only carries the name of its app (§9.6). `AppIcons` looks for a program of that name among those that something was copied from, those with a window and those in `App Paths`. Without one the card
+  has no icon.
+- Below a height of 216 the cards become single lines. The edge goes through every height on its way there, so the one from before is put back. The row takes at most three quarters of the screen.
+- An image on its way is the header of the list, so it has no number and cannot be selected. There is no toast for it while the row is open. Other toasts and the card for pasting in order stand above the row.
+- The large view stands above the row, where ← and → go through the items as well. With less than 300 pixels there it stands over the row.
+- The app follows the wheel over the cards (`FollowWheel`). Over the filters and folders that is left to the ScrollViewer.
+
+Verified on the Mac: the type check and the XAML check, unit tests (477), C# interop (40/40), and the model of the app with stand-ins for WinUI and real engines (318 checks). Steps for the runner:
+`along_the_bottom`, the row in every tour, and the locked row with cards of both sizes in `locked`.
+
+Not seen on Windows when this was written: any of the row. What only the desktop can show is the sliding and the shadow, stepping aside for a card and the picture on the pointer, the wheel over the folders, and
+the cards in every language, theme and size of text. The runner has one screen and no touch, so two screens, a taskbar on another edge, fingers, Windows 10 without Mica and ARM64 stay open there, too.

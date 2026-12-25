@@ -32,6 +32,9 @@
                 <NavigationViewItem x:Name="NavDevices" Content="{m:Str Key=Page_Devices}" Tag="devices">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE772;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="NavWindow" Content="{m:Str Key=WindowPage}" Tag="window">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE737;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="NavPrivacy" Content="{m:Str Key=Page_Privacy}" Tag="privacy">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE72E;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>

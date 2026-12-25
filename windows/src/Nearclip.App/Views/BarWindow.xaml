@@ -1,0 +1,196 @@
+<v:HistoryWindow
+    x:Class="Nearclip.App.Views.BarWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Nearclip.App.Controls"
+    xmlns:m="using:Nearclip.App.Model"
+    xmlns:v="using:Nearclip.App.Views">
+    <Grid x:Name="Root">
+        <Grid.Resources>
+            <DataTemplate x:Key="LargeCard" x:DataType="m:ClipItem">
+                <v:ClipCardView Item="{x:Bind}" />
+            </DataTemplate>
+            <DataTemplate x:Key="SmallCard" x:DataType="m:ClipItem">
+                <v:ClipRowView IsCard="True" Item="{x:Bind}" />
+            </DataTemplate>
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="15" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!--  Dragging the upper edge changes the height, a double click the size of the cards  -->
+        <Border Grid.RowSpan="3" Height="1" VerticalAlignment="Top" Background="{ThemeResource FlyoutDividerBrush}" />
+        <v:BarEdge x:Name="Edge">
+            <Border x:Name="Grip" Width="46" Height="4" CornerRadius="2" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" />
+        </v:BarEdge>
+
+        <Grid x:Name="UpperLine" Grid.Row="1" MinHeight="32" Margin="26,0,20,8" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <AutoSuggestBox x:Name="Search" VerticalAlignment="Center" PlaceholderText="{m:Str Key=SearchHint}" QueryIcon="Find" />
+                <Button x:Name="FilterButton" Width="32" Height="32" Padding="0" Style="{StaticResource SubtleIconButton}">
+                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE71C;" />
+                </Button>
+            </StackPanel>
+            <!--  The filters by device and date that are on (DESIGN.md §9.4)  -->
+            <StackPanel x:Name="Chips" Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" />
+            <c:UpperLinePanel x:Name="Middle" Grid.Column="2">
+                <!--  They can be more than there is room for  -->
+                <ScrollViewer x:Name="KindsScroll"
+                              VerticalAlignment="Center"
+                              HorizontalScrollBarVisibility="Hidden"
+                              HorizontalScrollMode="Enabled"
+                              VerticalScrollBarVisibility="Disabled"
+                              VerticalScrollMode="Disabled">
+                    <StackPanel HighContrastAdjustment="None" Orientation="Horizontal" Spacing="4">
+                        <RadioButton x:Name="FilterAll" Checked="Kind_Checked" Content="{m:Str Key=Filter_All}" GroupName="kinds" IsChecked="True" Style="{StaticResource PillChoice}" />
+                        <RadioButton x:Name="FilterText" Checked="Kind_Checked" Content="{m:Str Key=Filter_Text}" GroupName="kinds" Style="{StaticResource PillChoice}" />
+                        <RadioButton x:Name="FilterLinks" Checked="Kind_Checked" Content="{m:Str Key=Filter_Links}" GroupName="kinds" Style="{StaticResource PillChoice}" />
+                        <RadioButton x:Name="FilterImages" Checked="Kind_Checked" Content="{m:Str Key=Filter_Images}" GroupName="kinds" Style="{StaticResource PillChoice}" />
+                        <RadioButton x:Name="FilterPinned" Checked="Kind_Checked" Content="{m:Str Key=Filter_Pinned}" GroupName="kinds" Style="{StaticResource PillChoice}" />
+                        <Border x:Name="FolderDivider" Width="1" Height="18" Margin="6,0,6,0" Background="{ThemeResource FlyoutDividerBrush}" />
+                        <StackPanel x:Name="Folders" Orientation="Horizontal" Spacing="4" />
+                    </StackPanel>
+                </ScrollViewer>
+                <HyperlinkButton x:Name="SnippetButton"
+                                 MinHeight="0"
+                                 Margin="4,0,0,0"
+                                 Padding="8,3,8,4"
+                                 HorizontalContentAlignment="Left"
+                                 Click="Snippet_Click"
+                                 FontSize="12">
+                    <StackPanel Orientation="Horizontal">
+                        <FontIcon FontFamily="{StaticResource Icons}" FontSize="11" Glyph="&#xE710;" />
+                        <TextBlock x:Name="SnippetWords" Margin="5,0,0,0" Text="{m:Str Key=NewSnippet}" />
+                    </StackPanel>
+                </HyperlinkButton>
+                <c:FirstThatFits x:Name="Hints" Margin="12,0,4,0" VerticalAlignment="Center" />
+                <!--  The most urgent thing there is to say: one of these  -->
+                <Grid x:Name="News" Margin="12,0,0,0">
+                    <StackPanel x:Name="DeletedBar" VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
+                        <TextBlock x:Name="DeletedText" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="TakeBackButton" Padding="11,3,11,4" Click="TakeBack_Click" Content="{m:Str Key=ClipboardUndo}" />
+                    </StackPanel>
+                    <StackPanel x:Name="NoticeBar" VerticalAlignment="Center" Orientation="Horizontal" Spacing="7">
+                        <FontIcon x:Name="NoticeGlyph" FontFamily="{StaticResource Icons}" FontSize="13" />
+                        <TextBlock x:Name="NoticeText" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <StackPanel x:Name="ReplacedBar" VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
+                        <TextBlock x:Name="ReplacedText" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="UndoButton" Padding="11,3,11,4" Click="Undo_Click" Content="{m:Str Key=ClipboardUndo}" />
+                    </StackPanel>
+                    <StackPanel x:Name="PausedBar" VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
+                        <Ellipse Width="7" Height="7" Style="{StaticResource DotWarning}" />
+                        <TextBlock x:Name="PausedText" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="ResumeButton" Padding="11,3,11,4" Click="Resume_Click" Content="{m:Str Key=Resume}" />
+                    </StackPanel>
+                    <StackPanel x:Name="StatusBar" VerticalAlignment="Center" Orientation="Horizontal" Spacing="7">
+                        <Ellipse x:Name="StatusDot" Width="7" Height="7" />
+                        <TextBlock x:Name="StatusText" VerticalAlignment="Center" FontSize="12" Style="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+            </c:UpperLinePanel>
+            <v:PickBar x:Name="Picks" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed" />
+            <StackPanel Grid.Column="3" VerticalAlignment="Center" Orientation="Horizontal" Spacing="2">
+                <Button x:Name="CardSizeButton" Click="CardSize_Click" Style="{StaticResource SubtleIconButton}">
+                    <FontIcon x:Name="CardSizeGlyph" FontFamily="{StaticResource Icons}" FontSize="14" />
+                </Button>
+                <Button x:Name="SettingsButton" Style="{StaticResource SubtleIconButton}">
+                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE713;" />
+                </Button>
+                <Button x:Name="MoreButton" Style="{StaticResource SubtleIconButton}">
+                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE712;" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!--  The keywords of an item, in place of the line above (DESIGN.md §10.1)  -->
+        <Grid x:Name="KeywordLine" Grid.Row="1" MinHeight="32" Margin="26,0,26,8" TabFocusNavigation="Cycle" Visibility="Collapsed" />
+
+        <Grid x:Name="ListArea" Grid.Row="2" Margin="0,0,0,10">
+            <ListView x:Name="List"
+                      Padding="18,0,18,0"
+                      ContainerContentChanging="List_ContainerContentChanging"
+                      IsItemClickEnabled="True"
+                      ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                      ScrollViewer.HorizontalScrollMode="Enabled"
+                      ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                      ScrollViewer.VerticalScrollMode="Disabled"
+                      SelectionMode="Single"
+                      TabIndex="1">
+                <!--  The cards are only exchanged, and do not come and go one by one  -->
+                <ListView.ItemContainerTransitions>
+                    <TransitionCollection />
+                </ListView.ItemContainerTransitions>
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsStackPanel Background="Transparent" CacheLength="1" Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ListView.ItemsPanel>
+                <ListView.ItemContainerStyle>
+                    <!--  A card brings its own colors. A ring shows which one is selected.  -->
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="Padding" Value="8" />
+                        <Setter Property="MinWidth" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="IsHoldingEnabled" Value="True" />
+                        <Setter Property="UseSystemFocusVisuals" Value="True" />
+                        <Setter Property="FocusVisualMargin" Value="1" />
+                        <Setter Property="CornerRadius" Value="16" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListViewItem">
+                                    <Grid Background="{TemplateBinding Background}">
+                                        <Border x:Name="Ring" Margin="2" BorderBrush="{ThemeResource IrisBrush}" BorderThickness="3" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" />
+                                        <ContentPresenter x:Name="ContentPresenter"
+                                                          Margin="{TemplateBinding Padding}"
+                                                          HorizontalContentAlignment="Stretch"
+                                                          VerticalContentAlignment="Stretch"
+                                                          Content="{TemplateBinding Content}"
+                                                          ContentTemplate="{TemplateBinding ContentTemplate}" />
+                                        <VisualStateManager.VisualStateGroups>
+                                            <VisualStateGroup x:Name="CommonStates">
+                                                <VisualState x:Name="Normal" />
+                                                <VisualState x:Name="PointerOver" />
+                                                <VisualState x:Name="Pressed" />
+                                                <VisualState x:Name="Selected">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="Ring.Opacity" Value="1" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="PointerOverSelected">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="Ring.Opacity" Value="1" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                                <VisualState x:Name="PressedSelected">
+                                                    <VisualState.Setters>
+                                                        <Setter Target="Ring.Opacity" Value="1" />
+                                                    </VisualState.Setters>
+                                                </VisualState>
+                                            </VisualStateGroup>
+                                        </VisualStateManager.VisualStateGroups>
+                                    </Grid>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListView.ItemContainerStyle>
+            </ListView>
+            <v:EmptyHistory x:Name="Empty" Visibility="Collapsed" />
+        </Grid>
+
+        <v:LockedView x:Name="Locked" Grid.RowSpan="3" Visibility="Collapsed" />
+        <v:DropOverlay x:Name="DropArea" Grid.RowSpan="3" Margin="10" Visibility="Collapsed" />
+        <!--  What a card looks like while it is being dragged is made here, outside of the window  -->
+        <Canvas x:Name="Workshop" Width="0" Height="0" Margin="-4000,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False" />
+    </Grid>
+</v:HistoryWindow>

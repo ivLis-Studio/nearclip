@@ -20,6 +20,7 @@ internal sealed class AppSettings
     public bool AutoApply { get; set; } = true;
     public bool SyncImages { get; set; } = true;
     public bool ShowToasts { get; set; } = true;
+    /// <summary>What is chosen in the history is pasted right away, and not only copied (DESIGN.md §10.5).</summary>
     public bool PasteAfterChoosing { get; set; }
     public int RetentionDays { get; set; } = 30;
     public bool OnboardingDone { get; set; }
@@ -61,10 +62,16 @@ internal sealed class AppSettings
     public bool ClearSensitive { get; set; } = true;
     /// <summary>Copies carry the name of the app they were made in (DESIGN.md §9.6).</summary>
     public bool SourceApps { get; set; } = true;
-    /// <summary>The page behind a link that is copied here is opened once for its title (PROTOCOL.md §14.4).</summary>
+    /// <summary>The page behind a link that is copied here is opened once for its title and picture (PROTOCOL.md §15.3).</summary>
     public bool LinkTitles { get; set; }
     /// <summary>Folders of pinned items that are closed in the history of this PC (DESIGN.md §9.5).</summary>
     public List<string> ClosedFolders { get; set; } = [];
+    /// <summary>How the history opens (DESIGN.md §10.4): popup | bar, which is the row of cards along the bottom of the screen.</summary>
+    public string Look { get; set; } = "popup";
+    /// <summary>The height of that row, for text of the usual size.</summary>
+    public double BarHeight { get; set; } = 344;
+    /// <summary>Its cards have one line each.</summary>
+    public bool SmallCards { get; set; }
     /// <summary>Opens and ends a list for pasting in order (DESIGN.md §9.1). Without a key there is no shortcut.</summary>
     public HotKey QueueHotKey { get; set; } = new(Native.MOD_WIN | Native.MOD_ALT, 0x43); // C
     /// <summary>Where the user moved the card for pasting in order.</summary>

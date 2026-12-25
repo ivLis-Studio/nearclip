@@ -70,7 +70,6 @@
   <data name="AddDevice_Ellipsis" xml:space="preserve"><value>Add device…</value></data>
   <data name="Settings_Ellipsis" xml:space="preserve"><value>Settings…</value></data>
   <data name="Quit" xml:space="preserve"><value>Quit Nearclip</value></data>
-  <data name="Search_Placeholder" xml:space="preserve"><value>Search history</value></data>
   <data name="Filter_All" xml:space="preserve"><value>All</value></data>
   <data name="Filter_Text" xml:space="preserve"><value>Text</value></data>
   <data name="Filter_Links" xml:space="preserve"><value>Links</value></data>
@@ -179,8 +178,6 @@ Paste there.</value></data>
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>Send and receive pictures up to 32 MB.</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>Show a notification when a clip arrives</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>A small card appears above the taskbar for a moment.</value></data>
-  <data name="Gen_Paste" xml:space="preserve"><value>Paste after choosing from history</value></data>
-  <data name="Gen_PasteBody" xml:space="preserve"><value>When you open history with the shortcut, Nearclip presses Ctrl+V for you in the app you were using.</value></data>
   <data name="Gen_Appearance" xml:space="preserve"><value>Appearance</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>Theme</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>Use Windows setting</value></data>
@@ -482,8 +479,6 @@ Paste there.</value></data>
   <data name="FolderDeleted" xml:space="preserve"><value>Folder deleted</value></data>
   <data name="SettingSourceApp" xml:space="preserve"><value>Remember which app it came from</value></data>
   <data name="SettingSourceAppInfo" xml:space="preserve"><value>History shows it next to the device. Your other devices see it too.</value></data>
-  <data name="SettingLinkTitles" xml:space="preserve"><value>Show titles of links</value></data>
-  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>When you copy a link on this device, Nearclip opens the page once to read its title. Sign-in links and others that may work only once are left alone.</value></data>
   <data name="QrCopy" xml:space="preserve"><value>Copy QR code content</value></data>
   <data name="QrOpen" xml:space="preserve"><value>Open {0} from the QR code</value></data>
   <data name="QrCopied" xml:space="preserve"><value>QR code content copied</value></data>

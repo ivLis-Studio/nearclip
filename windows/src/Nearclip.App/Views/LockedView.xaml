@@ -1,0 +1,19 @@
+<UserControl
+    x:Class="Nearclip.App.Views.LockedView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:m="using:Nearclip.App.Model"
+    HorizontalAlignment="Center"
+    VerticalAlignment="Center"
+    IsTabStop="False">
+    <StackPanel x:Name="Parts" Spacing="10">
+        <Image x:Name="Logo" Width="56" Height="56" HorizontalAlignment="Center" Source="ms-appx:///Assets/win-128.png" />
+        <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold" Text="{m:Str Key=Locked_Title}" />
+        <Button x:Name="UnlockButton" MinWidth="120" Margin="0,6,0,0" HorizontalAlignment="Center" Click="Unlock_Click" Style="{StaticResource AccentButtonStyle}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE785;" />
+                <TextBlock Text="{m:Str Key=Unlock}" />
+            </StackPanel>
+        </Button>
+    </StackPanel>
+</UserControl>

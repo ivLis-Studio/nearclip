@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Nearclip.Core;
 
@@ -9,7 +10,10 @@ internal static class SourceApp
     /// <summary>Hosts the windows of other apps, so its name says nothing.</summary>
     const string FrameHost = "ApplicationFrameHost.exe";
 
-    static readonly Dictionary<string, string?> s_names = new(StringComparer.OrdinalIgnoreCase);
+    static readonly ConcurrentDictionary<string, string?> s_names = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The programs whose names have been looked up.</summary>
+    public static IEnumerable<string> Seen => s_names.Keys;
 
     /// <summary>The program whose window owns the clipboard, else the one in front.</summary>
     public static string? Path()

@@ -4,11 +4,11 @@ using Xunit;
 
 namespace Nearclip.Core.Tests;
 
-/// <summary>Every case of spec/group-rules.json (PROTOCOL.md §14.2, §14.5, §14.6) and of spec/link-titles.json (§14.4), and what those
-/// cannot say about .NET.</summary>
+/// <summary>Every case of spec/group-rules.json (PROTOCOL.md §14.2, §14.5, §14.6), of spec/link-titles.json (§14.4, §15.3) and of
+/// spec/search.json (§15.2, §15.4), and what those cannot say about .NET.</summary>
 public sealed class GroupRulesTests
 {
-    static readonly JsonElement Rules = Load("group-rules.json"), Titles = Load("link-titles.json");
+    static readonly JsonElement Rules = Load("group-rules.json"), Titles = Load("link-titles.json"), Searches = Load("search.json");
 
     static JsonElement Load(string name)
     {
@@ -17,6 +17,8 @@ public sealed class GroupRulesTests
     }
 
     static string? Text(JsonElement e, string key) => e.GetProperty(key) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+
+    static string[] Texts(JsonElement e, string key) => e.GetProperty(key).EnumerateArray().Select(x => x.GetString()!).ToArray();
 
     static string Json(DeviceRule? rule) => rule is null ? "null" : Encoding.UTF8.GetString(WireJson.Object(w => WireJson.WriteRule(w, rule)));
 
@@ -66,6 +68,28 @@ public sealed class GroupRulesTests
 
     [Fact]
     public void PageTitles() => All(Titles.GetProperty("pages"), c => (Text(c, "title"), LinkTitles.PageTitle(Convert.FromBase64String(Text(c, "body")!), Text(c, "type"))));
+
+    [Fact]
+    public void PagePictures()
+    {
+        var page = Text(Titles, "page")!;
+        All(Titles.GetProperty("pages"), c => (Text(c, "picture"), LinkTitles.PagePicture(Convert.FromBase64String(Text(c, "body")!), Text(c, "type"), page)));
+        All(Titles.GetProperty("pictures"), c => (Text(c, "out"), LinkTitles.PictureAddress(Text(c, "in")!, page)));
+    }
+
+    [Fact]
+    public void Addresses_ShowTheirLetters() => All(Titles.GetProperty("addresses"), c => (Text(c, "out"), LinkTitles.Legible(Text(c, "in")!)));
+
+    [Fact]
+    public void Searches_FindWhatAWordStandsFor() => All(Searches.GetProperty("find"), c => (Text(c, "out"), Search.Find(Text(c, "word")!, Text(c, "text")!)));
+
+    [Fact]
+    public void Searches_PutTheBestFirst() => All(Searches.GetProperty("rank"), c =>
+        (c.GetProperty("out") is { ValueKind: JsonValueKind.Number } rank ? rank.GetInt32() : null, Search.Rank(Text(c, "query")!, Texts(c, "keywords"), Texts(c, "fields"))));
+
+    [Fact]
+    public void Keywords_AreCleaned() => All(Searches.GetProperty("keywords"), c =>
+        (string.Join('|', Texts(c, "out")), string.Join('|', Search.CleanKeywords(Texts(c, "in")))));
 
     [Fact]
     public void Names_SurviveAnything()
@@ -136,11 +160,70 @@ public sealed class GroupRulesTests
             var page = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(piece, LinkTitles.MaxBody / piece.Length)));
             LinkTitles.PageTitle(page, "text/html");
             LinkTitles.PageTitle([.. "<title>"u8, .. page], "text/html; charset=" + piece);
+            LinkTitles.PagePicture([.. "<meta property='og:image' content='"u8, .. page], "text/html", "https://example.com");
         }
         Assert.Null(LinkTitles.AddressToRead("https://example.com/" + string.Concat(Enumerable.Repeat("a-", 4000))));
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "took " + watch.Elapsed);
-        // Only the first MiB counts.
+        // Only the first 2 MiB count.
         Assert.Equal("", LinkTitles.PageTitle([.. new byte[LinkTitles.MaxBody], .. "<title>Late</title>"u8], null));
+    }
+
+    /// <summary>Reading ends as soon as title and picture are known, or where the text of the page begins. What is cut off at that moment never
+    /// counts: at no place is the answer another one than that for the whole page.</summary>
+    [Theory]
+    [InlineData("<meta property='og:title' content='A > b'><meta property='og:image' content='https://cdn.example.com/a.png?w=1&amp;h=2'>", "A > b", "https://cdn.example.com/a.png?w=1&h=2", true)]
+    [InlineData("<title>Page</title><meta name=twitter:image content=/a/b.png><body class='x'>", "Page", "https://example.com/a/b.png", true)]
+    [InlineData("<title>Page</title><script>if (a<body) b('<title>')</script><body>", "Page", null, true)]
+    [InlineData("<title>Only a title</title><meta property='og:image' content='http://localhost/x.png'>", "Only a title", null, false)]
+    [InlineData("<meta property='og:image' content='https://cdn.example.com/a.png'><title>No og:title</title>", "No og:title", "https://cdn.example.com/a.png", false)]
+    public void APage_IsReadOnlyAsFarAsItCounts(string head, string title, string? picture, bool early)
+    {
+        const string page = "https://example.com/news/";
+        var start = Encoding.UTF8.GetBytes("<html><!--" + new string('-', 4096) + ">" + head);
+        byte[] whole = [.. start, .. Encoding.UTF8.GetBytes("<p>" + new string('x', 200) + "</p>")];
+        Assert.Equal((title, picture), LinkTitles.ReadPage(whole, "text/html", page, more: false));
+        var answers = Enumerable.Range(0, whole.Length).Select(end => LinkTitles.ReadPage(whole.AsSpan(0, end), "text/html", page, more: true)).ToList();
+        Assert.All(answers.OfType<(string, string?)>(), answer => Assert.Equal((title, picture), answer));
+        // One more character shows that the last tag is complete.
+        Assert.Equal((null, early), (answers[start.Length - 1], answers[start.Length + 1] is not null));
+        // It can say anywhere in the first 4 KB how it is written, so nothing is read before those are here.
+        Assert.Null(LinkTitles.ReadPage("<title>x</title><body> "u8, "text/html", page, more: true));
+    }
+
+    /// <summary>Texts are megabytes long, and the search goes through all of them with every key: it neither copies them nor takes long.</summary>
+    [Fact]
+    public void LongTexts_AreSearchedWhereTheyAre()
+    {
+        var texts = new[] { "국민은행 계좌번호 000000 회의실에서 복사한 글이에요. ", "The quick brown fox jumps over the lazy dog, twice. ", "eeeeeeeeeeeeeee ", "가나다라마바사아자차카타파하 " }
+            .Select(line => Search.Compose(string.Concat(Enumerable.Repeat(line, 2_000_000 / line.Length)))).ToList();
+        foreach (var query in new[] { "ㅎㅊ", "각", "ez", "the slow", "계좌 1234", "ㄳ", "😀", "zebra", new string('e', 200) + "x" })
+        {
+            var search = new SearchQuery(query);
+            search.Rank([], ["warm up"]);
+            var (before, watch) = (GC.GetAllocatedBytesForCurrentThread(), System.Diagnostics.Stopwatch.StartNew());
+            foreach (var text in texts) Assert.Null(search.Rank([], [text]));
+            Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 10_000 && watch.Elapsed < TimeSpan.FromSeconds(3), $"{query}: {watch.Elapsed}");
+        }
+    }
+
+    [Fact]
+    public void Searches_TakeAnyText()
+    {
+        // Capitals beyond the first 65,536 characters, and what is no text.
+        Assert.Equal("\U0001E900b", Search.Find("\U0001E922B", "a\U0001E900b"));
+        Assert.Equal("\U0001E922", Search.Find("\U0001E900", "a\U0001E922b"));
+        Assert.Equal("b", Search.Find("B", "a\ud800b\udc00"));
+        Assert.Equal("\ud800", Search.Find("\ud800", "a\ud800b"));
+        Assert.Equal("é", Search.Find("É", "\ufffee\u0301"));
+        Assert.Null(Search.Find("i", "İ"));
+        Assert.Equal(["a\ufffdb"], Search.CleanKeywords(["a\ud800b", "a\udc00b"]));
+
+        Assert.Equal([true, true, false], new[] { "계좌", "국민은행 모임통장", "가계" }.Select(new SearchQuery("계ㅈ #모임 none").Finds));
+        Assert.Equal([true, true, false], new[] { "계좌 번호", "내 계좌", "가계" }.Select(new SearchQuery("none ＃계ㅈ").Finds));
+        Assert.Equal([true, true, false], new[] { "가구", "내 가구", "가수" }.Select(new SearchQuery("각").Finds));
+        Assert.False(new SearchQuery(" ").Finds("x"));
+        Assert.Equal((2, 1), new SearchQuery("x ㄴ 가").FirstIn("가 나"));
+        Assert.Null(new SearchQuery("").FirstIn("x"));
     }
 
     /// <summary>A title that a page cuts off in the middle of a character ends where it ends all the same.</summary>

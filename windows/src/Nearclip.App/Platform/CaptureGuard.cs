@@ -21,8 +21,7 @@ internal static class CaptureGuard
             (uint)Environment.ProcessId, 0, Native.WINEVENT_OUTOFCONTEXT) : IntPtr.Zero;
         Native.EnumWindows((hWnd, _) =>
         {
-            Native.GetWindowThreadProcessId(hWnd, out var process);
-            if (process == Environment.ProcessId) Apply(hWnd);
+            if (Native.ProcessOf(hWnd) == Environment.ProcessId) Apply(hWnd);
             return true;
         }, IntPtr.Zero);
     }

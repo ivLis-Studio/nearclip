@@ -1,4 +1,3 @@
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -26,16 +25,8 @@ internal sealed class QrWindow : Window
     public QrWindow(string text)
     {
         Title = Loc.Raw("ShowQr") + " — Nearclip";
-        var presenter = OverlappedPresenter.Create();
-        presenter.IsResizable = false;
-        presenter.IsMaximizable = false;
-        presenter.IsMinimizable = false;
-        presenter.IsAlwaysOnTop = true;
-        presenter.SetBorderAndTitleBar(true, false);
-        AppWindow.SetPresenter(presenter);
-        AppWindow.IsShownInSwitchers = false;
+        WindowHelper.MakePopup(this);
         WindowHelper.SetIcon(this);
-        WindowHelper.SetCorner(this, Native.DWMWCP_ROUND);
 
         var area = WindowHelper.WorkAreaAtCursor();
         WindowHelper.MoveToScreen(this, area);

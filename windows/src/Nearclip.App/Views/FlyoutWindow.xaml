@@ -1,15 +1,10 @@
-<Window
+<v:HistoryWindow
     x:Class="Nearclip.App.Views.FlyoutWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:m="using:Nearclip.App.Model"
     xmlns:v="using:Nearclip.App.Views">
-    <Grid x:Name="Root"
-          AllowDrop="True"
-          DragLeave="Root_DragLeave"
-          DragOver="Root_DragOver"
-          Drop="Root_Drop"
-          PreviewKeyDown="Root_PreviewKeyDown">
+    <Grid x:Name="Root">
         <Grid.Resources>
             <DataTemplate x:Key="ClipTemplate" x:DataType="m:ClipItem">
                 <v:ClipRowView Item="{x:Bind}" />
@@ -28,7 +23,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!--  Header: brand, connected devices, more  -->
+        <!--  Header: brand, connected devices, settings, more  -->
         <Grid Padding="14,10,8,8" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -41,33 +36,14 @@
             <Button x:Name="DevicesButton" Grid.Column="2" Padding="4,3" Click="DevicesButton_Click" Style="{StaticResource SubtleIconButton}">
                 <StackPanel x:Name="DeviceStack" Orientation="Horizontal" Spacing="-6" />
             </Button>
-            <Button x:Name="MoreButton" Grid.Column="3" Style="{StaticResource SubtleIconButton}">
-                <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE712;" />
-                <Button.Flyout>
-                    <MenuFlyout Placement="BottomEdgeAlignedRight">
-                        <MenuFlyoutItem x:Name="MenuAddDevice" Click="AddDevice_Click" Text="{m:Str Key=AddDevice_Ellipsis}">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <!--  One of the two shows (DESIGN.md §8.4)  -->
-                        <MenuFlyoutSubItem x:Name="MenuPause" Text="{m:Str Key=PauseSyncing}">
-                            <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE769;" /></MenuFlyoutSubItem.Icon>
-                        </MenuFlyoutSubItem>
-                        <MenuFlyoutItem x:Name="MenuResume" Click="Resume_Click" Text="{m:Str Key=Resume}" Visibility="Collapsed">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem x:Name="FilesMenu" Click="Files_Click" Text="{m:Str Key=Files_Title}">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8CB;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Click="Settings_Click" Text="{m:Str Key=Settings_Ellipsis}">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Click="Quit_Click" Text="{m:Str Key=Quit}">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7E8;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                    </MenuFlyout>
-                </Button.Flyout>
-            </Button>
+            <StackPanel Grid.Column="3" Orientation="Horizontal">
+                <Button x:Name="SettingsButton" Style="{StaticResource SubtleIconButton}">
+                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE713;" />
+                </Button>
+                <Button x:Name="MoreButton" Style="{StaticResource SubtleIconButton}">
+                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE712;" />
+                </Button>
+            </StackPanel>
         </Grid>
 
         <StackPanel x:Name="SearchArea" Grid.Row="1" Margin="12,0,12,0" Spacing="6">
@@ -76,16 +52,12 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <AutoSuggestBox x:Name="Search"
-                                PlaceholderText="{m:Str Key=Search_Placeholder}"
-                                QueryIcon="Find"
-                                TextChanged="Search_TextChanged" />
+                <AutoSuggestBox x:Name="Search" PlaceholderText="{m:Str Key=SearchHint}" QueryIcon="Find" />
                 <Button x:Name="FilterButton"
                         Grid.Column="1"
                         Width="32"
                         Height="32"
                         Padding="0"
-                        Click="Filter_Click"
                         Style="{StaticResource SubtleIconButton}">
                     <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE71C;" />
                 </Button>
@@ -137,7 +109,6 @@
                       DragItemsCompleted="List_DragItemsCompleted"
                       DragItemsStarting="List_DragItemsStarting"
                       IsItemClickEnabled="True"
-                      ItemClick="List_ItemClick"
                       ItemTemplateSelector="{StaticResource RowTemplates}"
                       SelectionMode="Single"
                       TabIndex="1">
@@ -201,40 +172,7 @@
                 </ListView.GroupStyle>
             </ListView>
 
-            <StackPanel x:Name="EmptyState"
-                        Padding="28"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        Spacing="6"
-                        Visibility="Collapsed">
-                <FontIcon x:Name="EmptyGlyph"
-                          Margin="0,0,0,6"
-                          FontFamily="{StaticResource Icons}"
-                          FontSize="32"
-                          Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                          Glyph="&#xE77F;" />
-                <TextBlock x:Name="EmptyTitle" HorizontalAlignment="Center" FontSize="14" FontWeight="SemiBold" />
-                <TextBlock x:Name="EmptyBody"
-                           MaxWidth="250"
-                           HorizontalAlignment="Center"
-                           FontSize="12"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           TextAlignment="Center"
-                           TextWrapping="WrapWholeWords" />
-                <Button x:Name="EmptyAdd" Margin="0,10,0,0" HorizontalAlignment="Center" Click="AddDevice_Click" Style="{StaticResource AccentButtonStyle}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon FontFamily="{StaticResource Icons}" FontSize="12" Glyph="&#xE710;" />
-                        <TextBlock Text="{m:Str Key=AddDevice}" />
-                    </StackPanel>
-                </Button>
-                <Button x:Name="EmptySnippet" Margin="0,10,0,0" HorizontalAlignment="Center" Click="NewSnippet_Click" Visibility="Collapsed">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon FontFamily="{StaticResource Icons}" FontSize="12" Glyph="&#xE710;" />
-                        <TextBlock Text="{m:Str Key=NewSnippet}" />
-                    </StackPanel>
-                </Button>
-                <Button x:Name="EmptyClear" Margin="0,10,0,0" HorizontalAlignment="Center" Click="ClearFilters_Click" Content="{m:Str Key=FilterClear}" Visibility="Collapsed" />
-            </StackPanel>
+            <v:EmptyHistory x:Name="Empty" MaxWidth="306" Visibility="Collapsed" />
 
             <!--  Notices float over the list, which would jump each time one comes and goes  -->
             <Border x:Name="NoticeCard"
@@ -250,57 +188,10 @@
                 </Border.Shadow>
                 <InfoBar x:Name="NoticeBar" IsClosable="False" IsOpen="False" />
             </Border>
-
-            <Border x:Name="CopiedPill"
-                    Margin="0,0,0,14"
-                    Padding="14,7,16,7"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom"
-                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                    CornerRadius="16"
-                    IsHitTestVisible="False"
-                    Opacity="0">
-                <StackPanel Orientation="Horizontal" Spacing="7">
-                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="12" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Glyph="&#xE73E;" />
-                    <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Text="{m:Str Key=Copied}" />
-                </StackPanel>
-            </Border>
         </Grid>
 
-        <!--  App lock (DESIGN.md §7.3): nothing of the history shows until Windows Hello unlocks it  -->
-        <StackPanel x:Name="LockPanel"
-                    Grid.Row="1"
-                    Grid.RowSpan="4"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Spacing="10"
-                    Visibility="Collapsed">
-            <Image Width="56" Height="56" HorizontalAlignment="Center" Source="ms-appx:///Assets/win-128.png" />
-            <TextBlock x:Name="LockTitle" HorizontalAlignment="Center" FontSize="15" FontWeight="SemiBold" Text="{m:Str Key=Locked_Title}" />
-            <Button x:Name="UnlockButton" MinWidth="120" Margin="0,6,0,0" HorizontalAlignment="Center" Click="Unlock_Click" Style="{StaticResource AccentButtonStyle}">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE785;" />
-                    <TextBlock Text="{m:Str Key=Unlock}" />
-                </StackPanel>
-            </Button>
-        </StackPanel>
-
-        <!--  Dropping text, pictures or files sends them (DESIGN.md §7.1)  -->
-        <Border x:Name="DropOverlay"
-                Grid.Row="1"
-                Grid.RowSpan="4"
-                Margin="10"
-                BorderBrush="{ThemeResource IrisBrush}"
-                BorderThickness="2"
-                CornerRadius="8"
-                IsHitTestVisible="False"
-                Style="{StaticResource ChipIris}"
-                Visibility="Collapsed">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
-                <FontIcon FontFamily="{StaticResource Icons}" FontSize="28" Foreground="{ThemeResource IrisBrush}" Glyph="&#xE898;" />
-                <TextBlock HorizontalAlignment="Center" FontSize="14" FontWeight="SemiBold" Text="{m:Str Key=Drop_Overlay}" />
-            </StackPanel>
-        </Border>
+        <v:LockedView x:Name="Locked" Grid.Row="1" Grid.RowSpan="4" Visibility="Collapsed" />
+        <v:DropOverlay x:Name="DropArea" Grid.Row="1" Grid.RowSpan="4" Margin="10" Visibility="Collapsed" />
 
         <Border Grid.Row="5" Height="1" VerticalAlignment="Top" Background="{ThemeResource FlyoutDividerBrush}" />
         <Grid x:Name="Footer" Grid.Row="5" Padding="14,5,6,6" ColumnSpacing="7">
@@ -336,39 +227,20 @@
         </Grid>
 
         <!--  Takes the place of the footer while items are being selected (DESIGN.md §8.2)  -->
-        <Grid x:Name="PickBar" Grid.Row="5" Padding="14,6,6,6" ColumnSpacing="6" RowSpacing="6" Visibility="Collapsed">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <TextBlock x:Name="PickCount"
-                       VerticalAlignment="Center"
-                       FontSize="12"
-                       FontWeight="SemiBold"
-                       TextTrimming="CharacterEllipsis" />
-            <Button x:Name="PickFolder" Grid.Column="1" Click="PickFolder_Click" Style="{StaticResource SubtleIconButton}">
-                <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE8DE;" />
-            </Button>
-            <Button x:Name="PickDelete" Grid.Column="2" Click="PickDelete_Click" Style="{StaticResource SubtleIconButton}">
-                <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE74D;" />
-            </Button>
-            <Button x:Name="PickCancel" Grid.Column="3" Click="PickCancel_Click" Style="{StaticResource SubtleIconButton}">
-                <FontIcon FontFamily="{StaticResource Icons}" FontSize="13" Glyph="&#xE711;" />
-            </Button>
-            <Grid Grid.Row="1" Grid.ColumnSpan="4" Margin="0,0,8,4" ColumnSpacing="6">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <Button x:Name="PickQueue" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="PickQueue_Click" />
-                <Button x:Name="PickCopy" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Click="PickCopy_Click" Style="{StaticResource AccentButtonStyle}" />
-            </Grid>
+        <v:PickBar x:Name="Picks" Grid.Row="5" Margin="14,6,6,6" Visibility="Collapsed" />
+
+        <!--  What is asked over the list, which cannot be reached meanwhile  -->
+        <Grid x:Name="DialogLayer" Grid.RowSpan="6" Padding="6" Background="{ThemeResource ContentDialogSmokeFill}" Visibility="Collapsed">
+            <Border x:Name="DialogFrame"
+                    VerticalAlignment="Center"
+                    BorderBrush="{ThemeResource ContentDialogBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}"
+                    Translation="0,0,32">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
+            </Border>
         </Grid>
     </Grid>
-</Window>
+</v:HistoryWindow>

@@ -106,13 +106,30 @@ internal static class Format
         return left < 60_000 ? Loc.S("Sensitive_DeletedSoon") : Loc.F("Sensitive_DeletedIn", (int)Math.Ceiling(left / 60_000.0));
     }
 
-    /// <summary>First lines of a text, trimmed, for a two-line preview.</summary>
+    /// <summary>First lines of a text, trimmed, for a two-line preview. The rest of it, which can be megabytes, is not looked at.</summary>
     public static string Preview(string text, int maxLines = 2)
     {
-        var lines = text.Split('\n').Select(l => l.Trim('\r', ' ', '\t')).Where(l => l.Length > 0).Take(maxLines);
+        const int most = 400;
+        var lines = new List<string>();
+        foreach (var line in text.AsSpan().EnumerateLines())
+        {
+            if (lines.Count == maxLines) break;
+            if (line.Trim(" \t") is { Length: > 0 } words) lines.Add(words[..Math.Min(words.Length, most + 1)].ToString());
+        }
         var joined = string.Join("\n", lines);
-        return joined.Length > 400 ? joined[..400] + "…" : joined;
+        return joined.Length > most ? joined[..most] + "…" : joined;
     }
+
+    /// <summary>"#4C5BF5"</summary>
+    public static string ColorTitle(ClipItem item) => item.Text.Trim() is var text && text.StartsWith('#') ? text.ToUpperInvariant() : text;
+
+    /// <summary>What an item is, in one line.</summary>
+    public static string ShortTitle(ClipItem item) => item.Kind switch
+    {
+        ClipKind.Image => Loc.S("Kind_Image"),
+        ClipKind.Link => item.Title ?? item.Link!.Host,
+        _ => Preview(item.Text, 1),
+    };
 
     public static string GroupedCode(string code) => code.Length == 6 ? code[..3] + " " + code[3..] : code;
 

@@ -70,7 +70,6 @@
   <data name="AddDevice_Ellipsis" xml:space="preserve"><value>新增裝置…</value></data>
   <data name="Settings_Ellipsis" xml:space="preserve"><value>設定…</value></data>
   <data name="Quit" xml:space="preserve"><value>結束 Nearclip</value></data>
-  <data name="Search_Placeholder" xml:space="preserve"><value>搜尋記錄</value></data>
   <data name="Filter_All" xml:space="preserve"><value>全部</value></data>
   <data name="Filter_Text" xml:space="preserve"><value>文字</value></data>
   <data name="Filter_Links" xml:space="preserve"><value>連結</value></data>
@@ -179,8 +178,6 @@
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>傳送和接收最大 32 MB 的圖片。</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>收到內容時顯示通知</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>工作列上方會短暫出現一張小卡片。</value></data>
-  <data name="Gen_Paste" xml:space="preserve"><value>從記錄選擇後直接貼上</value></data>
-  <data name="Gen_PasteBody" xml:space="preserve"><value>用快速鍵開啟記錄時，Nearclip 會在你剛才使用的應用程式中幫你按下 Ctrl+V。</value></data>
   <data name="Gen_Appearance" xml:space="preserve"><value>外觀</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>佈景主題</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>使用 Windows 設定</value></data>
@@ -482,8 +479,6 @@
   <data name="FolderDeleted" xml:space="preserve"><value>已刪除資料夾</value></data>
   <data name="SettingSourceApp" xml:space="preserve"><value>記錄來源 App</value></data>
   <data name="SettingSourceAppInfo" xml:space="preserve"><value>在歷史記錄中顯示於裝置旁，你的其他裝置也看得到。</value></data>
-  <data name="SettingLinkTitles" xml:space="preserve"><value>顯示連結標題</value></data>
-  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>在此裝置上複製連結時，Nearclip 會開啟一次網頁以讀取標題。登入連結等可能只能使用一次的連結不會被開啟。</value></data>
   <data name="QrCopy" xml:space="preserve"><value>複製 QR 碼內容</value></data>
   <data name="QrOpen" xml:space="preserve"><value>開啟 QR 碼中的 {0}</value></data>
   <data name="QrCopied" xml:space="preserve"><value>已複製 QR 碼內容</value></data>

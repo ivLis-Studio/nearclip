@@ -8,6 +8,7 @@ using Nearclip.App.Model;
 using Nearclip.App.Platform;
 using Nearclip.App.Views;
 using Nearclip.Core;
+using Windows.Graphics;
 
 namespace Nearclip.App;
 
@@ -20,6 +21,8 @@ internal sealed class AppHost
     readonly ClipboardService _clipboard;
     readonly TrayIcon _tray;
     readonly HotKeyService _hotkey;
+    FlyoutWindow? _popup;
+    BarWindow? _bar;
     ToastWindow? _toast;
     SettingsWindow? _settingsWindow;
     FileTransfersWindow? _fileTransfers;
@@ -39,7 +42,8 @@ internal sealed class AppHost
     public NearclipNode Node { get; }
     public AppModel Model { get; }
     public DnsSdDiscovery Discovery { get; }
-    public FlyoutWindow? Flyout { get; private set; }
+    /// <summary>The history in the look the user chose (DESIGN.md §10.4). Null while Nearclip starts.</summary>
+    public HistoryWindow? History { get; private set; }
     public string DataDirectory { get; }
     public static string AppVersion => Assembly.GetExecutingAssembly().GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.0.0";
     public PasteInOrder InOrder { get; }
@@ -104,6 +108,8 @@ internal sealed class AppHost
         Model.OnReceive = ShowToast;
         Model.OnShownTransfer = t =>
         {
+            History?.ShowTransfer(t);
+            if (ShowsTransfer) return;
             if (t is not null) Toast()?.ShowTransfer(t);
             else _toast?.HideTransfer();
         };
@@ -120,7 +126,7 @@ internal sealed class AppHost
         Model.InOrder = InOrder = new PasteInOrder(Model, _clipboard, dispatcher);
         InOrder.Changed += OnListChanged;
         _tray = new TrayIcon(_messages, Path.Combine(AppContext.BaseDirectory, "Assets"));
-        _tray.LeftClick += () => Flyout?.ToggleNearTray(_tray.Bounds());
+        _tray.LeftClick += () => History?.Toggle(_tray.Bounds());
         _tray.RightClick += ShowTrayMenu;
         _hotkey = new HotKeyService(_messages);
         _hotkey.Pressed += OnHotKey;
@@ -186,11 +192,13 @@ internal sealed class AppHost
         // Without a pairing link, which has a ticket in it.
         Log.Write($"Nearclip {AppVersion} starting ({string.Join(' ', args.Where(a => a.StartsWith("--")))})");
         if (!PackageInfo.IsPackaged) RegisterLinkProtocol(); // the Store edition declares nearclip: in its manifest
+        // At the end the windows close in any order.
+        FrontApp.Follow(isVisit: window => _quitting || ShowsHistory(window) || new Window?[] { _queue, _qr }.OfType<Window>().Any(w => WindowHelper.Hwnd(w) == window));
         _hotkey.Register(HotKeyService.History, HistoryKeys);
         _hotkey.Register(HotKeyService.Queue, Settings.QueueHotKey);
         Shortcuts.Follow(Model.History, Clock.NowMs());
         CaptureGuard.Set(Settings.HideInCapture, _messages.Handle);
-        Flyout = new FlyoutWindow();
+        UseLook();
         ApplyTheme();
         Model.Start();
         UpdatePower();
@@ -283,7 +291,7 @@ internal sealed class AppHost
                 // delivery receipt to a device by name.
                 case "--debug-lock":
                     Model.DebugLocked = Next() != "off";
-                    Flyout?.Hide();
+                    History?.Hide();
                     break;
                 case "--debug-send-to":
                     var target = Next() ?? "";
@@ -305,8 +313,8 @@ internal sealed class AppHost
         var parts = what.Split(':', 2);
         switch (parts[0])
         {
-            case "flyout": if (Flyout is { IsOpen: false }) Flyout.ToggleNearTray(_tray.Bounds()); break;
-            case "shortcut": Flyout?.ShowFromShortcut(); break;
+            case "flyout": if (History is { IsOpen: false }) History.Toggle(_tray.Bounds()); break;
+            case "shortcut": History?.Toggle(); break;
             case "queue": InOrder.Toggle(); break;
             case "settings": ShowSettings(parts.Length > 1 ? parts[1] : "general"); break;
             case "transfers": ShowTransfers(); break;
@@ -330,9 +338,20 @@ internal sealed class AppHost
 
     // ------------------------------------------------------------------ windows
 
+    /// <summary>From now on the history looks as the settings say.</summary>
+    public void UseLook()
+    {
+        HistoryWindow look = Settings.Look == "bar" ? _bar ??= new BarWindow() : _popup ??= new FlyoutWindow();
+        if (look == History) return;
+        History?.Hide();
+        History = look;
+        foreach (var window in look.Windows) WindowHelper.ApplyTheme(window, Theme);
+    }
+
     public void ApplyTheme()
     {
-        foreach (var w in new Window?[] { Flyout, _toast, _fileTransfers, _settingsWindow, _addDevice, _onboarding, _promptWindow, _qr, _queue, _viewer }.Concat(_shares))
+        foreach (var w in new Window?[] { _toast, _fileTransfers, _settingsWindow, _addDevice, _onboarding, _promptWindow, _qr, _queue, _viewer }
+            .Concat(_popup?.Windows ?? []).Concat(_bar?.Windows ?? []).Concat(_shares))
             if (w is not null) WindowHelper.ApplyTheme(w, Theme);
     }
 
@@ -390,7 +409,10 @@ internal sealed class AppHost
     }
 
     /// <summary>The history or the large view that belongs to it.</summary>
-    public bool ShowsHistory(IntPtr window) => new Window?[] { Flyout, _viewer }.OfType<Window>().Any(w => WindowHelper.Hwnd(w) == window);
+    public bool ShowsHistory(IntPtr window) => (History?.Windows ?? []).Append(_viewer).OfType<Window>().Any(w => WindowHelper.Hwnd(w) == window);
+
+    /// <summary>The row along the bottom of the screen has a card for an image on its way, so no toast is needed.</summary>
+    public bool ShowsTransfer => History is { IsRow: true, IsOpen: true };
 
     public void ShowSettings(string page)
     {
@@ -465,7 +487,7 @@ internal sealed class AppHost
 
     public void ToastClicked()
     {
-        if (Flyout is { IsOpen: false }) Flyout.ToggleNearTray(_tray.Bounds());
+        if (History is { IsOpen: false }) History.Toggle(_tray.Bounds());
     }
 
     /// <summary>The history opened or closed, in the corner where the toasts and the card for pasting in order are.</summary>
@@ -479,8 +501,15 @@ internal sealed class AppHost
     /// <summary>The card for pasting in order came, went or changed its size. Toasts stay above it.</summary>
     public void QueueMoved() => _toast?.QueueMoved();
 
-    /// <summary>What stands in the corner above the tray: the history and the card for pasting in order.</summary>
-    public IEnumerable<Window> InTheCorner => new Window?[] { Flyout, _queue }.OfType<Window>().Where(w => w.AppWindow.IsVisible);
+    /// <summary>What can stand in the corner above the tray: the history and the card for pasting in order.</summary>
+    public IEnumerable<RectInt32> InTheCorner
+    {
+        get
+        {
+            if (History is { IsOpen: true } history) yield return history.Area;
+            if (_queue is { AppWindow.IsVisible: true } queue) yield return WindowHelper.AreaOf(queue);
+        }
+    }
 
     void OnListChanged()
     {
@@ -508,7 +537,7 @@ internal sealed class AppHost
 
     void ShowTrayMenu(int x, int y)
     {
-        Flyout?.Hide();
+        History?.Hide();
         var paused = Settings.Paused;
         const uint pause = 10, list = 20;
         var choices = AppModel.PauseChoices;
@@ -538,7 +567,7 @@ internal sealed class AppHost
         ]);
         switch (choice)
         {
-            case 1: Flyout?.ToggleNearTray(_tray.Bounds()); break;
+            case 1: History?.Toggle(_tray.Bounds()); break;
             case 2: ShowAddDevice(); break;
             case 3: Model.SetPaused(false); break;
             case 4: ShowSettings("general"); break;
@@ -551,7 +580,7 @@ internal sealed class AppHost
                 else if (choice == list + 2) InOrder.Do((q, now) => q.Skip(now));
                 else InOrder.End();
                 // Back to where the user was pasting.
-                Native.SetForegroundWindow(InOrder.LastApp);
+                Native.SetForegroundWindow(FrontApp.Window);
                 break;
             case >= pause: Model.PauseFor(choices[choice - pause].Time); break;
         }
@@ -573,7 +602,7 @@ internal sealed class AppHost
 
     void OnHotKey(int id)
     {
-        if (id == HotKeyService.History) Flyout?.ShowFromShortcut();
+        if (id == HotKeyService.History) History?.Toggle();
         else if (id == HotKeyService.Queue) InOrder.Toggle();
         else if (Shortcuts.ClipOf(id) is { } clip) _ = PasteItemAsync(clip);
     }
@@ -617,31 +646,62 @@ internal sealed class AppHost
     {
         if (Model.IsLocked)
         {
-            if (Flyout is { IsOpen: false }) Flyout.ShowFromShortcut();
+            if (History is { IsOpen: false }) History.Toggle();
             return;
         }
         if (Model.FindPinned(id) is not { } item) return;
-        // Alt or Win let go of without another key would open a menu in that app. This key means nothing.
-        Press(0xE8);
+        KeepMenusClosed();
         if (await InOrder.PasteFirstAsync(item, PasteInFrontAsync)) return;
         if (await Model.PutAsync(item, pastList: true)) await PasteInFrontAsync();
+    }
+
+    /// <summary>Copies something that was chosen in the history, closes its window, and pastes it where the user was (DESIGN.md §10.5). That app gets the keys
+    /// at once: what the user presses next is for it.</summary>
+    /// <param name="front">The window of that app.</param>
+    /// <param name="say">Shows for a moment that it is copied, when it is not pasted.</param>
+    public async Task TakeAsync(Func<Task<bool>> copy, bool pastes, IntPtr front, Action say, Action close)
+    {
+        // What is chosen for a list for pasting in order waits there for its turn (§9.1).
+        var isListed = InOrder.IsCollecting;
+        if (!await copy()) return;
+        var isSaid = !pastes && !isListed;
+        if (isSaid) say();
+        var read = Task.Delay(isSaid ? 450 : 0);
+        // Held down, the key that chose it would go on in that app.
+        await AreUpAsync([Native.VK_RETURN, .. Enumerable.Range('1', 9), .. Enumerable.Range(Native.VK_NUMPAD1, 9)]);
+        if (Native.IsWindow(front)) Native.SetForegroundWindow(front);
+        if (Native.GetAsyncKeyState(Native.VK_MENU) < 0) KeepMenusClosed();
+        await read;
+        close();
+        if (!pastes || isListed) return;
+        // The app needs a moment to put the cursor back.
+        await Task.Delay(120);
+        await PasteInFrontAsync();
+    }
+
+    /// <summary>Alt or Win let go of without another key would open a menu in the app in front. This key means nothing.</summary>
+    static void KeepMenusClosed() => Press(0xE8);
+
+    /// <summary>Waits until none of these keys is down any more. False: that took too long.</summary>
+    static async Task<bool> AreUpAsync(IReadOnlyList<int> keys)
+    {
+        for (var i = 0; keys.Any(k => Native.GetAsyncKeyState(k) < 0); i++)
+        {
+            if (i == 80) return false;
+            await Task.Delay(10);
+        }
+        return true;
     }
 
     /// <summary>Presses Ctrl+V once the user has let go of the shortcut. False: that took too long, or Windows does not let Nearclip press
     /// keys in that app. Then a toast says that the item is copied.</summary>
     async Task<bool> PasteInFrontAsync()
     {
-        var takes = !Native.HasMoreRights(Native.GetForegroundWindow());
-        for (var i = 0; takes && AModifierIsDown(); i++)
-        {
-            await Task.Delay(20);
-            takes = i < 50;
-        }
+        var takes = !Native.HasMoreRights(Native.GetForegroundWindow()) &&
+            await AreUpAsync([Native.VK_SHIFT, Native.VK_CONTROL, Native.VK_MENU, Native.VK_LWIN, Native.VK_RWIN]);
         if (takes) PressPaste();
         else SayCopied();
         return takes;
-
-        static bool AModifierIsDown() => new[] { Native.VK_SHIFT, Native.VK_CONTROL, Native.VK_MENU, Native.VK_LWIN, Native.VK_RWIN }.Any(k => Native.GetAsyncKeyState(k) < 0);
     }
 
     void SayCopied() => Toast(force: true)?.ShowCopied(Loc.F("ShortcutCopied", "Ctrl+V"));
@@ -669,16 +729,6 @@ internal sealed class AppHost
             Log.Write("open link failed: " + ((e as Win32Exception)?.NativeErrorCode.ToString() ?? e.GetType().Name));
             return false;
         }
-    }
-
-    /// <summary>"Paste after choosing": brings back the app the user was in and presses Ctrl+V there.</summary>
-    public async Task PasteIntoAsync(IntPtr target)
-    {
-        if (!Native.IsWindow(target)) return;
-        Native.SetForegroundWindow(target);
-        await Task.Delay(120);
-        if (Native.HasMoreRights(target)) SayCopied();
-        else PressPaste();
     }
 
     static void PressPaste() => Press(Native.VK_CONTROL, 'V');

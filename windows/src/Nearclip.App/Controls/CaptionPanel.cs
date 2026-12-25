@@ -4,31 +4,46 @@ using Windows.Foundation;
 
 namespace Nearclip.App.Controls;
 
-/// <summary>Three texts in one line: a device, an app and a time. When the line is too long the one in the middle is shortened first, then
-/// the first one (DESIGN.md §9.6).</summary>
+/// <summary>The line about an item: its device, app and time, a pin or its folder, and its keywords. When that is too long the app is shortened first (DESIGN.md
+/// §9.6). With keywords it goes altogether, then all of them but one do, and after that the ends of the folder's and the device's name (§10.1).</summary>
 public sealed partial class CaptionPanel : Panel
 {
+    /// <summary>The parts that give way. Everything else gets the room it needs.</summary>
+    public UIElement? Device { get; set; }
+    public UIElement? App { get; set; }
+    public UIElement? Folder { get; set; }
+    public KeywordPanel? Keywords { get; set; }
+
+    static double WidthOf(UIElement? part) => part?.DesiredSize.Width ?? 0;
+
     protected override Size MeasureOverride(Size availableSize)
     {
-        double width = 0, height = 0;
-        // The last one gets what it needs, the middle one what is left.
-        foreach (var i in new[] { 2, 0, 1 })
+        foreach (var part in Children) part.Measure(new Size(double.PositiveInfinity, availableSize.Height));
+        if (Children.Sum(WidthOf) is var all && all > availableSize.Width)
         {
-            var text = Children[i];
-            text.Measure(new Size(Math.Max(0, availableSize.Width - width), availableSize.Height));
-            width += text.DesiredSize.Width;
-            height = Math.Max(height, text.DesiredSize.Height);
+            var left = availableSize.Width - (all - WidthOf(Device) - WidthOf(App) - WidthOf(Folder) - WidthOf(Keywords));
+            var rest = left - WidthOf(Device) - WidthOf(Folder);
+            Limit(App, WidthOf(Keywords) > 0 ? 0 : rest);
+            Limit(Keywords, Math.Min(Math.Max(rest, Keywords?.Least ?? 0), left));
+            left -= WidthOf(App) + WidthOf(Keywords);
+            Limit(Folder, left - WidthOf(Device));
+            Limit(Device, left - WidthOf(Folder));
         }
-        return new Size(width, height);
+        return new Size(Children.Sum(WidthOf), Children.Max(part => part.DesiredSize.Height));
+
+        void Limit(UIElement? part, double width)
+        {
+            if (WidthOf(part) > width) part!.Measure(new Size(Math.Max(0, width), availableSize.Height));
+        }
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
         double x = 0;
-        foreach (var text in Children)
+        foreach (var part in Children)
         {
-            text.Arrange(new Rect(x, 0, text.DesiredSize.Width, finalSize.Height));
-            x += text.DesiredSize.Width;
+            part.Arrange(new Rect(x, 0, WidthOf(part), finalSize.Height));
+            x += WidthOf(part);
         }
         return finalSize;
     }

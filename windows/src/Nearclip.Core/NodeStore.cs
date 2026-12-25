@@ -12,6 +12,9 @@ internal sealed record PendingPin(bool Pinned, long Ts, long At);
 /// <summary>The same for a folder (PROTOCOL.md §14.3).</summary>
 internal sealed record PendingFolder(string Name, long Ts, long At);
 
+/// <summary>And for keywords (PROTOCOL.md §15.2).</summary>
+internal sealed record PendingKeywords(string[] Words, long Ts, long At);
+
 /// <summary>A group this device merged out of (PROTOCOL.md §5.3). Its key stays in the secret store for a while, so that
 /// members that were away can still be handed the new group.</summary>
 /// <param name="Members">Everyone who knows the key. Once one of them is removed, the key must not open anything.</param>
@@ -44,6 +47,7 @@ internal sealed class NodeStore : IDisposable
         public ClearMarker? Clear { get; set; }
         public Dictionary<string, PendingPin> PendingPins { get; set; } = new();
         public Dictionary<string, PendingFolder> PendingFolders { get; set; } = new();
+        public Dictionary<string, PendingKeywords> PendingKeywords { get; set; } = new();
         /// <summary>What the devices of the group get, by device (PROTOCOL.md §14.5).</summary>
         public Dictionary<string, RuleItem> Rules { get; set; } = new();
         /// <summary>When this device installed a rotated group key (PROTOCOL.md §12.8); 0: not in this group.</summary>
@@ -76,6 +80,9 @@ internal sealed class NodeStore : IDisposable
         public string? Title { get; set; }
         public long? RestoredAt { get; set; }
         public bool Renewed { get; set; }
+        public string[]? Keywords { get; set; }
+        public long KeywordsTs { get; set; }
+        public string? LinkPicture { get; set; }
     }
 
     sealed class PersistedHistory
@@ -121,7 +128,7 @@ internal sealed class NodeStore : IDisposable
         _blobs = Path.Combine(directory, "blobs");
         _owner = owner;
         Directory.CreateDirectory(_blobs);
-        foreach (var path in Directory.EnumerateFiles(_blobs).Where(p => Path.GetExtension(p) is ".bin" or ".txt")) _vault.Read(path);
+        foreach (var path in Directory.EnumerateFiles(_blobs).Where(p => Path.GetExtension(p) is ".bin" or ".txt")) _vault.Protect(path);
         State = TryRead<PersistedState>("state.json") ?? new PersistedState
         {
             DeviceId = Ids.New(),
@@ -155,10 +162,14 @@ internal sealed class NodeStore : IDisposable
                 // Saved with the next snapshot.
                 var pinTs = Wire.IsTime(pc.PinTs) ? pc.PinTs : pc.Pinned && clip.IsPinnable ? 1 : 0;
                 var sc = new StoredClip(clip, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly, pc.LocalOrder, pc.Delivered,
-                    pinTs, pc.Refused, pc.ImageText, pc.Folder ?? "", pc.FolderTs, pc.Title, pc.RestoredAt, pc.Renewed);
+                    pinTs, pc.Refused, pc.ImageText, pc.Folder ?? "", pc.FolderTs, pc.Title, pc.RestoredAt, pc.Renewed, pc.KeywordsTs, pc.LinkPicture)
+                    { Keywords = pc.Keywords ?? [] };
                 if (_byId.TryAdd(sc.Id, sc)) _history.Add(sc);
             }
             _history.Sort((a, b) => b.OrderingTs.CompareTo(a.OrderingTs));
+            // Files without an item: Nearclip was ended while it restored a backup, or before it saved what had just arrived.
+            foreach (var path in Directory.EnumerateFiles(_blobs).ToList())
+                if (Path.GetExtension(path) is ".bin" or ".txt" or ".fmt" && !_byId.ContainsKey(Path.GetFileNameWithoutExtension(path))) TryDelete(path);
         }
     }
 
@@ -216,8 +227,7 @@ internal sealed class NodeStore : IDisposable
     public byte[]? ReadBlob(string id)
     {
         try { return _vault.Read(RawBlobPath(id)); }
-        catch (IOException) { return null; }
-        catch (UnauthorizedAccessException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return null; }
     }
 
     public bool Has(string id) => _byId.ContainsKey(id);
@@ -256,6 +266,15 @@ internal sealed class NodeStore : IDisposable
         _byId[updated.Id] = updated;
         SaveSoon();
         return updated;
+    }
+
+    /// <summary>Keeps the picture of a link where that of an image is, so that it goes with the clip (PROTOCOL.md §15.3). Null when it cannot be
+    /// written.</summary>
+    public StoredClip? KeepLinkPicture(StoredClip link, byte[] jpeg)
+    {
+        try { _vault.Write(RawBlobPath(link.Id), jpeg); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        return Replace(link with { LinkPicture = Hex.Encode(System.Security.Cryptography.SHA256.HashData(jpeg)) });
     }
 
     /// <summary>Unpinned clips from before this moment are over their retention.</summary>
@@ -331,7 +350,7 @@ internal sealed class NodeStore : IDisposable
                 SrcPlatform = c.SrcPlatform, LocalOnly = c.LocalOnly, TextFile = textFile,
                 LocalOrder = c.LocalOrder, Delivered = c.Delivered, PinTs = c.PinTs, Refused = c.Refused, FormatFile = formatFile,
                 ImageText = c.ImageText, Folder = c.Folder.Length > 0 ? c.Folder : null, FolderTs = c.FolderTs, Title = c.Title, RestoredAt = c.RestoredAt,
-                Renewed = c.Renewed,
+                Renewed = c.Renewed, Keywords = c.Keywords.Length > 0 ? c.Keywords : null, KeywordsTs = c.KeywordsTs, LinkPicture = c.LinkPicture,
             });
         }
         var stateBytes = JsonSerializer.SerializeToUtf8Bytes(State, JsonOptions);

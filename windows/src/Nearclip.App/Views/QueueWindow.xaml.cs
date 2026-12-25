@@ -1,10 +1,7 @@
 using System.Numerics;
-using Microsoft.UI.Input;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Nearclip.App.Controls;
 using Nearclip.App.Model;
@@ -12,7 +9,6 @@ using Nearclip.App.Platform;
 using Nearclip.Core;
 using Windows.Graphics;
 using Windows.System;
-using Windows.UI.Core;
 
 namespace Nearclip.App.Views;
 
@@ -41,14 +37,7 @@ public sealed partial class QueueWindow : Window
     {
         InitializeComponent();
         Title = Loc.Raw("QueueTitle") + " — Nearclip";
-        var presenter = OverlappedPresenter.Create();
-        presenter.IsResizable = false;
-        presenter.IsMaximizable = false;
-        presenter.IsMinimizable = false;
-        presenter.IsAlwaysOnTop = true;
-        presenter.SetBorderAndTitleBar(true, false);
-        AppWindow.SetPresenter(presenter);
-        AppWindow.IsShownInSwitchers = false;
+        WindowHelper.MakePopup(this);
         AppWindow.Closing += (_, e) =>
         {
             e.Cancel = true;
@@ -56,8 +45,6 @@ public sealed partial class QueueWindow : Window
         };
         SystemBackdrop = new ActiveMicaBackdrop();
         WindowHelper.SetToolWindow(this, noActivate: true);
-        WindowHelper.SetCorner(this, Native.DWMWCP_ROUND);
-        ElementCompositionPreview.SetIsTranslationEnabled(Root, true);
         BackButton.SetWrappingText(Loc.S("QueueBack"));
         SkipButton.SetWrappingText(Loc.S("QueueSkip"));
         EndButton.SetWrappingText(Loc.S("QueueEnd"));
@@ -118,15 +105,13 @@ public sealed partial class QueueWindow : Window
         {
             _shownNext = queue.Next;
             Rows.UpdateLayout();
-            RowOf(queue.Next)?.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.4, AnimationDesired = !opens && Animates });
+            RowOf(queue.Next)?.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.4, AnimationDesired = !opens && Motion.IsOn });
         }
         Announce(queue, locked);
         Host.QueueMoved();
 
         static void Show(UIElement element, bool visible) => element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
-
-    static bool Animates => new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
 
     static string Progress(PasteQueue queue) => Loc.Plain(Loc.F("QueueProgress", queue.DoneCount, queue.Items.Count));
 
@@ -228,7 +213,7 @@ public sealed partial class QueueWindow : Window
         for (var i = 0; i < widths.Count; i++) Footer.ColumnDefinitions[i].Width = new GridLength(fits ? 1 : widths[i], GridUnitType.Star);
     }
 
-    /// <summary>Where the user left it, else in the corner above the tray, and beside the history when that is open there.</summary>
+    /// <summary>Where the user left it, else in the corner above the tray, and beside or above the history when that is open there.</summary>
     void Place()
     {
         if (_grab is not null) return;
@@ -237,21 +222,18 @@ public sealed partial class QueueWindow : Window
         int dx = (int)(place.X * Scale), dy = (int)(place.Y * Scale);
         var x = Math.Clamp(place.Left ? area.Left + dx : area.Right - _width - dx, area.Left, Math.Max(area.Left, area.Right - _width));
         var y = Math.Clamp(place.Top ? area.Top + dy : area.Bottom - _height - dy, area.Top, Math.Max(area.Top, area.Bottom - _height));
-        if (Host.Flyout is { IsOpen: true, AppWindow: { } history } && Overlaps(history.Position, history.Size, x, y))
+        if (Host.History is { IsOpen: true, Area: var history } && x < history.X + history.Width && x + _width > history.X && y < history.Y + history.Height && y + _height > history.Y)
         {
             var gap = (int)(Gap * Scale);
-            var left = history.Position.X - gap - _width;
-            var right = history.Position.X + history.Size.Width + gap;
+            int left = history.X - gap - _width, right = history.X + history.Width + gap, above = history.Y - gap - _height;
             if (left >= area.Left) x = left;
             else if (right + _width <= area.Right) x = right;
+            else if (above >= area.Top) y = above;
         }
         AppWindow.MoveAndResize(new RectInt32(x, y, _width, _height));
         // Another window may have come to the top meanwhile.
         Native.SetWindowPos(WindowHelper.Hwnd(this), Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
     }
-
-    bool Overlaps(PointInt32 position, SizeInt32 size, int x, int y) =>
-        x < position.X + size.Width && x + _width > position.X && y < position.Y + size.Height && y + _height > position.Y;
 
     /// <summary>The history opened or closed.</summary>
     internal void HistoryMoved()
@@ -262,18 +244,7 @@ public sealed partial class QueueWindow : Window
     void Appear()
     {
         AppWindow.Show(false);
-        if (!Animates) return;
-        var visual = ElementCompositionPreview.GetElementVisual(Root);
-        var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(0, 0);
-        fade.InsertKeyFrame(1, 1);
-        fade.Duration = TimeSpan.FromMilliseconds(180);
-        var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
-        slide.InsertKeyFrame(0, new Vector3(0, 10, 0));
-        slide.InsertKeyFrame(1, Vector3.Zero);
-        slide.Duration = TimeSpan.FromMilliseconds(200);
-        visual.StartAnimation("Opacity", fade);
-        visual.StartAnimation("Translation", slide);
+        Motion.Appear(Root, 10);
     }
 
     /// <summary>Where the card was when the user took it by its header, and whether it has left that place.</summary>
@@ -391,12 +362,11 @@ public sealed partial class QueueWindow : Window
 
     void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        static bool Down(VirtualKey key) => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
         var row = Rows.Children.OfType<QueueRowView>().FirstOrDefault(r => ReferenceEquals(r.Button, FocusManager.GetFocusedElement(Root.XamlRoot)));
         switch (e.Key)
         {
             case VirtualKey.Escape:
-                Native.SetForegroundWindow(List.LastApp);
+                Native.SetForegroundWindow(FrontApp.Window);
                 break;
             case VirtualKey.Delete when row is not null:
                 var at = Rows.Children.IndexOf(row);
@@ -405,7 +375,7 @@ public sealed partial class QueueWindow : Window
                 else CloseButton.Focus(FocusState.Keyboard);
                 break;
             // Like dragging it.
-            case VirtualKey.Up or VirtualKey.Down when row is not null && (Down(VirtualKey.Menu) || Down(VirtualKey.Control)):
+            case VirtualKey.Up or VirtualKey.Down when row is not null && (Keyboard.IsDown(VirtualKey.Menu) || Keyboard.IsDown(VirtualKey.Control)):
                 List.Do((queue, now) => queue.Move(row.Item, Rows.Children.IndexOf(row) + (e.Key == VirtualKey.Up ? -1 : 1), now));
                 row.Button.Focus(FocusState.Keyboard);
                 break;

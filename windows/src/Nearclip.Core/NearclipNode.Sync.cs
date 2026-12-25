@@ -51,8 +51,8 @@ public sealed partial class NearclipNode
 
     /// <param name="live">false for a snippet (PROTOCOL.md §12.4): history on the other devices, not a clipboard action
     /// here. A snippet is created pinned.</param>
-    /// <param name="folder">The folder of a snippet (§14.3).</param>
-    StoredClip Produce(Clip c, byte[]? blob, bool live = true, string folder = "")
+    /// <param name="folder">The folder of a snippet (§14.3), and its keywords (§15.2).</param>
+    StoredClip Produce(Clip c, byte[]? blob, bool live = true, string folder = "", string[]? keywords = null)
     {
         var now = Now();
         c = Address(c, now);
@@ -61,7 +61,8 @@ public sealed partial class NearclipNode
             _newestLocalTs = now;
             _store.State.ClipboardOrder = _newestLocalTs;
         }
-        var sc = new StoredClip(c, GroupId, c.IsSnippet, now, DeviceName, Platform, PinTs: c.IsSnippet ? now : 0, Folder: folder, FolderTs: folder.Length > 0 ? now : 0);
+        var sc = new StoredClip(c, GroupId, c.IsSnippet, now, DeviceName, Platform, PinTs: c.IsSnippet ? now : 0, Folder: folder, FolderTs: folder.Length > 0 ? now : 0,
+            KeywordsTs: keywords is { Length: > 0 } ? now : 0) { Keywords = keywords ?? [] };
         _store.Add(sc, blob);
         sc = _store.Get(c.Id) ?? sc;
         var sent = 0;
@@ -99,13 +100,11 @@ public sealed partial class NearclipNode
         var stored = _store.Get(c.Id);
         var order = stored?.OrderingTs ?? Math.Min(c.Ts, now);
         var age = now - Math.Clamp(order, now - Wire.MaxAgeMs, now);
-        // pin1 peers get the pin state with the clip (§12.4), folder1 peers its folder (§14.3).
-        (bool, long)? pin = s.SupportsPins && stored is { PinTs: > 0 } && c.IsPinnable ? (stored.Pinned, stored.PinTs) : null;
-        (string, long)? folder = s.SupportsFolders && stored is { FolderTs: > 0 } && c.IsPinnable ? (stored.Folder, stored.FolderTs) : null;
+        var state = c.IsPinnable ? stored?.State.For(s) : null;
         if (c.IsImage)
         {
             if (blob is null) return;
-            s.SendJson(ClipMessage(c, live, age, pin, folder));
+            s.SendJson(ClipMessage(c, live, age, state));
             uint index = 0;
             for (var offset = 0; offset < blob.Length; offset += Wire.ChunkSize, index++)
                 s.SendChunk(c.Id, index, blob.AsSpan(offset, Math.Min(Wire.ChunkSize, blob.Length - offset)));
@@ -113,11 +112,13 @@ public sealed partial class NearclipNode
         }
         else
         {
-            var message = ClipMessage(c, live, age, pin, folder);
+            var message = ClipMessage(c, live, age, state);
             // Formats that do not fit in a frame are dropped; the plain text still syncs (§12.5).
-            if (message.Length + 17 > Wire.MaxFrame && c.HasFormats) message = ClipMessage(c with { Html = null, Rtf = null }, live, age, pin, folder);
+            if (message.Length + 17 > Wire.MaxFrame && c.HasFormats) message = ClipMessage(c with { Html = null, Rtf = null }, live, age, state);
             s.SendJson(message);
-            if (stored is not null) SendTitles([stored], s);
+            if (stored is null) return;
+            SendTitles([stored], s);
+            SendLinkPicture(stored, s);
         }
     }
 
@@ -125,7 +126,8 @@ public sealed partial class NearclipNode
 
     /// <summary>What stands next to a clip in a message and in a backup.</summary>
     internal static ClipState ReadState(JsonElement o) =>
-        new(Prop(o, "pin") is { } pin ? ReadPin(pin) : null, Prop(o, "folder") is { } folder ? ReadFolder(folder) : null);
+        new(Prop(o, "pin") is { } pin ? ReadPin(pin) : null, Prop(o, "folder") is { } folder ? ReadFolder(folder) : null,
+            Prop(o, "keywords") is { } keywords ? ReadKeywords(keywords) : null);
 
     void HandleClip(Clip c, bool live, long? ageMs, ClipState state, PeerSession s)
     {
@@ -133,9 +135,10 @@ public sealed partial class NearclipNode
         if (_store.Get(c.Id) is { } existing)
         {
             SendClipReceipt(existing, s);
-            // The state of a known clip counts like a pin and a folder item (§12.4, §14.3).
+            // The state of a known clip counts like items about pins, folders and keywords (§12.4, §14.3, §15.2).
             if (state.Pin is var (pinned, pinTs) && ApplyPin(existing.Id, pinned, pinTs) is { } updated) SendPins([updated], s);
             if (state.Folder is var (name, folderTs) && ApplyFolder(existing.Id, name, folderTs) is { } moved) FoldersApplied([moved], s);
+            if (state.Keywords is var (words, wordsTs) && ApplyKeywords(existing.Id, words, wordsTs) is { } found) KeywordsApplied([found], s);
             if (c.IsImage) s.SkipBlobs.Add(c.Id);
             return;
         }
@@ -263,14 +266,13 @@ public sealed partial class NearclipNode
         }
         _transfers.Remove(c.Id);
         _store.Members.TryGetValue(c.Src, out var src);
-        var (pinned, pinTs, folder, folderTs) = FirstState(c, state);
+        var sc = WithState(new StoredClip(c, GroupId, false, Now(), src?.Name, src?.Platform, LocalOrder: order), state);
         // A marker that arrived while an image was on its way still applies (§12.2).
-        if (!pinned && IsCleared(order))
+        if (!sc.Pinned && IsCleared(order))
         {
             DropTransfer(c.Id, from, "cancelled");
             return;
         }
-        var sc = new StoredClip(c, GroupId, pinned, Now(), src?.Name, src?.Platform, LocalOrder: order, PinTs: pinTs, Folder: folder, FolderTs: folderTs);
         _store.Add(sc, blob);
         sc = _store.Get(c.Id) ?? sc;
         if (c.Receipt == true && c.Src == from.PeerId && from.SupportsClipReceipts)
@@ -294,16 +296,18 @@ public sealed partial class NearclipNode
         Prune();
     }
 
-    /// <summary>The pin state and folder a clip starts with: what it came with, or a newer change that was here before it (§12.4,
-    /// §14.3).</summary>
-    (bool Pinned, long PinTs, string Folder, long FolderTs) FirstState(Clip c, ClipState state)
+    /// <summary>A new clip with its pin state, folder and keywords: what it came with, or a newer change that was here before it (§12.4, §14.3,
+    /// §15.2).</summary>
+    StoredClip WithState(StoredClip sc, ClipState state)
     {
-        if (!c.IsPinnable) return (false, 0, "", 0);
+        if (!sc.Clip.IsPinnable) return sc;
         var (pinned, pinTs) = state.Pin ?? (false, 0);
         var (folder, folderTs) = state.Folder ?? ("", 0);
-        if (_store.State.PendingPins.Remove(c.Id, out var pin) && PinWins(pin.Pinned, pin.Ts, pinned, pinTs)) (pinned, pinTs) = (pin.Pinned, pin.Ts);
-        if (_store.State.PendingFolders.Remove(c.Id, out var named) && FolderWins(named.Name, named.Ts, folder, folderTs)) (folder, folderTs) = (named.Name, named.Ts);
-        return (pinned, pinTs, folder, folderTs);
+        var (words, wordsTs) = state.Keywords ?? ([], 0);
+        if (_store.State.PendingPins.Remove(sc.Id, out var pin) && PinWins(pin.Pinned, pin.Ts, pinned, pinTs)) (pinned, pinTs) = (pin.Pinned, pin.Ts);
+        if (_store.State.PendingFolders.Remove(sc.Id, out var named) && FolderWins(named.Name, named.Ts, folder, folderTs)) (folder, folderTs) = (named.Name, named.Ts);
+        if (_store.State.PendingKeywords.Remove(sc.Id, out var given) && KeywordsWin(given.Words, given.Ts, words, wordsTs)) (words, wordsTs) = (given.Words, given.Ts);
+        return sc with { Pinned = pinned, PinTs = pinTs, Folder = folder, FolderTs = folderTs, Keywords = words, KeywordsTs = wordsTs };
     }
 
     public bool? SupportsClipReceipts(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer)?.SupportsClipReceipts);
@@ -441,8 +445,9 @@ public sealed partial class NearclipNode
     void SendInventory(PeerSession s)
     {
         var now = Now();
-        // clear1 peers get every entry's age (§12.2), pin1 peers its pin state (§12.4), folder1 peers its folder (§14.3). imgtext1 and
-        // title1 peers hear which images were read (§13.4) and which links have a title (§14.4).
+        // clear1 peers get every entry's age (§12.2), pin1 peers its pin state (§12.4), folder1 peers its folder (§14.3), keyword1 peers its
+        // keywords (§15.2). imgtext1, title1 and linkpic1 peers hear which images were read (§13.4) and which links have a title (§14.4) and a
+        // picture (§15.3).
         InvEntry Entry(StoredClip c) => new(c.Id, c.OrderingTs,
             s.SupportsClear ? now - Math.Min(c.OrderingTs, now) : null,
             s.SupportsPins && c.PinTs > 0 ? c.Pinned : null,
@@ -451,7 +456,10 @@ public sealed partial class NearclipNode
             c.Clip.IsImage ? true : null,
             s.SupportsFolders && c.FolderTs > 0 ? c.Folder : null,
             s.SupportsFolders && c.FolderTs > 0 ? c.FolderTs : null,
-            s.SupportsTitles && c.Title is not null ? true : null);
+            s.SupportsTitles && c.Title is not null ? true : null,
+            s.SupportsKeywords && c.KeywordsTs > 0 ? c.Keywords : null,
+            s.SupportsKeywords && c.KeywordsTs > 0 ? c.KeywordsTs : null,
+            s.SupportsLinkPictures && c.HasLinkPicture ? true : null);
         var eligible = _store.History.Where(c => MayShare(c, s)).ToList();
         var regular = eligible.Where(c => c.OrderingTs >= now - 7 * Wire.DayMs).Take(200).ToList();
         var clips = regular.Select(Entry).ToList();
@@ -474,7 +482,7 @@ public sealed partial class NearclipNode
     static List<InvEntry> ReadInventory(JsonElement o) =>
         Arr(o, "clips").Where(x => x.ValueKind == JsonValueKind.Object && Guid.TryParseExact(Str(x, "id"), "D", out _))
             .Select(x => new InvEntry(Ids.Norm(Str(x, "id")), Long(x, "ts") ?? 0, Long(x, "ageMs"), Bool(x, "pinned"), ChangeTime(x, "pinTs"), Bool(x, "txt"),
-                Str(x, "k") == "image", Str(x, "folder"), ChangeTime(x, "folderTs"), Bool(x, "ttl")))
+                Str(x, "k") == "image", Str(x, "folder"), ChangeTime(x, "folderTs"), Bool(x, "ttl"), ReadWords(x), ChangeTime(x, "wordsTs"), Bool(x, "pic")))
             .ToList();
 
     void HandleInventory(JsonElement o, PeerSession s)
@@ -504,6 +512,13 @@ public sealed partial class NearclipNode
                     moved.Add(updated);
             FoldersApplied(moved, s);
         }
+        if (s.SupportsKeywords)
+        {
+            var changed = new List<StoredClip>();
+            foreach (var x in advertised)
+                if (x is { Words: { } words, WordsTs: { } wordsTs } && _store.Has(x.Id) && ApplyKeywords(x.Id, words, wordsTs) is { } updated) changed.Add(updated);
+            KeywordsApplied(changed, s);
+        }
         var (texts, images) = (_store.KeptFrom(image: false, now), _store.KeptFrom(image: true, now));
         var want = advertised
             .Where(x =>
@@ -524,6 +539,9 @@ public sealed partial class NearclipNode
         SendImageText(advertised.Where(x => x.Read != true).DistinctBy(x => x.Id)
             .Select(x => _store.Get(x.Id) is { } sc && (x.Read is null || sc.ImageText is not "") ? sc : null).OfType<StoredClip>(), s);
         SendTitles(advertised.Where(x => x.Titled != true).Select(x => x.Id).Distinct().Select(_store.Get).OfType<StoredClip>(), s);
+        // And these without a picture (§15.3).
+        foreach (var x in advertised.Where(x => x.Pictured != true && _store.Get(x.Id) is { HasLinkPicture: true })) s.Pictures.Add(x.Id);
+        SendBacklog(s);
     }
 
     void HandleWant(JsonElement o, PeerSession s)
@@ -548,6 +566,8 @@ public sealed partial class NearclipNode
             if (sc.Clip.IsImage && ((sc.Clip.Size ?? 0) > (s.SupportsFiles ? AutomaticTransferLimit : Wire.MaxCatchUpImage) || (blob = _store.ReadBlob(id)) is null)) continue;
             SendClip(sc.Clip, blob, false, s);
         }
+        while (s.IsMember && s.Queued < BacklogBytes && s.Pictures.Next() is { } link)
+            if (_store.Get(link) is { } sc) SendLinkPicture(sc, s);
     }
 
     // ================================================================ deletion (§6.3)
@@ -569,6 +589,7 @@ public sealed partial class NearclipNode
             if (_store.Remove(id)) removed.Add(id);
             _store.State.PendingPins.Remove(id);
             _store.State.PendingFolders.Remove(id);
+            _store.State.PendingKeywords.Remove(id);
             fresh.Add(deletion);
         }
         if (fresh.Count == 0) return;
@@ -665,10 +686,12 @@ public sealed partial class NearclipNode
         _store.State.GroupId = id;
         DiscardInactiveTransfers();
         _store.State.JoinedAt = Now();
-        // The clear marker, early pin and folder changes and rotation bookkeeping belong to the old group (§12.2, §12.4, §12.8, §14.3).
+        // The clear marker, early changes of pins, folders and keywords and rotation bookkeeping belong to the old group (§12.2, §12.4, §12.8,
+        // §14.3, §15.2).
         _store.State.Clear = null;
         _store.State.PendingPins.Clear();
         _store.State.PendingFolders.Clear();
+        _store.State.PendingKeywords.Clear();
         _store.State.RekeyedAt = 0;
         _store.State.SessionAt.Clear();
         SetGroupKey(key);

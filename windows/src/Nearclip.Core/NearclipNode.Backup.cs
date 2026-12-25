@@ -71,11 +71,8 @@ public sealed partial class NearclipNode
     StoredClip WithSourceName(StoredClip sc) =>
         _store.Members.GetValueOrDefault(sc.Clip.Src) is { Name.Length: > 0 } source ? sc with { SrcName = source.Name, SrcPlatform = source.Platform } : sc;
 
-    byte[]? IntactPicture(StoredClip sc)
-    {
-        try { return _store.ReadBlob(sc.Id) is { } picture && picture.Length == sc.Clip.Size && Hex.Encode(SHA256.HashData(picture)) == sc.Clip.Sha ? picture : null; }
-        catch (CryptographicException) { return null; }
-    }
+    byte[]? IntactPicture(StoredClip sc) =>
+        _store.ReadBlob(sc.Id) is { } picture && picture.Length == sc.Clip.Size && Hex.Encode(SHA256.HashData(picture)) == sc.Clip.Sha ? picture : null;
 
     static byte[] BackupEntry(StoredClip sc) => WireJson.Object(w =>
     {
@@ -83,7 +80,7 @@ public sealed partial class NearclipNode
         w.WritePropertyName("clip");
         WireJson.WriteClip(w, sc.Clip with { HistoryFor = null, Recipients = null, Receipt = null });
         w.WriteNumber("at", sc.OrderingTs);
-        WireJson.WriteState(w, sc.PinTs > 0 ? (sc.Pinned, sc.PinTs) : null, sc.FolderTs > 0 ? (sc.Folder, sc.FolderTs) : null);
+        WireJson.WriteState(w, sc.State);
         if (sc.Title is not null) w.WriteString("title", sc.Title);
         if (sc.ImageText is not null) w.WriteString("imageText", sc.ImageText);
         if (sc.SrcName is not null) w.WriteString("srcName", sc.SrcName);
@@ -128,7 +125,11 @@ public sealed partial class NearclipNode
         var pinned = item.State.Pin is { Pinned: true };
         if ((_store.Get(clip.Id) ?? _store.History.FirstOrDefault(c => c.Clip.IsPinnable && HasSameContent(c.Clip, clip))) is { } here)
         {
-            if (pinned && !here.Pinned && here.Clip.IsPinnable) ChangePin(here, true, here.Folder.Length > 0 ? null : item.State.Folder?.Name);
+            if (!pinned || !here.Clip.IsPinnable) return false;
+            // With the pin it gets a folder when it is in none.
+            if (!here.Pinned) ChangePin(here, true, here.Folder.Length > 0 ? null : item.State.Folder?.Name);
+            // And keywords with their time when it never had any (§15.2).
+            if (here.KeywordsTs == 0 && item.State.Keywords is ({ Length: > 0 } words, var ts) && ApplyKeywords(here.Id, words, Math.Min(ts, Now())) is { } found) KeywordsApplied([found], null);
             return false;
         }
         var now = Now();
@@ -136,14 +137,13 @@ public sealed partial class NearclipNode
         var renewed = _store.State.Tombstones.ContainsKey(clip.Id);
         if (renewed) clip = clip with { Id = Ids.New() };
         var order = Math.Clamp(item.At, 0, now);
-        // An unpinned clip starts without a pin change: that is what keeps it here (StoredClip.StaysHere).
-        var state = FirstState(clip, item.State with { Pin = !pinned ? null : renewed ? (true, now) : item.State.Pin });
-        KeepRestored(new StoredClip(Address(clip with { Recipients = null, Receipt = null }, order), GroupId, state.Pinned, order,
+        var restored = new StoredClip(Address(clip with { Recipients = null, Receipt = null }, order), GroupId, false, order,
             item.SrcName is { } name ? GroupRules.OneLine(name, 64) : null, item.SrcPlatform is { } platform ? GroupRules.OneLine(platform, 16) : null, LocalOrder: order,
-            PinTs: state.PinTs, ImageText: clip.IsImage && _readsImageText && item.ImageText is { } text ? NormalizeImageText(text) : null,
-            Folder: state.Folder, FolderTs: state.FolderTs,
+            ImageText: clip.IsImage && _readsImageText && item.ImageText is { } text ? NormalizeImageText(text) : null,
             Title: clip.IsText && GroupRules.IsLink(clip.Text!) && item.Title is { } title && LinkTitles.CleanTitle(title) is { Length: > 0 } line ? line : null,
-            RestoredAt: now, Renewed: renewed), item.Picture);
+            RestoredAt: now, Renewed: renewed);
+        // An unpinned clip starts without a pin change: that is what keeps it here (StoredClip.StaysHere).
+        KeepRestored(WithState(restored, item.State with { Pin = !pinned ? null : renewed ? (true, now) : item.State.Pin }), item.Picture);
         return true;
     }
 
@@ -171,11 +171,14 @@ public sealed partial class NearclipNode
     /// a new id, as if the deletion had been known.</summary>
     void Renew(StoredClip sc)
     {
-        var picture = sc.Clip.IsImage ? _store.ReadBlob(sc.Id) : null;
+        var picture = sc.Clip.IsImage || sc.HasLinkPicture ? _store.ReadBlob(sc.Id) : null;
         if (sc.Clip.IsImage && picture is null) return;
         var now = Now();
         var clip = sc.Clip with { Id = Ids.New(), Recipients = null };
-        var renewed = KeepRestored(sc with { Clip = Address(clip, sc.OrderingTs), PinTs = sc.PinTs > 0 ? now : 0, FolderTs = sc.FolderTs > 0 ? now : 0, Renewed = true }, picture);
+        var renewed = KeepRestored(sc with
+        {
+            Clip = Address(clip, sc.OrderingTs), PinTs = sc.PinTs > 0 ? now : 0, FolderTs = sc.FolderTs > 0 ? now : 0, KeywordsTs = sc.KeywordsTs > 0 ? now : 0, Renewed = true,
+        }, picture);
         Emit(new NodeEvent.ClipAdded(renewed, false, false, true));
     }
 }

@@ -70,7 +70,6 @@
   <data name="AddDevice_Ellipsis" xml:space="preserve"><value>Añadir dispositivo…</value></data>
   <data name="Settings_Ellipsis" xml:space="preserve"><value>Configuración…</value></data>
   <data name="Quit" xml:space="preserve"><value>Salir de Nearclip</value></data>
-  <data name="Search_Placeholder" xml:space="preserve"><value>Buscar en el historial</value></data>
   <data name="Filter_All" xml:space="preserve"><value>Todo</value></data>
   <data name="Filter_Text" xml:space="preserve"><value>Texto</value></data>
   <data name="Filter_Links" xml:space="preserve"><value>Enlaces</value></data>
@@ -179,8 +178,6 @@ Pega allí.</value></data>
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>Envía y recibe imágenes de hasta 32 MB.</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>Mostrar una notificación al recibir un clip</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>Aparece un momento una pequeña tarjeta sobre la barra de tareas.</value></data>
-  <data name="Gen_Paste" xml:space="preserve"><value>Pegar al elegir del historial</value></data>
-  <data name="Gen_PasteBody" xml:space="preserve"><value>Si abres el historial con el atajo, Nearclip presiona Ctrl+V por ti en la app que estabas usando.</value></data>
   <data name="Gen_Appearance" xml:space="preserve"><value>Apariencia</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>Tema</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>Usar la configuración de Windows</value></data>
@@ -482,8 +479,6 @@ Pega allí.</value></data>
   <data name="FolderDeleted" xml:space="preserve"><value>Carpeta eliminada</value></data>
   <data name="SettingSourceApp" xml:space="preserve"><value>Recordar la app de origen</value></data>
   <data name="SettingSourceAppInfo" xml:space="preserve"><value>El historial la muestra junto al dispositivo. Tus otros dispositivos también la ven.</value></data>
-  <data name="SettingLinkTitles" xml:space="preserve"><value>Mostrar títulos de los enlaces</value></data>
-  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>Cuando copias un enlace en este dispositivo, Nearclip abre la página una vez para leer su título. No abre enlaces de inicio de sesión ni otros que quizá solo funcionen una vez.</value></data>
   <data name="QrCopy" xml:space="preserve"><value>Copiar contenido del código QR</value></data>
   <data name="QrOpen" xml:space="preserve"><value>Abrir {0} del código QR</value></data>
   <data name="QrCopied" xml:space="preserve"><value>Contenido del código QR copiado</value></data>

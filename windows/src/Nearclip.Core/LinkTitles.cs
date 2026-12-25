@@ -4,13 +4,14 @@ using System.Text.RegularExpressions;
 
 namespace Nearclip.Core;
 
-/// <summary>Which links a device opens to read the title of the page, and the title in what it got (PROTOCOL.md §14.4; reference:
-/// spec/link_titles.py, vectors: spec/link-titles.json). The app makes the request.</summary>
+/// <summary>Which links a device opens to read the title of the page, and the title and the picture in what it got (PROTOCOL.md §14.4, §15.3;
+/// reference: spec/link_titles.py, vectors: spec/link-titles.json). The app makes the requests.</summary>
 public static partial class LinkTitles
 {
     /// <summary>This much of a page is read.</summary>
-    public const int MaxBody = 1_048_576;
+    public const int MaxBody = 2_097_152;
     const int MaxAddress = 2048;
+    const int MaxPictureAddress = 4096;
     const int MaxTitle = 200;
     const RegexOptions NoCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
@@ -105,6 +106,54 @@ public static partial class LinkTitles
 
     internal static string CleanTitle(string title) => GroupRules.OneLine(title, MaxTitle);
 
+    // ---- how an address shows (§15.4) ----
+
+    [GeneratedRegex("(?:%[89A-Fa-f][0-9A-Fa-f])+", RegexOptions.CultureInvariant)]
+    private static partial Regex Codes();
+
+    /// <summary>An address with its letters of other languages in place of their codes: "/wiki/%EB%8C%80…" is "/wiki/대…". What is no UTF-8, or has
+    /// something in it that cannot be seen, stays as it is, and so does everything that means something in an address.</summary>
+    public static string Legible(string address) => Codes().Replace(address, run =>
+    {
+        var bytes = Convert.FromHexString(run.Value.Replace("%", ""));
+        if (!System.Text.Unicode.Utf8.IsValid(bytes)) return run.Value;
+        var letters = Encoding.UTF8.GetString(bytes);
+        return letters.EnumerateRunes().Any(IsUnseen) ? run.Value : letters;
+    });
+
+    static bool IsUnseen(Rune rune) => Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.PrivateUse or
+        UnicodeCategory.OtherNotAssigned or UnicodeCategory.SpaceSeparator or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
+
+    // ---- the picture of a page (§15.3) ----
+
+    [GeneratedRegex(@"\A([A-Za-z][A-Za-z0-9+.\-]*):", RegexOptions.CultureInvariant)]
+    private static partial Regex Scheme();
+
+    /// <summary>The address a device asks for the picture that a page names, also when it is redirected there, or null. It has to be https on a
+    /// public name like the page, but may look like a key: every visitor gets it. http becomes https, and what is missing comes from the address
+    /// of the page.</summary>
+    /// <param name="page">The https address the page came from.</param>
+    public static string? PictureAddress(string value, string page)
+    {
+        value = value.Trim(' ', '\t', '\r', '\n', '\f').Split('#')[0];
+        if (value.Length == 0 || value[0] == '?' || value.Any(c => c is <= ' ' or '\x7f' or '\\')) return null;
+        if (Scheme().Match(value) is { Success: true } scheme)
+        {
+            if (TextTools.Lower(scheme.Groups[1].Value) is not ("http" or "https")) return null;
+            value = value[scheme.Length..];
+        }
+        else if (!value.StartsWith("//", StringComparison.Ordinal))
+        {
+            var place = page["https://".Length..].Split('?', '#')[0];
+            var path = place.IndexOf('/') is >= 0 and var slash ? slash : place.Length;
+            var folder = value[0] == '/' ? "" : path < place.Length ? place[path..(place.LastIndexOf('/') + 1)] : "/";
+            value = "//" + place[..path] + folder + value;
+        }
+        var address = "https:" + value;
+        return value.StartsWith("//", StringComparison.Ordinal) && Encoding.UTF8.GetByteCount(address) <= MaxPictureAddress &&
+            IsPublic(value[2..].Split('/', '?')[0]) && IsPublic(AskedHost(address)) ? address : null;
+    }
+
     // ---- the title of a page ----
 
     static readonly Dictionary<string, int> Charsets = new (int CodePage, string Names)[]
@@ -139,6 +188,9 @@ public static partial class LinkTitles
     static int? CodePage(Match m) =>
         m.Success && Charsets.TryGetValue(TextTools.Lower(m.Groups[1].Value.Trim(' ', '\t', '"', '\'')), out var page) ? page : null;
 
+    /// <summary>A page says within so many bytes how it is written.</summary>
+    const int CharsetWithin = 4096;
+
     /// <summary>The text of a page: byte order mark, then the charset of the Content-Type, then the one in the first 4 KB, else UTF-8.
     /// Bytes that do not fit become U+FFFD.</summary>
     static string Decode(ReadOnlySpan<byte> data, string contentType)
@@ -149,7 +201,7 @@ public static partial class LinkTitles
         var page = CodePage(HeaderCharset().Match(contentType));
         if (page is null)
         {
-            page = CodePage(MetaCharset().Match(Encoding.Latin1.GetString(data[..Math.Min(4096, data.Length)])));
+            page = CodePage(MetaCharset().Match(Encoding.Latin1.GetString(data[..Math.Min(CharsetWithin, data.Length)])));
             if (page is 1200 or 1201) page = null; // the declaration could be read, so it is not
         }
         return page switch
@@ -243,9 +295,40 @@ public static partial class LinkTitles
         return (name, attributes, Math.Min(j + 1, t.Length));
     }
 
+    /// <summary>What a page calls its title and its picture for previews. The first one that says something counts.</summary>
+    static readonly string[] TitleNames = ["og:title", "twitter:title", "title"];
+    static readonly string[] PictureNames = ["og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"];
+
     /// <summary>The title of an HTML page: <c>og:title</c>, else <c>twitter:title</c>, else <c>&lt;title&gt;</c>. Empty when it has
     /// none.</summary>
-    public static string PageTitle(ReadOnlySpan<byte> body, string? contentType)
+    public static string PageTitle(ReadOnlySpan<byte> body, string? contentType) => TitleIn(Said(body, contentType, more: false).Found);
+
+    /// <summary>The address of the picture an HTML page offers for previews: <c>og:image</c>, else <c>twitter:image</c>. Null when it has none that
+    /// can be asked for.</summary>
+    /// <param name="page">The address the page came from.</param>
+    public static string? PagePicture(ReadOnlySpan<byte> body, string? contentType, string page) => PictureIn(Said(body, contentType, more: false).Found, page);
+
+    /// <summary>The title and the picture of a page at once.</summary>
+    /// <param name="more">This is only the beginning of the page. Null as long as the rest can say something that counts. It can be a megabyte, and
+    /// nobody needs it once <c>og:title</c> and a picture are known.</param>
+    public static (string Title, string? Picture)? ReadPage(ReadOnlySpan<byte> body, string? contentType, string page, bool more)
+    {
+        if (more && body.Length < CharsetWithin) return null;
+        var (found, isAll) = Said(body, contentType, more);
+        var picture = PictureIn(found, page);
+        return !more || isAll || (picture is not null && found.ContainsKey("og:title")) ? (TitleIn(found), picture) : null;
+    }
+
+    static string TitleIn(Dictionary<string, string> found) =>
+        TitleNames.Select(name => CleanTitle(Unescape(found.GetValueOrDefault(name, "")))).FirstOrDefault(title => title.Length > 0) ?? "";
+
+    static string? PictureIn(Dictionary<string, string> found, string page) =>
+        PictureNames.Select(name => PictureAddress(Unescape(found.GetValueOrDefault(name, "")), page)).FirstOrDefault(address => address is not null);
+
+    /// <summary>What an HTML page says about itself: the first value of each of these names, as it is written there.</summary>
+    /// <param name="more">The page goes on. What is cut off at the end does not count then.</param>
+    /// <returns><c>IsAll</c>: the text of the page has begun, and nothing in it counts any more.</returns>
+    static (Dictionary<string, string> Found, bool IsAll) Said(ReadOnlySpan<byte> body, string? contentType, bool more)
     {
         var t = Decode(body[..Math.Min(MaxBody, body.Length)], contentType ?? "");
         var lower = TextTools.Lower(t);
@@ -261,13 +344,15 @@ public static partial class LinkTitles
                 continue;
             }
             if (ReadTag(t, i) is not var (name, attributes, after)) { i++; continue; }
-            if (name == "body" && found.Count > 0) break;
+            if (more && after == t.Length) break;
+            if (name == "body" && TitleNames.Any(found.ContainsKey)) return (found, true);
             i = after;
             if (name == "title")
             {
                 // Once one is not closed, none behind it is: a page full of them must not be searched for every single one.
                 var end = titlesEnd ? lower.IndexOf("</title", i, StringComparison.Ordinal) : -1;
                 titlesEnd = end >= 0;
+                if (more && !titlesEnd) break;
                 found.TryAdd("title", titlesEnd ? t[i..end] : "");
                 if (titlesEnd) i = end;
             }
@@ -280,11 +365,9 @@ public static partial class LinkTitles
             {
                 var key = attributes.GetValueOrDefault("property") is { Length: > 0 } property ? property : attributes.GetValueOrDefault("name") ?? "";
                 key = TextTools.Lower(key.Trim(' ', '\t', '\r', '\n', '\f'));
-                if (key is "og:title" or "twitter:title") found.TryAdd(key, content);
+                if (key != "title" && (TitleNames.Contains(key) || PictureNames.Contains(key))) found.TryAdd(key, content);
             }
         }
-        foreach (var key in new[] { "og:title", "twitter:title", "title" })
-            if (found.TryGetValue(key, out var title) && CleanTitle(Unescape(title)) is { Length: > 0 } line) return line;
-        return "";
+        return (found, false);
     }
 }

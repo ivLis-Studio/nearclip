@@ -14,7 +14,7 @@ using Windows.UI.Core;
 
 namespace Nearclip.App.Views;
 
-/// <summary>Builds the five settings pages (General, Devices, Privacy, History, About) from Windows 11 setting cards.</summary>
+/// <summary>Builds the settings pages (General, Devices, History window, Privacy, History, About) from Windows 11 setting cards.</summary>
 internal sealed partial class SettingsPages
 {
     readonly SettingsWindow _window;
@@ -39,6 +39,7 @@ internal sealed partial class SettingsPages
     public FrameworkElement Build(string page) => page switch
     {
         "devices" => Devices(),
+        "window" => HistoryWindow(),
         "privacy" => Privacy(),
         "history" => History(),
         "about" => About(),
@@ -56,6 +57,7 @@ internal sealed partial class SettingsPages
             RefreshFolder();
         }
         if (page == "history" && (change & (ModelChange.History | ModelChange.Transfers)) != 0) RefreshCounts();
+        if (page == "window" && change.HasFlag(ModelChange.Settings)) RefreshCardSize();
     }
 
     // ------------------------------------------------------------------ building blocks
@@ -156,8 +158,6 @@ internal sealed partial class SettingsPages
         p.Children.Add(ShortcutCard("\uE8FD", Loc.S("QueueShortcut"), Loc.S("QueueShortcutInfo"), () => S.QueueHotKey, () => Host.QueueKeysRegistered, Host.SetQueueKeys, removable: true));
         p.Children.Add(Card("\uEA8F", Loc.S("Gen_Toasts"), Loc.S("Gen_ToastsBody"),
             Toggle(S.ShowToasts, v => { S.ShowToasts = v; Model.SaveSettings(); }, Loc.S("Gen_Toasts"))));
-        p.Children.Add(Card("\uE77F", Loc.S("Gen_Paste"), Loc.S("Gen_PasteBody"),
-            Toggle(S.PasteAfterChoosing, v => { S.PasteAfterChoosing = v; Model.SaveSettings(); }, Loc.S("Gen_Paste"))));
 
         p.Children.Add(Section(Loc.S("Gen_Appearance")));
         var theme = new ComboBox { MinWidth = 220 };
@@ -683,11 +683,6 @@ internal sealed partial class SettingsPages
             Retention(Loc.S("RetentionImages"), Model.RetentionImages, days => Model.SetRetention(Model.RetentionText, days))));
         p.Children.Add(Card("\uE721", Loc.S("SettingImageSearch"), Loc.S("SettingImageSearchInfo"),
             Toggle(S.SearchImages, Model.SetSearchImages, Loc.S("SettingImageSearch"))));
-        // Titles of links and app names (DESIGN.md §9.6, §9.7).
-        p.Children.Add(Card("\uE71B", Loc.S("SettingLinkTitles"), Loc.S("SettingLinkTitlesInfo"),
-            Toggle(S.LinkTitles, v => { S.LinkTitles = v; Model.SaveSettings(); }, Loc.S("SettingLinkTitles"))));
-        p.Children.Add(Card("\uECAA", Loc.S("SettingSourceApp"), Loc.S("SettingSourceAppInfo"),
-            Toggle(S.SourceApps, v => { S.SourceApps = v; Model.SaveSettings(); }, Loc.S("SettingSourceApp"))));
         _clipCount = new TextBlock { Style = St("TextSecondary") };
         _pinCount = new TextBlock { Style = St("TextSecondary") };
         p.Children.Add(Card("\uE8C8", Loc.S("Hist_Clips"), "", _clipCount));

@@ -70,7 +70,6 @@
   <data name="AddDevice_Ellipsis" xml:space="preserve"><value>Gerät hinzufügen…</value></data>
   <data name="Settings_Ellipsis" xml:space="preserve"><value>Einstellungen…</value></data>
   <data name="Quit" xml:space="preserve"><value>Nearclip beenden</value></data>
-  <data name="Search_Placeholder" xml:space="preserve"><value>Verlauf durchsuchen</value></data>
   <data name="Filter_All" xml:space="preserve"><value>Alle</value></data>
   <data name="Filter_Text" xml:space="preserve"><value>Text</value></data>
   <data name="Filter_Links" xml:space="preserve"><value>Links</value></data>
@@ -179,8 +178,6 @@ Dort einfügen.</value></data>
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>Bilder bis 32 MB senden und empfangen.</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>Benachrichtigung anzeigen, wenn ein Clip ankommt</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>Über der Taskleiste erscheint kurz eine kleine Karte.</value></data>
-  <data name="Gen_Paste" xml:space="preserve"><value>Nach Auswahl im Verlauf einfügen</value></data>
-  <data name="Gen_PasteBody" xml:space="preserve"><value>Wenn du den Verlauf per Tastenkürzel öffnest, drückt Nearclip für dich Ctrl+V in der App, die du zuletzt verwendet hast.</value></data>
   <data name="Gen_Appearance" xml:space="preserve"><value>Darstellung</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>Design</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>Windows-Einstellung verwenden</value></data>
@@ -482,8 +479,6 @@ Dort einfügen.</value></data>
   <data name="FolderDeleted" xml:space="preserve"><value>Ordner gelöscht</value></data>
   <data name="SettingSourceApp" xml:space="preserve"><value>Quell-App merken</value></data>
   <data name="SettingSourceAppInfo" xml:space="preserve"><value>Der Verlauf zeigt sie neben dem Gerät. Deine anderen Geräte sehen sie auch.</value></data>
-  <data name="SettingLinkTitles" xml:space="preserve"><value>Titel von Links anzeigen</value></data>
-  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>Wenn du auf diesem Gerät einen Link kopierst, öffnet Nearclip die Seite einmal, um ihren Titel zu lesen. Anmeldelinks und andere, die vielleicht nur einmal funktionieren, bleiben unberührt.</value></data>
   <data name="QrCopy" xml:space="preserve"><value>Inhalt des QR-Codes kopieren</value></data>
   <data name="QrOpen" xml:space="preserve"><value>{0} aus dem QR-Code öffnen</value></data>
   <data name="QrCopied" xml:space="preserve"><value>Inhalt des QR-Codes kopiert</value></data>

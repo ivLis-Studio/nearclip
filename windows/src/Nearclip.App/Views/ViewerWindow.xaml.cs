@@ -14,15 +14,16 @@ using Nearclip.App.Platform;
 using Nearclip.Core;
 using Windows.Graphics;
 using Windows.System;
-using Windows.UI.Core;
 
 namespace Nearclip.App.Views;
 
-/// <summary>One item of the history, large (DESIGN.md §9.3): text that can be selected, links with their title, pictures to zoom into. The
-/// history stays open beside it. Space or Esc closes it, the arrow keys go through the items, Enter copies.</summary>
+/// <summary>One item of the history, large (DESIGN.md §9.3): text that can be selected, links with their title and picture, pictures to zoom into. The
+/// history stays open beside it. Space or Esc closes it, the arrow keys go through the items, Enter copies or pastes.</summary>
 public sealed partial class ViewerWindow : Window
 {
     const double LogicalWidth = 720, LogicalHeight = 560;
+    /// <summary>Lower than this there is not enough to see.</summary>
+    const double LeastHeight = 300;
     /// <summary>A text box needs too long for more. The number of characters below tells that there is more, and Copy takes all of it.</summary>
     const int LongestText = 200_000;
     /// <summary>1 is a pixel of the picture on a pixel of the screen.</summary>
@@ -35,7 +36,7 @@ public sealed partial class ViewerWindow : Window
     IReadOnlyList<string> _ids = [];
     ClipItem? _item;
     string? _code;
-    bool _masked, _active, _closing, _copying;
+    bool _masked, _active, _closing, _taking;
 
     public ViewerWindow()
     {
@@ -57,7 +58,7 @@ public sealed partial class ViewerWindow : Window
             _closing = true;
             Model.Changed -= OnModelChanged;
             Model.HistoryHidden(this);
-            Host.Flyout?.ViewedItem(_item?.Id ?? "", closed: true);
+            Host.History?.ViewedItem(_item?.Id ?? "", closed: true);
         };
     }
 
@@ -73,24 +74,24 @@ public sealed partial class ViewerWindow : Window
         WindowHelper.BringToFront(this);
     }
 
-    /// <summary>Beside the history if there is room, else over it.</summary>
+    /// <summary>Beside the history if there is room, or above the row along the bottom of the screen. Else over it.</summary>
     void Place()
     {
-        var beside = Host.Flyout is { IsOpen: true } flyout ? flyout : null;
-        var area = beside is null ? WindowHelper.WorkAreaAtCursor() : WindowHelper.WorkAreaFor(beside);
+        var history = Host.History is { IsOpen: true } open ? open : null;
+        var area = history is null ? WindowHelper.WorkAreaAtCursor() : WindowHelper.WorkAreaFor(history);
         WindowHelper.MoveToScreen(this, area);
         var scale = WindowHelper.Scale(this);
         int w = Math.Min((int)(LogicalWidth * WindowHelper.Growth * scale), area.Width * 9 / 10);
         int h = Math.Min((int)(LogicalHeight * WindowHelper.Growth * scale), area.Height * 9 / 10);
         int x = area.Left + (area.Width - w) / 2, y = area.Top + (area.Height - h) / 2;
-        if (beside?.AppWindow is { } history)
+        if (history is not null)
         {
-            var gap = (int)(12 * scale);
-            var right = history.Position.X + history.Size.Width + gap;
-            var left = history.Position.X - gap - w;
+            var (other, gap) = (history.Area, (int)(12 * scale));
+            int left = other.X - gap - w, right = other.X + other.Width + gap, above = other.Y - gap - area.Top;
+            y = Math.Clamp(other.Y + (other.Height - h) / 2, area.Top, area.Bottom - h);
             if (left >= area.Left) x = left;
             else if (right + w <= area.Right) x = right;
-            y = Math.Clamp(history.Position.Y + (history.Size.Height - h) / 2, area.Top, area.Bottom - h);
+            else if (above >= LeastHeight * scale) (h, y) = (Math.Min(h, above), area.Top + Math.Max(0, above - h) / 2);
         }
         AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
     }
@@ -98,7 +99,7 @@ public sealed partial class ViewerWindow : Window
     /// <summary>The history is always on top. As long as it is open this window has to be as well.</summary>
     internal void HistoryMoved()
     {
-        if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.IsAlwaysOnTop = Host.Flyout is { IsOpen: true };
+        if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.IsAlwaysOnTop = Host.History is { IsOpen: true };
     }
 
     /// <summary>For App lock it counts as the history while the user is looking at it.</summary>
@@ -112,7 +113,7 @@ public sealed partial class ViewerWindow : Window
         {
             Model.HistoryHidden(this);
             // To another app: the history closes like always.
-            DispatcherQueue.TryEnqueue(() => { if (Host.Flyout is { IsOpen: true } history) history.HideUnlessViewing(); });
+            DispatcherQueue.TryEnqueue(() => { if (Host.History is { IsOpen: true } history) history.HideUnlessViewing(); });
         }
     }
 
@@ -147,7 +148,7 @@ public sealed partial class ViewerWindow : Window
             if (Model.Items.Find(item => item.Ids.Contains(_ids[i])) is { } next)
             {
                 Show(next);
-                Host.Flyout?.ViewedItem(next.Id, closed: false);
+                Host.History?.ViewedItem(next.Id, closed: false);
                 Narration.Say(InfoText, CaptionText.Text);
                 return true;
             }
@@ -175,6 +176,11 @@ public sealed partial class ViewerWindow : Window
         if (masked) MaskedText.Text = Format.SensitiveTitle(clip);
         Show(PageTitle, item.Title is not null);
         PageTitle.Text = item.Title ?? "";
+        if (!same) Show(LinkTile, false);
+        _ = ShowLinkPictureAsync(item);
+        Keywords.Children.Clear();
+        foreach (var keyword in item.Keywords) Keywords.Children.Add(KeywordPanel.Label(keyword, isFound: false, size: 13));
+        Show(Keywords, item.Keywords.Length > 0);
         Show(Swatch, item.Color is not null);
         if (item.Color is { } color) Swatch.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(color.A, color.R, color.G, color.B));
         ShowActions();
@@ -191,6 +197,17 @@ public sealed partial class ViewerWindow : Window
         static void Show(UIElement element, bool visible) => element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>A wide picture shows as large as it is, a logo small and on white, for which most are drawn.</summary>
+    async Task ShowLinkPictureAsync(ClipItem item)
+    {
+        if (Thumbnails.OfLink(item.Clip) is not var (width, _, isWide) || await Thumbnails.GetAsync(item.Id, width: null) is not { } picture || !Shows(item)) return;
+        LinkPicture.Source = picture;
+        (LinkPicture.MaxWidth, LinkPicture.MaxHeight) = isWide ? (width, 280) : (68, 68);
+        LinkPicture.Margin = new Thickness(isWide ? 0 : 8);
+        LinkTile.Background = isWide ? null : new SolidColorBrush(Microsoft.UI.Colors.White);
+        LinkTile.Visibility = Visibility.Visible;
+    }
+
     void FocusContent()
     {
         Control focus = MaskedPane.Visibility == Visibility.Visible ? ShowButton : ImagePane.Visibility == Visibility.Visible ? ImagePane : TextView;
@@ -203,6 +220,9 @@ public sealed partial class ViewerWindow : Window
     {
         if (_item is not { } item) return;
         var image = item.Kind == ClipKind.Image;
+        var pastes = Model.Settings.PasteAfterChoosing;
+        CopyButton.Label = Loc.S(pastes ? "ChoosePaste" : "Copy");
+        CopyGlyph.Glyph = pastes ? "\uE77F" : "\uE8C8";
         _code = image ? Model.QrCodes.ContentOf(item.Clip) : null;
         var page = _code is not null && GroupRules.IsLink(_code) ? Format.Link(_code) : null;
         foreach (var control in new FrameworkElement[] { ZoomOutButton, ZoomFitButton, ZoomInButton, ZoomSeparator, CopyTextButton })
@@ -369,22 +389,29 @@ public sealed partial class ViewerWindow : Window
         if (_item is { } item && Model.IsMasked(item)) Model.ToggleReveal(item);
     }
 
-    void Copy_Click(object sender, RoutedEventArgs e) => Copy();
+    void Copy_Click(object sender, RoutedEventArgs e) => Choose();
 
-    /// <summary>Like choosing the item in the history, which closes with it.</summary>
-    async void Copy()
+    /// <summary>Like choosing the item in the history, which closes with it. Alt does the other one of copying and pasting (DESIGN.md §10.5).</summary>
+    void Choose() => Take(pastes: Model.Settings.PasteAfterChoosing != Keyboard.IsDown(VirtualKey.Menu));
+
+    async void Take(bool pastes)
     {
-        if (_item is not { } item || _copying) return;
-        _copying = true;
-        if (Host.Flyout is { IsOpen: true } history) history.CopyItem(item);
+        if (_item is not { } item || _taking) return;
+        _taking = true;
+        if (Host.History is { IsOpen: true } history)
+        {
+            history.Take(item, pastes);
+            Dismiss();
+        }
         else
         {
-            await Model.CopyAsync(item);
-            CopyButton.Label = Loc.S("Copied");
-            Narration.Say(CopyButton, Loc.S("Copied"));
-            await Task.Delay(400);
+            await Host.TakeAsync(() => Model.CopyAsync(item), pastes, FrontApp.Window, () =>
+            {
+                CopyButton.Label = Loc.S("Copied");
+                Narration.Say(CopyButton, Loc.S("Copied"));
+            }, Dismiss);
         }
-        Dismiss();
+        _taking = false;
     }
 
     void CopyText_Click(object sender, RoutedEventArgs e)
@@ -416,12 +443,11 @@ public sealed partial class ViewerWindow : Window
 
     void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        static bool Down(VirtualKey key) => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
         var focused = FocusManager.GetFocusedElement(Root.XamlRoot);
         // An open menu has keys of its own, and a button reached with Tab is pressed.
         if (focused is MenuFlyoutItemBase or MenuFlyoutPresenter) return;
         if (e.Key is VirtualKey.Enter or VirtualKey.Space && focused is ButtonBase { FocusState: FocusState.Keyboard }) return;
-        bool ctrl = Down(VirtualKey.Control), shift = Down(VirtualKey.Shift), zooms = ImagePane.Visibility == Visibility.Visible;
+        bool ctrl = Keyboard.IsDown(VirtualKey.Control), shift = Keyboard.IsDown(VirtualKey.Shift), zooms = ImagePane.Visibility == Visibility.Visible;
         switch (e.Key)
         {
             case VirtualKey.Escape or VirtualKey.Space:
@@ -433,9 +459,15 @@ public sealed partial class ViewerWindow : Window
             case VirtualKey.Up when !shift && !ctrl:
                 Go(-1);
                 break;
+            // As in the row of cards that it stands above (DESIGN.md §10.4).
+            case VirtualKey.Left or VirtualKey.Right when !shift && !ctrl && Host.History is { IsOpen: true, IsRow: true }:
+                Go(e.Key == VirtualKey.Right ? 1 : -1);
+                break;
             case VirtualKey.Enter:
+                Choose();
+                break;
             case VirtualKey.C when ctrl && (zooms || TextView.SelectionLength == 0):
-                Copy();
+                Take(pastes: false);
                 break;
             // Plus and minus are also keys next to the letters.
             case VirtualKey.Add or (VirtualKey)0xBB when ctrl && zooms:

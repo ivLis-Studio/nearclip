@@ -70,7 +70,6 @@
   <data name="AddDevice_Ellipsis" xml:space="preserve"><value>デバイスを追加…</value></data>
   <data name="Settings_Ellipsis" xml:space="preserve"><value>設定…</value></data>
   <data name="Quit" xml:space="preserve"><value>Nearclipを終了</value></data>
-  <data name="Search_Placeholder" xml:space="preserve"><value>履歴を検索</value></data>
   <data name="Filter_All" xml:space="preserve"><value>すべて</value></data>
   <data name="Filter_Text" xml:space="preserve"><value>テキスト</value></data>
   <data name="Filter_Links" xml:space="preserve"><value>リンク</value></data>
@@ -179,8 +178,6 @@
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>32 MBまでの画像を送受信します。</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>クリップを受信したら通知を表示</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>タスク バーの上に小さなカードが少しの間表示されます。</value></data>
-  <data name="Gen_Paste" xml:space="preserve"><value>履歴から選んだら貼り付け</value></data>
-  <data name="Gen_PasteBody" xml:space="preserve"><value>ショートカットキーで履歴を開いた場合、使用していたアプリでNearclipが代わりにCtrl+Vを押します。</value></data>
   <data name="Gen_Appearance" xml:space="preserve"><value>外観</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>テーマ</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>Windowsの設定を使用</value></data>
@@ -482,8 +479,6 @@
   <data name="FolderDeleted" xml:space="preserve"><value>フォルダを削除しました</value></data>
   <data name="SettingSourceApp" xml:space="preserve"><value>コピー元のアプリを記録</value></data>
   <data name="SettingSourceAppInfo" xml:space="preserve"><value>履歴でデバイス名の横に表示します。ほかのデバイスにも表示されます。</value></data>
-  <data name="SettingLinkTitles" xml:space="preserve"><value>リンクのタイトルを表示</value></data>
-  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>このデバイスでリンクをコピーすると、タイトルを読み取るためにページを一度だけ開きます。ログイン用など、一度しか使えない可能性のあるリンクは開きません。</value></data>
   <data name="QrCopy" xml:space="preserve"><value>QRコードの内容をコピー</value></data>
   <data name="QrOpen" xml:space="preserve"><value>QRコードの{0}を開く</value></data>
   <data name="QrCopied" xml:space="preserve"><value>QRコードの内容をコピーしました</value></data>

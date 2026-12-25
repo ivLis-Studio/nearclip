@@ -75,7 +75,7 @@ internal static class Loc
         return sb.ToString();
     }
 
-    static bool IsHangul(char c) => c is (>= '\uAC00' and <= '\uD7A3') or (>= '\u1100' and <= '\u11FF') or (>= '\u3130' and <= '\u318F');
+    public static bool IsHangul(char c) => c is (>= '\uAC00' and <= '\uD7A3') or (>= '\u1100' and <= '\u11FF') or (>= '\u3130' and <= '\u318F');
 }
 
 /// <summary><c>{m:Str Key=…}</c> markup extension for XAML text.</summary>

@@ -1,0 +1,151 @@
+<UserControl
+    x:Class="Nearclip.App.Views.ClipCardView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Nearclip.App.Controls"
+    xmlns:m="using:Nearclip.App.Model"
+    xmlns:v="using:Nearclip.App.Views"
+    HighContrastAdjustment="None">
+    <Grid x:Name="Root" PointerEntered="Root_PointerEntered" PointerExited="Root_PointerExited" SizeChanged="Root_SizeChanged" Style="{StaticResource ClipCard}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!--  Where it is from  -->
+        <Grid MinHeight="50" Padding="12,6,8,6" ColumnSpacing="9">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Border Width="28" Height="28" CornerRadius="7" Style="{StaticResource TileIris}">
+                <FontIcon x:Name="SourceGlyph" FontFamily="{StaticResource Icons}" FontSize="13" IsTextScaleFactorEnabled="False" Style="{StaticResource IconIris}" />
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock x:Name="SourceText" FontSize="12.5" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="TimeText" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <Image x:Name="AppIcon" Grid.Column="2" Width="24" Height="24" Margin="0,0,4,0" />
+            <v:ClipButtons x:Name="HoverActions" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed" />
+        </Grid>
+
+        <!--  What it is: one of these. Text gets smaller with its length, and long text fades out above the marks.  -->
+        <Grid x:Name="WordsPane" Grid.Row="1">
+            <TextBlock x:Name="Words" Margin="14,4,14,0" TextWrapping="Wrap" />
+            <Rectangle Height="54" VerticalAlignment="Bottom" Fill="{ThemeResource CardFadeBrush}" />
+        </Grid>
+        <Border x:Name="CodePane"
+                Grid.Row="1"
+                Margin="10,0,10,37"
+                Padding="12,10,0,0"
+                Background="{ThemeResource SubtleFillColorTertiaryBrush}"
+                CornerRadius="6">
+            <TextBlock x:Name="Code"
+                       FontFamily="Cascadia Mono, Consolas"
+                       FontSize="11.5"
+                       LineHeight="18"
+                       TextTrimming="Clip" />
+        </Border>
+        <Grid x:Name="LinkPane" Grid.Row="1" Padding="0,0,0,13">
+            <Grid.RowDefinitions>
+                <!--  The picture gets what the words leave, but not more than it takes to show all of it  -->
+                <RowDefinition x:Name="PictureRow" Height="1000*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Border x:Name="LinkTile">
+                <Image x:Name="LinkPicture" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border x:Name="LinkSign" Style="{StaticResource TileIris}">
+                <FontIcon FontFamily="{StaticResource Icons}" FontSize="24" Glyph="&#xE71B;" IsTextScaleFactorEnabled="False" Style="{StaticResource IconIris}" />
+            </Border>
+            <TextBlock x:Name="LinkTitle"
+                       Grid.Row="1"
+                       Margin="14,10,14,0"
+                       FontSize="13.5"
+                       FontWeight="SemiBold"
+                       MaxLines="2"
+                       TextTrimming="CharacterEllipsis"
+                       TextWrapping="Wrap" />
+            <TextBlock x:Name="LinkAddress"
+                       Grid.Row="3"
+                       Margin="14,3,54,0"
+                       FontSize="11.5"
+                       MaxLines="1"
+                       Style="{StaticResource TextSecondary}"
+                       TextTrimming="CharacterEllipsis" />
+        </Grid>
+        <Grid x:Name="PicturePane" Grid.Row="1" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+            <FontIcon x:Name="PictureSign" FontFamily="{StaticResource Icons}" FontSize="24" Glyph="&#xE91B;" IsTextScaleFactorEnabled="False" Style="{StaticResource IconSecondary}" />
+            <Image x:Name="Picture" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="UniformToFill" />
+            <!--  The line of its text that was found (DESIGN.md §8.6)  -->
+            <Border x:Name="FoundBar" Padding="12,8,12,36" VerticalAlignment="Bottom" Background="{ThemeResource SolidBackgroundFillColorQuarternaryBrush}">
+                <TextBlock x:Name="FoundText" FontSize="12" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+            </Border>
+        </Grid>
+        <StackPanel x:Name="ColorPane" Grid.Row="1" Padding="14,12,14,0" Spacing="2">
+            <TextBlock x:Name="ColorTitle" FontFamily="Cascadia Mono, Consolas" FontSize="20" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="ColorValues" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <!--  Sensitive text shows what it is, not what it says, until the user shows it (DESIGN.md §7.3)  -->
+        <StackPanel x:Name="MaskedPane" Grid.Row="1" Margin="14,0,14,34" VerticalAlignment="Center" Spacing="9">
+            <FontIcon FontFamily="{StaticResource Icons}" FontSize="24" Glyph="&#xE72E;" IsTextScaleFactorEnabled="False" Style="{StaticResource IconWarning}" />
+            <TextBlock x:Name="MaskedText" FontSize="13" TextAlignment="Center" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <!--  When it goes, what became of it on other devices, its folder and keywords, and its number  -->
+        <StackPanel Grid.Row="1" Margin="9" VerticalAlignment="Bottom" Spacing="4">
+            <TextBlock x:Name="Countdown" Margin="5,0,0,0" FontSize="11" MaxLines="1" Style="{StaticResource TextWarning}" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+            <StackPanel x:Name="ReceiptLabels" Margin="5,0,0,0" />
+            <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <c:MarkPanel x:Name="Marks" VerticalAlignment="Bottom">
+                    <Border x:Name="FolderPill">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <!--  A folder, or a pin when it is in none  -->
+                            <FontIcon x:Name="FolderGlyph" VerticalAlignment="Center" FontFamily="{StaticResource Icons}" FontSize="10.5" Style="{StaticResource IconIris}" />
+                            <TextBlock x:Name="FolderText"
+                                       Grid.Column="1"
+                                       Margin="4,0,0,0"
+                                       FontSize="11"
+                                       FontWeight="Medium"
+                                       MaxLines="1"
+                                       Style="{StaticResource TextIris}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </Border>
+                    <Border x:Name="SnippetTag">
+                        <TextBlock x:Name="SnippetTagText" FontSize="11" FontWeight="Medium" MaxLines="1" Style="{StaticResource TextIris}" />
+                    </Border>
+                    <Border x:Name="KeywordPill">
+                        <c:KeywordPanel x:Name="Keywords" VerticalAlignment="Center" Most="3" />
+                    </Border>
+                    <Border x:Name="SizePill">
+                        <TextBlock x:Name="SizeText" FontSize="11" MaxLines="1" Style="{StaticResource TextSecondary}" />
+                    </Border>
+                </c:MarkPanel>
+                <Border x:Name="ShortcutPill" Grid.Column="1" VerticalAlignment="Bottom">
+                    <TextBlock x:Name="Shortcut" FontSize="11" MaxLines="1" Style="{StaticResource TextSecondary}" />
+                </Border>
+                <v:PickMark x:Name="PickMark" Grid.Column="1" VerticalAlignment="Bottom" Visibility="Collapsed" />
+            </Grid>
+        </StackPanel>
+
+        <!--  The item was chosen and is on the clipboard (DESIGN.md §10.5)  -->
+        <Border x:Name="CopiedMark" Grid.RowSpan="2" Background="{ThemeResource AccentFillColorDefaultBrush}" Visibility="Collapsed">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="9">
+                <FontIcon FontFamily="{StaticResource Icons}" FontSize="32" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Glyph="&#xE73E;" />
+                <TextBlock FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Text="{m:Str Key=Copied}" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

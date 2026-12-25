@@ -70,7 +70,6 @@
   <data name="AddDevice_Ellipsis" xml:space="preserve"><value>添加设备…</value></data>
   <data name="Settings_Ellipsis" xml:space="preserve"><value>设置…</value></data>
   <data name="Quit" xml:space="preserve"><value>退出 Nearclip</value></data>
-  <data name="Search_Placeholder" xml:space="preserve"><value>搜索历史记录</value></data>
   <data name="Filter_All" xml:space="preserve"><value>全部</value></data>
   <data name="Filter_Text" xml:space="preserve"><value>文本</value></data>
   <data name="Filter_Links" xml:space="preserve"><value>链接</value></data>
@@ -179,8 +178,6 @@
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>发送和接收最大 32 MB 的图片。</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>收到内容时显示通知</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>任务栏上方会短暂出现一张小卡片。</value></data>
-  <data name="Gen_Paste" xml:space="preserve"><value>从历史记录中选择后直接粘贴</value></data>
-  <data name="Gen_PasteBody" xml:space="preserve"><value>用快捷键打开历史记录时，Nearclip 会在你刚才使用的应用中替你按下 Ctrl+V。</value></data>
   <data name="Gen_Appearance" xml:space="preserve"><value>外观</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>主题</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>使用 Windows 设置</value></data>
@@ -482,8 +479,6 @@
   <data name="FolderDeleted" xml:space="preserve"><value>已删除文件夹</value></data>
   <data name="SettingSourceApp" xml:space="preserve"><value>记录来源应用</value></data>
   <data name="SettingSourceAppInfo" xml:space="preserve"><value>在历史记录中显示在设备旁边，你的其他设备也能看到。</value></data>
-  <data name="SettingLinkTitles" xml:space="preserve"><value>显示链接标题</value></data>
-  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>在此设备上复制链接时，Nearclip 会打开一次网页以读取标题。登录链接等可能只能使用一次的链接不会被打开。</value></data>
   <data name="QrCopy" xml:space="preserve"><value>复制二维码内容</value></data>
   <data name="QrOpen" xml:space="preserve"><value>打开二维码中的 {0}</value></data>
   <data name="QrCopied" xml:space="preserve"><value>已复制二维码内容</value></data>

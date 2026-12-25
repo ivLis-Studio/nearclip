@@ -15,6 +15,9 @@ internal static class WindowHelper
 
     public static double Scale(Window w) => Native.Dpi(Hwnd(w)) / 96.0;
 
+    /// <summary>Where it is, in pixels of the screen.</summary>
+    public static RectInt32 AreaOf(Window w) => new(w.AppWindow.Position.X, w.AppWindow.Position.Y, w.AppWindow.Size.Width, w.AppWindow.Size.Height);
+
     /// <summary>"Text size" in the accessibility settings of Windows: 1 to 2.25.</summary>
     public static double TextScale => new Windows.UI.ViewManagement.UISettings().TextScaleFactor;
 
@@ -24,8 +27,33 @@ internal static class WindowHelper
     public static void SetIcon(Window w) =>
         w.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Nearclip.ico"));
 
+    /// <summary>A window without a title bar that stays on top, has one size, and is neither in the taskbar nor among those of Alt+Tab.</summary>
+    /// <param name="hasFrame">With round corners and a shadow around it.</param>
+    public static void MakePopup(Window w, bool hasFrame = true)
+    {
+        var presenter = OverlappedPresenter.Create();
+        presenter.IsResizable = false;
+        presenter.IsMaximizable = false;
+        presenter.IsMinimizable = false;
+        presenter.IsAlwaysOnTop = true;
+        presenter.SetBorderAndTitleBar(hasFrame, false);
+        w.AppWindow.SetPresenter(presenter);
+        w.AppWindow.IsShownInSwitchers = false;
+        SetCorner(w, hasFrame ? Native.DWMWCP_ROUND : Native.DWMWCP_DONOTROUND);
+    }
+
     static SystemBackdrop? NewBackdrop() => MicaController.IsSupported() ? new MicaBackdrop { Kind = MicaKind.Base }
         : DesktopAcrylicController.IsSupported() ? new DesktopAcrylicBackdrop() : null;
+
+    /// <summary>For a window without a frame, which would have none.</summary>
+    public static void AddShadow(Window w)
+    {
+        var policy = Native.DWMNCRP_ENABLED;
+        Native.DwmSetWindowAttribute(Hwnd(w), Native.DWMWA_NCRENDERING_POLICY, ref policy, sizeof(int));
+        // Windows only draws one around a frame. This one is covered by the content.
+        var frame = new Native.RECT { Bottom = 1 };
+        Native.DwmExtendFrameIntoClientArea(Hwnd(w), ref frame);
+    }
 
     /// <summary>Applies the app theme (system / light / dark) to the window content, backdrop, frame and caption buttons.</summary>
     public static void ApplyTheme(Window w, ElementTheme theme)

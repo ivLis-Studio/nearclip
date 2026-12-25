@@ -5,7 +5,7 @@ clipboard, and real peers on 127.0.0.1. UI Automation finds the controls; every 
   pip install comtypes pillow
   python tools/acceptance/windows_ci.py [--app Nearclip.exe] [--cli Nearclip.Cli.exe] [--shots DIR] [--only prompts,toasts]
 """
-import argparse, ctypes, json, os, platform, shlex, shutil, socket, subprocess, sys, tempfile, time, traceback, uuid
+import argparse, base64, ctypes, io, json, os, platform, shlex, shutil, socket, subprocess, sys, tempfile, time, traceback, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
@@ -36,6 +36,7 @@ INVOICE = ("Invoice 2027-118", "Garden chairs, 4 pieces", "Total 348.50 EUR")
 BEFORE = "Copied before the list"
 PERSON = ("Seo Namjun", "415-555-0132", "175 Sejong-daero, Seoul")
 COMPANY = ("Rosa Garden Ltd", "030 901820", "17 Heidestrasse, Cologne")
+ACCOUNT = "110-482-930174"
 # Counts for three seconds how often V goes down.
 WATCH_V = """import ctypes, sys, time
 seen, end = 0, time.time() + 3
@@ -191,15 +192,26 @@ class App:
         return wait(f"item '{text}'", look)
 
     def search(self, text):
-        """Types into the search. The list follows a moment later."""
+        """Types into the search, in place of what is there. The list follows a moment later."""
+        keys("ctrl+a")
         desktop.type_text(text)
         time.sleep(0.7)
 
+    def searched(self):
+        """What the search box says."""
+        window = self.window(holding="Search")
+        return next(e.pattern("Value").CurrentValue for e in desktop.elements(window) if e.kind == "Edit" and e.id == "TextBox")
+
+    def shortcut(self):
+        """Opens the history with its shortcut."""
+        keys("win+alt+v")
+        window = self.window(holding="Search")
+        time.sleep(0.4)
+        return window
+
     def pick(self, text):
         """Opens the history with its shortcut and chooses an item, all with the keyboard."""
-        keys("win+alt+v")
-        self.window(holding="Search")
-        time.sleep(0.4)
+        self.shortcut()
         self.search(text)
         keys("enter")
 
@@ -428,6 +440,17 @@ def picture_of(lines):
     return str(path)
 
 
+def preview_of(size, *colors):
+    """A small JPEG as a device keeps it of a page, in stripes of these colors."""
+    picture = Image.new("RGB", size)
+    draw, width = ImageDraw.Draw(picture), size[0] // len(colors)
+    for i, color in enumerate(colors):
+        draw.rectangle((i * width, 0, (i + 1) * width, size[1]), fill=color)
+    file = io.BytesIO()
+    picture.save(file, "JPEG", quality=80)
+    return base64.b64encode(file.getvalue()).decode()
+
+
 # ---------------------------------------------------------------------- the steps
 
 def probe(run):
@@ -477,7 +500,7 @@ def windows(run):
     run.shot("alone-history")
     keys("esc")
     app.gone()
-    for page in ("general", "devices", "privacy", "history", "about"):
+    for page in ("general", "devices", "window", "privacy", "history", "about"):
         app.run("--show", f"settings:{page}")
         app.expect("NavGeneral")
         time.sleep(0.5)
@@ -676,17 +699,18 @@ def history(run):
     run.shot("history-end")
     desktop.scroll(*center(window), 30)
     delete, select, qr, send, pin = (app.text(key) for key in ("DeleteEverywhere", "Select", "ShowQr", "Files_SendToDevice", "Pin"))
-    first, call = [app.text("Copy"), app.text("ViewLarge")], [app.text("ActionCallOn", name) for name in ("Pixel 9", LONG_NAME)]
-    pinned = [app.text("Unpin"), app.text("FolderMove"), app.text("ShortcutSet")]
+    first, call = [app.text(key) for key in ("Copy", "ChoosePaste", "ViewLarge")], [app.text("ActionCallOn", name) for name in ("Pixel 9", LONG_NAME)]
+    word = app.text("KeywordsAdd")
+    pinned = [app.text("Unpin"), app.text("FolderMove"), word, app.text("ShortcutSet")]
     for name, text, wanted in (
             ("snippet", "Hello, see you", [app.text("Edit"), qr, send, *pinned, select, delete]),
             ("card", "Card number", [app.text("Show"), send, delete]),
-            ("rich", RICH, [app.text("CopyPlain"), qr, send, pin, select, delete]),
-            ("image", "Image, from", [app.text("CopyText"), send, pin, select, delete]),
-            ("color", COLOR, [app.text("CopyAs"), qr, send, pin, select, delete]),
-            ("link", "example.com", [app.text("CopyClean"), app.text("OpenLink"), app.text("OpenOn"), qr, send, pin, select, delete]),
-            ("place", PLACE[:4], [app.text("ActionMaps"), qr, send, pin, select, delete]),
-            ("dinner", DINNER[:20], [app.text("ActionCalendar", "Dec 31, 2027 7:30 PM"), *call, qr, send, pin, select, delete])):
+            ("rich", RICH, [app.text("CopyPlain"), qr, send, pin, word, select, delete]),
+            ("image", "Image, from", [app.text("CopyText"), send, pin, word, select, delete]),
+            ("color", COLOR, [app.text("CopyAs"), qr, send, pin, word, select, delete]),
+            ("link", "example.com", [app.text("CopyClean"), app.text("OpenLink"), app.text("OpenOn"), qr, send, pin, word, select, delete]),
+            ("place", PLACE[:4], [app.text("ActionMaps"), qr, send, pin, word, select, delete]),
+            ("dinner", DINNER[:20], [app.text("ActionCalendar", "Dec 31, 2027 7:30 PM"), *call, qr, send, pin, word, select, delete])):
         entries = app.menu(app.row(text))
         run.shot(f"menu-{name}")
         assert [entry.replace("\u202f", " ") for entry in entries] == first + wanted, f"the menu of {name} has {list(entries)}"
@@ -801,13 +825,13 @@ def keyboard(run):
     app.click(app.row("example.com"), holding="ctrl")
     app.expect("PickCount", app.text("SelectedCount", 1))
     keys("e")
-    wait("typing in the search", lambda: any(e.kind == "Edit" and e.pattern("Value") and e.pattern("Value").CurrentValue == "example" for e in app.elements()))
+    wait("typing in the search", lambda: app.searched() == "example")
     keys("esc")
     wait("end of selecting", lambda: not app.find("PickCount"))
     app.row("example.com").raw.SetFocus()
     keys("menu")
     app.expect(name=app.text("CopyClean"), kind="MenuItem")
-    keys("down", "down")
+    keys("down", "down", "down")
     run.shot("menu-by-key")
     assert app.entries()[app.text("CopyClean")].focused, "the arrow keys do not move in the menu"
     keys("enter")
@@ -884,6 +908,13 @@ def pausing(run):
 
 def tray_menu(run):
     """Opens the menu of the icon in the notification area with the mouse."""
+    desktop.click(*tray_icon(run), "right")
+    run.app.expect(name=run.app.text("Menu_Open"), kind="MenuItem")
+    time.sleep(0.4)
+
+
+def tray_icon(run):
+    """Where the icon in the notification area is, once it can be clicked."""
     taskbar = next(x for x in desktop.windows() if x.kind == "Shell_TrayWnd")
     icons = {e.name: e for e in desktop.elements(taskbar) if e.kind == "Button"}
     print("  taskbar", list(icons), flush=True)
@@ -896,9 +927,7 @@ def tray_menu(run):
     wait("icon in the notification area", icon)
     time.sleep(0.5)
     desktop.picture().save(run.shots / "tray.png")
-    desktop.click(*wait("icon in the notification area", icon).center, "right")
-    run.app.expect(name=run.app.text("Menu_Open"), kind="MenuItem")
-    time.sleep(0.4)
+    return wait("icon in the notification area", icon).center
 
 
 def whole_page(run, name):
@@ -919,14 +948,14 @@ def whole_page(run, name):
 
 
 def settings(run):
-    """The settings with devices, their batteries, and everything new in 1.6 and 1.7. Meanwhile a card number leaves the clipboard by itself."""
+    """The settings with devices, their batteries, and everything new since 1.6. Meanwhile a card number leaves the clipboard by itself."""
     app, clipboard = run.begin(), run.clipboard
     run.copy(CARD)
     copied = time.monotonic()
     run.phone.send(cmd="battery", level=64, charging=True)
     run.tablet.send(cmd="battery", level=18, charging=False)
     time.sleep(1)
-    for page in ("general", "devices", "privacy", "history"):
+    for page in ("general", "devices", "window", "privacy", "history"):
         app.run("--show", f"settings:{page}")
         whole_page(run, f"settings-{page}")
     app.run("--show", "settings:devices")
@@ -1028,8 +1057,12 @@ def snippets(run):
     box = next(e for e in app.elements() if e.kind == "Edit" and e.name == app.text("NewSnippet"))
     text = box.pattern("Value").CurrentValue
     assert text == "On {date}, {time} {weekday} {clipboard} ", text
+    wait("field for keywords", lambda: app.find(name=app.text("KeywordsTitle"), kind="Edit", anywhere=True)).raw.SetFocus()
+    desktop.type_text("today, #오늘")
+    run.shot("snippet-keywords")
     app.press("Save")
     row = app.row("On {date}")
+    assert row.name.endswith(", #today, #오늘"), row.name
     run.shot("snippet-saved")
     app.click(row)
     copied = wait("filled snippet on the clipboard", lambda: (clipboard.text() or "").startswith("On ") and clipboard.text())
@@ -1666,20 +1699,25 @@ def folders(run):
     app.choose("FolderRename")
     named_dialog("Where to")
     folder("Where to", 3, open=False)
+    # By key, and typed at once.
+    keys("up", "f2", pause=0)
+    desktop.type_text("Places")
+    keys("enter")
+    folder("Places", 3, open=False)
     keys("esc")
     app.gone()
     app.history()
     app.click("FilterPinned")
-    row = folder("Where to", 3, open=False)
+    row = folder("Places", 3, open=False)
     app.click(row, "right")
     app.choose("FolderDelete")
     app.expect("DeletedText")
     app.row("Bank account")
     run.shot("folder-deleted", window)
     app.click("TakeBackButton")
-    folder("Where to", 3, open=False)
+    folder("Places", 3, open=False)
     phone.mark()
-    app.click(folder("Where to", 3, open=False), "right")
+    app.click(folder("Places", 3, open=False), "right")
     app.choose("FolderDelete")
     phone.expect("items without a folder", lambda e: e.get("ev") == "folder" and e["name"] == "", timeout=10)
 
@@ -1779,16 +1817,21 @@ def scrolling(run):
 
 
 def titles(run):
-    """The title of a page on the internet, after the setting was turned on."""
+    """The title and the picture of a page on the internet, after the setting was turned on."""
     app, phone, clipboard = run.begin(), run.phone, run.clipboard
-    app.run("--show", "settings:history")
-    app.press("SettingLinkTitles")
+    app.run("--show", "settings:window")
+    app.press("SettingLinkPreviews")
     app.close(app.window(holding="NavGeneral"))
     phone.mark()
     clipboard.copy("https://example.com/?utm_source=test")
     title = phone.expect("title", named("title"), timeout=20)["title"]
     assert title == "Example Domain", title
+    phone.mark()
+    clipboard.copy("https://ivlis-studio.github.io/nearclip/")
+    print("  page:", phone.expect("title", named("title"), timeout=20)["title"], flush=True)
+    phone.expect("picture", named("link_picture"), timeout=20)
     app.history()
+    run.shot("preview-of-page")
     app.search("domain")
     app.row("Example Domain")
     run.shot("title-of-page")
@@ -1834,6 +1877,252 @@ def codes(run):
     time.sleep(0.7)
     run.shot("view-qr", view)
     check_buttons(view, "CopyTextButton", "QrCopyButton", "QrOpenButton", "CopyButton")
+
+
+def has_keywords(*words):
+    """The event of a peer that a clip has these keywords now."""
+    return lambda e: e.get("ev") == "keywords" and e["words"] == list(words)
+
+
+def keywords(run):
+    """Keywords from the menu and with Ctrl+K, by keyboard. The search finds the item by them, also by first consonants, and the other devices get them."""
+    app, phone, tablet = run.begin(), run.phone, run.tablet
+    run.receive(phone, ACCOUNT)
+    run.receive(phone, "Meeting point: the fountain")
+    app.gone()
+    window = app.history()
+
+    def chip(word):
+        return app.expect(name=app.text("KeywordsRemove", word), kind="Button")
+
+    def without(word):
+        wait(f"end of #{word}", lambda: not app.find(name=app.text("KeywordsRemove", word)))
+
+    def closed():
+        wait("end of the editor", lambda: not app.find(name=app.text("KeywordsInfo")))
+        time.sleep(0.5)
+
+    def results(*texts):
+        """These items are found, in this order."""
+        def names():
+            return [e.name for e in desktop.elements(window) if e.kind == "ListItem" and not e.id]
+        wait(f"results {texts}", lambda: len(names()) == len(texts) and all(name.startswith(text) for name, text in zip(names(), texts)))
+    phone.mark()
+    tablet.mark()
+    app.menu(app.row(ACCOUNT))
+    app.choose("KeywordsAdd")
+    app.expect(name=app.text("KeywordsInfo"))
+    time.sleep(0.5)
+    run.shot("keywords-empty", window)
+    desktop.type_text("account")
+    keys("enter")
+    chip("account")
+    # A comma ends one as well, and Backspace in the empty field takes the last one away.
+    desktop.type_text("bank,")
+    chip("bank")
+    keys("back")
+    without("bank")
+    desktop.type_text("#계좌")
+    keys("enter")
+    chip("계좌")
+    # What is still in the field counts too.
+    desktop.type_text("rent, savings")
+    run.shot("keywords", window)
+    check_buttons(window, "PrimaryButton")
+    app.click("PrimaryButton")
+    closed()
+    words = "account", "계좌", "rent", "savings"
+    for peer in (phone, tablet):
+        peer.expect(f"keywords on {peer.name}", has_keywords(*words))
+    park()
+    row = app.row(ACCOUNT)
+    assert row.name.endswith(", #account, #계좌, #rent, #savings"), row.name
+    assert row.rect[1] < app.row("Meeting point").rect[1], "the item is not among the pinned ones"
+    app.expect(name="#account", kind="Text")
+    run.shot("keywords-row", window)
+
+    for text, name in (("accou", "word"), ("ㄱㅈ", "consonants"), ("계조", "syllable"), ("rent 110", "both")):
+        app.search(text)
+        results(ACCOUNT)
+        run.shot(f"keywords-search-{name}", window)
+    # An item with that keyword comes before one that only has the word in its text.
+    run.receive(phone, "Rent for January")
+    app.search("rent")
+    results(ACCOUNT, "Rent for January")
+    keys("down", "up", "ctrl+k")
+    chip("savings")
+    for word in ("one", "two", "three", "four"):
+        desktop.type_text(word)
+        keys("enter")
+    app.expect(name=app.text("KeywordsFull", 8))
+    run.shot("keywords-full", window)
+    keys("back")
+    without("four")
+    phone.mark()
+    keys("back", "back", "enter")
+    closed()
+    phone.expect("five keywords", has_keywords(*words, "one"))
+    assert app.searched() == "rent", "the search has changed"
+    assert app.text("KeywordsEdit") in app.menu(app.row(ACCOUNT))
+    app.close_menu()
+    # What was typed also counts after Esc, and when the shortcut closes the history.
+    keys("ctrl+k")
+    chip("one")
+    desktop.type_text("escape")
+    keys("esc")
+    closed()
+    phone.expect("another one after Esc", has_keywords(*words, "one", "escape"))
+    assert window.visible, "Esc in the editor closed the history"
+    keys("ctrl+k")
+    chip("escape")
+    desktop.type_text("last")
+    keys("win+alt+v")
+    app.gone()
+    phone.expect("another one after closing", has_keywords(*words, "one", "escape", "last"))
+
+    app.history()
+    app.row(ACCOUNT)
+    keys("space")
+    view = app.window(app.text("ViewLarge"))
+    for word in (*words, "one", "escape", "last"):
+        app.expect(name="#" + word, kind="Text")
+    time.sleep(0.5)
+    run.shot("keywords-large", view)
+    keys("esc")
+    wait("end of the large view", lambda: not view.visible)
+    # Another copy of the item shows them too, and a device changes them for all copies.
+    run.copy(ACCOUNT)
+    assert "#account" in app.row(ACCOUNT).name
+    phone.send(cmd="keywords", ids=[clip["id"] for clip in history_ids(phone) if clip.get("text") == ACCOUNT], words=["from the phone"])
+    wait("keyword of the phone", lambda: app.row(ACCOUNT).name.endswith(", #from the phone"))
+
+
+def previews(run):
+    """A page with a logo and one with a wide picture, as another device read them: in the rows and in the large view."""
+    app, phone = run.begin(), run.phone
+    pages = (("https://example.org/shop", "A small garden shop", preview_of((180, 180), "white", "#2a9d8f", "white")),
+             ("https://example.com/tomatoes", "How to grow tomatoes on a balcony", preview_of((640, 336), "#264653", "#2a9d8f", "#e9c46a", "#f4a261", "#e76f51")))
+    for link, title, picture in pages:
+        run.receive(phone, link)
+        id = next(clip["id"] for clip in history_ids(phone) if clip.get("text") == link)
+        phone.send(cmd="title", id=id, title=title)
+        phone.send(cmd="link_picture", id=id, data=picture)
+    app.gone()
+    window = app.history()
+    for _, title, _ in pages:
+        app.row(title)
+
+    def pictures():
+        found = [e for e in desktop.elements(window) if e.id == "Thumb" and any(e.size)]
+        return found if len(found) == 2 else None
+    wide, logo = wait("two pictures", pictures)
+    run.shot("preview-rows", window)
+    assert wide.size[0] > 1.5 * wide.size[1] and abs(logo.size[0] - logo.size[1]) <= 1, (wide, logo)
+    keys("space")
+    view = app.window(app.text("ViewLarge"))
+    picture = app.expect("LinkPicture")
+    time.sleep(0.5)
+    run.shot("preview-large", view)
+    assert picture.rect[3] <= app.expect("PageTitle").rect[1] and picture.size[0] > 400, picture
+    assert app.expect("TextView").size[1] > 60, "there is no room for the address"
+    keys("down")
+    app.expect("PageTitle", pages[0][1])
+    time.sleep(0.5)
+    run.shot("preview-large-logo", view)
+    assert app.expect("LinkPicture").size[0] < 100
+
+
+def choosing(run):
+    """Copying or pasting: as a rule and with Alt the other one, by key, number, click and menu, from the shortcut, the icon and the large view."""
+    app, phone, clipboard = run.begin(), run.phone, run.clipboard
+    for text in ("Apple", "Banana", "Cherry"):
+        run.receive(phone, text)
+    app.gone()
+    with desktop.Notepad() as notepad:
+        def written(text):
+            wait(f"'{text}' in Notepad", lambda: notepad.text() == text)
+            app.gone()
+            assert notepad.in_front, desktop.in_front()
+            keys("ctrl+a", "delete")
+
+        def only_copied(text, name):
+            """The keys are for Notepad again while the item still says that it is copied."""
+            window = app.windows()[0]
+            wait("Notepad in front", lambda: notepad.in_front, 0.4, step=0.005)
+            assert window.visible, "the history closed too soon"
+            picture = desktop.picture(window.rect)
+            keys("ctrl+v")
+            picture.save(run.shots / f"{name}.png")
+            written(text)
+        app.shortcut()
+        app.search("ban")
+        keys("enter", pause=0)
+        only_copied("Banana", "choose-copied")
+        app.shortcut()
+        app.search("app")
+        keys("alt+enter")
+        written("Apple")
+        # Letting go of Alt has opened no menu there.
+        desktop.type_text("typed")
+        written("typed")
+        app.shortcut()
+        keys("ctrl+alt+1")
+        written("Cherry")
+        app.shortcut()
+        app.click(app.row("Banana"), holding="alt")
+        park()
+        written("Banana")
+        app.shortcut()
+        assert list(app.menu(app.row("Apple")))[:2] == [app.text("Copy"), app.text("ChoosePaste")]
+        run.shot("choose-menu")
+        app.choose("ChoosePaste")
+        written("Apple")
+        # After a click on the icon the taskbar is in front. The text goes to Notepad all the same.
+        desktop.click(*tray_icon(run))
+        app.window(holding="Search")
+        time.sleep(0.4)
+        app.search("che")
+        keys("alt+enter")
+        written("Cherry")
+        # A list for pasting in order takes what is chosen, either way.
+        app.run("--show", "queue")
+        for text, key in (("ban", "enter"), ("app", "alt+enter")):
+            app.shortcut()
+            app.search(text)
+            keys(key)
+            wait("end of the history", lambda: not app.find("Search"))
+        app.listed("> Banana", "Apple")
+        app.click("EndButton")
+        app.gone()
+
+        app.run("--show", "settings:window")
+        app.expect(name=app.text("ChooseOncePaste", "Alt+Enter"))
+        time.sleep(0.5)
+        run.shot("choose-settings")
+        app.click("ChoosePaste")
+        app.expect(name=app.text("ChooseOnceCopy", "Alt+Enter"))
+        assert app.expect("ChoosePaste").pattern("SelectionItem").CurrentIsSelected
+        park()
+        run.shot("choose-settings-paste")
+        app.close(app.window(holding="NavWindow"))
+        notepad.focus()
+        app.shortcut()
+        app.search("app")
+        keys("enter")
+        written("Apple")
+        app.shortcut()
+        app.search("ban")
+        keys("alt+enter", pause=0)
+        only_copied("Banana", "choose-copied-alt")
+        app.shortcut()
+        assert list(app.menu(app.row("Cherry")))[:2] == [app.text("ChoosePaste"), app.text("Copy")]
+        app.choose("ViewLarge")
+        view = app.window(app.text("ViewLarge"))
+        time.sleep(0.5)
+        run.shot("choose-large", view)
+        keys("enter")
+        written("Cherry")
+    assert clipboard.text() == "Cherry"
 
 
 def searching(run):
@@ -2049,10 +2338,193 @@ def locked(run):
         run.copy(text)
     app.listed("> ••••••••", "••••••••")
     run.shot("locked-queue", app.card(), margin=12)
+    app.click("CloseButton")
+    app.gone()
+    for size, small in ("large", False), ("small", True):
+        app = run.begin(look="bar", smallCards=small)
+        app.run("--debug-lock")
+        app.run("--show", "flyout")
+        app.expect("UnlockButton")
+        time.sleep(0.5)
+        run.shot(f"locked-bottom-{size}")
+        keys("esc")
+        app.gone()
+
+
+def along_the_bottom(run):
+    """The history along the bottom of the screen, over a program that fills the rest: chosen in the settings, worked with keys and the mouse, and made smaller at
+    its edge."""
+    app, phone = run.begin(), run.phone
+    app.run("--show", "settings:window")
+    window = app.window(holding="NavWindow")
+    assert not app.expect("CardSize").enabled, "the popup has no cards"
+    app.click("LookBar")
+    wait("card size", lambda: app.expect("CardSize").enabled)
+    park()
+    run.shot("bottom-settings", window)
+    app.click("LookTry")
+    row = app.window(holding="Search")
+    left, top, right, bottom = desktop.work_area()
+
+    def is_up():
+        return row.visible and row.rect[0] == left and row.rect[2] == right and row.rect[3] == bottom
+    wait("the row at the lower edge", is_up)
+    keys("esc")
+    wait("end of the row", lambda: not row.visible)
+    assert json.loads((app.data / "settings.json").read_text("utf-8"))["look"] == "bar"
+
+    app = run.begin(look="bar")
+    phone.send(cmd="snippet", text="Kind regards")
+    snippet = phone.expect("snippet", named("snippet"))["id"]
+    phone.send(cmd="folder", ids=[snippet], name="Work")
+    for text in ("Third", "Second", "First"):
+        run.receive(phone, text)
+    app.gone()
+    with desktop.Paper() as paper:
+        def written(text):
+            wait(f"'{text}' in the program", lambda: paper.text() == text)
+
+        def gone():
+            wait("end of the row", lambda: not app.find("Search"))
+            assert paper.in_front, desktop.in_front()
+
+        def open_row():
+            nonlocal row
+            row = app.shortcut()
+            wait("the row", is_up)
+            app.row("First")
+
+        def screen(name):
+            time.sleep(0.4)
+            desktop.picture().save(run.shots / f"{name}.png")
+        open_row()
+        park()
+        run.shot("bottom", row)
+        screen("bottom-screen")
+        # The program in front has the keys while the card still says what was copied.
+        keys("ctrl+2", "ctrl+v", pause=0.02)
+        written("Second")
+        gone()
+        open_row()
+        keys("right", "right", "alt+enter")
+        written("SecondThird")
+        gone()
+        desktop.type_text("!")
+        written("SecondThird!")
+        # Everything above the row belongs to the program, and a click there closes the row.
+        open_row()
+        desktop.click((left + right) // 2, row.rect[1] - 12)
+        gone()
+        keys("ctrl+a", "delete")
+
+        # Onto a folder, which pins the card there.
+        open_row()
+        phone.mark()
+        desktop.drag(app.row("Second").center, app.expect("Folder").center, lambda: screen("bottom-dragging"))
+        phone.expect("the folder of the card", named("folder", name="Work"))
+        app.expect("NoticeText", app.text("FolderPinned", "Work"))
+        run.shot("bottom-pinned", row)
+        # Out of the row and let go where nobody takes it: it comes back with the keys.
+        above = (left + right) // 2, row.rect[1] - 200
+        desktop.drag(app.row("First").center, ((left + right) // 2, top + 8), lambda: screen("bottom-aside"), by=[above])
+        wait("the row again", is_up)
+        desktop.type_text("sec")
+        wait("the search", lambda: app.searched() == "sec")
+        app.row("Second")
+        keys("ctrl+a", "delete")
+        # Into the text that is below the row.
+        desktop.drag(app.row("First").center, ((left + right) // 2 - 200, bottom - 60), by=[above])
+        written("First")
+        gone()
+
+        # The filters and folders with the keys, and what opens in the row and over it. What is typed right away is for that.
+        def chosen(id):
+            return app.expect(id).pattern("SelectionItem").CurrentIsSelected
+        open_row()
+        keys("ctrl+pagedown")
+        wait("the filter for texts", lambda: chosen("FilterText"))
+        keys(*["ctrl+pagedown"] * 4)
+        wait("the folder", lambda: chosen("Folder"))
+        app.row("Kind regards")
+        run.shot("bottom-folder", row)
+        keys("ctrl+k", pause=0)
+        desktop.type_text("greeting")
+        keys("enter")
+        app.expect(name=app.text("KeywordsRemove", "greeting"), kind="Button")
+        run.shot("bottom-keywords", row)
+        keys("esc")
+        wait("end of the editor", lambda: not app.find("KeywordsDone"))
+        desktop.type_text("greet")
+        wait("the search", lambda: app.searched() == "greet")
+        app.row("Kind regards")
+        keys("ctrl+a", "delete", "ctrl+pageup")
+        wait("the pinned items", lambda: chosen("FilterPinned"))
+        check_buttons(row, "SnippetButton")
+        app.click("SnippetButton")
+        dialog = app.window(holding="PrimaryButton")
+        desktop.type_text("Best wishes")
+        screen("bottom-snippet")
+        check_buttons(dialog, "PrimaryButton", "CloseButton")
+        assert dialog.rect[3] <= bottom, dialog
+        app.click("PrimaryButton")
+        app.row("Best wishes")
+        keys("space")
+        view = app.window(app.text("ViewLarge"))
+        screen("bottom-large")
+        assert view.rect[3] < row.rect[1], f"the large view covers the row: {view}"
+        keys("right")
+        wait("the next item in it", lambda: "Best wishes" not in app.expect("TextView").pattern("Value").CurrentValue)
+        keys("esc")
+        wait("end of the large view", lambda: not view.visible)
+        assert row.visible, "the row closed with the large view"
+
+        # More folders than there is room for. The wheel moves them, what the keys choose comes into view, and the button for a new snippet stays, as its sign.
+        for city in ("Amsterdam", "Barcelona", "Copenhagen", "Dublin", "Edinburgh", "Florence", "Gothenburg", "Hamburg"):
+            phone.mark()
+            phone.send(cmd="snippet", text=f"Notes on {city}")
+            note = phone.expect("snippet", named("snippet"))["id"]
+            phone.send(cmd="folder", ids=[note], name=f"Project {city}")
+
+        def folders():
+            return [e for e in app.elements() if e.id == "Folder"]
+        wait("all folders", lambda: len(folders()) == 9)
+        assert folders()[-1].offscreen, f"there is room for {folders()[-1]}"
+        desktop.scroll(*app.expect("FilterText").center, -30)
+        app.click(wait("the last folder", lambda: next((e for e in folders()[-1:] if not e.offscreen), None)))
+        app.row("Kind regards")
+        run.shot("bottom-folders", row)
+        keys(*["ctrl+pageup"] * 9)
+        wait("the pinned items", lambda: chosen("FilterPinned"))
+        sign = app.expect("SnippetButton")
+        assert sign.size[0] < 40 and desktop.inside(sign.rect, row.rect), sign
+        run.shot("bottom-folders-pinned", row)
+        keys(*["ctrl+pageup"] * 4)
+        wait("all items", lambda: chosen("FilterAll"))
+
+        # The wheel over the cards, the edge, and the button for their size.
+        def shows(text):
+            return any(e.kind == "ListItem" and e.name.startswith(text) and not e.offscreen for e in app.elements())
+        newest = app.row("Notes on Hamburg").center
+        desktop.scroll(*newest, -30)
+        wait("the end of the row", lambda: not shows("Notes on Hamburg"))
+        desktop.scroll(*newest, 30)
+        wait("its beginning", lambda: shows("Notes on Hamburg"))
+        tall, middle = app.row("First").size[1], (left + right) // 2
+        desktop.drag((middle, row.rect[1] + 6), (middle, row.rect[1] - 54))
+        wait("higher cards", lambda: app.row("First").size[1] > tall + 40)
+        desktop.drag((middle, row.rect[1] + 6), (middle, bottom - 120))
+        wait("cards of one line", lambda: app.row("First").size[1] < 100)
+        park()
+        run.shot("bottom-small", row)
+        # On the way there the edge went through every height. Large cards come back at the one from before.
+        app.click("CardSizeButton")
+        wait("large cards", lambda: app.row("First").size[1] > tall + 40)
+        keys("esc")
+        gone()
 
 
 def tour(run, name, language, theme):
-    """What is new in 1.6 and 1.7 in another language, theme, text size or scaling."""
+    """What is new since 1.6 in another language, theme, text size or scaling."""
     app, phone, tablet, clipboard = run.begin(language, theme), run.phone, run.tablet, run.clipboard
     run.older(tablet, "1.5.0")
     fill_history(run)
@@ -2154,7 +2626,7 @@ def tour(run, name, language, theme):
     app.click("ResumeButton")
     wait("end of the pause", lambda: not app.find("ResumeButton"))
     phone.expect("the app again", named("peer_up", id=run.id), timeout=30)
-    for page in ("general", "devices", "privacy", "history"):
+    for page in ("general", "devices", "window", "privacy", "history"):
         app.run("--show", f"settings:{page}")
         whole_page(run, f"{name}-settings-{page}")
     app.run("--show", "settings:devices")
@@ -2173,6 +2645,37 @@ def tour(run, name, language, theme):
         app.run("--show", f"onboarding:{step}")
         time.sleep(0.7)
         run.shot(f"{name}-onboarding-{step}")
+    app.close(app.window(holding="NextButton"))
+
+    # The row along the bottom of the screen.
+    app.run("--show", "settings:window")
+    app.click("LookBar")
+    app.close(app.window(holding="NavWindow"))
+    row = app.history()
+    park()
+    run.shot(f"{name}-bottom", row)
+    app.row(COLOR)
+    run.shot(f"{name}-bottom-scrolled", row)
+    app.click("CardSizeButton")
+    park()
+    run.shot(f"{name}-bottom-small", row)
+    app.click("CardSizeButton")
+    keys("ctrl+k", pause=0)
+    desktop.type_text("Anna, " + PLACE[:3] + ", a rather long keyword")
+    keys("enter")
+    app.expect(name=app.text("KeywordsRemove", "Anna"), kind="Button")
+    run.shot(f"{name}-bottom-keywords", row)
+    check_buttons(row, "KeywordsDone")
+    app.click("KeywordsDone")
+    app.click("FilterPinned")
+    park()
+    run.shot(f"{name}-bottom-pinned", row)
+    app.click("SnippetButton")
+    dialog = app.window(holding="PrimaryButton")
+    time.sleep(0.4)
+    desktop.picture().save(run.shots / f"{name}-bottom-snippet.png")
+    check_buttons(dialog, "PrimaryButton", "CloseButton")
+    app.click("CloseButton")
 
 
 def merging(run):
@@ -2217,6 +2720,100 @@ def no_errors(run):
     assert not errors, errors
 
 
+def korean(run):
+    """Typed with the Korean input method of Windows: the syllable that is still being put together counts, and a key that does something with an item
+    neither loses it nor writes it twice."""
+    app, phone, clipboard = run.begin(), run.phone, run.clipboard
+    for text in (ACCOUNT, "Something else"):
+        run.receive(phone, text)
+    phone.send(cmd="keywords", ids=[clip["id"] for clip in history_ids(phone) if clip.get("text") == ACCOUNT], words=["계좌"])
+    app.gone()
+
+    def found():
+        """The search shows the item with the keyword, and nothing else."""
+        window = app.window(holding="Search")
+        names = [e.name for e in desktop.elements(window) if e.kind == "ListItem" and not e.id]
+        return len(names) == 1 and names[0].startswith(ACCOUNT)
+
+    def field():
+        return app.expect(name=app.text("KeywordsNew"), kind="Edit").pattern("Value").CurrentValue
+    with desktop.KoreanInput() as method:
+        with desktop.Notepad() as notepad:
+            if not method.write(notepad.text):
+                print("  there is no Korean input method here", flush=True)
+                return
+        window = app.shortcut()
+        assert method.write(app.searched), "the search takes no Korean"
+        keys("r", "shift+p", "w", "h")
+        wait("the item while 조 is still open", found)
+        assert app.searched() == "계조", app.searched()
+        run.shot("korean-typing", window)
+        keys("k")
+        wait("the item", found)
+        keys("down", "up")
+        assert app.searched() == "계좌", app.searched()
+        keys("enter")
+        wait("the item on the clipboard", lambda: clipboard.text() == ACCOUNT)
+        app.gone()
+
+        window = app.shortcut()
+        keys("r", "shift+p", "w")
+        wait("the item by 계ㅈ", found)
+        keys("ctrl+k")
+        app.expect(name=app.text("KeywordsRemove", "계좌"), kind="Button")
+        time.sleep(0.5)
+        assert field() == "", field()
+        keys("e", "k", "f")
+        wait("달 in the field", lambda: field() == "달")
+        keys("enter")
+        app.expect(name=app.text("KeywordsRemove", "달"), kind="Button")
+        time.sleep(0.5)
+        assert field() == "", field()
+        keys("e", "k", "f", "r", "comma")
+        app.expect(name=app.text("KeywordsRemove", "닭"), kind="Button")
+        time.sleep(0.5)
+        assert field() == "", field()
+        keys("w", "l", "q")
+        run.shot("korean-keywords", window)
+        phone.mark()
+        app.click("PrimaryButton")
+        phone.expect("all of them", has_keywords("계좌", "달", "닭", "집"))
+        time.sleep(0.5)
+        # ㅈ belongs to the syllable until a vowel comes.
+        assert app.searched() == "곚", app.searched()
+        run.shot("korean-search", window)
+
+        # The cross takes a syllable with it that is still being put together, and nothing of it comes back with the next letter.
+        keys("ctrl+a", "r", "k")
+        wait("가 in the search", lambda: app.searched() == "가")
+        app.click(app.expect("DeleteButton", "Delete"))
+        wait("an empty search", lambda: app.searched() == "")
+        keys("s", "k", pause=0.3)
+        assert app.searched() == "나", app.searched()
+        keys("ctrl+a", "delete")
+        # A click on something else finishes it, and it stays in the field once.
+        app.menu(app.row(ACCOUNT))
+        app.choose("KeywordsEdit")
+        app.expect(name=app.text("KeywordsRemove", "닭"), kind="Button")
+        time.sleep(0.5)
+        keys("d", "k")
+        app.click(app.expect(name=app.text("KeywordsRemove", "닭"), kind="Button"))
+        wait("end of #닭", lambda: not app.find(name=app.text("KeywordsRemove", "닭")))
+        time.sleep(0.5)
+        assert field() == "아", field()
+        keys("enter")
+        app.expect(name=app.text("KeywordsRemove", "아"), kind="Button")
+        keys("enter")
+        wait("end of the editor", lambda: not app.find("PrimaryButton"))
+        app.click("FilterPinned")
+        app.click(app.expect(name=app.text("NewSnippet"), kind="Text"))
+        app.expect("PrimaryButton")
+        time.sleep(0.5)
+        keys("g", "k", "s", "r", "m", "f")
+        app.click("PrimaryButton")
+        assert app.row("한글").name.startswith("한글, "), app.row("한글")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", type=Path, default=APP)
@@ -2251,8 +2848,8 @@ def main():
         step("flashes", flashes)
         step("pairing", pairing)
         for function in (toasts, pasting, filling, many, fresh, rapid, interrupted, administrator, arranging, steering, shortcuts, history, selecting, keyboard,
-                         viewing, filtering, folders, undoing, ending, scrolling, titles, codes, calendar, pausing, settings, expiring, rules, receiving, backups,
-                         sharing, checking, snippets, searching, capturing, locked):
+                         viewing, filtering, folders, undoing, ending, scrolling, titles, keywords, previews, choosing, codes, calendar, pausing, settings, expiring,
+                         rules, receiving, backups, sharing, checking, snippets, searching, capturing, locked, along_the_bottom):
             step(function.__name__, function)
         step("tour-dark", tour, "dark", "en-US", "dark")
         step("tour-korean", tour, "korean", "ko-KR", "light")
@@ -2265,6 +2862,7 @@ def main():
         desktop.set_high_contrast(True)
         step("tour-contrast", tour, "contrast", "en-US", "system")
         desktop.set_high_contrast(False)
+        step("korean", korean)
         step("merging", merging)
         run.step("no-errors", lambda: no_errors(run))
     finally:

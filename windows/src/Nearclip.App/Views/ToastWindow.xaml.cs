@@ -1,9 +1,6 @@
 using System.Globalization;
-using System.Numerics;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Nearclip.App.Controls;
@@ -40,18 +37,9 @@ public sealed partial class ToastWindow : Window
     {
         InitializeComponent();
         Title = "Nearclip";
-        var presenter = OverlappedPresenter.Create();
-        presenter.IsResizable = false;
-        presenter.IsMaximizable = false;
-        presenter.IsMinimizable = false;
-        presenter.IsAlwaysOnTop = true;
-        presenter.SetBorderAndTitleBar(true, false);
-        AppWindow.SetPresenter(presenter);
-        AppWindow.IsShownInSwitchers = false;
+        WindowHelper.MakePopup(this);
         SystemBackdrop = new ActiveMicaBackdrop();
         WindowHelper.SetToolWindow(this, noActivate: true);
-        WindowHelper.SetCorner(this, Native.DWMWCP_ROUND);
-        ElementCompositionPreview.SetIsTranslationEnabled(Root, true);
         _timer = new DispatcherTimerLike(TimeSpan.FromSeconds(2.5), HideIfIdle);
         UndoButton.Content = Loc.S("ClipboardUndo");
         AutomationProperties.SetName(UndoButton, Loc.Raw("ClipboardUndo"));
@@ -327,21 +315,7 @@ public sealed partial class ToastWindow : Window
         if (!AppWindow.IsVisible)
         {
             AppWindow.Show(false);
-            var v = ElementCompositionPreview.GetElementVisual(Root);
-            if (new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
-            {
-                var comp = v.Compositor;
-                var fade = comp.CreateScalarKeyFrameAnimation();
-                fade.InsertKeyFrame(0, 0);
-                fade.InsertKeyFrame(1, 1);
-                fade.Duration = TimeSpan.FromMilliseconds(180);
-                var slide = comp.CreateVector3KeyFrameAnimation();
-                slide.InsertKeyFrame(0, new Vector3(0, 10, 0));
-                slide.InsertKeyFrame(1, Vector3.Zero);
-                slide.Duration = TimeSpan.FromMilliseconds(200);
-                v.StartAnimation("Opacity", fade);
-                v.StartAnimation("Translation", slide);
-            }
+            Motion.Appear(Root, 10);
         }
         Native.SetWindowPos(WindowHelper.Hwnd(this), Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         if (hideAfter is { } d) _timer.Restart(d); else _timer.Stop();
@@ -355,20 +329,20 @@ public sealed partial class ToastWindow : Window
         var scale = Native.Dpi(WindowHelper.Hwnd(this)) / 96.0;
         int w = (int)(_width * scale), h = (int)(_height * scale), gap = (int)(12 * scale);
         int x = area.Right - w - gap, y = area.Bottom - h - gap;
-        foreach (var (at, size) in AppHost.Current.InTheCorner.Select(o => (o.AppWindow.Position, o.AppWindow.Size)).OrderByDescending(o => o.Position.Y))
+        foreach (var other in AppHost.Current.InTheCorner.OrderByDescending(o => o.Y))
         {
-            var above = at.Y - gap - h;
-            var covers = x < at.X + size.Width && x + w > at.X && y < at.Y + size.Height && y + h > at.Y;
+            var above = other.Y - gap - h;
+            var covers = x < other.X + other.Width && x + w > other.X && y < other.Y + other.Height && y + h > other.Y;
             if (covers && above >= area.Top) y = above;
         }
         AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
     }
 
-    /// <summary>The history opened or closed. It shows what a notice says, so only a code and a running transfer stay.</summary>
+    /// <summary>The history opened or closed. It shows what a notice says, so only a code stays, and a running transfer if it does not show that as well.</summary>
     internal void HistoryMoved()
     {
         if (!AppWindow.IsVisible) return;
-        if (AppHost.Current.Flyout is { IsOpen: true } && _kind is not (Kind.Code or Kind.Transfer)) Dismiss();
+        if (AppHost.Current.History is { IsOpen: true } && _kind != Kind.Code && (_kind != Kind.Transfer || AppHost.Current.ShowsTransfer)) Dismiss();
         else Place();
     }
 
@@ -379,7 +353,7 @@ public sealed partial class ToastWindow : Window
 
     async Task LoadThumb(StoredClip sc)
     {
-        var img = await Thumbnails.GetAsync(sc.Id, AppHost.Current.Node.BlobPath(sc.Id), 96);
+        var img = await Thumbnails.GetAsync(sc.Id, 96);
         if (img is null || _kind is Kind.Transfer or Kind.Failed or Kind.None) return;
         Thumb.Source = img;
         ThumbPlaceholder.Visibility = Visibility.Collapsed;
