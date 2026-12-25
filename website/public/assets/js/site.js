@@ -258,6 +258,14 @@
   }
   if (!calm) onScreen(qd, 0.5, function (seen) { clearTimeout(qdTimer); if (seen) runQueue(0); });
 
+  // ---- the history along the bottom: it comes up, the next card is chosen, and its text is in the page
+  var sd = $("#shelf-demo"), sdTimer = 0;
+  function runShelf(step) {
+    sd.dataset.step = step;
+    sdTimer = setTimeout(function () { runShelf((step + 1) % 4); }, [900, 1100, 1000, 2400][step]);
+  }
+  if (!calm) onScreen(sd, 0.5, function (seen) { clearTimeout(sdTimer); if (seen) runShelf(0); });
+
   // ---- the image-progress toast: announced, counting up, then "Copied from iPhone"
   var td = $("#toast-demo"), tdRun = 0, tdTimer = 0, tdInView = false;
   function finishToast() {

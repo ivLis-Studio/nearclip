@@ -356,6 +356,23 @@ h3 { font-size: 21px; line-height: 1.3; letter-spacing: -0.015em; font-weight: 7
 .toast-demo .track i { display: block; width: 0; height: 100%; border-radius: 4px; background: #fff; }
 .toast-demo .thumb { width: 44px; height: 44px; flex: none; border-radius: 8px; background: url(../media/lisbon.webp) center / cover; opacity: 0.35; transition: opacity .3s ease; }
 .toast-demo.done .thumb { opacity: 1; }
+.shelf-demo { position: relative; width: min(100%, 560px); height: 262px; overflow: hidden; border-radius: 14px; border: 1px solid var(--rule); background: color-mix(in srgb, var(--iris) 14%, var(--surface)); }
+.shelf-demo .s-page { position: absolute; inset: 22px 13% 0; margin: 0; padding: 20px 22px; border-radius: 10px 10px 0 0; background: var(--surface); font-size: 14px; }
+.shelf-demo .s-page i { display: block; width: 62%; height: 8px; margin-bottom: 9px; border-radius: 4px; background: var(--rule); }
+.shelf-demo .s-page i + i { width: 38%; margin-bottom: 16px; }
+.shelf-demo .s-page b { font-weight: 650; color: var(--iris-ink); opacity: 0; transition: opacity .15s ease .3s; }
+.shelf-demo ul { position: absolute; inset: auto 0 0; display: flex; gap: 10px; margin: 0; padding: 14px; list-style: none; border-radius: 16px 16px 0 0; background: color-mix(in srgb, var(--paper) 82%, transparent);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 -6px 22px rgba(16, 17, 20, 0.12); transform: translateY(108%); transition: transform .34s cubic-bezier(.16, 1, .3, 1); }
+.shelf-demo li { position: relative; flex: 0 0 142px; height: 116px; padding: 10px 11px; overflow: hidden; border-radius: 11px; background: var(--surface); font-size: 13px; line-height: 1.4; box-shadow: 0 0 0 1px var(--rule); transition: box-shadow .15s ease; }
+.shelf-demo small { display: block; margin-bottom: 7px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.shelf-demo li b { display: block; margin-top: 6px; font-size: 12px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shelf-demo em, .hist-demo em { font-style: normal; font-weight: 650; color: var(--iris-ink); }
+.shelf-demo em { position: absolute; left: 11px; bottom: 9px; font-size: 11.5px; }
+.shelf-demo .s-photo { display: block; height: 78px; margin: 0 -11px; background: url(../media/lisbon.webp) center / cover; }
+.shelf-demo .s-photo.page { height: 46px; background: linear-gradient(175deg, #FFB65C, #FF6F7D 60%, #7A5CF0); }
+.shelf-demo[data-step="1"] ul, .shelf-demo[data-step="2"] ul { transform: none; }
+.shelf-demo[data-step="1"] li:nth-child(1), .shelf-demo[data-step="2"] li:nth-child(2) { box-shadow: 0 0 0 2.5px var(--iris); }
+.shelf-demo[data-step="3"] .s-page b { opacity: 1; }
 .queue-demo { width: min(100%, 520px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: center; }
 .q-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .q-form span { display: block; padding: 8px 12px 9px; border-radius: 9px; background: var(--surface); border: 1px solid var(--rule); }
