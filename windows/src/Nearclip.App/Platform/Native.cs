@@ -7,6 +7,9 @@ internal static partial class Native
 {
     public const int WM_DESTROY = 0x0002;
     public const int WM_SETTINGCHANGE = 0x001A;
+    public const int WM_GETMINMAXINFO = 0x0024;
+    public const int WM_NCDESTROY = 0x0082;
+    public const int WM_NCCALCSIZE = 0x0083;
     public const int WM_HOTKEY = 0x0312;
     public const int WM_CLIPBOARDUPDATE = 0x031D;
     public const int WM_RENDERFORMAT = 0x0305;
@@ -45,12 +48,10 @@ internal static partial class Native
     public const int NIN_KEYSELECT = WM_USER + 1;
 
     public const int WS_POPUP = unchecked((int)0x80000000);
-    public const int WS_CAPTION = 0x00C00000;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_NOACTIVATE = 0x08000000;
     public const int WS_EX_TOPMOST = 0x00000008;
     public const int GWL_EXSTYLE = -20;
-    public const int GWL_STYLE = -16;
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_SHOW = 5;
@@ -311,6 +312,12 @@ internal static partial class Native
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003, EVENT_SYSTEM_MINIMIZEEND = 0x0017, EVENT_OBJECT_SHOW = 0x8002, WINEVENT_OUTOFCONTEXT = 0;
     public const uint GA_ROOT = 2;
     public const uint WDA_NONE = 0, WDA_MONITOR = 0x01, WDA_EXCLUDEFROMCAPTURE = 0x11;
+
+    public delegate IntPtr SubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, nuint id, nuint data);
+
+    [DllImport("comctl32.dll")] public static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc proc, nuint id, nuint data);
+    [DllImport("comctl32.dll")] public static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc proc, nuint id);
+    [DllImport("comctl32.dll")] public static extern IntPtr DefSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     public const uint MONITOR_DEFAULTTONULL = 0, MONITOR_DEFAULTTONEAREST = 2;
     public const uint IMAGE_ICON = 1;

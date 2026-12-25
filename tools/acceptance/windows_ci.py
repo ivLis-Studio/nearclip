@@ -48,9 +48,9 @@ open(sys.argv[1], "w").write(str(seen))"""
 PICKING = ("PickCopy", "PickQueue", "PickFolder", "PickDelete", "PickCancel")
 
 
-def named(name, **fields):
+def named(event, /, **fields):
     """An event of a peer."""
-    return lambda e: e.get("ev") == name and all(e.get(key) == value for key, value in fields.items())
+    return lambda e: e.get("ev") == event and all(e.get(key) == value for key, value in fields.items())
 
 
 def deletions(peer, *texts):
@@ -2526,6 +2526,17 @@ def along_the_bottom(run):
         wait("large cards", lambda: app.row("First").size[1] > tall + 40)
         keys("esc")
         gone()
+
+        # Over a program that has all of the screen, a video for example, the row is at the very bottom: the taskbar is behind that program. It stays there.
+        paper.fill_screen()
+        row = app.shortcut()
+        wait("the row over the program", lambda: row.visible and row.rect[1] > 0 and (row.rect[0], *row.rect[2:]) == (desktop.screen()[0], *desktop.screen()[2:]))
+        app.row("First")
+        park()
+        screen("bottom-full-screen")
+        keys("esc")
+        gone()
+        assert paper.window.rect == desktop.screen(), paper.window
 
 
 def tour(run, name, language, theme):

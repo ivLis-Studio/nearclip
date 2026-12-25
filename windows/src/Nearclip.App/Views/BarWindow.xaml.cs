@@ -286,8 +286,12 @@ public sealed partial class BarWindow : HistoryWindow
         Filter = filter;
     }
 
-    void Kind_Checked(object sender, RoutedEventArgs e) => ShowOnly((RadioButton)sender, sender == FilterText ? HistoryFilter.Text :
-        sender == FilterLinks ? HistoryFilter.Links : sender == FilterImages ? HistoryFilter.Images : sender == FilterPinned ? HistoryFilter.Pinned : HistoryFilter.All);
+    void Kind_Checked(object sender, RoutedEventArgs e)
+    {
+        var kind = (RadioButton)sender;
+        ShowOnly(kind, kind == FilterText ? HistoryFilter.Text : kind == FilterLinks ? HistoryFilter.Links : kind == FilterImages ? HistoryFilter.Images :
+            kind == FilterPinned ? HistoryFilter.Pinned : HistoryFilter.All);
+    }
 
     private protected override void ShowAllKinds() => FilterAll.IsChecked = true;
 

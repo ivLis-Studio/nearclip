@@ -43,16 +43,39 @@ internal static class WindowHelper
         if (!hasFrame) RemoveFrame(Hwnd(w));
     }
 
-    /// <summary>A presenter without a border and a title bar still leaves the frame of a dialog: three pixels at every side, where the desktop shows around a thin
-    /// line.</summary>
+    /// <summary>A presenter without a border and a title bar still leaves the frame of a dialog, and puts that back when it is taken away: three pixels at every
+    /// side, where the desktop shows around a thin line. So the content becomes as large as the window, whatever frame that has.</summary>
     static void RemoveFrame(IntPtr window)
     {
-        Native.SetWindowLongPtr(window, Native.GWL_STYLE, new IntPtr(Native.GetWindowLongPtr(window, Native.GWL_STYLE).ToInt64() & ~Native.WS_CAPTION));
-        // Windows only looks at the style again when it is told to.
+        Native.SetWindowSubclass(window, WithoutFrame, 1, 0);
+        // Windows only asks for the size of the content again when it is told to.
         Native.SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
         var none = Native.DWMWA_COLOR_NONE;
         Native.DwmSetWindowAttribute(window, Native.DWMWA_BORDER_COLOR, ref none, sizeof(int));
     }
+
+    /// <summary>What Windows does to every window with a frame, and this one does not want. Kept here, as Windows only knows its address.</summary>
+    static readonly Native.SubclassProc WithoutFrame = (window, message, wParam, lParam, id, _) =>
+    {
+        switch (message)
+        {
+            // The answer is the size of the content. Left as it is, that is the one of the window.
+            case Native.WM_NCCALCSIZE: return IntPtr.Zero;
+            // It can be as small as it likes: a line at the edge of the screen, while it waits there. The smallest size is the fourth of five pairs of numbers.
+            case Native.WM_GETMINMAXINFO:
+                Marshal.WriteInt64(lParam, 3 * sizeof(long), 0);
+                return IntPtr.Zero;
+            // On a screen with another scale it would grow or shrink. But it only goes there with the right size.
+            case Native.WM_DPICHANGED:
+                Native.GetWindowRect(window, out var now);
+                Marshal.StructureToPtr(now, lParam, false);
+                break;
+            case Native.WM_NCDESTROY:
+                Native.RemoveWindowSubclass(window, WithoutFrame!, id);
+                break;
+        }
+        return Native.DefSubclassProc(window, message, wParam, lParam);
+    };
 
     static SystemBackdrop? NewBackdrop() => MicaController.IsSupported() ? new MicaBackdrop { Kind = MicaKind.Base }
         : DesktopAcrylicController.IsSupported() ? new DesktopAcrylicBackdrop() : null;
@@ -118,7 +141,10 @@ internal static class WindowHelper
     public static void MoveToScreen(Window w, Native.RECT area)
     {
         var now = WorkAreaFor(w);
-        if (now.Left != area.Left || now.Top != area.Top) w.AppWindow.Move(new PointInt32(area.Left, area.Top));
+        if (now.Left == area.Left && now.Top == area.Top) return;
+        // As large as on another screen it could reach back to that one, and then it keeps the scaling it had there.
+        var size = w.AppWindow.Size;
+        w.AppWindow.MoveAndResize(new RectInt32(area.Left, area.Top, Math.Min(size.Width, area.Width), Math.Min(size.Height, area.Height)));
     }
 
     /// <summary>Centers a window of the given logical size on the work area of the cursor's monitor, clamped to fit.</summary>

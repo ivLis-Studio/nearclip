@@ -31,7 +31,7 @@ public sealed partial class ClipRowView : UserControl, IClipView
     {
         InitializeComponent();
         SnippetTagText.Text = Loc.S("Snippet_Tag");
-        (Caption.Main, Caption.App, Caption.Folder, Caption.Keywords) = (CaptionDevice, CaptionApp, FolderText, Keywords);
+        (Caption.Main, Caption.App, Caption.Dot, Caption.Folder, Caption.Keywords) = (CaptionDevice, CaptionApp, CaptionDot, FolderText, Keywords);
         _countdown = new CountdownText(this, Countdown);
     }
 
@@ -212,7 +212,7 @@ public sealed partial class ClipRowView : UserControl, IClipView
         SourceGlyph.Glyph = Model.SourceGlyph(sc);
         CaptionDevice.Text = Model.SourceName(sc);
         CaptionApp.Text = sc.Clip.App is { Length: > 0 } app ? " · " + app : "";
-        CaptionTime.Text = " · " + (sc.LocalOnly ? Loc.S("TooLarge") : Format.Relative(sc.OrderingTs));
+        CaptionTime.Text = sc.LocalOnly ? Loc.S("TooLarge") : Format.Relative(sc.OrderingTs);
         CaptionTime.Style = Controls.Themed.Style(sc.LocalOnly ? "TextWarning" : "TextSecondary");
         ReceiptLabels.Children.Clear();
         foreach (var (status, isRefused) in _isCard ? [] : ClipWords.Receipts(item))
@@ -224,8 +224,8 @@ public sealed partial class ClipRowView : UserControl, IClipView
             });
         }
         if (!_isCard)
-            Controls.Themed.FollowRow(Root, [GlyphTile, Glyph, AddressText, Countdown, SourceGlyph, CaptionDevice, CaptionApp, CaptionTime, SnippetTagText, PinGlyph, FolderText,
-                Shortcut, .. Title.Inlines, .. ReceiptLabels.Children, .. _accents]);
+            Controls.Themed.FollowRow(Root, [GlyphTile, Glyph, AddressText, Countdown, SourceGlyph, CaptionDevice, CaptionApp, CaptionDot, CaptionTime, SnippetTagText, PinGlyph,
+                FolderText, Shortcut, .. Title.Inlines, .. ReceiptLabels.Children, .. _accents]);
         ShowPick();
     }
 

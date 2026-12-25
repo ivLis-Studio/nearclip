@@ -34,7 +34,9 @@ _declare(user32, w.HANDLE, ("GetClipboardData", w.UINT), ("SetClipboardData", w.
 _declare(user32, w.UINT, ("GetDpiForWindow", w.HWND), ("SendInput", w.UINT, w.LPVOID, w.INT), ("EnumClipboardFormats", w.UINT),
          ("RegisterClipboardFormatW", w.LPCWSTR), ("MapVirtualKeyW", w.UINT, w.UINT))
 _declare(user32, w.LONG, ("ChangeDisplaySettingsW", w.LPVOID, w.DWORD), ("QueryDisplayConfig", w.UINT, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID),
-         ("GetDisplayConfigBufferSizes", w.UINT, w.LPVOID, w.LPVOID), ("DisplayConfigGetDeviceInfo", w.LPVOID), ("DisplayConfigSetDeviceInfo", w.LPVOID))
+         ("GetDisplayConfigBufferSizes", w.UINT, w.LPVOID, w.LPVOID), ("DisplayConfigGetDeviceInfo", w.LPVOID), ("DisplayConfigSetDeviceInfo", w.LPVOID),
+         ("SetWindowLongW", w.HWND, w.INT, w.LONG))
+_declare(user32, w.BOOL, ("SetWindowPos", w.HWND, w.HWND, w.INT, w.INT, w.INT, w.INT, w.UINT))
 _declare(user32, w.INT, ("GetWindowTextW", w.HWND, w.LPWSTR, w.INT), ("GetClassNameW", w.HWND, w.LPWSTR, w.INT),
          ("GetClipboardFormatNameW", w.UINT, w.LPWSTR, w.INT), ("GetSystemMetrics", w.INT))
 _declare(user32, w.DWORD, ("GetWindowThreadProcessId", w.HWND, w.LPDWORD), ("GetClipboardSequenceNumber",))
@@ -135,6 +137,11 @@ def work_area():
     r = w.RECT()
     user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)
     return r.left, r.top, r.right, r.bottom
+
+
+def screen():
+    """All of it: left, top, right, bottom."""
+    return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
 
 def picture(rect=None):
@@ -607,6 +614,12 @@ while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
         self._process.wait(10)
 
     in_front = property(lambda self: in_front().handle == self.window.handle)
+
+    def fill_screen(self):
+        """Takes all of the screen, as a video does. Windows puts the taskbar behind it."""
+        user32.SetWindowLongW(self.window.handle, -16, 0x90000004 - (1 << 32))  # GWL_STYLE: a popup of several lines, without a frame
+        user32.SetWindowPos(self.window.handle, None, *screen(), 0x0020)  # SWP_FRAMECHANGED
+        wait("Paper on all of the screen", lambda: self.window.rect == screen())
 
     @property
     def button(self):

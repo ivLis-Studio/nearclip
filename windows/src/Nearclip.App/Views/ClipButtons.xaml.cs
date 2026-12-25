@@ -15,10 +15,10 @@ public sealed partial class ClipButtons : UserControl
     public ClipButtons()
     {
         InitializeComponent();
-        Name(DeleteButton, "DeleteEverywhere");
+        Label(DeleteButton, "DeleteEverywhere");
     }
 
-    static void Name(Button button, string text)
+    static void Label(Button button, string text)
     {
         ToolTipService.SetToolTip(button, Loc.S(text));
         AutomationProperties.SetName(button, Loc.S(text));
@@ -28,13 +28,13 @@ public sealed partial class ClipButtons : UserControl
     {
         _item = item;
         PinButtonGlyph.Glyph = item.Pinned ? "\uE77A" : "\uE718";
-        Name(PinButton, item.Pinned ? "Unpin" : "Pin");
+        Label(PinButton, item.Pinned ? "Unpin" : "Pin");
         // No pin action for codes and sensitive text (PROTOCOL.md §12.4); sensitive items get Show / Hide instead.
         PinButton.Visibility = item.CanPin || item.Pinned ? Visibility.Visible : Visibility.Collapsed;
         var masked = Model.IsMasked(item);
         RevealButton.Visibility = item.IsSensitive ? Visibility.Visible : Visibility.Collapsed;
         RevealGlyph.Glyph = masked ? "\uE890" : "\uED1A";
-        Name(RevealButton, masked ? "Show" : "Hide");
+        Label(RevealButton, masked ? "Show" : "Hide");
     }
 
     void PinButton_Click(object sender, RoutedEventArgs e)

@@ -63,6 +63,7 @@
                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock x:Name="CaptionDevice" VerticalAlignment="Center" FontSize="11.5" MaxLines="1" Style="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="CaptionApp" VerticalAlignment="Center" FontSize="11.5" MaxLines="1" Style="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="CaptionDot" Margin="3,0,3,0" VerticalAlignment="Center" FontSize="11.5" Style="{StaticResource TextSecondary}" Text="·" />
                 <TextBlock x:Name="CaptionTime" Margin="0,0,5,0" VerticalAlignment="Center" FontSize="11.5" MaxLines="1" Style="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" />
                 <!--  A pin, or the folder where the item does not show in it  -->
                 <FontIcon x:Name="PinGlyph"
