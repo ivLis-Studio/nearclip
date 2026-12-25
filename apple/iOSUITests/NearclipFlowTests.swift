@@ -658,8 +658,10 @@ final class NearclipFlowTests: XCTestCase {
         XCTAssertTrue(became("exists == false", fifth), "the search finds too much")
         choose("Show what was copied around it", in: sixth)
         let back = app.buttons["history.back"].firstMatch
-        XCTAssertTrue(fifth.waitForExistence(timeout: 10) && seventh.exists && sixth.isHittable, "the rest of the history does not show")
+        // A slow simulator takes a while to close the search, and the list moves only after that.
+        XCTAssertTrue(fifth.waitForExistence(timeout: 30), "the rest of the history does not show")
         sleep(2)
+        XCTAssertTrue(fifth.exists && seventh.exists && sixth.isHittable, "the item is not in the middle")
         shot("123-around")
         for _ in 0..<6 where !(back.exists && back.isHittable) { app.swipeDown() }
         shot("124-around-top")

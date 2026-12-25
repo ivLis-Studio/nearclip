@@ -28,7 +28,9 @@ struct HomeView: View {
     @State private var before: FoundBefore?
     @State private var glowing: String?
     /// This row is to stay in the middle until the list stands still or is touched.
-    @State private var centered: String?
+    @State private var centered: Centered?
+    /// Where the list stands. It changes with every frame, so no view looks at it.
+    @State private var stand = Stand()
     /// The rule that fills a folder, in a sheet (DESIGN.md §11.4).
     @State private var rule: RuleDraft?
     /// "New snippet" (nil item) or Edit, in a sheet (DESIGN.md §7.1).
@@ -49,6 +51,17 @@ struct HomeView: View {
     private struct SnippetSheet: Identifiable {
         let id = UUID()
         var item: ClipItem?
+    }
+
+    private struct Centered: Equatable {
+        let id: String
+        private let time = UUID()
+        init(_ id: String) { self.id = id }
+    }
+
+    private final class Stand {
+        var offset: CGFloat = 0
+        var isAtTop: Bool { offset < 1 }
     }
 
     private struct QRText: Identifiable {
@@ -76,24 +89,28 @@ struct HomeView: View {
         let model = env.model, shown = shown(model)
         return ScrollViewReader { proxy in
             rows(shown, model) { center($0, proxy) }
-                .modifier(ScrollWatch(touched: { centered = nil }, backAtTop: { if let centered { proxy.scrollTo(centered, anchor: .center) } }))
+                .modifier(ScrollWatch(stand: stand, touched: { centered = nil }, backAtTop: { if let centered { proxy.scrollTo(centered.id, anchor: .center) } }))
         }
     }
 
-    /// The field of the search opens or closes meanwhile, and iOS puts the list back to its top at the end of that, which takes a slow phone a while.
+    /// The field of the search opens or closes meanwhile. Until that is done the list does not move, which takes a slow phone several seconds, and at the end iOS can put it back to its
+    /// top. So this goes on until the list has stood still for a while.
     private func center(_ id: String, _ proxy: ScrollViewProxy) {
-        centered = id
-        for wait in ScrollWatch.isPossible ? [0, 0.4, 0.8, 1.4, 2.2] : [0, 0.4, 0.8] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
-                guard centered == id else { return }
-                withAnimation(wait == 0 ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
-            }
+        let row = Centered(id), most = ScrollWatch.isPossible ? 40 : 2
+        centered = row
+        func bring(_ step: Int, stoodAt last: CGFloat?, for still: Int) {
+            guard centered == row else { return }
+            withAnimation(step == 0 ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            let offset = stand.offset, still = !stand.isAtTop && offset == last ? still + 1 : 0
+            guard step < most, still < 8 else { centered = nil; return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { bring(step + 1, stoodAt: offset, for: still) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if centered == id { centered = nil } }
+        DispatchQueue.main.async { bring(0, stoodAt: nil, for: 0) }
     }
 
     /// Before iOS 18 a view does not hear when its list is touched.
     private struct ScrollWatch: ViewModifier {
+        let stand: Stand
         let touched: () -> Void
         let backAtTop: () -> Void
 
@@ -103,7 +120,11 @@ struct HomeView: View {
             if #available(iOS 18.0, *) {
                 content
                     .onScrollPhaseChange { _, phase in if phase == .tracking || phase == .interacting { touched() } }
-                    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 1 } action: { _, isAtTop in if isAtTop { backAtTop() } }
+                    .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                        let wasAtTop = stand.isAtTop
+                        stand.offset = offset
+                        if stand.isAtTop, !wasAtTop { backAtTop() }
+                    }
             } else {
                 content
             }
@@ -349,7 +370,7 @@ struct HomeView: View {
 
     // MARK: Around an item (DESIGN.md §11.7)
 
-    private func startOver() { (room, before) = (HistoryList.firstRoom, nil) }
+    private func startOver() { (room, before, centered) = (HistoryList.firstRoom, nil, nil) }
 
     private func showAround(_ item: ClipItem) {
         let model = env.model
