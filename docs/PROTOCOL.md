@@ -367,7 +367,7 @@ All are JSON messages (type byte `0x01`); `t` is the message type.
 | `snippet` | text | `true`: text the user saved in the app rather than copied (optional, 12.4) |
 
 For `image` the `clip` message is followed (possibly interleaved with other messages) by
-`ceil(size / 1 MiB)` chunk frames with indexes `0 … n-1` in order. The receiver assembles them, checks
+`ceil(size / 1 MiB)` chunk frames with indexes `0 … n-1` in order (smaller ones over Bluetooth, 16.10). The receiver assembles them, checks
 `size` and `sha`, and only then accepts the clip. If the session closes mid-transfer the partial blob
 is discarded.
 
@@ -1546,12 +1546,16 @@ another way for the bytes of section 3, so everything on it is encrypted as alwa
   A value with nothing behind the counter, or an empty one, ends the connection: an advertiser cannot do that itself on every system. The client then disconnects.
 * The apps connect it to the engine like the tailnet (10.1): the bridge for Bluetooth listens on a port of the loopback address. A line `NCBT1 <token> <member id>\n` asks for a connection to a member that
   was found, with the answers of 10.1, and what others open arrives at the engine's own loopback listener.
-* Such a session has the route `nearby`. The dialing policy of 4.5 applies, and its candidates start 2 s after those of a network. When a member has another session, the one over Bluetooth is closed as
-  `duplicate`, whoever opened it (4.4). A member that is only connected this way is still dialed on networks like one that is not connected.
+* Such a session has the route `nearby`. The dialing policy of 4.5 applies, and its candidates start 2 s after those of a network. Of two devices that have just seen each other the one with the greater
+  `deviceId` waits 3 s, so that the other one calls first. The 15 s for the handshake begin when the connection stands.
+* When a member has another session, the one over Bluetooth is closed as `duplicate`, whoever opened it (4.4). When the same device calls a second time, the newer session stays: an advertiser tells
+  connections apart by who calls. A member that is only connected this way is still dialed on networks like one that is not connected.
+* A device without a tag is a guess. When the `hello` says that it is another member, the engine tells the bridge, which remembers it as that one.
 
 **What goes over it.** Texts and images of at most 200,000 bytes that were copied in the last hour, also when they are passed on from another device. HTML and RTF only when the text and they stay within that size
 together. `inv` lists at most 20 clips and the deletions, both of the last hour, and has no `all`. File transfers, copied files and pictures of links wait
-for a network. What was left out arrives with the next session on one.
+for a network. What was left out arrives with the next session on one. What a `want` asks for goes one clip at a time, each followed by a `ping`, and the next one after the `pong`: so something that is copied
+meanwhile does not wait behind all of it. The chunks of an image have 16 KiB. A long text is one frame, which can take a slow phone a minute, so such a session ends after 120 s of silence and not after 45.
 
 **Between Apple devices** the listener, the browser and the connections also use the peer-to-peer Wi-Fi of the system (`includePeerToPeer`) for 60 s after an Apple member was found over Bluetooth, and
 while a session uses it. Everything goes over such a session as on any network.

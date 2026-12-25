@@ -29,6 +29,8 @@ final class PeerSession: Hashable {
     let conn: FramedConnection
     weak var node: NearclipNode?
     let created = Date()
+    /// When the connection stood, which takes its time over Bluetooth. From then on the peer has to answer.
+    private var opened: Date?
     private(set) var phase: Phase
 
     var retired = false
@@ -120,6 +122,8 @@ final class PeerSession: Hashable {
     var backlog: [Outgoing] = []
     var lastSent = Date()
     var lastReceived = Date()
+    /// Over Bluetooth the next item of the backlog waits for it, so that a new copy does not have to wait behind all of them (§16.10).
+    private(set) var awaitsPong = false
     var closeError: NearclipError?
 
     private let eph = EphemeralKey()
@@ -212,6 +216,11 @@ final class PeerSession: Hashable {
         }
     }
 
+    func askForPong() {
+        awaitsPong = true
+        sendJSON(SimpleMsg(t: "ping"))
+    }
+
     func bye(_ reason: String) {
         if sendCipher != nil { sendJSON(ByeMsg(reason: reason), thenClose: true) } else { close() }
     }
@@ -226,6 +235,7 @@ final class PeerSession: Hashable {
     // MARK: Lifecycle
 
     private func connected() {
+        opened = Date()
         guard role == .client, let node, let mode else { return }
         var hello: [String: Any] = [
             "t": "hello", "v": 1, "mode": mode.rawValue, "id": node.deviceId,
@@ -263,12 +273,13 @@ final class PeerSession: Hashable {
         switch phase {
         case .established:
             if now.timeIntervalSince(lastSent) >= 15 { sendJSON(SimpleMsg(t: "ping")) }
-            if now.timeIntervalSince(lastReceived) >= 45 { fail(.timeout) }
+            // Over Bluetooth a long text alone can take a minute, and the system reports a lost connection by itself.
+            if now.timeIntervalSince(lastReceived) >= (route == .nearby ? 120 : 45) { fail(.timeout) }
         case .closed:
             break
         default:
             let limit: TimeInterval = isPairing ? 150 : 15
-            if now.timeIntervalSince(created) >= limit { fail(.timeout) }
+            if now.timeIntervalSince(opened ?? created) >= (opened == nil ? 45 : limit) { fail(.timeout) }
         }
     }
 
@@ -546,7 +557,13 @@ final class PeerSession: Hashable {
             }
         case .established:
             if t == "ping" { sendJSON(SimpleMsg(t: "pong")); return }
-            if t == "pong" { return }
+            if t == "pong" {
+                if awaitsPong {
+                    awaitsPong = false
+                    node?.sendBacklog(to: self)
+                }
+                return
+            }
             if t == "bye" {
                 let reason = (try? dec.decode(ByeMsg.self, from: json))?.reason ?? "shutdown"
                 node?.sessionBye(self, reason: reason)

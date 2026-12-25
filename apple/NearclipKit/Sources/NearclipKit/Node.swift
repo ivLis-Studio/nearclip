@@ -1255,6 +1255,7 @@ public final class NearclipNode: @unchecked Sendable {
         s.peerProof = msg.proof
         if let expected = s.expectedPeerId, expected != pid { dialing[expected] = nil }
         dialing[pid] = nil
+        if s.route == .nearby, s.role == .client, let port = s.conn.localPort { nearby.met?(port, pid) }
         var eps = (msg.addrs ?? []).filter { !$0.h.isEmpty && $0.p > 0 && $0.p < 65536 }
         if let a = s.dialedEndpoint {
             eps.insert(a, at: 0)
@@ -1324,10 +1325,12 @@ public final class NearclipNode: @unchecked Sendable {
             }
             let newClient = s.role == .client ? deviceId : pid
             let oldClient = existing.role == .client ? deviceId : pid
-            if newClient < oldClient {
+            // The same one has called twice over Bluetooth. The one that was called tells connections apart by who calls, and has ended the first one by now (§16.10).
+            let isAgain = s.route == .nearby && newClient == oldClient
+            if isAgain || newClient < oldClient {
                 online[pid] = s
                 s.battery = existing.battery
-                existing.bye("duplicate")
+                if isAgain { existing.close() } else { existing.bye("duplicate") }
                 return true
             }
             s.bye("duplicate")
@@ -1724,8 +1727,9 @@ public final class NearclipNode: @unchecked Sendable {
             }
             var index: UInt32 = 0
             var offset = 0
+            let piece = s.route == .nearby ? Self.nearbyPiece : Wire.chunkSize
             while offset < blob.count {
-                let end = min(offset + Wire.chunkSize, blob.count)
+                let end = min(offset + piece, blob.count)
                 s.sendChunk(clipId: c.id, index: index, data: blob.subdata(in: offset..<end))
                 offset = end
                 index += 1
@@ -2183,8 +2187,8 @@ public final class NearclipNode: @unchecked Sendable {
         if !waiting { sendBacklog(to: s) }
     }
 
-    private func sendBacklog(to s: PeerSession) {
-        while let next = s.backlog.first {
+    func sendBacklog(to s: PeerSession) {
+        while !s.awaitsPong, let next = s.backlog.first {
             guard s.isMember, !s.conn.isClosed else { s.backlog = []; return }
             guard s.conn.pendingBytes <= Self.maxPendingBytes else {
                 queue.asyncAfter(deadline: .now() + 0.05) { [weak self, weak s] in if let s { self?.sendBacklog(to: s) } }
@@ -2196,6 +2200,7 @@ public final class NearclipNode: @unchecked Sendable {
             case .clip(let id):
                 guard let sc = store.clip(id), sc.groupId == store.state.groupId else { continue }
                 sendClip(sc.clip, blob: sc.clip.isImage ? store.blobData(id) : nil, live: isJustCopied(id), to: s)
+                if s.route == .nearby { s.askForPong() }
             }
         }
     }

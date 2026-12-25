@@ -1965,6 +1965,8 @@ def around(run):
     app, phone = run.begin(), run.phone
     for n in range(1, 25):
         phone.send(cmd="send_text", text=f"Stop {n} of the tour")
+        # Of two copies within one millisecond nobody can say which one was the last.
+        time.sleep(0.02)
     wait("the last stop on the clipboard", lambda: desktop.text() == "Stop 24 of the tour", 20)
     history = app.history()
 

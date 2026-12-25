@@ -10,6 +10,8 @@ final class NearbyTests: PeerTestCase {
         weak var bridge: NearbyBridge?
         /// The value with this number is lost.
         var losesAfter = Int.max
+        /// How long a value takes.
+        var pause: TimeInterval = 0
         private var values = 0
 
         init(_ capacity: Int, _ bridge: NearbyBridge) { (self.capacity, self.bridge) = (capacity, bridge) }
@@ -19,7 +21,7 @@ final class NearbyTests: PeerTestCase {
             values += 1
             guard let other, let there = other.bridge else { return done(false) }
             if values != losesAfter { there.queue.async { there.received(value, on: other) } }
-            bridge?.queue.async { done(true) }
+            bridge?.queue.asyncAfter(deadline: .now() + pause) { done(true) }
         }
 
         func close() {
@@ -34,17 +36,23 @@ final class NearbyTests: PeerTestCase {
         var bridges: [String: NearbyBridge] = [:]
         var links: [Link] = []
         var losesAfter = Int.max
+        var pause: TimeInterval = 0
+        /// Who is there instead of the one that is asked for, and who a bridge says it was. Without a tag that is a guess.
+        var mistaken: [String: String] = [:]
+        private(set) var met: [String] = []
 
         func add(_ p: Peer) {
             var own: NearbyBridge!
             own = NearbyBridge(node: p.node, queue: DispatchQueue(label: "bridge " + p.name)) { [weak self] member, done in
-                guard let self, let there = self.bridges[member] else { return done(nil) }
+                guard let self, let there = self.bridges[self.mistaken[member] ?? member] else { return done(nil) }
                 let a = Link(180, own), b = Link(509, there)
                 (a.other, b.other, a.losesAfter) = (b, a, self.losesAfter)
+                (a.pause, b.pause) = (self.pause, self.pause)
                 self.links += [a, b]
                 there.queue.async { there.accept(b) }
                 done(a)
             }
+            own.met = { [weak self] in self?.met.append($1) }
             bridges[p.node.deviceId] = own
             own.start()
         }
@@ -130,6 +138,38 @@ final class NearbyTests: PeerTestCase {
         try settle(a, b)
         let old = b.node.snapshot().history.filter { $0.clip.text?.hasPrefix("filled") == true && $0.orderingTs < nowMs() - NearclipNode.nearbyAge - 60_000 }
         XCTAssertEqual(old.map(\.clip.text), [])
+    }
+
+    /// The history goes one item after another, and what is copied meanwhile comes in between.
+    func testANewCopyDoesNotWaitForTheHistory() throws {
+        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), radio = Radio()
+        pair(a, b)
+        part(a, b)
+        let old = try (0..<12).map { try XCTUnwrap(a.node.sendText("\($0) " + String(repeating: "x", count: 15_000))) }
+        radio.pause = 0.001
+        radio.add(a); radio.add(b)
+        waitForBridges(a, b)
+        a.node.noteNearby(b.node.deviceId)
+        b.waitUntil("the first of them") { old.contains { b.clip($0.id) != nil } }
+        let new = try XCTUnwrap(a.node.sendText("copied meanwhile"))
+        _ = arrived(b, new.id)
+        XCTAssertLessThan(old.filter { b.clip($0.id) != nil }.count, 8, "it waited")
+        b.waitUntil("all of them") { old.allSatisfy { b.clip($0.id) != nil } }
+    }
+
+    func testAnotherOneThanWasThought() throws {
+        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), c = try peer("PC", platform: "test"), radio = Radio()
+        pair(a, b); pair(a, c)
+        for p in [b, c] { p.node.setPaused(true); part(a, p) }
+        radio.mistaken = [b.node.deviceId: c.node.deviceId]
+        for p in [a, b, c] { radio.add(p) }
+        c.node.setPaused(false)
+        waitForBridges(a, c)
+        a.node.noteNearby(b.node.deviceId)
+        a.waitUntil("the other one") { self.route(a, c) == .nearby }
+        XCTAssertNil(route(a, b))
+        let own = try XCTUnwrap(radio.bridges[a.node.deviceId])
+        a.waitUntil("who it was") { own.queue.sync { radio.met } == [c.node.deviceId] }
     }
 
     func testALostValueEndsTheConnection() throws {

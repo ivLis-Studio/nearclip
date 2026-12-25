@@ -16,6 +16,8 @@ public final class NearbyBridge {
     public let queue: DispatchQueue
     /// Opens a connection to a member that was found.
     private let open: (_ member: String, _ done: @escaping (NearbyLink?) -> Void) -> Void
+    /// Hears which member is at the other end of a connection that this one opened. It can be another one than was asked for, when there was no tag.
+    public var met: ((NearbyLink, String) -> Void)?
     private let node: NearclipNode
     private let token = Base64URL.encode(NCCrypto.random(18))
     private var listener: NWListener?
@@ -36,7 +38,9 @@ public final class NearbyBridge {
         l.newConnectionHandler = { [weak self] in self?.takeRequest($0) }
         l.stateUpdateHandler = { [weak self, weak l] state in
             guard let self, case .ready = state, let port = l?.port?.rawValue else { return }
-            self.node.setNearby((port, self.token)) { [weak self] port in self?.queue.async { self?.enginePort = port } }
+            self.node.setNearby((port, self.token), met: { [weak self] port, member in self?.queue.async { self?.found(member, at: port) } }) { [weak self] port in
+                self?.queue.async { self?.enginePort = port }
+            }
         }
         l.start(queue: queue)
     }
@@ -78,6 +82,11 @@ public final class NearbyBridge {
         tcp.stateUpdateHandler = { state in if case .failed = state { tcp.cancel() } }
         tcp.start(queue: queue)
         read()
+    }
+
+    private func found(_ member: String, at port: UInt16) {
+        let pipe = pipes.values.first { if case .hostPort(_, let its) = $0.tcp.endpoint { its.rawValue == port } else { false } }
+        if let pipe { met?(pipe.link, member) }
     }
 
     // MARK: From Bluetooth

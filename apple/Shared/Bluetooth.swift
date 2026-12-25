@@ -69,6 +69,7 @@ private final class BluetoothRadio: NSObject {
             guard let self else { return done(nil) }
             self.queue.async { self.call(member, done) }
         }
+        bridge.met = { [weak self] in self?.met($0, $1) }
         queue.async { [self] in
             central = CBCentralManager(delegate: self, queue: queue, options: [CBCentralManagerOptionShowPowerAlertKey: false])
             peripheral = CBPeripheralManager(delegate: self, queue: queue, options: [CBPeripheralManagerOptionShowPowerAlertKey: false])
@@ -158,6 +159,13 @@ private final class BluetoothRadio: NSObject {
         queue.asyncAfter(deadline: .now() + Self.patience) { [weak self, weak call] in
             if let self, let call, call.link == nil { self.hangUp(call) }
         }
+    }
+
+    /// Without a tag it was a guess which member this device is.
+    private func met(_ link: NearbyLink, _ member: String) {
+        guard let device = calls.values.first(where: { $0.link === link })?.device else { return }
+        for (other, its) in found where other != member && its.identifier == device.identifier { found[other] = nil }
+        found[member] = device
     }
 
     private func hangUp(_ call: Call) {
@@ -253,7 +261,7 @@ extension BluetoothRadio: CBCentralManagerDelegate, CBPeripheralDelegate {
             let tag = data[id].map { $0.map { String(format: "%02x", $0) }.joined() } ?? (advertisementData[CBAdvertisementDataLocalNameKey] as? String)?.lowercased()
             // Without a tag it is one of those that nobody has seen, and the engine finds out which one.
             guard let member = tag.flatMap({ members[$0] }) ?? found.first(where: { $0.value.identifier == device.identifier })?.key
-                    ?? (tag.map { members[$0] == nil } == true ? plan.missing.filter { found[$0] == nil }.min() : plan.missing.filter { found[$0] == nil }.min()) else { continue }
+                    ?? plan.missing.filter({ found[$0] == nil }).min() else { continue }
             found[member] = device
             node.noteNearby(member)
         }

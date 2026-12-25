@@ -78,6 +78,12 @@ final class FramedConnection {
         return Self.describe(host)
     }
 
+    /// The port at this end.
+    var localPort: UInt16? {
+        guard case .hostPort(_, let port)? = nw?.currentPath?.localEndpoint else { return nil }
+        return port.rawValue
+    }
+
     /// How the connection runs.
     var route: PeerRoute {
         if let winner { return winner.route }
