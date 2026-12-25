@@ -1,0 +1,80 @@
+/* The stage of the film: flat fields, floor words, the track, the clip and the hands. Three colours carry it: paper, ink and Iris. */
+/* Windows faces and Roboto come from this Mac's Office through render.mjs, because they may not be passed on. */
+@font-face { font-family: "Segoe UI W"; font-weight: 400; src: url(/winfonts/segoe-400); }
+@font-face { font-family: "Segoe UI W"; font-weight: 600 700; src: url(/winfonts/segoe-600); }
+@font-face { font-family: "Malgun W"; font-weight: 400; src: url(/winfonts/malgun-400); }
+@font-face { font-family: "Malgun W"; font-weight: 600 700; src: url(/winfonts/malgun-700); }
+@font-face { font-family: "Roboto A"; font-weight: 400; src: url(/winfonts/roboto-400); }
+@font-face { font-family: "Roboto A"; font-weight: 500 700; src: url(/winfonts/roboto-700); }
+/* Chrome only knows the system font of a Mac by the name system-ui. The rounded and the monospaced one come from the system folder. */
+@font-face { font-family: "SF Rounded S"; font-weight: 100 900; src: url(/winfonts/sf-rounded); }
+@font-face { font-family: "SF Mono S"; font-weight: 300 800; src: url(/winfonts/sf-mono); }
+:root {
+  --iris: #4c5bf5; --ink: #101114; --paper: #f2f1ec; --bars: #c9cefc; --online: #2fbf71;
+  --words: "Pretendard", "Apple SD Gothic Neo", sans-serif;
+  --apple: system-ui, "Apple SD Gothic Neo", sans-serif;
+  --round: "SF Rounded S", "Apple SD Gothic Neo", sans-serif;
+  --win: "Segoe UI W", "Malgun W", sans-serif;
+  --android: "Roboto A", "Pretendard", sans-serif;
+  --mono: "SF Mono S", Menlo, "Apple SD Gothic Neo", monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: var(--W); height: var(--H); overflow: hidden; background: var(--paper); }
+body { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; font-family: var(--apple); word-break: keep-all; }
+i { font-style: normal; }
+#stage { position: absolute; inset: 0; overflow: hidden; background: var(--paper); }
+.world, .layer { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.at { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.sym { display: inline-block; flex: none; -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; }
+.ico { display: inline-block; flex: none; line-height: 0; }
+.ico svg { width: 100%; height: 100%; display: block; }
+.ico.mono svg * { fill: currentColor; }
+.gap { flex: 1; }
+.zone { position: absolute; }
+.track { position: absolute; left: 0; top: 0; overflow: visible; }
+
+/* ---------------------------------------------------------------- words on the floor */
+.sign { position: absolute; left: 0; top: 0; transform-origin: 0 0; font-family: var(--words); font-weight: 800; letter-spacing: -0.045em; line-height: 1.04; white-space: nowrap; color: var(--ink); }
+.sign.light { color: #fff; }
+.sign div { transform-origin: 0 100%; }
+.sign.sub { font-weight: 600; letter-spacing: -0.03em; line-height: 1.24; }
+.zone-name { position: absolute; font-family: var(--words); font-weight: 700; letter-spacing: -0.03em; white-space: nowrap; }
+:lang(en) .sign { letter-spacing: -0.05em; line-height: 0.98; }
+:lang(en) .sign.sub { letter-spacing: -0.032em; line-height: 1.18; }
+
+/* ---------------------------------------------------------------- the clip on its way */
+.hero { position: absolute; left: 0; top: 0; background: #fff; overflow: hidden; transform-origin: 0 0; }
+.hero .face { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; }
+.hero .bar { position: absolute; background: var(--bars); }
+.piece { position: absolute; left: 0; top: 0; background: #fff; transform-origin: 50% 50%; }
+
+/* ---------------------------------------------------------------- hands */
+.key { position: absolute; left: 0; top: 0; transform-origin: 50% 50%; }
+.key .side { position: absolute; inset: 0; border-radius: 34px; background: #000; }
+.key .face { position: absolute; left: 0; right: 0; top: 0; height: 176px; border-radius: 34px; background: #26272d; color: #fff; display: flex; align-items: center; justify-content: center; font: 600 80px/1 var(--apple); }
+.key.mac .face.two { flex-direction: column; align-items: flex-end; justify-content: space-between; padding: 24px 26px 22px; font-size: 62px; }
+.key .face small { font: 500 27px/1 var(--apple); letter-spacing: 0; }
+.key.win .face { font-family: var(--win); font-weight: 600; font-size: 74px; }
+.key.win .face.wide { font-size: 58px; }
+.pointer { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.pointer svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.finger { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.finger b { position: absolute; left: -58px; top: -58px; width: 116px; height: 116px; border-radius: 50%; background: rgba(16, 17, 20, 0.22); box-shadow: inset 0 0 0 5px rgba(255, 255, 255, 0.85), 0 0 0 2px rgba(16, 17, 20, 0.25); }
+.finger i { position: absolute; left: -58px; top: -58px; width: 116px; height: 116px; border-radius: 50%; box-shadow: 0 0 0 7px var(--iris); opacity: 0; }
+
+/* ---------------------------------------------------------------- devices: a frame, and the floor shines through as wallpaper */
+.device { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.device .body { position: absolute; background: #17181b; }
+.device .screen { position: absolute; left: 0; top: 0; overflow: hidden; }
+.device .foot { position: absolute; background: #17181b; }
+
+/* ---------------------------------------------------------------- the end */
+.end { position: absolute; inset: 0; overflow: hidden; background: var(--paper); font-family: var(--words); color: var(--ink); }
+.end .tile { position: absolute; left: 0; top: 0; background: var(--iris); overflow: hidden; }
+.end .tile svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.end .name { position: absolute; font-weight: 800; letter-spacing: -0.055em; line-height: 1; white-space: nowrap; }
+.end .line { position: absolute; font-weight: 800; letter-spacing: -0.045em; line-height: 1.12; white-space: nowrap; }
+.end .first { position: absolute; font-weight: 700; letter-spacing: -0.034em; line-height: 1.3; white-space: nowrap; }
+.end .first.url { color: var(--iris); }
+.end .small { position: absolute; font-weight: 500; letter-spacing: -0.02em; line-height: 1.4; white-space: nowrap; }
+.clip-y { overflow: hidden; }

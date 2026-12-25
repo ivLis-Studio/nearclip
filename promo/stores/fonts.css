@@ -1,0 +1,19 @@
+/* The fonts of the systems for Japanese and Chinese. The film only needs Korean and English. */
+@font-face { font-family: "Yu Gothic W"; font-weight: 400; src: url(/winfonts/yugothic-400); }
+@font-face { font-family: "Yu Gothic W"; font-weight: 600 700; src: url(/winfonts/yugothic-700); }
+@font-face { font-family: "YaHei W"; font-weight: 400; src: url(/winfonts/yahei-400); }
+@font-face { font-family: "YaHei W"; font-weight: 600 700; src: url(/winfonts/yahei-700); }
+@font-face { font-family: "JhengHei W"; font-weight: 400; src: url(/winfonts/jhenghei-400); }
+@font-face { font-family: "JhengHei W"; font-weight: 600 700; src: url(/winfonts/jhenghei-700); }
+:root:lang(ja) {
+  --win: "Segoe UI W", "Yu Gothic W", "Hiragino Sans", sans-serif; --apple: system-ui, "Hiragino Sans", sans-serif; --android: "Roboto A", "Pretendard JP", "Hiragino Sans", sans-serif;
+  --round: "SF Rounded S", "Hiragino Sans", sans-serif; --mono: "SF Mono S", Menlo, "Hiragino Sans", monospace;
+}
+:root:lang(zh-Hans) {
+  --win: "Segoe UI W", "YaHei W", "PingFang SC", sans-serif; --apple: system-ui, "PingFang SC", sans-serif; --android: "Roboto A", "Noto Sans SC Variable", "PingFang SC", sans-serif;
+  --round: "SF Rounded S", "PingFang SC", sans-serif; --mono: "SF Mono S", Menlo, "PingFang SC", monospace;
+}
+:root:lang(zh-Hant) {
+  --win: "Segoe UI W", "JhengHei W", "PingFang TC", sans-serif; --apple: system-ui, "PingFang TC", sans-serif; --android: "Roboto A", "Noto Sans TC Variable", "PingFang TC", sans-serif;
+  --round: "SF Rounded S", "PingFang TC", sans-serif; --mono: "SF Mono S", Menlo, "PingFang TC", monospace;
+}

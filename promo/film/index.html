@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>Nearclip film</title>
+<link rel="stylesheet" href="/film/film.css">
+<link rel="stylesheet" href="/film/screens.css">
+</head><body>
+<div id="stage"></div>
+<script src="/film/lib.js"></script>
+<script src="/film/icons.js"></script>
+<script src="/film/copy.js"></script>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    window.LANG = window.LANG || q.get("lang") || "ko";
+    window.ASPECT = window.ASPECT || q.get("aspect") || "h";
+    document.documentElement.lang = window.LANG;
+  })();
+</script>
+<script src="/film/screens.js"></script>
+<script src="/film/find.js"></script>
+<script src="/film/layout.js"></script>
+<script src="/film/film.js"></script>
+<script src="/film/cues.js"></script>
+<script src="/film/take.js"></script>
+</body></html>

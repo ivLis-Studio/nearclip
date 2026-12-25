@@ -1,0 +1,33 @@
+/* The pictures of the stores: one flat field, the words of the film, the track with the clip on it, and a screen. */
+@font-face { font-family: "Latin"; font-weight: 400; src: local("Pretendard Regular"), local("Pretendard-Regular"); unicode-range: U+0020-024F, U+2010-2026; }
+@font-face { font-family: "Latin"; font-weight: 800; src: local("Pretendard ExtraBold"), local("Pretendard-ExtraBold"); unicode-range: U+0020-024F, U+2010-2026; }
+@font-face { font-family: "Latin"; font-weight: 700; src: local("Pretendard Bold"), local("Pretendard-Bold"); unicode-range: U+0020-024F, U+2010-2026; }
+@font-face { font-family: "Latin"; font-weight: 600; src: local("Pretendard SemiBold"), local("Pretendard-SemiBold"); unicode-range: U+0020-024F, U+2010-2026; }
+html, body { width: 100vw; height: 100vh; background: none; word-break: normal; }
+#stage { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; overflow: hidden; }
+#stage * { box-sizing: border-box; }
+#stage.f-iris { background: var(--iris); } #stage.f-paper { background: var(--paper); } #stage.f-ink { background: var(--ink); }
+.abs { position: absolute; }
+
+.claim { position: absolute; font-family: var(--words); font-weight: 800; letter-spacing: -0.045em; line-height: 1.04; white-space: nowrap; color: var(--ink); }
+.f-iris .claim, .f-ink .claim, .claim.light { color: #fff; }
+:lang(en) .claim, :lang(es) .claim, :lang(de) .claim { letter-spacing: -0.05em; line-height: 0.98; }
+:lang(ja) .claim { font-family: "Pretendard JP", "Hiragino Sans", sans-serif; letter-spacing: -0.03em; font-feature-settings: "palt"; line-height: 1.12; }
+:lang(zh-Hans) .claim { font-family: "Latin", "Noto Sans SC Variable", sans-serif; font-weight: 900; letter-spacing: -0.02em; line-height: 1.12; }
+:lang(zh-Hant) .claim { font-family: "Latin", "Noto Sans TC Variable", sans-serif; font-weight: 900; letter-spacing: -0.02em; line-height: 1.12; }
+
+/* the line under a claim */
+.sub { position: absolute; font-family: var(--words); font-weight: 400; letter-spacing: -0.022em; line-height: 1.34; white-space: nowrap; }
+:lang(ja) .sub { font-family: "Pretendard JP", "Hiragino Sans", sans-serif; letter-spacing: -0.01em; font-feature-settings: "palt"; }
+:lang(zh-Hans) .sub { font-family: "Latin", "Noto Sans SC Variable", sans-serif; letter-spacing: 0; }
+:lang(zh-Hant) .sub { font-family: "Latin", "Noto Sans TC Variable", sans-serif; letter-spacing: 0; }
+/* the icon and the name */
+.brand { position: absolute; display: flex; align-items: center; font-family: Pretendard; font-weight: 800; letter-spacing: -0.045em; line-height: 1; white-space: nowrap; }
+.brand i { display: block; overflow: hidden; flex: none; }
+
+/* what is taken out of a screen and shown larger */
+.pop { position: absolute; background: #fff; color: #1d1d1f; font-family: var(--apple); overflow: hidden; }
+.pop.edge3 { box-shadow: 0 0 0 3px rgba(16, 17, 20, 0.16); }
+.pop.droid { font-family: var(--android); } .pop.win { font-family: var(--win); }
+.pop .cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shot { position: absolute; display: block; }

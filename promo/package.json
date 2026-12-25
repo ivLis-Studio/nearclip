@@ -1,10 +1,12 @@
 {
   "name": "nearclip-promo",
   "private": true,
-  "description": "Nearclip promo film: a deterministic HTML stage rendered frame by frame (render.mjs) with a synthesised score (audio/synth.py).",
+  "description": "The launch film of Nearclip and the pictures of the stores: HTML stages rendered with headless Chrome (render.mjs, stores/build.mjs) and a synthesised score (audio/score.py).",
   "type": "module",
   "devDependencies": {
     "@fluentui/svg-icons": "^1.1.300",
+    "@fontsource-variable/noto-sans-sc": "^6.0.0",
+    "@fontsource-variable/noto-sans-tc": "^6.0.0",
     "playwright-core": "^1.64.1",
     "qrcode": "^1.5.4",
     "sharp": "^0.35.5"
