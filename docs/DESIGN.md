@@ -762,7 +762,8 @@ do the same things with the same keys. Each choice is a picture of a small deskt
 * **Place.** The whole width of the screen with the mouse, at its lower edge and above the Dock or the taskbar, on every space and over full-screen apps. It slides up in 0.34 s and
   down in 0.18 s, and fades under Reduce Motion. A click elsewhere, Esc or the shortcut closes it.
 * **Upper line:** the search field (with the cursor), the filters, a button per folder with its number of items, then `filter_button`, the state of the connection, card size, and
-  settings. The icon for transfers and "Add Device…" are in a menu with the pause choices, as in the popup.
+  settings. The icon for transfers and "Add Device…" are in a menu with the pause choices, as in the popup. What the keys do shows only where there is room left. More folders than
+  there is room for can be scrolled, and the one that is chosen with the keys comes into view. The button for a new snippet stays behind them, then without its text.
 * **Cards** in one row, newest first. Pinned items stand at their time under "All" and lead the Pinned filter, ordered as in the popup. ← → select, ⌘← ⌘→ (Ctrl+PageUp and Ctrl+PageDown on Windows) go through the
   filters and folders, the wheel and the trackpad move the row. The row scrolls only as far as it takes to see the selected card and the beginning of the next.
   * A card: device and app with the icon of the app, the time, the content, and at the bottom folder, keywords and its number ⌘1–9. Short texts are large, long ones fade out, code is monospaced, colors

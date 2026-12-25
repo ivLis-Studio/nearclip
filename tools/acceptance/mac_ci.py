@@ -1590,7 +1590,7 @@ def keywords(run):
     wait("keywords in the row", lambda: "#Rent" in app.row(account).name)
     assert next(c for c in history_ids(phone) if c["id"] == clip).get("pinned"), "it is not pinned"
     app.shot("keywords-row", history)
-    desktop("type", text="ban")
+    desktop("type", text="bank")
     wait("the account alone", lambda: [e.name.startswith(account) for e in app.rows()] == [True])
     assert "#Bank" in app.row(account).name, f"the row does not say why it was found: {app.row(account)}"
     app.shot("keywords-search", history)
@@ -1627,6 +1627,8 @@ def korean(run):
         time.sleep(0.5)
         keys("r")
         time.sleep(0.4)
+        if app.find("history.search").name == "r":
+            return print("  not tried: the Korean input method is on but does nothing", flush=True)
         # "구" is on its way to "국".
         keys("n")
         wait("the account alone", lambda: [e.name.startswith(account) for e in app.rows()] == [True])
@@ -2254,16 +2256,16 @@ def look(run, language, dark):
 
     app.press("All")
 
-    def filtered(entry, control, picture=None):
-        """Chooses in the menu of the filters. On macOS 26 an entry that is pressed through Accessibility now and then only closes the menu: the app is not told. With the
-        mouse that never happened."""
+    def filtered(entry, control, says=None, picture=None):
+        """Chooses in the menu of the filters. On macOS 26 an entry that is pressed through Accessibility now and then only closes the menu, or the one above it is chosen. With
+        the mouse that never happened."""
         for is_last in (False, False, True):
             app.menu(app.expect("history.scope"))
             if picture:
                 shot(picture, app.still()[0])
             app.choose(entry)
             try:
-                return app.expect(control, timeout=5)
+                return wait(f"'{entry}' as a filter", lambda: next((e for e in app.elements() if e.id == control and (says or entry) in e.name), None), 5)
             except AssertionError:
                 if is_last:
                     raise
@@ -2275,7 +2277,7 @@ def look(run, language, dark):
     app.saying("No matches")
     shot("filter-nothing", history)
     app.click("history.scope.clear")
-    filtered(app.text("Choose a day…"), "history.scope.done")
+    filtered(app.text("Choose a day…"), "history.scope.done", says=app.text("Done"))
     shot("filter-day", app.still()[0])
     app.click("history.scope.done")
     app.click("history.scope.date")

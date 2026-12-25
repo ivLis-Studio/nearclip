@@ -65,7 +65,7 @@ struct HistoryBar: View {
             VStack(spacing: 0) {
                 ZStack {
                     // The search field stays where it is, so that it can have the cursor again at once.
-                    UpperLine(model: model, state: state, queue: queue, settings: settings, actions: actions, width: width)
+                    UpperLine(model: model, state: state, queue: queue, settings: settings, actions: actions)
                         .opacity(state.keywords == nil ? 1 : 0)
                         .allowsHitTesting(state.keywords == nil)
                         .accessibilityHidden(state.keywords != nil)
@@ -121,7 +121,6 @@ private struct UpperLine: View {
     let queue: PasteQueueController
     let settings: MacSettings
     let actions: PanelActions
-    let width: CGFloat
 
     var body: some View {
         HStack(spacing: 12) {
@@ -131,10 +130,11 @@ private struct UpperLine: View {
                 PickBar(model: model, state: state, actions: actions).fixedSize()
                 Spacer(minLength: 0)
             } else {
-                filters
+                // First the folders, then what is going on. The keys are only shown where there is room left.
+                places.layoutPriority(2)
                 Spacer(minLength: 0)
                 // The folders need the room while a card is on its way to one of them.
-                if state.dragged == nil { news }
+                if state.dragged == nil { news.layoutPriority(1) }
             }
             HStack(spacing: 2) {
                 BarButton(symbol: model.fileTransfers.contains { $0.status == .offered } ? "arrow.left.arrow.right.circle.fill" : "arrow.left.arrow.right.circle",
@@ -150,59 +150,86 @@ private struct UpperLine: View {
         .lineLimit(1)
     }
 
-    /// The folders can be more than there is room for.
-    private var filters: some View {
-        ScrollView(.horizontal) {
+    /// The filters and the folders. When there are more than there is room for they can be scrolled, and the button behind them still shows.
+    private var places: some View {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) {
-                ForEach(HistoryFilter.allCases) { f in FilterButton(title: f.title, isOn: state.folder == nil && state.filter == f) { state.filter = f } }
-                if !model.folders.isEmpty { Divider().frame(height: 18).padding(.horizontal, 6) }
-                ForEach(model.folders, id: \.self) { FolderButton(model: model, state: state, name: $0) }
-                if state.filter == .pinned && state.folder == nil {
-                    Button { state.snippetEditor = .new } label: { Label("New snippet", systemImage: "plus").font(.system(size: 11.5, weight: .medium)) }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(Brand.iris)
-                        .padding(.leading, 6)
-                        .accessibilityIdentifier("history.newSnippet")
+                filtersAndFolders
+                newSnippet
+            }
+            HStack(spacing: 4) {
+                ScrollViewReader { line in
+                    ScrollView(.horizontal) { HStack(spacing: 4) { filtersAndFolders } }
+                        .scrollIndicators(.never)
+                        // With the keys one may be chosen that is out of sight.
+                        .onChange(of: state.folder) {
+                            withAnimation(.snappy(duration: 0.2)) { if let folder = state.folder { line.scrollTo(folder) } else { line.scrollTo(state.filter.id) } }
+                        }
                 }
+                newSnippet.labelStyle(.iconOnly)
             }
         }
-        .scrollIndicators(.never)
-        .scrollClipDisabled(false)
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The most urgent thing there is to say, in one place.
+    @ViewBuilder
+    private var filtersAndFolders: some View {
+        ForEach(HistoryFilter.allCases) { f in FilterButton(title: f.title, isOn: state.folder == nil && state.filter == f) { state.filter = f } }
+        if !model.folders.isEmpty { Divider().frame(height: 18).padding(.horizontal, 6) }
+        ForEach(model.folders, id: \.self) { FolderButton(model: model, state: state, name: $0) }
+    }
+
+    @ViewBuilder
+    private var newSnippet: some View {
+        if state.filter == .pinned && state.folder == nil {
+            Button { state.snippetEditor = .new } label: { Label("New snippet", systemImage: "plus").font(.system(size: 11.5, weight: .medium)).frame(minWidth: 20, minHeight: 26) }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Brand.iris)
+                .padding(.leading, 6)
+                .help(Text("New snippet"))
+                .accessibilityIdentifier("history.newSnippet")
+        }
+    }
+
+    /// The most urgent thing there is to say, in one place. When there is none, which keys do what, as far as there is room.
     @ViewBuilder
     private var news: some View {
         let access = MacSystem.clipboardAccess
         let _ = state.openToken
-        Group {
-            if let deletion = model.pendingDeletion {
-                UndoBar(model: model, deletion: deletion)
-            } else if let notice = model.notice {
-                Label { Text(verbatim: notice.text) } icon: { Image(systemName: notice.symbol) }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(notice.tone == .warning ? Brand.warning : Brand.iris)
-                    .transition(.opacity)
-            } else if access == .denied || access == .ask {
-                HStack(spacing: 8) {
-                    Label("Allow clipboard access so Nearclip can sync what you copy.", systemImage: "hand.raised.fill").foregroundStyle(Brand.warning)
-                    Button("Fix…") { MacSystem.openPrivacyPane("Privacy_Pasteboard") }.buttonStyle(.borderless)
-                }
-                .font(.system(size: 11.5))
-            } else if model.replaced != nil {
-                ReplacedNote(model: model) {
-                    if model.undoReplaced() { model.show(String(localized: "Your earlier copy is back"), symbol: "checkmark.circle.fill", tone: .success) }
-                }
-                .font(.system(size: 11.5))
-            } else {
+        if let deletion = model.pendingDeletion {
+            UndoBar(model: model, deletion: deletion).fixedSize()
+        } else if let notice = model.notice {
+            Label { Text(verbatim: notice.text) } icon: { Image(systemName: notice.symbol) }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(notice.tone == .warning ? Brand.warning : Brand.iris)
+                .fixedSize()
+                .transition(.opacity)
+        } else if access == .denied || access == .ask {
+            HStack(spacing: 8) {
+                Label("Allow clipboard access so Nearclip can sync what you copy.", systemImage: "hand.raised.fill").foregroundStyle(Brand.warning)
+                Button("Fix…") { MacSystem.openPrivacyPane("Privacy_Pasteboard") }.buttonStyle(.borderless)
+            }
+            .font(.system(size: 11.5))
+            .fixedSize()
+        } else if model.replaced != nil {
+            ReplacedNote(model: model) {
+                if model.undoReplaced() { model.show(String(localized: "Your earlier copy is back"), symbol: "checkmark.circle.fill", tone: .success) }
+            }
+            .font(.system(size: 11.5))
+            .fixedSize()
+        } else {
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) {
-                    if width >= 1500 { KeyHints(model: model, isLong: width >= 1850) }
+                    KeyHints(model: model, isLong: true)
                     SyncStatus(model: model)
                 }
+                HStack(spacing: 14) {
+                    KeyHints(model: model, isLong: false)
+                    SyncStatus(model: model)
+                }
+                SyncStatus(model: model).fixedSize()
             }
         }
-        .fixedSize()
     }
 }
 
