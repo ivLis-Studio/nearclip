@@ -155,6 +155,10 @@ struct PersistedState: Codable {
     var sessionAt: [String: Int64]?
     /// Groups this device merged out of whose members have not all followed yet, oldest first (§5.3).
     var previous: [PreviousGroup]?
+    /// The members that this very device was paired with, and the identity key each had then, empty for none (§16.2).
+    var paired: [String: String]?
+    /// The identity keys that members have shown themselves on a session with the current key of the group (§16.2).
+    var shown: [String: String]?
     var pendingFolders: [String: PendingFolder]?
     /// What the members of the group get (§14.5).
     var rules: [RuleItem]?

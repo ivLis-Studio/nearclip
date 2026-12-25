@@ -44,8 +44,8 @@ enum Wire {
 struct IdTs: Codable, Hashable { var id: String; var ts: Int64; var back: Bool? = nil }
 struct GroupWire: Codable { var id: String; var key: String }
 
-/// `proof`: shows who the sender is; `gt`: the tag of its current key, when this session uses an old one (§16.2).
-struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1", "open1", "status1", "imgtext1", "folder1", "title1", "rules1", "keyword1", "linkpic1", "identity1", "days1", "autofolder1"]; var proof: String? = nil; var gt: String? = nil }
+/// `proof`: shows who the sender is; `gt`: the tag of its current key, when this session uses an old one; `moved`: that is the key of another group (§16.2).
+struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1", "open1", "status1", "imgtext1", "folder1", "title1", "rules1", "keyword1", "linkpic1", "identity1", "days1", "autofolder1"]; var proof: String? = nil; var gt: String? = nil; var moved: Bool? = nil }
 struct ByeMsg: Codable { var t = "bye"; var reason: String? }
 struct ErrorMsg: Codable { var t = "error"; var code: String?; var msg: String? }
 /// Pin state of a clip (§12.4).

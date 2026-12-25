@@ -149,9 +149,21 @@ final class PeerSession: Hashable {
     /// Shows the peer that this device has the key of an identity (§16.2).
     func proof(of identity: EphemeralKey) -> String? { (try? identity.proof(to: peerEph, transcript: transcript)).map(Base64URL.encode) }
 
-    /// Whether a proof from the peer is the one of the identity with this public key.
-    func isProof(_ proof: String?, of key: String?) -> Bool {
-        guard let given = proof.flatMap(Base64URL.decode), let key = key.flatMap(Base64URL.decode), let right = try? eph.proof(to: key, transcript: transcript) else { return false }
+    /// What the welcome of the peer brought.
+    var peerProof: String? { didSet { lastShown = nil } }
+    private var lastShown: (key: String, isRight: Bool)?
+
+    /// Whether the peer has shown that it is the device with this public key.
+    func hasShown(_ key: String?) -> Bool {
+        guard let key else { return false }
+        if let last = lastShown, last.key == key { return last.isRight }
+        let isRight = isProof(peerProof, of: key)
+        lastShown = (key, isRight)
+        return isRight
+    }
+
+    private func isProof(_ proof: String?, of key: String) -> Bool {
+        guard let given = proof.flatMap(Base64URL.decode), let key = Base64URL.decode(key), let right = try? eph.proof(to: key, transcript: transcript) else { return false }
         return given.count == right.count && zip(given, right).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
 

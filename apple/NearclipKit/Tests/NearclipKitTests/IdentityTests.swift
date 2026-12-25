@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import NearclipKit
 
@@ -23,14 +24,23 @@ final class IdentityTests: PeerTestCase {
         for p in peers { for q in peers where q !== p { p.waitUntil("\(q.name) is known") { self.record(of: q, at: p)?.key != nil } } }
     }
 
-    /// Dials until it is connected, like devices that see each other on the network.
+    /// They see each other on the network until they are connected.
     private func meet(_ a: Peer, _ b: Peer) {
         for p in [a, b] { p.node.setPaused(false) }
+        func sees(_ p: Peer, _ other: Peer?) {
+            var map: [String: NearclipNode.Discovered] = [:]
+            if let other {
+                let id = other.node.deviceId, port = NWEndpoint.Port(rawValue: other.listening)!
+                map[id] = .init(id: id, name: other.name, platform: "cli", gt: tag(other), pm: false, endpoint: .hostPort(host: "127.0.0.1", port: port))
+            }
+            p.node.queue.sync { p.node.setDiscovered(map) }
+        }
         let deadline = Date().addingTimeInterval(20)
         while !isUp(a, b) || !isUp(b, a) {
             guard Date() < deadline else { return XCTFail("\(a.name) and \(b.name) do not connect") }
-            a.node.connect(host: "127.0.0.1", port: b.listening)
+            sees(a, b); sees(b, a)
             Thread.sleep(forTimeInterval: 0.25)
+            sees(a, nil); sees(b, nil)
         }
     }
 
@@ -129,9 +139,8 @@ final class IdentityTests: PeerTestCase {
         }
         XCTAssertEqual(active(a), ["Mac", "Phone"])
         XCTAssertNotEqual(record(of: c, at: a)?.key, record(of: lost, at: a)?.key)
-        // The real one is let in, although others have tried in its name. After too many attempts that takes an hour.
-        XCTAssertEqual(a.node.queue.sync { a.node.handoverKeys(for: phone).count }, 0)
-        try a.restart()
+        // The real one is let in, although others have tried in its name.
+        XCTAssertEqual(a.node.queue.sync { a.node.handoverKeys(for: phone).count }, 1)
         meet(c, a)
         XCTAssertEqual(tag(c), tag(a))
     }
@@ -186,9 +195,7 @@ final class IdentityTests: PeerTestCase {
             a.waitUntil("the same key", timeout: 20) { self.tag(a) == self.tag(b) && self.isUp(a, b) }
             let out: Set<String> = same ? ["Mac", "Windows", "Y"] : ["Mac", "Windows"]
             for p in [a, b] { p.waitUntil("the same members") { self.active(p) == out } }
-            // The one whose key stayed did not know that the other device was removed: that key may be known to it.
-            XCTAssertEqual(tags.contains(tag(a)), same)
-            if same { XCTAssertEqual(tag(a), tags.max(), "the greater one stays") }
+            XCTAssertFalse(tags.contains(tag(a)), "each of the removed devices may know one of them")
             // Everybody who was away still finds the way back.
             if same {
                 meet(y, a)
@@ -200,6 +207,167 @@ final class IdentityTests: PeerTestCase {
             for p in [a, b, x, y] { p.node.stop() }
         }
     }
+
+    /// Stands for the public key of the lost device, which whoever has it can also show as somebody else.
+    private func key(of p: Peer) throws -> String { try XCTUnwrap(record(of: p, at: p)?.key) }
+
+    /// The members that were away have not heard of the removal, and whoever has the lost device can tell them anything before they do.
+    func testALostDeviceGetsNothingThroughAMemberThatWasAway() throws {
+        let a = try peer("Mac"), lost = try peer("Lost"), c = try peer("Phone"), d = try peer("Tablet")
+        for p in [lost, c, d] { pair(a, p) }
+        known([a, lost, c, d])
+        let right = try key(of: d), wrong = try key(of: lost), old = tag(a), ghost = newNearclipId()
+        for p in [lost, c, d] { p.goOffline(from: a) }
+        let itself = try impostor("Itself", files: lost)
+        a.node.removeMember(lost.node.deviceId)
+        a.waitUntil("changed") { self.tag(a) != old }
+        a.node.setPaused(true)
+
+        // A device that does not exist, the tablet with another key, and itself: added again, long after today.
+        meet(itself, c)
+        var made = MemberRecord(id: ghost, name: "Ghost", platform: "cli", addedAt: 5, updatedAt: 5), tablet = try XCTUnwrap(record(of: d, at: c)), again = try XCTUnwrap(record(of: lost, at: lost))
+        let soon = currentTime() + 86_400_000
+        made.key = wrong
+        (tablet.key, tablet.addedAt, tablet.updatedAt) = (wrong, soon, soon)
+        (again.addedAt, again.updatedAt) = (Wire.maxTime - 1, Wire.maxTime - 1)
+        send(MembersMsg(members: [made, tablet, again]), from: itself, to: c)
+        c.waitUntil("taken for true") { self.record(of: d, at: c)?.key == wrong && self.active(c).contains("Ghost") }
+        let asGhost = try impostor("As the ghost", files: lost) { $0.deviceId = ghost }
+        let asTablet = try impostor("As the tablet", files: lost) { $0.deviceId = d.node.deviceId }
+        meet(asGhost, c); meet(asTablet, c)
+
+        // Then the phone meets the Mac. Nobody who is connected with it now gets anything.
+        meet(c, a)
+        for p in [a, c] {
+            p.waitUntil("the members") { self.active(p) == ["Mac", "Phone", "Tablet"] }
+            XCTAssertEqual(record(of: lost, at: p)?.removed, true)
+            XCTAssertNil(p.node.queue.sync { p.node.store.members[ghost] })
+            XCTAssertEqual(record(of: d, at: p)?.key, right)
+            XCTAssertEqual(p.node.snapshot().waiting, [d.node.deviceId])
+            for i in impostors { for _ in 0..<2 { i.node.connect(host: "127.0.0.1", port: p.listening); Thread.sleep(forTimeInterval: 0.15) } }
+        }
+        for i in impostors {
+            // One that hears that it was removed starts a group of its own.
+            XCTAssertFalse([tag(a), tag(c)].contains(tag(i)), "\(i.name) has the new key")
+            i.node.stop()
+        }
+        // The real one is let in, also by the phone.
+        meet(d, c)
+        XCTAssertEqual(tag(d), tag(a))
+        XCTAssertEqual(active(d), ["Mac", "Phone", "Tablet"])
+    }
+
+    /// Whoever has the lost device gives a member that was away a key of its own.
+    func testAKeyFromALostDeviceDoesNotLast() throws {
+        let a = try peer("Mac"), lost = try peer("Lost"), c = try peer("Phone"), extra = newNearclipId()
+        pair(a, lost); pair(a, c)
+        known([a, lost, c])
+        let old = tag(a)
+        for p in [lost, c] { p.goOffline(from: a) }
+        let thief = try impostor("Thief", files: lost)
+        a.node.removeMember(lost.node.deviceId)
+        a.waitUntil("changed") { self.tag(a) != old }
+        let current = tag(a)
+        a.node.setPaused(true)
+        meet(thief, c)
+        thief.node.queue.sync { thief.node.store.members[extra] = MemberRecord(id: extra, name: "Extra", platform: "cli", addedAt: 5, updatedAt: 5) }
+        thief.node.removeMember(extra)
+        c.waitUntil("the key of the thief") { self.tag(c) != old && self.tag(c) == self.tag(thief) }
+        let planted = tag(c)
+
+        meet(c, a)
+        a.waitUntil("one key", timeout: 20) { self.tag(a) == self.tag(c) && self.isUp(a, c) }
+        XCTAssertFalse([old, planted, current].contains(tag(a)), "the key that the thief knows is not the one of the group")
+        for p in [a, c] {
+            p.waitUntil("the members") { self.active(p) == ["Mac", "Phone"] }
+            for _ in 0..<2 { thief.node.connect(host: "127.0.0.1", port: p.listening); Thread.sleep(forTimeInterval: 0.15) }
+            XCTAssertFalse(isUp(p, thief))
+        }
+        XCTAssertEqual(tag(thief), planted)
+        try settle(a, c); try settle(c, a)
+    }
+
+    /// While it was still a member, the lost device said that another one has its key.
+    func testAKeyThatAMemberHasShownStays() throws {
+        let a = try peer("Mac"), lost = try peer("Lost"), c = try peer("Phone")
+        pair(a, lost); pair(a, c)
+        known([a, lost, c])
+        let right = try key(of: c), wrong = try key(of: lost)
+        var forged = try XCTUnwrap(record(of: c, at: a))
+        (forged.key, forged.addedAt, forged.updatedAt, forged.name) = (wrong, currentTime() + 3_600_000, currentTime() + 3_600_000, "Renamed")
+        send(MembersMsg(members: [forged]), from: lost, to: a)
+        a.waitUntil("the rest of the record") { self.record(of: c, at: a)?.name == "Renamed" }
+        XCTAssertEqual(record(of: c, at: a)?.key, right)
+        for p in [lost, c] { p.goOffline(from: a) }
+        let asPhone = try impostor("As the phone", files: lost) { $0.deviceId = c.node.deviceId }
+        let old = tag(a)
+        a.node.removeMember(lost.node.deviceId)
+        a.waitUntil("changed") { self.tag(a) != old }
+        for _ in 0..<4 { asPhone.node.connect(host: "127.0.0.1", port: a.listening); Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(tag(asPhone), old)
+        meet(c, a)
+
+        // A device that has lost its identity shows its new one with the current key.
+        c.goOffline(from: a)
+        c.node.stop()
+        c.node.config.secretStore.delete("identity-key")
+        try c.restart()
+        let new = try key(of: c)
+        XCTAssertNotEqual(new, right)
+        meet(c, a)
+        a.waitUntil("the new key") { self.record(of: c, at: a)?.key == new }
+    }
+
+    /// A record from the future would win on every device for ever. One that is in time can be right: somebody has added the device again.
+    func testARecordFromTheFutureDoesNotBringADeviceBack() throws {
+        let a = try peer("Mac"), lost = try peer("Lost"), b = try peer("Windows"), c = try peer("Phone")
+        for p in [lost, b, c] { pair(a, p) }
+        known([a, lost, b, c])
+        for p in [lost, c] { p.goOffline(from: a) }
+        a.node.removeMember(lost.node.deviceId)
+        b.waitUntil("removed") { self.record(of: lost, at: b)?.removed == true && self.isUp(a, b) && self.isUp(b, a) }
+        var forged = try XCTUnwrap(record(of: lost, at: a))
+        forged.removed = false
+        for time in [currentTime() + 3 * 86_400_000, Wire.maxTime] {
+            (forged.addedAt, forged.updatedAt) = (time, time)
+            send(MembersMsg(members: [forged]), from: b, to: a)
+            b.waitUntil("the sender hears that it is wrong") { (self.record(of: lost, at: b)?.updatedAt ?? 0) >= min(time + 1, Wire.maxTime) }
+            for p in [a, b] { XCTAssertEqual(record(of: lost, at: p)?.removed, true) }
+        }
+        XCTAssertEqual(a.node.snapshot().waiting, [c.node.deviceId])
+    }
+
+    /// The PC has moved to another group, and the Mac has removed somebody from the one they had together.
+    func testTheOneThatHasMovedSendsItsGroup() throws {
+        for _ in 0..<3 {
+            let a = try peer("Mac"), lost = try peer("Lost"), b = try peer("Windows"), x = try peer("iPhone")
+            pair(a, lost); pair(a, b)
+            known([a, lost, b])
+            for p in [lost, b] { p.goOffline(from: a) }
+            a.node.removeMember(lost.node.deviceId)
+            a.waitUntil("changed") { self.previous(a).count == 1 }
+            a.node.setPaused(true)
+            b.node.setPaused(false)
+            let other = try peer("iPad")
+            pair(x, other)
+            merge(x, b)
+            b.waitUntil("moved") { b.node.snapshot().groupId == x.node.snapshot().groupId }
+            for p in [x, other] { p.node.setPaused(true) }
+            meet(b, a)
+            for p in [a, b] { p.waitUntil("the members", timeout: 20) { self.active(p) == ["Mac", "Windows", "iPhone", "iPad"] } }
+            XCTAssertEqual(a.node.snapshot().groupId, x.node.snapshot().groupId)
+            XCTAssertEqual(tag(a), tag(b))
+            // The others follow, although the key has changed once more.
+            meet(x, b); meet(other, a)
+            for p in [x, other] {
+                XCTAssertEqual(tag(p), tag(a))
+                p.waitUntil("the members") { self.active(p) == ["Mac", "Windows", "iPhone", "iPad"] }
+            }
+            for p in [a, lost, b, x, other] { p.node.stop() }
+        }
+    }
+
+    private func currentTime() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
     func testTheKeyInARecord() throws {
         func record(_ key: String?, added: Int64 = 10) -> MemberRecord {

@@ -774,6 +774,7 @@ Section 16 adds these commands and events:
 | `autofolders` | | emit `autofolders` |
 | `sort_history` | `id` | apply a rule to what is there already, emit `sorted` with `count` |
 | `fill` | `count`, `days` | store that many short texts as if they had been copied here, spread evenly over the last `days` days. Nothing is sent. Emit `filled` with `count` |
+| `fill` | `items` | the same with these items: `text`, or `path` with `mime`, `w` and `h` for an image, then `ts`, and optionally `app` and `src`, the id of the member it was copied on. Emit `filled` with `count` and `ids`, in the same order |
 | `count` | | emit `count` |
 
 | `fn` of `vector` | Arguments |
@@ -1399,21 +1400,34 @@ knows the old key, so knowing it is not enough to be given the new one: a member
   `"key"` (b64u of the 65 bytes).
 * Merging records (1.1) treats `key` by itself. The one that is known stays. Only a record with a later `addedAt` brings another one, which means that the device was
   paired again. A record without a key takes none away. A key that was not known is taken from any record of that device, also from one that is not newer, and is
-  passed on with the record: versions before 1.9 leave it out when they pass records on.
+  passed on with the record: versions before 1.9 leave it out when they pass records on. A device that hears of another key of its own sends its record with a later
+  `addedAt` and `updatedAt`, at most once a minute.
 * Every `welcome` carries `"proof"`: `proof` in `spec/devices.py` of the own identity key, the ephemeral key of the peer and `TH` (4.1), with vectors in
-  `spec/devices.json`. On a session that uses an old key it also carries `"gt"`, the tag of the sender's current key, when that is another one.
+  `spec/devices.json`. On a session that uses an old key it also carries `"gt"`, the tag of the sender's current key, when that is another one, and `"moved":true` when that
+  is the key of another group.
+* **Shown keys.** A key that a member has shown with the right `proof` on a session with the current key of the group is its key, whatever is known, and no record brings
+  another one after that. The device keeps this for itself. So whoever says that a member has another key cannot come back as that one where the real one has been seen.
+* **Paired here.** A device also remembers whom it was itself paired with, on either side, and the key that one had then, until it is removed or the device changes its group.
 * **Old keys.** A device that installs a new key for its group keeps the tag and the `authKey` of the one before, with `waiting`, the members of the new list without
   itself, and `gone`, the ones that the new list removes. A member leaves `waiting` when it opens a session with the current key, and for good when it is removed. Nobody
   comes back into a `waiting`, whatever a record says.
 * A member `hello` with the tag of an old key is answered with that key when the member is waiting there and its `key` is known. A waiting member with a known key that answers
-  `group_mismatch`, or shows the tag of an old key in DNS-SD, is dialed with it. As in 5.3, the session only hands over the group: a `welcome` with an empty `members` list,
-  then, **if the `proof` in the peer's `welcome` is right**, a `rekey` with the old tag in `previous` and the current key and members, then `bye`. It is a `group_merge` when this device
-  has moved to another group in the meantime. The limit of 6 handovers in an hour applies. The peer takes the message like any other on an ordinary session.
-* **Both have a new key**, because each removed a device while the other was away. Then both `welcome`s have `gt`. The one with the greater tag in byte order sends its group. The other
-  one takes it when the proof is right, `previous` is the tag of the session, the group is its own or the message a `group_merge`, and it is an active member of the list.
-* **The members that come with a key.** A member that is removed in the list is removed here, whatever the times say, with a time after the one known here. When both had a new key,
-  the one that takes the other's also keeps out everybody who is `gone` from the old key of the session on. If the list has one of them as an active member, that device may know the
-  key that has just come, and the key is changed once more.
+  `group_mismatch`, or shows another tag than the current one in DNS-SD, is dialed with it. As in 5.3, the session only hands over the group: a `welcome` with an empty `members` list,
+  then, **if the `proof` in the peer's `welcome` is right** for the key known here or the one from when it was paired here, a `rekey` with the old tag in `previous` and the current
+  key and members, then `bye`. It is a `group_merge` when this device has moved to another group in the meantime. Its list has everybody who is `gone` from the old key of the session
+  on as removed, also those that the group does not know. The limit of 6 handovers in an hour counts what was given, and no session without the right proof.
+* The peer sees `gt` in the `welcome`. It does not count the session as a connection, waits up to 15 s for the message and takes it when it is an active member of the list, the sender
+  is one, too, and has shown the key that it has in the list.
+* **Both have a new key**, because each removed a device while the other was away. Then both `welcome`s have `gt`. When exactly one of them has `moved`, that one sends its group, or
+  else the one with the greater tag in byte order. The other one takes it as above.
+* **The members that come with a key.** Somebody who was removed can have told a device anything before it heard of that: that a member has another key, that there is one more, or that
+  it was added again itself. So the list that a device gets while it waits for a key replaces its records, whatever the times say. Of the members that the list lacks only those stay
+  that were paired here, with the key they had then. A member that is removed in the list is removed here, with a time after the one known here, also in the list of an ordinary `rekey`.
+  When both had a new key, only those stay who are active in both lists, with the key that both have or else the one from when they were paired here, and those who were paired here.
+  Whoever is `gone` from the old key of the session on is out. Then the key is always **changed once more**, because one of them can know the one that has just come.
+* A key that comes from a device that was away, or goes to one, is not passed on to the members that are connected at that moment. Their sessions end, and they come back and show who
+  they are. In any case a `rekey` or `group_merge` only goes to members that have shown the key that is known of them, or have none.
+* A record that brings a removed member back with a time more than 2 days ahead is refused: the removal gets a later time and goes back to the sender.
 * An old key is deleted when nobody waits for it, after 365 days, and when the device leaves or joins another group by pairing. At most 16 are kept. The previous groups of 5.3 are
   no longer deleted when one of their members is removed: from then on they need a proof as well.
 * `repair` (12.8) does not name members that are waiting and have a known key. They come back by themselves.

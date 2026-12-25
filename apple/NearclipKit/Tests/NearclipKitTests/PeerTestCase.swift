@@ -40,6 +40,29 @@ class PeerTestCase: XCTestCase {
         }
     }
 
+    /// `a` asks `b` by code. Returns the prompt of `b`.
+    func ask(_ a: Peer, _ b: Peer) -> PairPrompt? {
+        a.mark(); b.mark()
+        a.node.pairWithCode(host: "127.0.0.1", port: b.listening, includeHistory: false)
+        return b.wait("prompt") { if case .pairPrompt(let p) = $0 { return p }; return nil }
+    }
+
+    /// `b` accepts. Returns the code that `a` has to confirm.
+    func accept(_ a: Peer, _ b: Peer) -> String {
+        b.node.answerPairPrompt(accept: true)
+        return a.wait("confirmation") { if case .pairCode(let code, _, true, _) = $0 { return code }; return nil } ?? ""
+    }
+
+    /// The group of `a` stays, everybody in the one of `b` moves into it.
+    @discardableResult
+    func merge(_ a: Peer, _ b: Peer) -> PairPrompt? {
+        let prompt = ask(a, b)
+        a.node.confirmOffer(code: accept(a, b))
+        a.wait("paired") { if case .paired(_, let id, _, _) = $0, id == b.node.deviceId { return true }; return nil }
+        b.wait("paired") { if case .paired(_, let id, _, _) = $0, id == a.node.deviceId { return true }; return nil }
+        return prompt
+    }
+
     /// Everything `a` sent before has been handled by `b` when this returns. The barrier is a link, which the rules in these
     /// tests let through.
     func settle(_ a: Peer, _ b: Peer) throws {
