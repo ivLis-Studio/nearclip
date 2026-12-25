@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import studio.ivlis.nearclip.R
+import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.components.PlainQrCode
 
 /** Texts and links up to this many bytes can be shown as a QR code (DESIGN §8.1). */
@@ -72,7 +73,7 @@ fun QrSheet(text: String, onDismiss: () -> Unit) {
             Text(stringResource(R.string.qr_hint), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             Text(
-                text.trim().lineSequence().first(),
+                Format.legible(text).trim().lineSequence().first(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.Black.copy(alpha = 0.65f),
                 maxLines = 1,

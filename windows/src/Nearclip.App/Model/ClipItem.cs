@@ -15,11 +15,17 @@ public sealed class ClipItem
     public bool Pinned { get; set; }
     /// <summary>The folder of a pinned item (DESIGN.md §9.5); empty: none.</summary>
     public string Folder { get; set; } = "";
+    /// <summary>The words that the search finds it by, those of the copy where they were changed last (DESIGN.md §10.1).</summary>
+    public string[] Keywords { get; set; } = [];
+    /// <summary>When they were changed; 0: never.</summary>
+    public long KeywordsTs { get; set; }
     /// <summary>The title of the page behind a link (DESIGN.md §9.7).</summary>
-    public string? Title => Kind == ClipKind.Link ? Clip.Title : null;
+    public string? Title => Clip.Title is { } title && Kind == ClipKind.Link ? title : null;
     /// <summary>Position in the visible list (0-based) for the Ctrl+1…9 hints; -1 when not shown.</summary>
     public int Index { get; set; } = -1;
-    /// <summary>The line of an image's text that matches the search (DESIGN.md §8.6).</summary>
+    /// <summary>The search that it is a result of; null: it shows in its usual place.</summary>
+    public SearchQuery? Search { get; set; }
+    /// <summary>The line of an image's text that was found (DESIGN.md §8.6).</summary>
     public string? Found { get; set; }
     public string Id => Clip.Id;
 
@@ -33,9 +39,10 @@ public sealed class ClipItem
         {
             if (_kind is { } k) return k;
             if (Clip.Clip.IsImage) _kind = ClipKind.Image;
+            else if (Text.Length > MaxLink) _kind = ClipKind.Text;
             else
             {
-                var t = (Clip.Clip.Text ?? "").Trim();
+                var t = Text.Trim();
                 if ((_color = TextTools.Color(t)) is not null) _kind = ClipKind.Color;
                 else if ((_link = Format.Link(t)) is not null) _kind = ClipKind.Link;
                 else _kind = ClipKind.Text;
@@ -46,6 +53,9 @@ public sealed class ClipItem
 
     public Uri? Link => Kind == ClipKind.Link ? _link : null;
     public TextColor? Color => Kind == ClipKind.Color ? _color : null;
+
+    /// <summary>A longer text is neither a link nor a color, whatever is around it.</summary>
+    const int MaxLink = 10_000;
 
     public string Text => Clip.Clip.Text ?? "";
 
@@ -64,11 +74,12 @@ public sealed class ClipItem
         _ => true,
     };
 
+    /// <summary>Judged by the beginning, which is enough for a text of any length.</summary>
     public bool LooksLikeCode
     {
         get
         {
-            var lines = Text.Split('\n');
+            var lines = Text[..Math.Min(Text.Length, 4000)].Split('\n');
             if (lines.Length < 2) return false;
             return lines.Take(6).Count(l => l.StartsWith("  ") || l.StartsWith('\t') || l.TrimEnd().EndsWith('{') ||
                                             l.TrimEnd().EndsWith(';') || l.TrimEnd().EndsWith(')')) >= 2;

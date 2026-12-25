@@ -34,7 +34,9 @@ _declare(user32, w.HANDLE, ("GetClipboardData", w.UINT), ("SetClipboardData", w.
 _declare(user32, w.UINT, ("GetDpiForWindow", w.HWND), ("SendInput", w.UINT, w.LPVOID, w.INT), ("EnumClipboardFormats", w.UINT),
          ("RegisterClipboardFormatW", w.LPCWSTR), ("MapVirtualKeyW", w.UINT, w.UINT))
 _declare(user32, w.LONG, ("ChangeDisplaySettingsW", w.LPVOID, w.DWORD), ("QueryDisplayConfig", w.UINT, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID),
-         ("GetDisplayConfigBufferSizes", w.UINT, w.LPVOID, w.LPVOID), ("DisplayConfigGetDeviceInfo", w.LPVOID), ("DisplayConfigSetDeviceInfo", w.LPVOID))
+         ("GetDisplayConfigBufferSizes", w.UINT, w.LPVOID, w.LPVOID), ("DisplayConfigGetDeviceInfo", w.LPVOID), ("DisplayConfigSetDeviceInfo", w.LPVOID),
+         ("SetWindowLongW", w.HWND, w.INT, w.LONG))
+_declare(user32, w.BOOL, ("SetWindowPos", w.HWND, w.HWND, w.INT, w.INT, w.INT, w.INT, w.UINT))
 _declare(user32, w.INT, ("GetWindowTextW", w.HWND, w.LPWSTR, w.INT), ("GetClassNameW", w.HWND, w.LPWSTR, w.INT),
          ("GetClipboardFormatNameW", w.UINT, w.LPWSTR, w.INT), ("GetSystemMetrics", w.INT))
 _declare(user32, w.DWORD, ("GetWindowThreadProcessId", w.HWND, w.LPDWORD), ("GetClipboardSequenceNumber",))
@@ -130,6 +132,18 @@ def in_front():
     return Window(user32.GetForegroundWindow())
 
 
+def work_area():
+    """The screen without the taskbar: left, top, right, bottom."""
+    r = w.RECT()
+    user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)
+    return r.left, r.top, r.right, r.bottom
+
+
+def screen():
+    """All of it: left, top, right, bottom."""
+    return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+
+
 def picture(rect=None):
     return ImageGrab.grab(bbox=rect, include_layered_windows=True, all_screens=True)
 
@@ -216,7 +230,7 @@ class _Input(ctypes.Structure):
 
 KEYS = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "space": 0x20, "back": 0x08, "menu": 0x5D,
         "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "pageup": 0x21, "pagedown": 0x22, "end": 0x23, "home": 0x24, "delete": 0x2E,
-        "insert": 0x2D, "plus": 0xBB, "minus": 0xBD}
+        "insert": 0x2D, "plus": 0xBB, "minus": 0xBD, "comma": 0xBC, "hangul": 0x15, "f2": 0x71}
 _EXTENDED = {0x5B, 0x5D, *range(0x21, 0x29), 0x2D, 0x2E}
 _MODIFIERS = {"ctrl", "alt", "shift", "win"}
 
@@ -284,15 +298,16 @@ def click(x, y, button="left", holding=""):
         _press(code, up=True)
 
 
-def drag(start, end, before_drop=lambda: None):
-    """Presses the left button, moves in small steps like a hand, and lets go."""
+def drag(start, end, before_drop=lambda: None, by=()):
+    """Presses the left button, moves in small steps like a hand, also by other points, and lets go."""
     move(*start)
     time.sleep(0.2)
     _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, 2, 0, None))))
     try:
-        for step in range(1, 26):
-            time.sleep(0.02)
-            move(*(a + (b - a) * step // 25 for a, b in zip(start, end)))
+        for start, end in zip((start, *by), (*by, end)):
+            for step in range(1, 26):
+                time.sleep(0.02)
+                move(*(a + (b - a) * step // 25 for a, b in zip(start, end)))
         time.sleep(0.2)
         before_drop()
     finally:
@@ -564,6 +579,61 @@ class Notepad:
         return text.value.replace("\r\n", "\n").replace("\r", "\n")
 
 
+class Paper:
+    """A program that is nothing but a text field, as large as the screen. It takes text that is dragged into it, which not every Notepad does. Over it is a button,
+    which takes nothing."""
+
+    PROGRAM = """import ctypes
+from ctypes import wintypes as w
+user32 = ctypes.WinDLL("user32")
+user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+user32.CreateWindowExW.restype = w.HWND
+user32.CreateWindowExW.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, w.INT, w.INT, w.INT, w.INT, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID]
+ctypes.OleDLL("ole32").OleInitialize(None)
+ctypes.WinDLL("msftedit")
+area = w.RECT()
+user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)
+user32.CreateWindowExW(0, "RICHEDIT50W", None, 0x10CF0004, area.left, area.top, area.right - area.left, area.bottom - area.top, None, None, None, None)
+user32.CreateWindowExW(0x08000008, "BUTTON", "Nothing can be dropped here", 0x90000000, area.right - 320, area.top + 60, 260, 60, None, None, None, None)
+message = w.MSG()
+while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+    user32.TranslateMessage(ctypes.byref(message))
+    user32.DispatchMessageW(ctypes.byref(message))"""
+
+    def __enter__(self):
+        self._process = subprocess.Popen([sys.executable, "-c", self.PROGRAM])
+        self.window = wait("Paper", lambda: next((x for x in windows() if x.kind == "RICHEDIT50W"), None), 20)
+        time.sleep(0.5)
+        left, top, right, bottom = self.window.rect
+        click((left + right) // 2, top + (bottom - top) // 4)
+        wait("Paper in front", lambda: self.in_front)
+        return self
+
+    def __exit__(self, *_):
+        self._process.kill()
+        self._process.wait(10)
+
+    in_front = property(lambda self: in_front().handle == self.window.handle)
+
+    def fill_screen(self):
+        """Takes all of the screen, as a video does. Windows puts the taskbar behind it."""
+        user32.SetWindowLongW(self.window.handle, -16, 0x90000004 - (1 << 32))  # GWL_STYLE: a popup of several lines, without a frame
+        user32.SetWindowPos(self.window.handle, None, *screen(), 0x0020)  # SWP_FRAMECHANGED
+        wait("Paper on all of the screen", lambda: self.window.rect == screen())
+
+    @property
+    def button(self):
+        """Its middle."""
+        _, top, right, _ = work_area()
+        return right - 190, top + 90
+
+    def text(self):
+        length = user32.SendMessageW(self.window.handle, 14, 0, None)  # WM_GETTEXTLENGTH
+        text = ctypes.create_unicode_buffer(length + 1)
+        user32.SendMessageW(self.window.handle, 13, length + 1, text)  # WM_GETTEXT
+        return text.value.replace("\r\n", "\n").replace("\r", "\n")
+
+
 class Form:
     """A page in Edge with three fields and one for longer texts, which tells what is in them. One has the focus, also after a click anywhere.
     reads: it looks at what is pasted itself, before the browser puts it into the field, as many pages do."""
@@ -717,3 +787,38 @@ def set_high_contrast(on):
     now.flags = now.flags | 1 if on else now.flags & ~1
     user32.SystemParametersInfoW(0x43, now.size, ctypes.byref(now), 2)
     time.sleep(4)
+
+
+# ---------------------------------------------------------------------- typing Korean
+
+class KoreanInput:
+    """The Korean input method of Windows beside the English keyboard, for as long as it is needed."""
+
+    def __enter__(self):
+        self._languages("en-US,ko-KR")
+        return self
+
+    def __exit__(self, *_):
+        self._languages("en-US")
+
+    @staticmethod
+    def _languages(languages):
+        """Settings > Time & language > Language."""
+        done = subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-WinUserLanguageList {languages} -Force"], capture_output=True, text=True)
+        print("  languages", languages, done.stderr.strip()[:300], flush=True)
+        time.sleep(3)
+
+    def write(self, read):
+        """Switches it on in the empty field with the cursor, whose text read tells. False: it is not installed here."""
+        # It starts with Latin letters. The input method of the last window goes on in the next one, but not always how it writes.
+        for switch in (None, "hangul", "win+space", "hangul"):
+            if switch:
+                keys(switch, pause=0.7)
+            keys("r", "k", pause=0.1)
+            time.sleep(0.3)
+            text = read()
+            print(f"  r and k after {switch}: {text!r}", flush=True)
+            keys("ctrl+a", "delete")
+            if text == "가":
+                return True
+        return False

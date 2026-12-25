@@ -33,6 +33,16 @@ internal sealed class LocalVault
         Write(path, data);
         return data;
     }
+    /// <summary>Encrypts a file that an old version stored as it was. Of the others only the beginning is read, as there can be a thousand.</summary>
+    public void Protect(string path) {
+        try {
+            using var file = File.OpenRead(path);
+            Span<byte> start = stackalloc byte[4];
+            if (file.ReadAtLeast(start, start.Length, throwOnEndOfStream: false) == start.Length && start.SequenceEqual("NCV1"u8)) return;
+        }
+        catch (IOException) { } // in use: reading it waits
+        Read(path);
+    }
     public void Write(string path, byte[] plain) {
         var output = new byte[plain.Length + 32];
         "NCV1"u8.CopyTo(output);

@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DatePicker
@@ -18,7 +16,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
@@ -35,10 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -49,6 +43,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.ui.Format
+import studio.ivlis.nearclip.ui.components.RemovableChip
 import studio.ivlis.nearclip.ui.components.Sym
 import studio.ivlis.nearclip.ui.components.platformIcon
 import java.time.Instant
@@ -129,11 +124,6 @@ fun rememberHistoryFilters(): HistoryFilters {
     return filters
 }
 
-/** What history search looks through (DESIGN §4.4, §8.6, §9.4). Masked sensitive text is not searchable (§7.1). */
-fun Clip.matches(query: String, sourceName: String): Boolean =
-    !isSensitive && text?.contains(query, ignoreCase = true) == true ||
-        listOfNotNull(imageText, title, app, folder.takeIf { pinned }, sourceName).any { it.contains(query, ignoreCase = true) }
-
 @Composable
 private fun label(days: Days): String {
     val context = LocalContext.current
@@ -201,26 +191,9 @@ private fun MenuTitle(text: String) {
 @Composable
 fun FilterChips(source: Source?, days: Days?, onSource: (Source?) -> Unit, onDays: (Days?) -> Unit, modifier: Modifier = Modifier) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (source != null) ActiveFilter(source.name, platformIcon(source.platform)) { onSource(null) }
-        if (days != null) ActiveFilter(label(days), R.drawable.ic_calendar_month) { onDays(null) }
+        if (source != null) RemovableChip(source.name, stringResource(R.string.filter_remove, source.name), platformIcon(source.platform)) { onSource(null) }
+        if (days != null) label(days).let { RemovableChip(it, stringResource(R.string.filter_remove, it), R.drawable.ic_calendar_month) { onDays(null) } }
     }
-}
-
-@Composable
-private fun ActiveFilter(name: String, icon: Int, onRemove: () -> Unit) {
-    val remove = stringResource(R.string.filter_remove, name)
-    InputChip(
-        selected = true,
-        onClick = onRemove,
-        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp)) },
-        leadingIcon = { Sym(icon, null, Modifier.size(18.dp)) },
-        trailingIcon = { Sym(R.drawable.ic_close, null, Modifier.size(18.dp)) },
-        modifier = Modifier.clearAndSetSemantics {
-            role = Role.Button
-            contentDescription = remove
-            onClick { onRemove(); true }
-        },
-    )
 }
 
 /** One day of those in the history. */

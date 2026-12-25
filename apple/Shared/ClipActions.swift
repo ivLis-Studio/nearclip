@@ -216,8 +216,12 @@ private enum SystemAddress {
 /// What a surface does itself when something is chosen from the menu of an item.
 struct ClipMenuActions {
     var copy: (ClipItem) -> Void
-    /// Runs another way to copy (plain text, a clean link, a color) and then behaves like `copy`.
-    var copyOther: (@escaping () -> Void) -> Void
+    /// Pastes the item into the app in front; nil where Nearclip cannot do that (DESIGN.md §10.5). The first entry of the menu is what the user
+    /// does with an item as a rule.
+    var paste: ((ClipItem) -> Void)?
+    var pastesAsRule: () -> Bool = { false }
+    /// Runs another way to copy an item (plain text, a clean link, a color) and then behaves as after choosing it.
+    var copyOther: (ClipItem, @escaping () -> Void) -> Void
     var edit: (ClipItem) -> Void
     var showQR: (ClipItem) -> Void
     var select: (ClipItem) -> Void
@@ -226,6 +230,7 @@ struct ClipMenuActions {
     var viewLarge: (ClipItem) -> Void
     /// Asks for the name of a new folder for these items.
     var newFolder: ([ClipItem]) -> Void
+    var editKeywords: (ClipItem) -> Void
 }
 
 /// The menu of an item, in one order on every device (DESIGN.md §8.1). A view of its own, so that the text is only looked
@@ -240,18 +245,21 @@ struct ClipMenu<Share: View>: View {
         let clip = item.clip.clip
         let content = ClipContent.of(clip)
         let masked = model.isMasked(item)
+        let pastesAsRule = actions.pastesAsRule()
+        if pastesAsRule { pasteButton }
         Button("Copy", systemImage: "doc.on.doc") { actions.copy(item) }
+        if !pastesAsRule { pasteButton }
         Button("View larger", systemImage: "arrow.up.left.and.arrow.down.right") { actions.viewLarge(item) }
         if clip.html != nil || clip.rtf != nil {
-            Button("Copy as plain text", systemImage: "textformat") { actions.copyOther { model.copyPlain(item) } }
+            Button("Copy as plain text", systemImage: "textformat") { actions.copyOther(item) { model.copyPlain(item) } }
         }
         if case .link = content, let clean = clip.text.flatMap(TextTools.cleanLink) {
-            Button("Copy without tracking", systemImage: "link") { actions.copyOther { model.copyHere(clean) } }
+            Button("Copy without tracking", systemImage: "link") { actions.copyOther(item) { model.copyHere(clean) } }
         }
         if case .color(let text) = content, let color = TextTools.color(text) {
             Menu("Copy as", systemImage: "paintpalette") {
                 ForEach([color.hex, color.rgb, color.hsl], id: \.self) { value in
-                    Button { actions.copyOther { model.copyHere(value) } } label: { Text(verbatim: value) }
+                    Button { actions.copyOther(item) { model.copyHere(value) } } label: { Text(verbatim: value) }
                 }
             }
         }
@@ -288,12 +296,20 @@ struct ClipMenu<Share: View>: View {
             Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
         }
         if item.pinned { FolderMenu(model: model, items: [item], newFolder: actions.newFolder) }
+        if clip.isPinnable {
+            Button(item.keywords.isEmpty ? "Add keywords…" : "Edit keywords…", systemImage: "tag") { actions.editKeywords(item) }
+        }
         if !masked { share }
         if model.canSelect(item) {
             Button("Select", systemImage: "checkmark.circle") { actions.select(item) }
         }
         Divider()
         Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.deleteWithUndo([item]) }
+    }
+
+    @ViewBuilder
+    private var pasteButton: some View {
+        if let paste = actions.paste { Button("Paste right away", systemImage: "text.insert") { paste(item) } }
     }
 
     private func perform(_ action: ClipAction) {
@@ -332,7 +348,7 @@ struct ClipQRCode: View {
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: Format.preview(text, maxLines: 1))
+            Text(verbatim: Format.line(text))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

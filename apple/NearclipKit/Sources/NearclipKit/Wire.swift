@@ -41,19 +41,22 @@ enum Wire {
 struct IdTs: Codable, Hashable { var id: String; var ts: Int64 }
 struct GroupWire: Codable { var id: String; var key: String }
 
-struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1", "open1", "status1", "imgtext1", "folder1", "title1", "rules1"] }
+struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1", "open1", "status1", "imgtext1", "folder1", "title1", "rules1", "keyword1", "linkpic1"] }
 struct ByeMsg: Codable { var t = "bye"; var reason: String? }
 struct ErrorMsg: Codable { var t = "error"; var code: String?; var msg: String? }
 /// Pin state of a clip (§12.4).
 struct PinState: Codable, Hashable { var pinned: Bool; var ts: Int64 }
 /// The folder of a clip, empty for none (§14.3).
 struct FolderState: Codable, Hashable { var name: String; var ts: Int64 }
-struct ClipMsg: Codable { var t = "clip"; var live: Bool?; var clip: Clip; var ageMs: Int64?; var pin: PinState? = nil; var folder: FolderState? = nil }
+/// The keywords of a clip (§15.2).
+struct KeywordState: Codable, Hashable { var words: [String]; var ts: Int64 }
+struct ClipMsg: Codable { var t = "clip"; var live: Bool?; var clip: Clip; var ageMs: Int64?; var pin: PinState? = nil; var folder: FolderState? = nil; var keywords: KeywordState? = nil }
 /// `refused`: the recipient did not store the clip because of its own settings (§12.3).
 struct ClipReceiptMsg: Codable { var t = "clip_receipt"; var id: String; var refused: String? = nil }
 /// An inventory entry; `ageMs` for `clear1` peers, `pinned`/`pinTs` for `pin1` peers (§12.2, §12.4), `txt` for `imgtext1` peers
 /// on images that were read, false when nothing was found (§13.4), `k`: `image` on images (§14.1), `folder`/`folderTs` for
-/// `folder1` peers (§14.3), `ttl` on links with a title for `title1` peers (§14.4).
+/// `folder1` peers (§14.3), `ttl` on links with a title for `title1` peers (§14.4), `words`/`wordsTs` for
+/// `keyword1` peers (§15.2), `pic` on links with a picture for `linkpic1` peers (§15.3).
 struct InvEntry: Codable, Hashable {
     var id: String
     var ts: Int64
@@ -65,6 +68,9 @@ struct InvEntry: Codable, Hashable {
     var folder: String? = nil
     var folderTs: Int64? = nil
     var ttl: Bool? = nil
+    var words: [String]? = nil
+    var wordsTs: Int64? = nil
+    var pic: Bool? = nil
 }
 struct ClearRef: Codable, Hashable { var id: String; var ageMs: Int64? }
 struct InvMsg: Codable { var t = "inv"; var clips: [InvEntry]?; var dels: [IdTs]?; var clear: ClearRef? = nil }
@@ -95,6 +101,11 @@ struct FolderMsg: Codable { var t = "folder"; var items: [FolderItem]? }
 /// Titles of links (§14.4).
 struct TitleItem: Codable, Hashable { var id: String; var title: String }
 struct TitleMsg: Codable { var t = "title"; var items: [TitleItem]? }
+/// Keywords of clips (§15.2).
+struct KeywordItem: Codable, Hashable { var id: String; var words: [String]; var ts: Int64 }
+struct KeywordMsg: Codable { var t = "keywords"; var items: [KeywordItem]? }
+/// The picture of a link (§15.3): a JPEG, b64u.
+struct LinkPictureMsg: Codable { var t = "linkpic"; var id: String; var data: String? }
 /// What the devices of the group get (§14.5).
 struct RulesMsg: Encodable { var t = "rules"; var items: [RuleItem] }
 struct SimpleMsg: Codable { var t: String }

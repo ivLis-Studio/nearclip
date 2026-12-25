@@ -59,23 +59,27 @@ public sealed class AppTextTests
     public void RecognizedText_ShowsTheMatchingLine()
     {
         const string text = "Invoice 2024-113\nTotal 42,000\n합계 ４２，０００원";
-        Assert.Equal("Total 42,000", RecognizedText.Find(text, "total"));
-        Assert.Equal("Invoice 2024-113", RecognizedText.Find(text, "113"));
-        Assert.Equal("Total 42,000", RecognizedText.Find(text, "４２"));
-        Assert.Null(RecognizedText.Find(text, "receipt"));
-        Assert.Null(RecognizedText.Find(text, ""));
+        static string? Find(string text, string query) => RecognizedText.Find(text, new SearchQuery(query));
+        Assert.Equal("Total 42,000", Find(text, "total"));
+        Assert.Equal("Invoice 2024-113", Find(text, "113"));
+        Assert.Equal("Total 42,000", Find(text, "４２"));
+        Assert.Equal("합계 ４２，０００원", Find(text, "ㅎㄱ"));
+        // The first word that is in there: the others can be in the name of the device or a keyword.
+        Assert.Equal("합계 ４２，０００원", Find(text, "iphone 합ㄱ invoice"));
+        Assert.Null(Find(text, "receipt"));
+        Assert.Null(Find(text, " "));
 
         var line = string.Join(' ', Enumerable.Range(100, 60)) + " needle " + string.Join(' ', Enumerable.Range(200, 60));
-        var found = RecognizedText.Find("first\n" + line + "\nlast", "NEEDLE")!;
+        var found = Find("first\n" + line + "\nlast", "NEEDLE")!;
         Assert.StartsWith("…", found);
         Assert.EndsWith("…", found);
         Assert.InRange(found.Length, 50, 64);
         Assert.InRange(found.IndexOf("needle", StringComparison.Ordinal), 1, 20);
-        Assert.StartsWith("needle", RecognizedText.Find("needle " + line, "needle"));
+        Assert.StartsWith("needle", Find("needle " + line, "needle"));
         // Never half of a character.
         for (var i = 0; i < 4; i++)
         {
-            var emoji = RecognizedText.Find(new string('a', i) + string.Concat(Enumerable.Repeat("😀", 60)) + "x" + string.Concat(Enumerable.Repeat("😀", 60)), "x")!;
+            var emoji = Find(new string('a', i) + string.Concat(Enumerable.Repeat("😀", 60)) + "x" + string.Concat(Enumerable.Repeat("😀", 60)), "x")!;
             Assert.DoesNotContain('\ufffd', Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(emoji)));
         }
     }

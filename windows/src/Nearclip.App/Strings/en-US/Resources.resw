@@ -70,7 +70,6 @@
   <data name="AddDevice_Ellipsis" xml:space="preserve"><value>Add device…</value></data>
   <data name="Settings_Ellipsis" xml:space="preserve"><value>Settings…</value></data>
   <data name="Quit" xml:space="preserve"><value>Quit Nearclip</value></data>
-  <data name="Search_Placeholder" xml:space="preserve"><value>Search history</value></data>
   <data name="Filter_All" xml:space="preserve"><value>All</value></data>
   <data name="Filter_Text" xml:space="preserve"><value>Text</value></data>
   <data name="Filter_Links" xml:space="preserve"><value>Links</value></data>
@@ -179,8 +178,6 @@ Paste there.</value></data>
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>Send and receive pictures up to 32 MB.</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>Show a notification when a clip arrives</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>A small card appears above the taskbar for a moment.</value></data>
-  <data name="Gen_Paste" xml:space="preserve"><value>Paste after choosing from history</value></data>
-  <data name="Gen_PasteBody" xml:space="preserve"><value>When you open history with the shortcut, Nearclip presses Ctrl+V for you in the app you were using.</value></data>
   <data name="Gen_Appearance" xml:space="preserve"><value>Appearance</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>Theme</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>Use Windows setting</value></data>
@@ -285,7 +282,6 @@ Paste there.</value></data>
   <data name="Files_Accept" xml:space="preserve"><value>Accept</value></data>
   <data name="Files_Decline" xml:space="preserve"><value>Decline</value></data>
   <data name="Files_Retry" xml:space="preserve"><value>Try again</value></data>
-  <data name="Files_Remove" xml:space="preserve"><value>Remove</value></data>
   <data name="Files_Save" xml:space="preserve"><value>Save as…</value></data>
   <data name="Files_FileType" xml:space="preserve"><value>File</value></data>
   <data name="Files_Preparing" xml:space="preserve"><value>Preparing file…</value></data>
@@ -367,7 +363,6 @@ Paste there.</value></data>
   <data name="CopyPlain" xml:space="preserve"><value>Copy as plain text</value></data>
   <data name="CopyClean" xml:space="preserve"><value>Copy without tracking</value></data>
   <data name="CopyAs" xml:space="preserve"><value>Copy as</value></data>
-  <data name="ActionCall" xml:space="preserve"><value>Call {0}</value></data>
   <data name="ActionCallOn" xml:space="preserve"><value>Call with {0}</value></data>
   <data name="ActionEmail" xml:space="preserve"><value>Email {0}</value></data>
   <data name="ActionMaps" xml:space="preserve"><value>Open in Maps</value></data>
@@ -388,7 +383,6 @@ Paste there.</value></data>
   <data name="CopyTogether" xml:space="preserve"><value>Copy together</value></data>
   <data name="CopiedTogether" xml:space="preserve"><value>Copied together: {0}</value></data>
   <data name="ImagesLeftOut" xml:space="preserve"><value>Images were left out.</value></data>
-  <data name="DeleteSelectedTitle" xml:space="preserve"><value>Delete the selected items from all devices? ({0})</value></data>
   <data name="ClipboardUndo" xml:space="preserve"><value>Undo</value></data>
   <data name="ClipboardReplaced" xml:space="preserve"><value>{0} replaced your clipboard</value></data>
   <data name="ClipboardRestored" xml:space="preserve"><value>Your earlier copy is back</value></data>
@@ -453,7 +447,6 @@ Paste there.</value></data>
   <data name="ShortcutTitle" xml:space="preserve"><value>Shortcut for this item</value></data>
   <data name="ShortcutPrompt" xml:space="preserve"><value>Press the keys</value></data>
   <data name="ShortcutInfoPaste" xml:space="preserve"><value>Pastes this item wherever the cursor is, in any app.</value></data>
-  <data name="ShortcutInfoCopy" xml:space="preserve"><value>Copies this item. Then press {0} to paste it.</value></data>
   <data name="ShortcutTaken" xml:space="preserve"><value>These keys are already in use.</value></data>
   <data name="ShortcutModifier" xml:space="preserve"><value>Use at least one of {0}.</value></data>
   <data name="ShortcutCopied" xml:space="preserve"><value>Copied. Press {0} to paste.</value></data>
@@ -482,8 +475,6 @@ Paste there.</value></data>
   <data name="FolderDeleted" xml:space="preserve"><value>Folder deleted</value></data>
   <data name="SettingSourceApp" xml:space="preserve"><value>Remember which app it came from</value></data>
   <data name="SettingSourceAppInfo" xml:space="preserve"><value>History shows it next to the device. Your other devices see it too.</value></data>
-  <data name="SettingLinkTitles" xml:space="preserve"><value>Show titles of links</value></data>
-  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>When you copy a link on this device, Nearclip opens the page once to read its title. Sign-in links and others that may work only once are left alone.</value></data>
   <data name="QrCopy" xml:space="preserve"><value>Copy QR code content</value></data>
   <data name="QrOpen" xml:space="preserve"><value>Open {0} from the QR code</value></data>
   <data name="QrCopied" xml:space="preserve"><value>QR code content copied</value></data>
@@ -560,4 +551,40 @@ Paste there.</value></data>
   <data name="FolderOpenA11y" xml:space="preserve"><value>Folder {0}, items: {1}, open</value></data>
   <data name="FolderClosedA11y" xml:space="preserve"><value>Folder {0}, items: {1}, closed</value></data>
   <data name="ShareSend" xml:space="preserve"><value>Send</value></data>
+  <data name="KeywordsTitle" xml:space="preserve"><value>Keywords</value></data>
+  <data name="KeywordsAdd" xml:space="preserve"><value>Add keywords…</value></data>
+  <data name="KeywordsEdit" xml:space="preserve"><value>Edit keywords…</value></data>
+  <data name="KeywordsHint" xml:space="preserve"><value>Type a keyword and press Enter</value></data>
+  <data name="KeywordsNew" xml:space="preserve"><value>New keyword</value></data>
+  <data name="KeywordsFull" xml:space="preserve"><value>Up to {0} keywords per item</value></data>
+  <data name="KeywordsInfo" xml:space="preserve"><value>Search finds the item by these words too, on all your devices. It gets pinned so that it isn’t deleted over time.</value></data>
+  <data name="KeywordsRemove" xml:space="preserve"><value>Remove keyword {0}</value></data>
+  <data name="KeywordsCommas" xml:space="preserve"><value>Separate them with commas</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>Search text or keywords</value></data>
+  <data name="SettingLinkPreviews" xml:space="preserve"><value>Show previews of links</value></data>
+  <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>When you copy a link on this device, Nearclip opens the page once for its title and picture. Sign-in links and others that may work only once are left alone.</value></data>
+  <data name="WindowPage" xml:space="preserve"><value>History window</value></data>
+  <data name="WindowPageInfo" xml:space="preserve"><value>What opens when you press the shortcut.</value></data>
+  <data name="LookTitle" xml:space="preserve"><value>Look</value></data>
+  <data name="LookPopup" xml:space="preserve"><value>Popup</value></data>
+  <data name="LookPopupInfo" xml:space="preserve"><value>A list in a small window</value></data>
+  <data name="LookBar" xml:space="preserve"><value>Bottom of the screen</value></data>
+  <data name="LookBarInfo" xml:space="preserve"><value>Cards in one wide row</value></data>
+  <data name="LookTry" xml:space="preserve"><value>Try it</value></data>
+  <data name="CardSize" xml:space="preserve"><value>Card size</value></data>
+  <data name="CardLarge" xml:space="preserve"><value>Large</value></data>
+  <data name="CardSmall" xml:space="preserve"><value>One line</value></data>
+  <data name="CardSizeInfo" xml:space="preserve"><value>You can also drag the upper edge of the bar.</value></data>
+  <data name="CardSizePopup" xml:space="preserve"><value>For the row at the bottom of the screen.</value></data>
+  <data name="CardMakeLarge" xml:space="preserve"><value>Larger cards</value></data>
+  <data name="CardMakeSmall" xml:space="preserve"><value>Smaller cards</value></data>
+  <data name="FolderPinned" xml:space="preserve"><value>Pinned in {0}</value></data>
+  <data name="FolderA11y" xml:space="preserve"><value>Folder {0}, items: {1}</value></data>
+  <data name="ChooseTitle" xml:space="preserve"><value>When you choose an item</value></data>
+  <data name="ChooseCopyInfo" xml:space="preserve"><value>Press {0} where you want it</value></data>
+  <data name="ChoosePaste" xml:space="preserve"><value>Paste right away</value></data>
+  <data name="ChoosePasteInfo" xml:space="preserve"><value>Goes straight into the app you were using</value></data>
+  <data name="ChooseOncePaste" xml:space="preserve"><value>{0} pastes right away, just that once.</value></data>
+  <data name="ChooseOnceCopy" xml:space="preserve"><value>{0} only copies, just that once.</value></data>
+  <data name="KeysFilter" xml:space="preserve"><value>Next or previous filter</value></data>
 </root>

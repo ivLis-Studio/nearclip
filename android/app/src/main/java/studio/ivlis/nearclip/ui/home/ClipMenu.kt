@@ -88,6 +88,8 @@ class ItemActions(
     val sendToDevice: (() -> Unit)?,
     /** Where a pinned item can go (DESIGN §9.5). */
     val folders: List<MenuEntry>,
+    /** Opens the editor for its keywords (DESIGN §10.1). */
+    val keywords: () -> Unit,
     /** Starts selecting several items with this one. */
     val select: (() -> Unit)?,
 )
@@ -146,11 +148,12 @@ fun menuOf(clip: Clip, look: ClipLook, masked: Boolean, open: Boolean, receipts:
     if (actions.showQr != null) out.add(MenuEntry(stringResource(R.string.show_qr), R.drawable.ic_qr_code_2, onClick = actions.showQr))
     if (actions.sendToDevice != null) out.add(MenuEntry(stringResource(R.string.transfer_send_to_device), R.drawable.ic_send, onClick = actions.sendToDevice))
     for (receipt in receipts) if (receipt.retry != null) out.add(MenuEntry(receipt.retry, R.drawable.ic_sync) { actions.retry(receipt.id) })
-    // Codes and sensitive text cannot be pinned (PROTOCOL §12.4).
+    // Codes and sensitive text cannot be pinned (PROTOCOL §12.4), and so have no keywords (§15.2).
     if (clip.pinnable) {
         out.add(MenuEntry(stringResource(if (clip.pinned) R.string.action_unpin else R.string.action_pin),
             if (clip.pinned) R.drawable.ic_push_pin_filled else R.drawable.ic_push_pin, onClick = actions.togglePin))
         if (clip.pinned) out.add(MenuEntry(stringResource(R.string.folder_move), R.drawable.ic_drive_file_move, children = actions.folders))
+        out.add(MenuEntry(stringResource(if (clip.keywords.isEmpty()) R.string.keywords_add else R.string.keywords_edit), R.drawable.ic_tag, onClick = actions.keywords))
     }
     out.add(MenuEntry(stringResource(R.string.action_share), R.drawable.ic_share, onClick = actions.share))
     if (clip.isImage) out.add(MenuEntry(stringResource(R.string.action_save_image), R.drawable.ic_download, onClick = actions.saveImage))

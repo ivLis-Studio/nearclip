@@ -53,7 +53,6 @@
     <string name="notification_shizuku_off">Shizukuがオフです</string>
     <string name="notification_paused_text">送受信は行われません。</string>
     <string name="pair_prompt_notification">「%1$s」に%2$sと表示されていることを確認してください。</string>
-    <string name="search_history">履歴を検索</string>
     <string name="clear_search">検索語を消去</string>
     <string name="filter_all">すべて</string>
     <string name="filter_text">テキスト</string>
@@ -474,7 +473,6 @@
     <string name="copy_clean">トラッキング情報を除いてコピー</string>
     <string name="copy_as">形式を選んでコピー</string>
     <string name="action_call">%1$sに電話</string>
-    <string name="action_call_on">%1$sで電話をかける</string>
     <string name="action_email">%1$sにメール</string>
     <string name="action_maps">マップで開く</string>
     <string name="action_open">%1$sを開く</string>
@@ -532,7 +530,6 @@
     <string name="check_old_version">%1$sのNearclipはバージョン%2$sです</string>
     <string name="check_old_version_info">新機能をすべて使うには、そのデバイスで更新してください。</string>
     <string name="fix_open_settings">設定を開く</string>
-    <string name="fix_allow">許可</string>
     <string name="fix_turn_on">オンにする</string>
     <string name="fix_pair">再ペアリング</string>
     <string name="setting_hide_capture">画面共有と収録でNearclipを隠す</string>
@@ -564,8 +561,6 @@
     <string name="folder_delete">フォルダを削除</string>
     <string name="folder_delete_info">中の項目はピン留めされたまま残ります。</string>
     <string name="folder_deleted">フォルダを削除しました</string>
-    <string name="setting_link_titles">リンクのタイトルを表示</string>
-    <string name="setting_link_titles_info">このデバイスでリンクをコピーすると、タイトルを読み取るためにページを一度だけ開きます。ログイン用など、一度しか使えない可能性のあるリンクは開きません。</string>
     <string name="qr_copy">QRコードの内容をコピー</string>
     <string name="qr_open">QRコードの%1$sを開く</string>
     <string name="qr_copied">QRコードの内容をコピーしました</string>
@@ -574,7 +569,6 @@
     <string name="retention_text">テキストとリンクの保存期間</string>
     <string name="retention_images">画像の保存期間</string>
     <string name="backup_title">バックアップ</string>
-    <string name="backup_file">Nearclipバックアップ</string>
     <string name="backup_info">履歴とピン留めした項目を、パスワードで保護した1つのファイルに保存します。</string>
     <string name="backup_create">バックアップを作成…</string>
     <string name="backup_restore">復元…</string>
@@ -619,7 +613,6 @@
     <string name="files_folder_info">ほかのデバイスから届いたファイルをすぐにそこへ保存します。</string>
     <string name="files_folder_app">Nearclip内</string>
     <string name="files_folder_choose">フォルダを選択…</string>
-    <string name="files_folder_open">フォルダを開く</string>
     <string name="files_folder_missing">%1$sに保存できません。保存できるようになるまで、新しいファイルはNearclipに残ります。</string>
     <string name="file_saved_to">%1$sに保存しました</string>
     <string name="receive_auto">確認せずにファイルを受信</string>
@@ -639,4 +632,15 @@
     <string name="setting_clear_sensitive_info">コピーから3分後に消去します。その間に別のものをコピーした場合はそのままです。</string>
     <string name="file_open_failed">ファイルを開けませんでした。</string>
     <string name="restore_incomplete">一部の項目を復元できませんでした。空き容量を確認してから、もう一度お試しください。</string>
+    <string name="keywords_title">キーワード</string>
+    <string name="keywords_add">キーワードを付ける…</string>
+    <string name="keywords_edit">キーワードを編集…</string>
+    <string name="keywords_new">新しいキーワード</string>
+    <string name="keywords_full">キーワードは1項目につき%1$s個までです</string>
+    <string name="keywords_info">このキーワードで検索しても見つかります。時間がたっても消えないようにピン留めされ、すべてのデバイスに反映されます。</string>
+    <string name="keywords_remove">キーワード「%1$s」を外す</string>
+    <string name="keywords_commas">カンマで区切ってください</string>
+    <string name="search_hint">内容やキーワードを検索</string>
+    <string name="setting_link_previews">リンクのプレビューを表示</string>
+    <string name="setting_link_previews_info">このデバイスでリンクをコピーすると、タイトルと画像を取得するためにページを一度だけ開きます。ログイン用など、一度しか使えない可能性のあるリンクは開きません。</string>
 </resources>

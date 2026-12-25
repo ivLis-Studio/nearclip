@@ -2,7 +2,6 @@ package studio.ivlis.nearclip.core.model
 
 import studio.ivlis.nearclip.core.crypto.Crypto
 import studio.ivlis.nearclip.core.crypto.Hex
-import java.text.Normalizer
 
 /**
  * What a clip holds, so that the same thing put on the clipboard again is not taken for a new copy (DESIGN §4.3): Link to
@@ -13,8 +12,7 @@ import java.text.Normalizer
 object ContentKey {
     /** Line endings as `\n`, composed Unicode (NFC), no trailing spaces, tabs or line breaks. */
     fun normalizeText(text: String): String {
-        var s = if (text.indexOf('\r') >= 0) text.replace("\r\n", "\n").replace('\r', '\n') else text
-        if (!Normalizer.isNormalized(s, Normalizer.Form.NFC)) s = Normalizer.normalize(s, Normalizer.Form.NFC)
+        val s = (if (text.indexOf('\r') >= 0) text.replace("\r\n", "\n").replace('\r', '\n') else text).composed()
         var end = s.length
         while (end > 0 && s[end - 1].let { it == ' ' || it == '\t' || it == '\n' || it == '\u000B' || it == '\u000C' }) end--
         return s.substring(0, end)

@@ -42,7 +42,7 @@ public sealed class GroupTests : IDisposable
 
     /// <summary>A text or image clip as another device sends it.</summary>
     static byte[] ClipFrom(ScriptedMember member, string id, string text, long ageMs, bool live = false, ClipState? state = null) => WireJson.ClipMessage(
-        new Clip(id, Clock.NowMs() - ageMs, member.Id, "text", Text: text), live, ageMs, state?.Pin, state?.Folder);
+        new Clip(id, Clock.NowMs() - ageMs, member.Id, "text", Text: text), live, ageMs, state);
 
     // ---------------------------------------------------------------- §14.1
 

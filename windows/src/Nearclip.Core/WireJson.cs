@@ -86,10 +86,10 @@ public static class WireJson
         w.WriteEndArray();
     });
 
-    /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1, §13.1, §14.1).</summary>
+    /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1, §13.1, §14.1, §15.1).</summary>
     public static readonly string[] Features =
         ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1",
-            "open1", "status1", "imgtext1", "folder1", "title1", "rules1"];
+            "open1", "status1", "imgtext1", "folder1", "title1", "rules1", "keyword1", "linkpic1"];
 
     /// <param name="clear">The stored clear marker for a <c>clear1</c> peer: its id and its age (PROTOCOL.md §12.2).</param>
     public static byte[] Inventory(IEnumerable<InvEntry> clips, IEnumerable<IdTs> dels, (string Id, long AgeMs)? clear = null) => Object(w =>
@@ -109,6 +109,9 @@ public static class WireJson
             if (c.Folder is { } folder) w.WriteString("folder", folder);
             if (c.FolderTs is { } folderTs) w.WriteNumber("folderTs", folderTs);
             if (c.Titled == true) w.WriteBoolean("ttl", true);
+            if (c.Words is { } words) WriteWords(w, words);
+            if (c.WordsTs is { } wordsTs) w.WriteNumber("wordsTs", wordsTs);
+            if (c.Pictured == true) w.WriteBoolean("pic", true);
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -130,34 +133,47 @@ public static class WireJson
         w.WriteEndArray();
     });
 
-    /// <param name="pin">The stored pin state for a <c>pin1</c> peer (PROTOCOL.md §12.4).</param>
-    /// <param name="folder">The stored folder for a <c>folder1</c> peer (§14.3).</param>
-    public static byte[] ClipMessage(Clip c, bool live, long ageMs, (bool Pinned, long Ts)? pin = null, (string Name, long Ts)? folder = null) => Object(w =>
+    /// <param name="state">What the peer knows of the stored one (<see cref="ClipState.For"/>).</param>
+    internal static byte[] ClipMessage(Clip c, bool live, long ageMs, ClipState? state = null) => Object(w =>
     {
         w.WriteString("t", "clip");
         w.WriteBoolean("live", live);
         w.WriteNumber("ageMs", ageMs);
-        WriteState(w, pin, folder);
+        if (state is not null) WriteState(w, state);
         w.WritePropertyName("clip"); WriteClip(w, c);
     });
 
-    /// <summary>The pin state and folder next to a clip, in a message and in a backup.</summary>
-    internal static void WriteState(Utf8JsonWriter w, (bool Pinned, long Ts)? pin, (string Name, long Ts)? folder)
+    /// <summary>What stands next to a clip in a message and in a backup.</summary>
+    internal static void WriteState(Utf8JsonWriter w, ClipState state)
     {
-        if (pin is { } p)
+        if (state.Pin is { } p)
         {
             w.WriteStartObject("pin");
             w.WriteBoolean("pinned", p.Pinned);
             w.WriteNumber("ts", p.Ts);
             w.WriteEndObject();
         }
-        if (folder is { } f)
+        if (state.Folder is { } f)
         {
             w.WriteStartObject("folder");
             w.WriteString("name", f.Name);
             w.WriteNumber("ts", f.Ts);
             w.WriteEndObject();
         }
+        if (state.Keywords is { } k)
+        {
+            w.WriteStartObject("keywords");
+            WriteWords(w, k.Words);
+            w.WriteNumber("ts", k.Ts);
+            w.WriteEndObject();
+        }
+    }
+
+    static void WriteWords(Utf8JsonWriter w, string[] words)
+    {
+        w.WriteStartArray("words");
+        foreach (var word in words) w.WriteStringValue(word);
+        w.WriteEndArray();
     }
 
     /// <summary>A live image is on its way (PROTOCOL.md §6.6).</summary>
@@ -241,6 +257,30 @@ public static class WireJson
             w.WriteEndObject();
         }
         w.WriteEndArray();
+    });
+
+    /// <summary>Changes of keywords (PROTOCOL.md §15.2).</summary>
+    public static byte[] Keywords(IEnumerable<(string Id, string[] Words, long Ts)> items) => Object(w =>
+    {
+        w.WriteString("t", "keywords");
+        w.WriteStartArray("items");
+        foreach (var (id, words, ts) in items)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", id);
+            WriteWords(w, words);
+            w.WriteNumber("ts", ts);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    });
+
+    /// <summary>The picture of a link (PROTOCOL.md §15.3).</summary>
+    public static byte[] LinkPicture(string id, byte[] jpeg) => Object(w =>
+    {
+        w.WriteString("t", "linkpic");
+        w.WriteString("id", id);
+        w.WriteString("data", B64u.Encode(jpeg));
     });
 
     /// <summary>What devices of the group get (PROTOCOL.md §14.5).</summary>
@@ -469,6 +509,10 @@ public static class WireJson
         Long(o, key) is { } ts && Wire.IsTime(ts) && Prop(o, key)!.Value.GetDouble() == ts ? ts : null;
 
     static int? Pixels(JsonElement o, string key) => Long(o, key) is { } length and > 0 and <= 1_000_000 ? (int)length : null;
+
+    /// <summary>Keywords as they are stored (PROTOCOL.md §15.2), or null when there is no list. What is no text in it is left out.</summary>
+    internal static string[]? ReadWords(JsonElement o) => Prop(o, "words") is { ValueKind: JsonValueKind.Array } words
+        ? Search.CleanKeywords(words.EnumerateArray().Select(Text).OfType<string>()) : null;
 
     public static IEnumerable<JsonElement> Arr(JsonElement o, string key) =>
         Prop(o, key) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray() : Enumerable.Empty<JsonElement>();

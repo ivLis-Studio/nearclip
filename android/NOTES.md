@@ -309,4 +309,44 @@ welcome + member LWW merge before deciding on bye removed.
   loses its first screen. `logcat -c` leaves the events alone unless they are named.
 - Not verified: instant capture with Shizuku in the release build, keyboards other than Gboard, a real phone.
 
+## Nearclip 1.8: keywords, previews of links and search (2026-12-25, PROTOCOL §15, DESIGN §10.1 to §10.3)
 
+- Core: model/Search (letters, finding, ranking, cleanKeywords), model/LinkPicture and model/Composed. Keywords stand next to folders and pictures of links next to
+  titles wherever the engine knew those. The CLI has every command and event of §15. Tests: SearchTest, ItemFeaturesTest, and more in LinkTitlesTest,
+  GroupFeaturesTest, BackupTest and HostileTest.
+- The picture of a link lies in blobs/<clip id>.link, encrypted like the images. Its size is read from the header of the JPEG and kept in w and h of the clip, on
+  this device only. "" as its hash means that somebody looked and the page has none. A picture that could not be loaded leaves the hash open, so a later copy of the
+  link tries again. Pictures wait behind everything else a session sends, and are read from the disk when it is their turn.
+- Files in blobs without an item are deleted at the start. A crash between writing a picture and writing the history left them there for good.
+- NFC takes quadratic time for long runs of combining marks, and so does asking whether a text is NFC. A text of 4 MB of them froze 1.7 for more than a minute, on the UI
+  thread, because the rows of the history compare contents (§4.4). String.composed() leaves texts with more than 100 marks in a row as they are. It also shows
+  Android's Normalizer only the parts of a text that can need it.
+- Search: with 1,000 items, ten of them more than a million characters long, a search takes up to 140 ms on an emulator, away from the UI thread. The first one also
+  prepares the texts, which takes 1.5 s there. It was 2.6 s when all of them went through Android's Normalizer.
+- The large view and an open search: HomeScreen leaves the screen and comes back. The list waits for the results before it shows anything, or it would lose its place.
+- Addresses with letters of other languages: ClipLook.Link keeps the address as it was copied in url, while host and rest are how it shows. Links with another kind of
+  host, the QR sheet, the card under a finger, the widget and the search go through Format.legible.
+- Results get the room of everything that is none: the cards above the list and the button for sending go while they show. The list and the snackbar end above the
+  keyboard. Until 1.7 the last results stayed behind it, and so did "Undo" after a swipe. On a phone on its side the top bar and the filters go too while the keyboard is
+  open, because they left nothing for a result.
+- When the search field lets go of the focus after the use of a hardware keyboard, Android gives it to what it finds from the top left. On a wide screen that is the field
+  again, so the keyboard opened right after Back had closed it (Android 14). SearchField gives it to the first result. A search for something below does not get there,
+  because the list begins under the top bar and so above the field.
+- The editor for keywords saves at once, on every device. Gboard sends a held Backspace as single presses 51 ms apart, which would empty the field and go on with the
+  keywords. So a press counts 150 ms after the last change of the text at the earliest.
+- Its field owns its text (TextFieldState). One that reports every change and gets its text back is a frame behind when somebody else empties it: letters typed right
+  after a comma met the old text and became keywords of their own, and a field that lost the focus reported its old text once more.
+- EditorDialog replaces Material's AlertDialog for both editors. On a phone on its side the keyboard leaves about 170 dp, which its title and paddings filled.
+- For tests on the screen: accessibility nodes are remembered, so refresh() before reading where one is. The first Enter in touch mode only ends touch mode, and
+  setInTouchMode(false) is not reliable on Android 16. An arrow key does it, while the keyboard app can keep letters, digits and Enter for itself (Gboard in Korean does).
+  It also needs its time with them: an Enter can overtake the letter before it. Two series on one emulator at a time end each other. The process ends right after the last
+  test of a class, before a changed setting is on the disk, so a test must not pause Nearclip even for a moment. Two phones of one group must not run them at the same time:
+  the clips of one take the place of what a test of the other has on the clipboard.
+- Verified: :core:test 188/188, :app:testDebugUnitTest 52/52, lint without anything new. Interop 40/40 alone. With 1.7 190/208, where the other 18 ask the 1.7 program
+  for something only 1.8 has, and 188/192 with the harness of 1.7, where the other 4 need the build of the tailnet library.
+- Verified on AVDs of our own (pixel_4 with android-29, 34 and 36, a tablet with android-34, all google_apis arm64) against a CLI of 1.8 and one of 1.7: all device tests but
+  InstantCaptureTest, the screens in English, Korean and German, light and dark, with letters at 200 % and on the side, Android 10 with the colors of Nearclip, an update
+  from a 1.7 debug build that keeps history, folder, title and the setting, pictures from GitHub, YouTube, Naver and Android Developers, and typing on Gboard's Korean 2-set
+  keyboard: "계좌" is found at every key, and a comma or Enter in the middle of a syllable ends a keyword. With App lock nothing of an open editor shows, and it comes back
+  after unlocking. Addresses show their letters in rows, the editor, the QR sheet, the card under a finger and the widget, and the clipboard keeps the codes.
+- Not verified: the release build with R8, a real phone, TalkBack by ear, keyboards other than Gboard.

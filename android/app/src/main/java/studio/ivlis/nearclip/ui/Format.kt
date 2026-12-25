@@ -5,6 +5,8 @@ import android.text.format.DateUtils
 import androidx.compose.ui.graphics.Color
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.GroupRules
+import studio.ivlis.nearclip.core.model.LinkTitles
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.TextColor
 import studio.ivlis.nearclip.core.model.TextTools
@@ -132,11 +134,22 @@ object Format {
     /** At most [max] characters, without cutting one in half. */
     fun shortened(text: String, max: Int): String =
         if (text.codePointCount(0, text.length) <= max) text else text.substring(0, text.offsetByCodePoints(0, max))
+
+    /**
+     * A link with its letters in place of their codes, as in a browser: "…/wiki/대한민국" for "…/wiki/%EB%8C%80%ED%95%9C…" (DESIGN §10.3). Every
+     * other text stays as it is.
+     */
+    fun legible(text: String): String {
+        val address = text.trim()
+        val isLink = GroupRules.isLink(if (address.startsWith("www.", ignoreCase = true)) "https://$address" else address)
+        return if (isLink) LinkTitles.legible(text) else text
+    }
 }
 
 /** How a clip is presented in the history (DESIGN §4.4 row rules). */
 sealed interface ClipLook {
     data class Text(val preview: String) : ClipLook
+    /** [url] is the address as it was copied, [host] and [rest] are how it shows. */
     data class Link(val url: String, val host: String, val rest: String) : ClipLook {
         /** Without "https://" and "www.". */
         val address: String get() = host + rest
@@ -161,17 +174,19 @@ sealed interface ClipLook {
                     val host = m.groupValues[2].lowercase().removePrefix("www.")
                     val afterHost = t.substring(t.indexOf(m.groupValues[2]) + m.groupValues[2].length)
                     val url = if (m.groupValues[1].isEmpty()) "https://${t}" else t
-                    return Link(url, host, afterHost.trimEnd('/'))
+                    return Link(url, host, LinkTitles.legible(afterHost).trimEnd('/'))
                 }
             }
-            return Text(preview(text))
+            // Also a link, when its host is not one of the usual kind.
+            return Text(preview(Format.legible(t)))
         }
 
         fun isLink(clip: Clip) = of(clip) is Link
 
+        /** The first lines that say something. They are looked for at the beginning only, however long the text is. */
         private fun preview(text: String): String {
-            val lines = text.trim().lines().map { it.trimEnd() }.filter { it.isNotBlank() }
-            return lines.take(3).joinToString("\n").take(400)
+            val from = text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            return text.substring(from, minOf(text.length, from + 4_000)).lineSequence().map { it.trimEnd() }.filter { it.isNotEmpty() }.take(3).joinToString("\n").take(400)
         }
     }
 }

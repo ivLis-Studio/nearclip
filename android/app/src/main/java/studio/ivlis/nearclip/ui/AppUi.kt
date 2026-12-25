@@ -60,6 +60,7 @@ import studio.ivlis.nearclip.ui.devices.DevicesScreen
 import studio.ivlis.nearclip.ui.home.ClipGroups
 import studio.ivlis.nearclip.ui.home.Dropped
 import studio.ivlis.nearclip.ui.home.HomeScreen
+import studio.ivlis.nearclip.ui.home.PagePicture
 import studio.ivlis.nearclip.ui.home.findActivity
 import studio.ivlis.nearclip.ui.home.rememberHistoryFilters
 import studio.ivlis.nearclip.ui.onboarding.OnboardingScreen
@@ -300,6 +301,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                     else snapshot.members.firstOrNull { it.id == c.src }?.platform ?: c.sourcePlatform ?: ""
                 },
                 blobFile = { runtime.engine.blobFile(it) },
+                linkPicture = runtime.engine::linkPicture,
                 onOpenDevices = { nav.navigate(Routes.DEVICES) { launchSingleTop = true } },
                 onOpenSettings = { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } },
                 onAddDevice = { addDeviceOpen = true },
@@ -330,7 +332,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 incomingName = incoming?.let { t ->
                     snapshot.members.firstOrNull { it.id == t.from }?.name?.takeIf { it.isNotBlank() }
                 } ?: resources.getString(R.string.unknown_device),
-                onSaveSnippet = { text, editing, folder -> scope.launch { runtime.saveSnippet(text, editing, folder) } },
+                onSaveSnippet = { text, editing, folder, keywords -> scope.launch { runtime.saveSnippet(text, editing, folder, keywords) } },
                 onCopyText = { runtime.copyText(it) },
                 onDrop = { dropped ->
                     scope.launch {
@@ -364,17 +366,20 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 onRenameFolder = runtime::renameFolder,
                 onDeleteFolder = { runtime.removals.start(Removal.Folder(it)) },
                 onFoldFolder = runtime::setFolderClosed,
+                onSetKeywords = runtime.engine::setKeywords,
             )
         }
         composable(Routes.VIEW) { entry ->
             val id = entry.arguments?.getString("id").orEmpty()
             // What its row shows. When it was deleted somewhere or has expired, the view goes too.
-            val clip = remember(snapshot.history, id) { ClipGroups.of(snapshot.history).rowOf(id) }
+            val groups = remember(snapshot.history) { ClipGroups.of(snapshot.history) }
+            val clip = remember(groups, id) { groups.rowOf(id) }
             if (clip == null) LaunchedEffect(Unit) { nav.popBackStack(Routes.VIEW, inclusive = true) }
             else if (!locked) LargeView(
                 clip = clip,
                 sourceName = runtime.sourceName(clip, snapshot),
                 picture = if (clip.isImage) runtime.engine.blobFile(clip) else null,
+                pagePicture = groups.pictured(clip)?.let { PagePicture.of(it, runtime.engine::linkPicture) },
                 qrCode = clip.sha?.let { qrCodes[it] }?.ifEmpty { null },
                 actions = LargeViewActions(
                     copy = { runtime.applyToClipboard(clip, announce = false) },

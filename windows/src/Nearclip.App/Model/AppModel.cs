@@ -132,7 +132,7 @@ internal sealed partial class AppModel
         ImageReader = new ImageTextReader(node);
         QrCodes = new QrCodeReader(node, secrets);
         QrCodes.Found += () => _ui.TryEnqueue(() => Raise(ModelChange.ImageText));
-        TitleReader = new LinkTitleReader(LinkTitleReader.NewHandler(), () => Format.AcceptedLanguages);
+        Previews = new LinkPreviewReader(LinkPreviewReader.NewHandler(), () => Format.AcceptedLanguages);
         var snap = node.Snapshot();
         DeviceId = snap.DeviceId;
         Platform = snap.Platform;
@@ -309,27 +309,6 @@ internal sealed partial class AppModel
         return Format.PlatformGlyph(m?.Platform ?? "", m?.Model);
     }
 
-    public List<ClipItem> Filtered(HistoryFilter filter, string query, HistoryScope scope)
-    {
-        var q = query.Trim();
-        return Items.Where(item =>
-        {
-            if (!item.Matches(filter) || !scope.Contains(item.Clip)) return false;
-            item.Found = null;
-            if (q.Length == 0) return true;
-            // The matching line shows in place of the image's size (DESIGN.md §8.6).
-            if (Settings.SearchImages && item.Kind == ClipKind.Image && item.Clip.ImageText is { } text)
-                item.Found = RecognizedText.Find(text, q);
-            if (item.Found is not null) return true;
-            // Masked items match by what they show, so searching cannot reveal them.
-            var shown = IsMasked(item) ? Format.SensitiveTitle(item.Clip.Clip) : item.Text;
-            return Says(shown) || Says(SourceName(item.Clip)) || Says(item.Clip.Clip.App) || Says(item.Title) || Says(item.Folder) ||
-                (item.Kind == ClipKind.Image && Says(Loc.Raw("Kind_Image")));
-        }).ToList();
-
-        bool Says(string? text) => text?.Contains(q, StringComparison.CurrentCultureIgnoreCase) == true;
-    }
-
     void RebuildItems()
     {
         var index = new Dictionary<string, ClipItem>();
@@ -347,9 +326,10 @@ internal sealed partial class AppModel
                 if (recipient is not null) existing.Receipts.TryAdd(recipient, sc);
                 if (sc.Pinned) existing.Pinned = true;
                 if (existing.Folder.Length == 0) existing.Folder = FolderOf(sc);
+                if (sc.KeywordsTs > existing.KeywordsTs) (existing.Keywords, existing.KeywordsTs) = (sc.Keywords, sc.KeywordsTs);
                 continue;
             }
-            var item = new ClipItem { Clip = sc, Pinned = sc.Pinned, Folder = FolderOf(sc) };
+            var item = new ClipItem { Clip = sc, Pinned = sc.Pinned, Folder = FolderOf(sc), Keywords = sc.Keywords, KeywordsTs = sc.KeywordsTs };
             item.Ids.Add(sc.Id);
             if (recipient is not null) item.Receipts[recipient] = sc;
             index[key] = item;
@@ -494,7 +474,7 @@ internal sealed partial class AppModel
     {
         if (sc is null) return null;
         OnActivity?.Invoke();
-        _ = ReadTitleAsync(sc);
+        _ = ReadPreviewAsync(sc);
         return sc.Id;
     }
 
@@ -525,10 +505,17 @@ internal sealed partial class AppModel
 
     // ------------------------------------------------------------------ snippets, sensitive items, Copy text (§7.1)
 
-    public bool SaveSnippet(string text, string folder) => _node.SaveSnippet(text, folder) is not null;
+    public bool SaveSnippet(string text, string folder, IReadOnlyList<string>? keywords) => _node.SaveSnippet(text, folder, keywords) is not null;
 
-    /// <summary>Editing a snippet saves a new one and deletes the old one everywhere.</summary>
-    public bool EditSnippet(ClipItem item, string text, string folder) => _node.EditSnippet(item.Clip.Id, text, folder) is not null;
+    /// <summary>Editing the text of a snippet saves a new one and deletes the old one everywhere.</summary>
+    /// <param name="keywords">Null: they stay as they are.</param>
+    public bool EditSnippet(ClipItem item, string text, string folder, IReadOnlyList<string>? keywords)
+    {
+        if (text != item.Text) return _node.EditSnippet(item.Id, text, folder, keywords ?? item.Keywords) is not null;
+        _node.SetFolder(item.Ids, folder);
+        if (keywords is not null) SetKeywords(item, keywords);
+        return true;
+    }
 
     public bool IsRevealed(ClipItem item) => _revealed.Contains(item.Id);
 
@@ -1243,11 +1230,17 @@ internal sealed partial class AppModel
             case NodeEvent.TitlesStored t:
                 Update(t.Clips);
                 break;
+            case NodeEvent.KeywordsChanged k:
+                Update(k.Clips);
+                break;
+            case NodeEvent.LinkPictureStored p:
+                Update([p.Clip]);
+                break;
             case NodeEvent.ClipUpdated u:
                 var i = History.FindIndex(x => x.Id == u.Clip.Id);
-                if (i >= 0 && History[i] with { ImageText = u.Clip.ImageText } == u.Clip)
+                if (i >= 0 && History[i] with { ImageText = u.Clip.ImageText, LinkPicture = u.Clip.LinkPicture } == u.Clip)
                 {
-                    // Many of these come while images are being read: the rows stay as they are.
+                    // Many of these come while images are being read, and one when a page has no picture: the rows stay as they are.
                     History[i] = u.Clip;
                     if (Items.Find(x => x.Id == u.Clip.Id) is { } read) read.Clip = u.Clip;
                     Raise(ModelChange.ImageText);

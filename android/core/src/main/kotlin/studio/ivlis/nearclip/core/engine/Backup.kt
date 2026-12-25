@@ -1,6 +1,8 @@
 package studio.ivlis.nearclip.core.engine
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -16,13 +18,16 @@ import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
 import studio.ivlis.nearclip.core.model.GroupRules
 import studio.ivlis.nearclip.core.model.ImageText
+import studio.ivlis.nearclip.core.model.Search
 import studio.ivlis.nearclip.core.proto.Plain
 import studio.ivlis.nearclip.core.proto.ProtocolException
 import studio.ivlis.nearclip.core.proto.Wire
+import studio.ivlis.nearclip.core.proto.arr
 import studio.ivlis.nearclip.core.proto.bool
 import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.str
+import studio.ivlis.nearclip.core.proto.strings
 import studio.ivlis.nearclip.core.proto.time
 import java.io.InputStream
 import java.io.OutputStream
@@ -110,7 +115,7 @@ class Backup private constructor(
     }
 }
 
-/** An item of a backup with everything that is stored with it (PROTOCOL §14.7). */
+/** An item of a backup with everything that is stored with it (PROTOCOL §14.7), except for the picture of a link (§15.3). */
 internal object BackupEntry {
     fun json(c: Clip): JsonObject = buildJsonObject {
         put("t", "clip")
@@ -118,6 +123,7 @@ internal object BackupEntry {
         put("at", c.orderingTs)
         if (c.pinTs > 0) putJsonObject("pin") { put("pinned", c.pinned); put("ts", c.pinTs) }
         if (c.folderTs > 0) putJsonObject("folder") { put("name", c.folder); put("ts", c.folderTs) }
+        if (c.keywordsTs > 0) putJsonObject("keywords") { put("words", JsonArray(c.keywords.map(::JsonPrimitive))); put("ts", c.keywordsTs) }
         c.title?.let { put("title", it) }
         c.imageText?.let { put("imageText", it) }
         c.sourceName?.let { put("srcName", it) }
@@ -132,10 +138,13 @@ internal object BackupEntry {
         val pinned = pin?.bool("pinned") == true
         val folder = entry.obj("folder")
         val folderTs = folder?.time("ts") ?: 0
+        val keywords = entry.obj("keywords")
+        val keywordsTs = keywords?.time("ts") ?: 0
         return c.copy(
             recipients = null, historyFor = null, receipt = false, receivedAt = at, localOrder = at,
             pinned = pinned, pinTs = pin?.time("ts") ?: if (pinned) 1 else 0,
             folder = if (folderTs > 0) GroupRules.folderName(folder?.str("name").orEmpty()) else "", folderTs = folderTs,
+            keywords = if (keywordsTs > 0) Search.cleanKeywords(keywords?.arr("words")?.strings().orEmpty()) else emptyList(), keywordsTs = keywordsTs,
             title = entry.str("title")?.takeIf { c.isLink }?.let { GroupRules.oneLine(it, GroupRules.MAX_TITLE) }?.takeIf { it.isNotEmpty() },
             imageText = entry.str("imageText")?.takeIf { c.isImage }?.let(ImageText::normalize),
             sourceName = entry.str("srcName")?.let { GroupRules.oneLine(it, 64) }, sourcePlatform = entry.str("srcPlatform")?.let { GroupRules.oneLine(it, 16) },

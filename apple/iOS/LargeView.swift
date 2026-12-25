@@ -46,8 +46,32 @@ struct LargeView: View {
         } else if clip.isImage {
             LargePicture(model: env.model, clip: item.clip)
         } else {
-            LargeText(text: clip.text ?? "", title: item.clip.title) { env.copyPart($0) }
+            VStack(spacing: 0) {
+                if let picture = LinkPicture.of(item.clip, in: env.model) { LargeLinkPicture(picture: picture) }
+                LargeText(text: clip.text ?? "", title: item.clip.title) { env.copyPart($0) }
+            }
         }
+    }
+}
+
+/// The picture of a link above its title (DESIGN.md §10.3).
+private struct LargeLinkPicture: View {
+    let picture: LinkPicture.Shown
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        Group {
+            if picture.isWide {
+                Image(decorative: picture.image, scale: 1).resizable().aspectRatio(picture.ratio, contentMode: .fit).frame(maxWidth: 320 * picture.ratio)
+            } else {
+                LinkPictureView(picture: picture, symbolSize: 26).frame(width: 96, height: 96)
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.1)))
+        .frame(maxWidth: 660, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
     }
 }
 
@@ -73,6 +97,12 @@ private struct LargeViewBar: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+            if !item.keywords.isEmpty {
+                WrappingRow(spacing: 8) { KeywordLabels(words: item.keywords, count: item.keywords.count) }
+                    .font(.footnote)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("large.keywords")
+            }
             WrappingRow(spacing: 10) {
                 Button { env.copy(item) } label: { Label("Copy", systemImage: "doc.on.doc") }
                     .buttonStyle(.borderedProminent)

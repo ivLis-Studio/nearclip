@@ -5,6 +5,8 @@ every ordered pair of implementations:
 
 * **pair-qr+sync** — QR pairing, live text both ways (Korean + emoji), a 2.6 MB image (3 chunks),
   delete propagation, catch-up after the joiner restarts with the same state, removal → `left`.
+* **just-copied** — what X copied last while Y was away reaches Y's clipboard when Y is back within the minute, also an image. The
+  copy before that, a code and an older copy do not.
 * **pair-code** — numeric comparison: one decline, then accept; catch-up of an earlier clip; rename gossip.
 * **add-device** — initiate from an existing member, verify decline and a wrong code leave the group intact,
   then add a third member and test forwarding and restart.
@@ -54,7 +56,7 @@ Section 13 (1.6):
 
 Section 14 (1.7):
 
-* **vectors** — every CLI gives the results of `spec/group-rules.json` and `spec/link-titles.json`.
+* **vectors** — every CLI gives the results of `spec/group-rules.json`, `spec/link-titles.json` and `spec/search.json`.
 * **source** — the app a text was copied from arrives as one clean line, but not with codes, sensitive text and snippets, and
   an edited snippet names the one it replaces and keeps its folder.
 * **folders** — on A - B - C a folder reaches C through B, live and after C was away, the newest change wins, and a clip that
@@ -69,6 +71,13 @@ Section 14 (1.7):
   of one day.
 * **backup** — a backup of X restores on Y: twice changes nothing, a deleted item returns under a new id, a wrong password and a
   folder that does not exist are errors, and only pinned items reach Y's other devices.
+
+Section 15 (1.8):
+
+* **keywords** — on A - B - C keywords travel through B and to C after it was away, pin the clip, and the newest change wins. Codes and
+  sensitive text have none, an edited snippet keeps them, and unpinning leaves them.
+* **link-pictures** — on A - B - C the picture of a link reaches C, live and after C was away. Only a small JPEG of a link is kept, and
+  it is never replaced.
 
 ```sh
 python3 tools/interop/run.py                 # auto-detects built CLIs

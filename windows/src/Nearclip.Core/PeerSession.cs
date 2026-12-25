@@ -8,8 +8,13 @@ using static Nearclip.Core.WireJson;
 
 namespace Nearclip.Core;
 
-/// <summary>The pin state (PROTOCOL.md §12.4) and folder (§14.3) that came with a clip.</summary>
-internal sealed record ClipState((bool Pinned, long Ts)? Pin, (string Name, long Ts)? Folder);
+/// <summary>What stands next to a clip: its pin state (PROTOCOL.md §12.4), its folder (§14.3) and its keywords (§15.2), each with the time it
+/// changed last.</summary>
+internal sealed record ClipState((bool Pinned, long Ts)? Pin, (string Name, long Ts)? Folder, (string[] Words, long Ts)? Keywords = null)
+{
+    /// <summary>As much of it as this peer knows of.</summary>
+    public ClipState For(PeerSession s) => new(s.SupportsPins ? Pin : null, s.SupportsFolders ? Folder : null, s.SupportsKeywords ? Keywords : null);
+}
 
 internal sealed class PendingBlob(Clip clip, bool live, long order, ClipState state)
 {
@@ -138,6 +143,9 @@ internal sealed class PeerSession
     public bool SupportsFolders { get; private set; }
     public bool SupportsTitles { get; private set; }
     public bool SupportsRules { get; private set; }
+    /// <summary>PROTOCOL.md §15.1: keywords, pictures of links.</summary>
+    public bool SupportsKeywords { get; private set; }
+    public bool SupportsLinkPictures { get; private set; }
     /// <summary>The battery level the peer was told last, and when (§13.3).</summary>
     public (BatteryStatus Battery, long At)? SentBattery { get; set; }
     public string? PeerId { get; private set; }
@@ -172,6 +180,8 @@ internal sealed class PeerSession
     public HashSet<string> SkipBlobs { get; } = new();
     /// <summary>History clips this peer still gets, and the bytes that wait to be written (see <see cref="NearclipNode.SendBacklog"/>).</summary>
     public ClipBacklog Backlog { get; } = new();
+    /// <summary>Links it has without their picture. The pictures come after everything else (PROTOCOL.md §15.3).</summary>
+    public ClipBacklog Pictures { get; } = new();
     public long Queued => Interlocked.Read(ref _queued);
     public DateTime LastSent { get; private set; } = DateTime.UtcNow;
     public DateTime LastReceived { get; private set; } = DateTime.UtcNow;
@@ -785,6 +795,8 @@ internal sealed class PeerSession
                     SupportsFolders = HasFeature(o, "folder1");
                     SupportsTitles = HasFeature(o, "title1");
                     SupportsRules = HasFeature(o, "rules1");
+                    SupportsKeywords = HasFeature(o, "keyword1");
+                    SupportsLinkPictures = HasFeature(o, "linkpic1");
                     _node.SessionWelcome(this, PeerRecord, ReadMembers(o, "members"), ReadEndpoints(o, "addrs"));
                     return;
                 }

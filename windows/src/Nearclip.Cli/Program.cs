@@ -14,7 +14,8 @@ var port = 0;
 string? tailnetDir = null;
 string? tailnetControl = null;
 var platform = "cli";
-var appVersion = "1.7.0";
+var appVersion = "1.8.0";
+var liveRetry = 0;
 // What this device's clock is ahead of the real one, for the hours of a rule (PROTOCOL.md §14.5).
 var clockShift = TimeSpan.Zero;
 for (var i = 0; i < args.Length; i++)
@@ -29,6 +30,7 @@ for (var i = 0; i < args.Length; i++)
         // Demo flag, like the Swift CLI: look like that kind of device.
         case "--platform" when i + 1 < args.Length: platform = args[++i]; break;
         case "--app-version" when i + 1 < args.Length: appVersion = args[++i]; break;
+        case "--live-retry" when i + 1 < args.Length && int.TryParse(args[i + 1], out var seconds): i++; liveRetry = seconds; break;
         case "--local-time" when i + 1 < args.Length && args[i + 1].Split(',') is [var day, var minute, var second] &&
             int.TryParse(day, out var d) && int.TryParse(minute, out var m) && int.TryParse(second, out var s): i++; clockShift = ShiftTo(d, m, s); break;
         default: Usage(); break;
@@ -83,6 +85,16 @@ void WriteClip(Utf8JsonWriter w, StoredClip sc, bool? live)
     if (c.Replaces is not null) w.WriteString("replaces", c.Replaces);
     if (sc.Folder.Length > 0) w.WriteString("folder", sc.Folder);
     if (sc.Title is not null) w.WriteString("title", sc.Title);
+    // Section 15 additions.
+    if (sc.Keywords.Length > 0) WriteTexts(w, "keywords", sc.Keywords);
+    if (sc.HasLinkPicture) w.WriteString("linkPicture", sc.LinkPicture);
+}
+
+void WriteTexts(Utf8JsonWriter w, string key, IEnumerable<string> texts)
+{
+    w.WriteStartArray(key);
+    foreach (var text in texts) w.WriteStringValue(text);
+    w.WriteEndArray();
 }
 
 void WriteMembers(Utf8JsonWriter w, IEnumerable<MemberRecord> members, IReadOnlyDictionary<string, string>? repair)
@@ -122,6 +134,7 @@ try
             Path.Combine(Path.GetFullPath(tailnetDir), "tailnet.log"), TestMode: tailnetControl is not null),
         // A member that missed a key rotation counts as needing pairing again at once (PROTOCOL.md §12.8).
         RepairGrace = TimeSpan.Zero,
+        LiveRetry = TimeSpan.FromSeconds(liveRetry),
         LocalTime = ms => DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime + clockShift,
     });
 }
@@ -222,6 +235,12 @@ node.Event += ev =>
             break;
         case NodeEvent.TitlesStored t:
             foreach (var c in t.Clips) Emit(w => { w.WriteString("ev", "title"); w.WriteString("id", c.Id); w.WriteString("title", c.Title); });
+            break;
+        case NodeEvent.KeywordsChanged k:
+            foreach (var c in k.Clips) Emit(w => { w.WriteString("ev", "keywords"); w.WriteString("id", c.Id); WriteTexts(w, "words", c.Keywords); });
+            break;
+        case NodeEvent.LinkPictureStored p:
+            Emit(w => { w.WriteString("ev", "link_picture"); w.WriteString("id", p.Clip.Id); w.WriteString("sha", p.Clip.LinkPicture); });
             break;
         case NodeEvent.RulesChanged r:
             EmitRules(r.Rules);
@@ -393,11 +412,18 @@ void Handle(string cmd, JsonElement o)
             else Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "edit_snippet needs the id of a snippet and text"); });
             break;
         case "folder":
-            node.SetFolder(WireJson.Arr(o, "ids").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!), WireJson.Str(o, "name") ?? "");
+            node.SetFolder(Texts(o, "ids"), WireJson.Str(o, "name") ?? "");
             break;
         case "title":
             if (WireJson.Str(o, "id") is not { } linkId || WireJson.Str(o, "title") is not { } title || !node.SetTitle(linkId, title))
                 Log("title: no such link, or it has a title already");
+            break;
+        case "keywords":
+            node.SetKeywords(Texts(o, "ids"), Texts(o, "words"));
+            break;
+        case "link_picture":
+            if (WireJson.Str(o, "id") is not { } picturedId || B64u.Decode(WireJson.Str(o, "data")) is not { } jpeg || !node.SetLinkPicture(picturedId, jpeg))
+                Log("link_picture: no small JPEG, no such link, or it has a picture already");
             break;
         case "rule":
             if (WireJson.Str(o, "device") is { } device && GroupRules.CleanRule(o) is { } rule) node.SetRule(device, rule);
@@ -431,7 +457,7 @@ void Handle(string cmd, JsonElement o)
         {
             // A copied folder goes as <name>.zip (§12.7).
             var files = new List<(string Path, string Name)>();
-            foreach (var item in WireJson.Arr(o, "paths").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!))
+            foreach (var item in Texts(o, "paths"))
             {
                 var full = Path.GetFullPath(item);
                 if (Directory.Exists(full))
@@ -634,6 +660,9 @@ while (stdin.ReadLine() is { } line)
 Quit();
 return 0;
 
+static List<string> Texts(JsonElement o, string key) =>
+    WireJson.Arr(o, key).Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList();
+
 async Task OpenAsync(string url, string peer)
 {
     var result = await node.OpenLinkAsync(url, peer);
@@ -782,6 +811,31 @@ void RunVector(JsonElement o)
             break;
         case "page_title" when B64u.Decode(WireJson.Str(o, "body")) is { } body:
             result = w => w.WriteStringValue(LinkTitles.PageTitle(body, WireJson.Str(o, "type")));
+            break;
+        case "page_picture" when B64u.Decode(WireJson.Str(o, "body")) is { } body && WireJson.Str(o, "page") is { } page:
+            result = w => w.WriteStringValue(LinkTitles.PagePicture(body, WireJson.Str(o, "type"), page));
+            break;
+        case "picture_address" when WireJson.Str(o, "page") is { } page:
+            result = w => w.WriteStringValue(LinkTitles.PictureAddress(text, page));
+            break;
+        case "legible":
+            result = w => w.WriteStringValue(LinkTitles.Legible(text));
+            break;
+        case "clean_keywords":
+            var words = Search.CleanKeywords(Texts(o, "words"));
+            result = w =>
+            {
+                w.WriteStartArray();
+                foreach (var word in words) w.WriteStringValue(word);
+                w.WriteEndArray();
+            };
+            break;
+        case "find" when WireJson.Str(o, "word") is { } looked:
+            result = w => w.WriteStringValue(Search.Find(looked, text));
+            break;
+        case "rank" when WireJson.Str(o, "query") is { } query:
+            var rank = Search.Rank(query, Texts(o, "keywords"), Texts(o, "fields"));
+            result = w => { if (rank is { } fits) w.WriteNumberValue(fits); else w.WriteNullValue(); };
             break;
     }
     if (result is null) Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "vector needs fn and its arguments"); });

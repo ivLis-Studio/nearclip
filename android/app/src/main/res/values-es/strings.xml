@@ -53,7 +53,6 @@
     <string name="notification_shizuku_off">Shizuku está desactivado</string>
     <string name="notification_paused_text">No se envía ni se recibe nada.</string>
     <string name="pair_prompt_notification">Comprueba que “%1$s” muestre %2$s.</string>
-    <string name="search_history">Buscar en el historial</string>
     <string name="clear_search">Borrar búsqueda</string>
     <string name="filter_all">Todo</string>
     <string name="filter_text">Texto</string>
@@ -492,7 +491,6 @@
     <string name="copy_clean">Copiar sin rastreo</string>
     <string name="copy_as">Copiar como</string>
     <string name="action_call">Llamar al %1$s</string>
-    <string name="action_call_on">Llamar con %1$s</string>
     <string name="action_email">Escribir a %1$s</string>
     <string name="action_maps">Abrir en Mapas</string>
     <string name="action_open">Abrir %1$s</string>
@@ -550,7 +548,6 @@
     <string name="check_old_version">%1$s tiene Nearclip %2$s</string>
     <string name="check_old_version_info">Actualízalo allí para usar todas las novedades.</string>
     <string name="fix_open_settings">Abrir Ajustes</string>
-    <string name="fix_allow">Permitir</string>
     <string name="fix_turn_on">Activar</string>
     <string name="fix_pair">Volver a vincular</string>
     <string name="setting_hide_capture">Ocultar Nearclip al compartir pantalla</string>
@@ -582,8 +579,6 @@
     <string name="folder_delete">Eliminar carpeta</string>
     <string name="folder_delete_info">Sus elementos siguen fijados.</string>
     <string name="folder_deleted">Carpeta eliminada</string>
-    <string name="setting_link_titles">Mostrar títulos de los enlaces</string>
-    <string name="setting_link_titles_info">Cuando copias un enlace en este dispositivo, Nearclip abre la página una vez para leer su título. No abre enlaces de inicio de sesión ni otros que quizá solo funcionen una vez.</string>
     <string name="qr_copy">Copiar contenido del código QR</string>
     <string name="qr_open">Abrir %1$s del código QR</string>
     <string name="qr_copied">Contenido del código QR copiado</string>
@@ -592,7 +587,6 @@
     <string name="retention_text">Conservar textos y enlaces</string>
     <string name="retention_images">Conservar imágenes</string>
     <string name="backup_title">Copia de seguridad</string>
-    <string name="backup_file">Copia de Nearclip</string>
     <string name="backup_info">Guarda el historial y los elementos fijados en un archivo protegido con contraseña.</string>
     <string name="backup_create">Crear copia…</string>
     <string name="backup_restore">Restaurar…</string>
@@ -637,7 +631,6 @@
     <string name="files_folder_info">Los archivos que envían otros dispositivos se guardan ahí enseguida.</string>
     <string name="files_folder_app">En Nearclip</string>
     <string name="files_folder_choose">Elegir una carpeta…</string>
-    <string name="files_folder_open">Abrir carpeta</string>
     <string name="files_folder_missing">No se puede guardar en %1$s. Los archivos nuevos se quedan en Nearclip hasta que vuelva a funcionar.</string>
     <string name="file_saved_to">Guardado en %1$s</string>
     <string name="receive_auto">Recibir archivos sin preguntar</string>
@@ -657,4 +650,15 @@
     <string name="setting_clear_sensitive_info">A los 3 minutos de copiarla, salvo que hayas copiado otra cosa.</string>
     <string name="file_open_failed">No se pudo abrir el archivo.</string>
     <string name="restore_incomplete">No se ha restaurado todo. Revisa el espacio disponible y vuelve a intentarlo.</string>
+    <string name="keywords_title">Palabras clave</string>
+    <string name="keywords_add">Añadir palabras clave…</string>
+    <string name="keywords_edit">Editar palabras clave…</string>
+    <string name="keywords_new">Nueva palabra clave</string>
+    <string name="keywords_full">Hasta %1$s palabras clave por elemento</string>
+    <string name="keywords_info">La búsqueda también encuentra el elemento por estas palabras en todos tus dispositivos. Queda fijado para que no se borre con el tiempo.</string>
+    <string name="keywords_remove">Quitar la palabra clave %1$s</string>
+    <string name="keywords_commas">Sepáralas con comas</string>
+    <string name="search_hint">Buscar texto o palabras clave</string>
+    <string name="setting_link_previews">Mostrar vista previa de los enlaces</string>
+    <string name="setting_link_previews_info">Cuando copias un enlace en este dispositivo, Nearclip abre la página una vez para obtener su título y su imagen. No abre enlaces de inicio de sesión ni otros que quizá solo funcionen una vez.</string>
 </resources>

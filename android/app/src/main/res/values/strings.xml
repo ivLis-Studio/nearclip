@@ -54,7 +54,6 @@
     <string name="notification_shizuku_off">Shizuku is off</string>
     <string name="notification_paused_text">Nothing is sent or received.</string>
     <string name="pair_prompt_notification">Make sure ‘%1$s’ shows %2$s.</string>
-    <string name="search_history">Search history</string>
     <string name="clear_search">Clear search</string>
     <string name="filter_all">All</string>
     <string name="filter_text">Text</string>
@@ -484,7 +483,6 @@
     <string name="copy_clean">Copy without tracking</string>
     <string name="copy_as">Copy as</string>
     <string name="action_call">Call %1$s</string>
-    <string name="action_call_on">Call with %1$s</string>
     <string name="action_email">Email %1$s</string>
     <string name="action_maps">Open in Maps</string>
     <string name="action_open">Open %1$s</string>
@@ -542,7 +540,6 @@
     <string name="check_old_version">%1$s has Nearclip %2$s</string>
     <string name="check_old_version_info">Update it there to use everything new.</string>
     <string name="fix_open_settings">Open Settings</string>
-    <string name="fix_allow">Allow</string>
     <string name="fix_turn_on">Turn on</string>
     <string name="fix_pair">Pair again</string>
     <string name="setting_hide_capture">Hide Nearclip in screen sharing</string>
@@ -574,8 +571,6 @@
     <string name="folder_delete">Delete folder</string>
     <string name="folder_delete_info">Its items stay pinned.</string>
     <string name="folder_deleted">Folder deleted</string>
-    <string name="setting_link_titles">Show titles of links</string>
-    <string name="setting_link_titles_info">When you copy a link on this device, Nearclip opens the page once to read its title. Sign-in links and others that may work only once are left alone.</string>
     <string name="qr_copy">Copy QR code content</string>
     <string name="qr_open">Open %1$s from the QR code</string>
     <string name="qr_copied">QR code content copied</string>
@@ -584,7 +579,6 @@
     <string name="retention_text">Keep text and links for</string>
     <string name="retention_images">Keep images for</string>
     <string name="backup_title">Backup</string>
-    <string name="backup_file">Nearclip backup</string>
     <string name="backup_info">Keeps history and pinned items in one file, locked with a password.</string>
     <string name="backup_create">Back up…</string>
     <string name="backup_restore">Restore…</string>
@@ -629,7 +623,6 @@
     <string name="files_folder_info">Files other devices send are saved there right away.</string>
     <string name="files_folder_app">In Nearclip</string>
     <string name="files_folder_choose">Choose a folder…</string>
-    <string name="files_folder_open">Open folder</string>
     <string name="files_folder_missing">Can’t save to %1$s. New files stay in Nearclip until it works again.</string>
     <string name="file_saved_to">Saved to %1$s</string>
     <string name="receive_auto">Receive files without asking</string>
@@ -649,4 +642,15 @@
     <string name="setting_clear_sensitive_info">3 minutes after copying, unless you copied something else.</string>
     <string name="file_open_failed">Couldn’t open the file.</string>
     <string name="restore_incomplete">Not everything was restored. Check the available storage, then try again.</string>
+    <string name="keywords_title">Keywords</string>
+    <string name="keywords_add">Add keywords…</string>
+    <string name="keywords_edit">Edit keywords…</string>
+    <string name="keywords_new">New keyword</string>
+    <string name="keywords_full">Up to %1$s keywords per item</string>
+    <string name="keywords_info">Search finds the item by these words too, on all your devices. It gets pinned so that it isn’t deleted over time.</string>
+    <string name="keywords_remove">Remove keyword %1$s</string>
+    <string name="keywords_commas">Separate them with commas</string>
+    <string name="search_hint">Search text or keywords</string>
+    <string name="setting_link_previews">Show previews of links</string>
+    <string name="setting_link_previews_info">When you copy a link on this device, Nearclip opens the page once for its title and picture. Sign-in links and others that may work only once are left alone.</string>
 </resources>

@@ -9,6 +9,7 @@ struct PendingBlob {
     var next: UInt32
     var pin: PinState? = nil
     var folder: FolderState? = nil
+    var keywords: KeywordState? = nil
     /// When its last piece came.
     var updated = Date()
 }
@@ -65,6 +66,11 @@ final class PeerSession: Hashable {
     var supportsFolders = false
     var supportsTitles = false
     var supportsRules = false
+    /// PROTOCOL.md §15: `keyword1`, `linkpic1`.
+    var supportsKeywords = false
+    var supportsLinkPictures = false
+    /// Links whose picture the peer lacks, until there is time for them.
+    var unpictured: [String] = []
     /// The peer's battery level, and the last one this device sent it (§13.3).
     var battery: BatteryStatus?
     var sentBattery: (status: BatteryStatus, at: Int64)?

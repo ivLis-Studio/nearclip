@@ -7,6 +7,9 @@ internal static partial class Native
 {
     public const int WM_DESTROY = 0x0002;
     public const int WM_SETTINGCHANGE = 0x001A;
+    public const int WM_GETMINMAXINFO = 0x0024;
+    public const int WM_NCDESTROY = 0x0082;
+    public const int WM_NCCALCSIZE = 0x0083;
     public const int WM_HOTKEY = 0x0312;
     public const int WM_CLIPBOARDUPDATE = 0x031D;
     public const int WM_RENDERFORMAT = 0x0305;
@@ -49,14 +52,13 @@ internal static partial class Native
     public const int WS_EX_NOACTIVATE = 0x08000000;
     public const int WS_EX_TOPMOST = 0x00000008;
     public const int GWL_EXSTYLE = -20;
-    public const int GWL_STYLE = -16;
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_SHOW = 5;
     public const int SW_RESTORE = 9;
 
     public static readonly IntPtr HWND_TOPMOST = new(-1);
-    public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_FRAMECHANGED = 0x0020, SWP_SHOWWINDOW = 0x0040;
 
     public const uint CF_UNICODETEXT = 13, CF_DIB = 8, CF_DIBV5 = 17, CF_HDROP = 15, CF_BITMAP = 2;
     public const uint GMEM_MOVEABLE = 0x0002;
@@ -262,6 +264,7 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr value);
@@ -278,6 +281,8 @@ internal static partial class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr LoadImage(IntPtr hinst, string lpszName, uint uType, int cx, int cy, uint fuLoad);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+    [DllImport("user32.dll", EntryPoint = "PrivateExtractIconsW", CharSet = CharSet.Unicode)]
+    public static extern uint PrivateExtractIcons(string file, int index, int width, int height, [Out] IntPtr[] icons, IntPtr ids, uint count, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
     [DllImport("user32.dll")] public static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
@@ -304,11 +309,17 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
 
-    public const uint EVENT_OBJECT_SHOW = 0x8002, WINEVENT_OUTOFCONTEXT = 0;
+    public const uint EVENT_SYSTEM_FOREGROUND = 0x0003, EVENT_SYSTEM_MINIMIZEEND = 0x0017, EVENT_OBJECT_SHOW = 0x8002, WINEVENT_OUTOFCONTEXT = 0;
     public const uint GA_ROOT = 2;
     public const uint WDA_NONE = 0, WDA_MONITOR = 0x01, WDA_EXCLUDEFROMCAPTURE = 0x11;
 
-    public const uint MONITOR_DEFAULTTONEAREST = 2;
+    public delegate IntPtr SubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, nuint id, nuint data);
+
+    [DllImport("comctl32.dll")] public static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc proc, nuint id, nuint data);
+    [DllImport("comctl32.dll")] public static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc proc, nuint id);
+    [DllImport("comctl32.dll")] public static extern IntPtr DefSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    public const uint MONITOR_DEFAULTTONULL = 0, MONITOR_DEFAULTTONEAREST = 2;
     public const uint IMAGE_ICON = 1;
     public const uint LR_LOADFROMFILE = 0x10;
     public const int SM_CXSMICON = 49;
@@ -322,7 +333,7 @@ internal static partial class Native
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint DragQueryFile(IntPtr hDrop, uint iFile, [Out] char[]? lpszFile, uint cch);
 
     public const int VK_LBUTTON = 0x01, VK_RBUTTON = 0x02;
-    public const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_INSERT = 0x2D, VK_LWIN = 0x5B, VK_RWIN = 0x5C;
+    public const int VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_INSERT = 0x2D, VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_NUMPAD1 = 0x61;
 
     /// <summary>Whether a mouse button is down, whatever the mouse is over.</summary>
     public static bool MouseButtonDown() => GetAsyncKeyState(VK_LBUTTON) < 0 || GetAsyncKeyState(VK_RBUTTON) < 0;
@@ -389,11 +400,17 @@ internal static partial class Native
     // dwmapi / uxtheme --------------------------------------------------------------------------------------
 
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    /// <param name="margins">The four sides: left, right, top and bottom, in this order.</param>
+    [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref RECT margins);
+    public const int DWMWA_NCRENDERING_POLICY = 2, DWMNCRP_ENABLED = 2;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-    public const int DWMWA_BORDER_COLOR = 34;
+    public const int DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+    public const int DWMWCP_DONOTROUND = 1;
     public const int DWMWCP_ROUND = 2;
     public const int DWMWCP_ROUNDSMALL = 3;
+
+    [DllImport("dwmapi.dll")] public static extern int DwmFlush();
 
     [DllImport("uxtheme.dll", EntryPoint = "#135")] public static extern int SetPreferredAppMode(int mode);
     [DllImport("uxtheme.dll", EntryPoint = "#136")] public static extern void FlushMenuThemes();
@@ -415,6 +432,18 @@ internal static partial class Native
             return QueryFullProcessImageName(h, 0, buf, ref size) ? new string(buf, 0, (int)size) : null;
         }
         finally { CloseHandle(h); }
+    }
+
+    public static uint ProcessOf(IntPtr hWnd)
+    {
+        GetWindowThreadProcessId(hWnd, out var process);
+        return process;
+    }
+
+    public static string ClassOf(IntPtr hWnd)
+    {
+        var name = new char[64];
+        return new string(name, 0, GetClassName(hWnd, name, name.Length));
     }
 
     public static MONITORINFO MonitorInfoFor(POINT pt)
@@ -443,8 +472,7 @@ internal static partial class Native
     /// from Nearclip on their way there, and does not tell Nearclip what the user presses in it.</summary>
     public static bool HasMoreRights(IntPtr hWnd)
     {
-        GetWindowThreadProcessId(hWnd, out var pid);
-        var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, ProcessOf(hWnd));
         if (process == IntPtr.Zero) return true;
         try { return !(LevelOf(process) <= LevelOf(GetCurrentProcess())); }
         finally { CloseHandle(process); }

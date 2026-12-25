@@ -34,6 +34,8 @@ interface Store {
     fun readFile(name: String): ByteArray = file(name).readBytes()
     fun writeFile(name: String, data: ByteArray) { file(name).writeBytes(data) }
     fun hasFile(name: String): Boolean = file(name).isFile
+    /** The names of all side files. */
+    fun files(): List<String>
 
     fun delete(name: String)
 
@@ -117,6 +119,7 @@ class FileStore(
         File(tmp, name).delete()
     }
     override fun hasFile(name: String): Boolean = File(blobs, name).isFile
+    override fun files(): List<String> = blobs.list()?.toList().orEmpty()
     @Synchronized
     override fun file(name: String): File {
         val view = File(tmp, name)

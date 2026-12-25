@@ -35,8 +35,6 @@ import kotlin.test.assertTrue
 
 /** What a device of the group can send although none should: it must not end, block or fill this one. */
 class HostileTest : EngineTest() {
-    private fun RawPeer.connected(): RawPeer = also { next("inv") }
-
     private fun List<JsonObject>.deletions(): Map<String, Long> =
         filter { it.str("t") == "del" }.flatMap { it.arr("items")?.objects().orEmpty() }.associate { it.str("id")!! to it.long("ts")!! }
 
@@ -140,7 +138,7 @@ class HostileTest : EngineTest() {
         assertTrue(entries.size == 3 && entries.all { it.long("ageMs")!! in 0..System.currentTimeMillis() })
     }
 
-    /** A code is nothing else, a snippet is never sensitive, and what cannot be pinned is in no folder (§12.4, §14.3). */
+    /** A code is nothing else, a snippet is never sensitive, and what cannot be pinned has neither folder nor keywords (§12.4, §14.3, §15.2). */
     @Test
     fun aClipThatSaysItIsTwoThingsIsOne() {
         val a = Node("Phone")
@@ -156,6 +154,7 @@ class HostileTest : EngineTest() {
                 put("t", "clip"); put("live", false); put("ageMs", 0)
                 putJsonObject("pin") { put("pinned", true); put("ts", 5) }
                 putJsonObject("folder") { put("name", "Work"); put("ts", 5) }
+                putJsonObject("keywords") { putJsonArray("words") { add(JsonPrimitive("job")) }; put("ts", 5) }
                 putJsonObject("clip") {
                     put("id", id); put("ts", System.currentTimeMillis()); put("src", peer.id); put("kind", "text"); put("text", "1234"); put("sensitive", "card")
                     flags.forEach { put(it, true) }
@@ -168,10 +167,10 @@ class HostileTest : EngineTest() {
         val card = send()
         peer.send(folder(card, "Home", 6))
         peer.drain()
-        fun look(id: String) = a.history().single { it.id == id }.let { listOf(it.snippet, it.isSensitive, it.isCode, it.pinned, it.folder) }
-        assertEquals(listOf(true, false, false, true, "Work"), look(snippet))
-        assertEquals(listOf(false, false, true, false, ""), look(code))
-        assertEquals(listOf(false, true, false, false, ""), look(card))
+        fun look(id: String) = a.history().single { it.id == id }.let { listOf(it.snippet, it.isSensitive, it.isCode, it.pinned, it.folder, it.keywords.size) }
+        assertEquals(listOf(true, false, false, true, "Work", 1), look(snippet))
+        assertEquals(listOf(false, false, true, false, "", 0), look(code))
+        assertEquals(listOf(false, true, false, false, "", 0), look(card))
     }
 
     /** An age is cut to 30 days (§6.1), so what is older looks as if it had just reached them. It does not come back that way. */

@@ -1,7 +1,11 @@
 import XCTest
 @testable import NearclipKit
 
-/// PROTOCOL.md §14.4: which links are opened, and the title of a page.
+private extension LinkTitles {
+    static func pageTitle(_ page: Data, contentType: String) -> String { Self.page(page, contentType: contentType).title }
+}
+
+/// PROTOCOL.md §14.4 and §15.3: which links are opened, and the title and the picture of a page.
 final class LinkTitlesTests: XCTestCase {
     func testLinkVectors() throws {
         for c in try XCTUnwrap(specVectors("link-titles.json")["links"] as? [[String: Any]]) {
@@ -22,10 +26,26 @@ final class LinkTitlesTests: XCTestCase {
     }
 
     func testPageVectors() throws {
-        for c in try XCTUnwrap(specVectors("link-titles.json")["pages"] as? [[String: Any]]) {
+        let vectors = try specVectors("link-titles.json"), address = try XCTUnwrap(vectors["page"] as? String)
+        for c in try XCTUnwrap(vectors["pages"] as? [[String: Any]]) {
             let page = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(c["body"] as? String))), type = try XCTUnwrap(c["type"] as? String)
             XCTAssertEqual(LinkTitles.pageTitle(page, contentType: type), c["title"] as? String, String(decoding: page.prefix(120), as: UTF8.self))
+            XCTAssertEqual(LinkTitles.page(page, contentType: type).picture(from: address), c["picture"] as? String, String(decoding: page.prefix(120), as: UTF8.self))
         }
+        for c in try XCTUnwrap(vectors["pictures"] as? [[String: Any]]) {
+            let value = try XCTUnwrap(c["in"] as? String)
+            XCTAssertEqual(LinkTitles.pictureAddress(value, on: address), c["out"] as? String, value.debugDescription)
+        }
+        for c in try XCTUnwrap(vectors["addresses"] as? [[String: Any]]) {
+            XCTAssertEqual(LinkTitles.legible(try XCTUnwrap(c["in"] as? String)), c["out"] as? String)
+        }
+    }
+
+    func testReadingEndsWithTitleAndPicture() {
+        func isComplete(_ page: String) -> Bool { LinkTitles.page(Data(page.utf8), contentType: "text/html").isComplete }
+        XCTAssertTrue(isComplete("<meta property=og:title content=T><meta property=og:image content=/a.png>"))
+        XCTAssertFalse(isComplete("<title>T</title><meta property=og:image content=/a.png>"), "a better title may follow")
+        XCTAssertFalse(isComplete("<meta property=og:title content=T><meta property=og:ima"))
     }
 
     /// A page is cut off somewhere, often within a character, and some have a bad byte. That must not cost the title.

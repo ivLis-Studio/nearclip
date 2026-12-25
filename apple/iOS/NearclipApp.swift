@@ -69,6 +69,7 @@ final class AppEnvironment {
     /// A verification code from another device, offered with "Copy it?" (PROTOCOL.md §6.7).
     private(set) var codeOffer: StoredClip?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var sentTask: Task<Void, Never>?
     @ObservationIgnored private var codeOfferTask: Task<Void, Never>?
     @ObservationIgnored private var lastForwarded: (code: String, at: Date)?
     @ObservationIgnored private var pauseTask: Task<Void, Never>?
@@ -92,7 +93,7 @@ final class AppEnvironment {
         func makeNode(_ store: SecretStore) throws -> NearclipNode {
             try NearclipNode(config: .init(stateDirectory: dir, deviceName: IOSSystem.defaultName, platform: "ios",
                                            model: IOSSystem.model, appVersion: IOSSystem.appVersion, port: 45821,
-                                           bonjour: true, secretStore: store, tailnet: tailnet))
+                                           bonjour: true, secretStore: store, tailnet: tailnet, liveRetry: 60_000))
         }
         let node: NearclipNode
         if let n = try? makeNode(KeychainSecretStore()) {
@@ -499,11 +500,17 @@ final class AppEnvironment {
     }
 
     private func confirmSent() {
-        let n = model.connectedCount
-        if n == 0 {
-            show(Toast(text: String(localized: "Saved — it syncs when your devices are nearby"), symbol: "clock.arrow.circlepath", tint: .secondary))
-        } else {
-            show(Toast(text: n == 1 ? String(localized: "Queued for 1 device") : String(localized: "Queued for \(n) devices"), symbol: "paperplane.fill"))
+        sentTask?.cancel()
+        sentTask = Task { [weak self] in
+            // When Nearclip has just opened, the other devices are only about to connect.
+            for _ in 0..<12 where self?.model.connectedCount == 0 { try? await Task.sleep(for: .milliseconds(250)) }
+            guard !Task.isCancelled, let self else { return }
+            let n = self.model.connectedCount
+            if n == 0 {
+                self.show(Toast(text: String(localized: "Saved — it syncs when your devices are nearby"), symbol: "clock.arrow.circlepath", tint: .secondary))
+            } else {
+                self.show(Toast(text: n == 1 ? String(localized: "Queued for 1 device") : String(localized: "Queued for \(n) devices"), symbol: "paperplane.fill"))
+            }
         }
     }
 

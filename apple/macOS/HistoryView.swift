@@ -9,12 +9,14 @@ struct HistoryView: View {
     let queue: PasteQueueController
     let shortcuts: Shortcuts
     let actions: PanelActions
-    @FocusState private var searchFocused: Bool
     @State private var dropTargeted = false
+    static let searchHint = String(localized: "Search text or keywords")
 
     var body: some View {
-        // App lock (DESIGN.md §7.3): nothing of the history shows until the user unlocks.
-        if model.locked {
+        // Along the bottom of the screen there is another view. App lock (DESIGN.md §7.3): nothing of the history shows until the user unlocks.
+        if state.isBar {
+            EmptyView()
+        } else if model.locked {
             LockedView(model: model)
                 .frame(width: HistoryPanelController.size.width, height: HistoryPanelController.size.height)
         } else {
@@ -25,24 +27,37 @@ struct HistoryView: View {
     private var history: some View {
         let sections = state.sections(model)
         return VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
-            searchField
-                .padding(.horizontal, 12)
-            if model.scope.isActive {
-                HStack(spacing: 6) { HistoryScopeChips(model: model) }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .transition(.opacity)
+            ZStack(alignment: .top) {
+                // They stay where they are, so that the search field can have the cursor again at once.
+                VStack(spacing: 0) {
+                    header
+                        .padding(.horizontal, 14)
+                        .padding(.top, 12)
+                        .padding(.bottom, 10)
+                    HistorySearchField(model: model, state: state)
+                        .padding(.horizontal, 12)
+                    if model.scope.isActive {
+                        HStack(spacing: 6) { HistoryScopeChips(model: model) }
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 8)
+                            .transition(.opacity)
+                    }
+                    filterBar
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        .padding(.bottom, 8)
+                }
+                .opacity(state.keywords == nil ? 1 : 0)
+                .allowsHitTesting(state.keywords == nil)
+                .accessibilityHidden(state.keywords != nil)
+                if let draft = state.keywords {
+                    KeywordEditor(model: model, draft: draft, isNarrow: true, close: actions.closeKeywords)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                }
             }
-            filterBar
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
             PanelBanners(model: model, openToken: state.openToken, settings: actions.settings)
             Divider().opacity(0.5)
             if sections.isEmpty {
@@ -53,7 +68,7 @@ struct HistoryView: View {
             }
             Divider().opacity(0.5)
             VStack(spacing: 8) {
-                if let deletion = model.pendingDeletion { undoBar(deletion) }
+                if let deletion = model.pendingDeletion { UndoBar(model: model, deletion: deletion) }
                 if state.picked != nil {
                     PickBar(model: model, state: state, actions: actions)
                 } else if model.pendingDeletion == nil {
@@ -67,92 +82,14 @@ struct HistoryView: View {
         .overlay {
             if dropTargeted { DropOverlay() }
         }
-        .overlay {
-            if let editing = state.snippetEditor {
-                snippetEditor(editing)
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            }
-        }
-        .overlay {
-            if let item = state.shortcutItem {
-                dialog(ItemShortcutEditor(shortcuts: shortcuts, item: item) { state.shortcutItem = nil })
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            }
-        }
-        .overlay {
-            if let naming = state.naming {
-                dialog(FolderNameEditor(model: model, naming: naming, saved: state.endPicking) { state.naming = nil })
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            }
-        }
-        .overlay {
-            if let text = state.qrText {
-                qrCode(text)
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            }
-        }
+        .overlay(alignment: .top) { PanelDialogs(model: model, state: state, shortcuts: shortcuts).padding(.top, state.qrText == nil ? 40 : 0) }
         // Text, images and files dropped here are sent like a new copy; files as a copied batch (DESIGN.md §7.1).
         .onDrop(of: [.fileURL, .image, .plainText, .url], isTargeted: $dropTargeted) { providers in
             Task { if let dropped = await Dropped.load(providers) { model.send(dropped) } }
             return true
         }
-        .animation(.easeOut(duration: 0.15), value: state.snippetEditor)
-        .animation(.easeOut(duration: 0.15), value: state.shortcutItem)
-        .animation(.easeOut(duration: 0.15), value: state.naming)
-        .animation(.easeOut(duration: 0.15), value: state.qrText)
         .animation(.easeOut(duration: 0.15), value: model.scope)
-        .onChange(of: state.focusToken) { _, _ in searchFocused = true }
-        .onChange(of: state.hasDialog) { _, open in if !open { searchFocused = true } }
-        .onChange(of: state.query) { _, _ in state.selection = state.flat(model).first?.id }
-        .onChange(of: state.filter) { _, _ in state.selection = state.flat(model).first?.id }
-        .onChange(of: model.scope) { _, _ in state.selection = state.flat(model).first?.id }
-        .onChange(of: PanelState.stops(sections)) { old, new in
-            // The selected row is gone: the one that takes its place is next, also for deleting several in a row.
-            guard let i = old.firstIndex(where: { $0 == state.selection }), !new.contains(old[i]) else { return }
-            state.selection = new.isEmpty ? nil : new[min(i, new.count - 1)]
-        }
-        .onChange(of: model.pendingDeletion) { _, deletion in
-            if let deletion { AccessibilityNotification.Announcement(deletion.text).post() }
-        }
-    }
-
-    private func snippetEditor(_ editing: PanelState.SnippetEditing) -> some View {
-        var item: ClipItem?
-        if case .edit(let i) = editing { item = i }
-        return dialog(SnippetEditor(model: model, editing: item) { state.snippetEditor = nil }.frame(height: 330))
-    }
-
-    /// Something to fill in, over the list.
-    private func dialog(_ content: some View) -> some View {
-        content
-            .background(.regularMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-            .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
-            .padding(10)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .padding(.top, 40)
-    }
-
-    /// A click anywhere closes it.
-    private func qrCode(_ text: String) -> some View {
-        ZStack(alignment: .topTrailing) {
-            ClipQRCode(text: text, size: 284)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button { state.qrText = nil } label: {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.tertiary)
-            }
-            .buttonStyle(.plain)
-            .padding(12)
-            .accessibilityLabel(Text("Close"))
-        }
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-        .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
-        .padding(10)
-        .contentShape(Rectangle())
-        .onTapGesture { state.qrText = nil }
+        .modifier(SelectionKeeper(model: model, state: state, stops: PanelState.stops(sections)))
     }
 
     // MARK: Header
@@ -177,80 +114,21 @@ struct HistoryView: View {
             .buttonStyle(.plain)
             .help("Transfers")
             .accessibilityLabel("Transfers")
-            Menu {
-                Button("Add Device…", systemImage: "plus") { actions.addDevice() }
-                Toggle("Paste in order", systemImage: "list.number", isOn: Binding(get: { queue.isOpen }, set: { _ in actions.toggleQueue() }))
-                if model.settings.paused {
-                    Button("Resume Syncing", systemImage: "play.circle") { model.setPaused(false) }
-                } else {
-                    Menu("Pause Syncing", systemImage: "pause.circle") { PauseChoices(model: model) }
-                }
-                Divider()
-                Button("Settings…", systemImage: "gearshape") { actions.settings(.general) }
-                Button("Quit Nearclip", systemImage: "power") { NSApp.terminate(nil) }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel(Text("More"))
+            Button { actions.settings(.window) } label: { Image(systemName: "gearshape").font(.system(size: 14)).foregroundStyle(.secondary) }
+                .buttonStyle(.plain)
+                .help(Text("Settings"))
+                .accessibilityLabel(Text("Settings"))
+                .accessibilityIdentifier("history.settings")
+            MoreMenu(model: model, queue: queue, actions: actions)
         }
     }
 
     // MARK: Search & filters
 
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-            TextField("Search history", text: $state.query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($searchFocused)
-            if !state.query.isEmpty {
-                Button {
-                    state.query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Clear search"))
-            }
-            HistoryScopeButton(model: model)
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .font(.system(size: 14))
-                .fixedSize()
-                .help(Text("Filter by device and date"))
-        }
-        .padding(.horizontal, 9)
-        .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(searchFocused ? 0.12 : 0.05)))
-    }
-
     private var filterBar: some View {
         HStack(spacing: 4) {
             ForEach(HistoryFilter.allCases) { f in
-                let on = state.filter == f
-                Button {
-                    withAnimation(.easeOut(duration: 0.15)) { state.filter = f }
-                } label: {
-                    Text(f.title)
-                        .font(.system(size: 12, weight: on ? .semibold : .regular))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .foregroundStyle(on ? Brand.iris : Color.secondary)
-                        .background(Capsule().fill(on ? Brand.iris.opacity(0.14) : Color.clear))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
+                FilterButton(title: f.title, isOn: state.filter == f) { withAnimation(.easeOut(duration: 0.15)) { state.filter = f } }
             }
             Spacer(minLength: 0)
         }
@@ -298,7 +176,7 @@ struct HistoryView: View {
                         case .folder(let folder, let id):
                             FolderRow(model: model, state: state, folder: folder, id: id)
                         case .row(let item, let place, let inFolder):
-                            ClipRow(model: model, state: state, item: item, place: place, shortcuts: shortcuts, actions: actions.menu, onTap: { tapped(item) })
+                            ClipRow(model: model, state: state, item: item, place: place, shortcuts: shortcuts, actions: actions)
                                 .padding(.leading, inFolder ? 14 : 0)
                         }
                     }
@@ -329,19 +207,6 @@ struct HistoryView: View {
         .padding(.bottom, 4)
     }
 
-    /// A click copies. ⌘-click picks items and ⇧-click extends the choice, and once something is picked every click
-    /// picks (DESIGN.md §8.2).
-    private func tapped(_ item: ClipItem) {
-        let flags = NSEvent.modifierFlags
-        if flags.contains(.shift) {
-            state.extendPick(to: item, model)
-        } else if flags.contains(.command) || state.picked != nil {
-            state.togglePick(item, model)
-        } else {
-            actions.menu.copy(item)
-        }
-    }
-
     /// "New snippet" in the Pinned section and filter (DESIGN.md §7.1).
     private var newSnippetButton: some View {
         Button {
@@ -356,7 +221,7 @@ struct HistoryView: View {
     }
 
     private var emptyState: some View {
-        let filtered = !state.query.isEmpty || state.filter != .all || model.scope.isActive
+        let filtered = !state.typed.isEmpty || state.filter != .all || model.scope.isActive
         return VStack(spacing: 8) {
             Image(systemName: filtered ? "magnifyingglass" : "doc.on.clipboard")
                 .font(.system(size: 30, weight: .light))
@@ -382,7 +247,7 @@ struct HistoryView: View {
                 Button("Clear filters") { model.scope = HistoryScope() }
                     .padding(.top, 8)
                     .accessibilityIdentifier("history.scope.clear")
-            } else if state.filter == .pinned && state.query.isEmpty {
+            } else if state.filter == .pinned && state.typed.isEmpty {
                 newSnippetButton
                     .padding(.top, 8)
             }
@@ -392,39 +257,9 @@ struct HistoryView: View {
 
     // MARK: Footer
 
-    /// "3 deleted" with Undo, for as long as the deletion can be taken back (DESIGN.md §9.9).
-    private func undoBar(_ deletion: PendingDeletion) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: deletion.folder == nil ? "trash" : "folder")
-                .font(.system(size: 11))
-            Text(verbatim: deletion.text)
-                .font(.system(size: 11.5))
-            Spacer()
-            Button { model.undoDeletion() } label: {
-                HStack(spacing: 6) {
-                    Text("Undo").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Brand.iris)
-                    Text(verbatim: "⌘Z").font(.system(size: 11, design: .rounded)).foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Undo"))
-            .accessibilityIdentifier("deletion.undo")
-        }
-        .foregroundStyle(.secondary)
-        // As high as the footer it stands in for.
-        .frame(minHeight: 16)
-    }
-
     private var footer: some View {
-        let paused = model.settings.paused
-        let color: Color = paused ? Brand.warning : (model.connectedCount > 0 ? Brand.online : Color.secondary.opacity(0.6))
-        return HStack(spacing: 7) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(model.statusLine)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        HStack(spacing: 7) {
+            SyncStatus(model: model)
             Spacer()
             Button {
                 actions.addDevice()
@@ -435,7 +270,7 @@ struct HistoryView: View {
             .buttonStyle(.borderless)
             .help(Text("Add Device…"))
             .accessibilityLabel(Text("Add Device"))
-            if paused {
+            if model.settings.paused {
                 Button {
                     model.setPaused(false)
                 } label: {
@@ -467,7 +302,7 @@ struct HistoryView: View {
 
 /// Replaces the footer while items are being picked: how many, a folder for them, Delete, "Copy together" and "Paste in order"
 /// (DESIGN.md §8.2, §9.1, §9.5).
-private struct PickBar: View {
+struct PickBar: View {
     let model: AppModel
     let state: PanelState
     let actions: PanelActions
@@ -503,7 +338,8 @@ private struct PickBar: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .fixedSize()
-        Spacer(minLength: 4)
+        // Along the bottom of the screen they stand together.
+        if !state.isBar { Spacer(minLength: 4) }
         FolderMenu(model: model, items: items, newFolder: actions.menu.newFolder, moved: state.endPicking)
             .labelStyle(.iconOnly)
             .menuIndicator(.hidden)
@@ -583,8 +419,7 @@ struct ClipRow: View {
     /// Among all rows, for the ⌘1–⌘9 hints.
     let place: Int
     let shortcuts: Shortcuts
-    let actions: ClipMenuActions
-    let onTap: () -> Void
+    let actions: PanelActions
     @State private var hovering = false
 
     /// Items are being picked, and which one this is: "Copy together" and "Paste in order" keep the order (DESIGN.md §9.1).
@@ -597,7 +432,6 @@ struct ClipRow: View {
         let masked = model.isMasked(item)
         HStack(spacing: 10) {
             leading(content, sc)
-                .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 3) {
                 if masked {
                     // Sensitive text stays masked until it is shown (DESIGN.md §7.1).
@@ -607,39 +441,9 @@ struct ClipRow: View {
                 } else {
                     title(content, sc)
                 }
-                HStack(spacing: 4) {
-                    Image(systemName: model.sourceSymbol(sc))
-                        .font(.system(size: 9.5))
-                    Text(verbatim: model.sourceName(sc))
-                        .lineLimit(1)
-                        .layoutPriority(2)
-                    // The first to be shortened when the line is too long (DESIGN.md §9.6).
-                    if let app = sc.clip.app {
-                        Text(verbatim: "·").fixedSize()
-                        Text(verbatim: app)
-                            .lineLimit(1)
-                    }
-                    Text(verbatim: "·").fixedSize()
-                    Text(verbatim: Format.relative(sc.orderingTs))
-                        .lineLimit(1)
-                        .layoutPriority(3)
-                    // The results of a search are not in their folders.
-                    if !state.query.isEmpty, let folder = item.folder {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(Brand.iris)
-                        Text(verbatim: folder)
-                            .lineLimit(1)
-                            .layoutPriority(1)
-                    } else if item.pinned {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(Brand.iris)
-                    }
-                    if sc.clip.isSnippet { SnippetTag() }
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                caption
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                 if sc.clip.isSensitive { SensitiveCountdown(clip: sc, font: .system(size: 11)) }
                 ClipReceiptLabels(item: item, model: model)
             }
@@ -652,53 +456,85 @@ struct ClipRow: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(state.selection == item.id ? Brand.iris.opacity(0.15) : (hovering ? Color.primary.opacity(0.05) : Color.clear))
         )
+        .overlay { if let said = state.said, said.id == item.id { SaidMark(said: said, isSmall: true).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) } }
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onHover { hovering = $0 }
-        .onTapGesture(perform: onTap)
+        .onTapGesture { clicked(item, state, model, actions) }
         .onDrag { model.dragProvider(item) }
         .contextMenu {
-            ClipMenu(model: model, item: item, actions: actions) { ItemShortcutMenu(shortcuts: shortcuts, item: item) { state.shortcutItem = $0 } }
+            ClipMenu(model: model, item: item, actions: actions.menu) { ItemShortcutMenu(shortcuts: shortcuts, item: item) { state.shortcutItem = $0 } }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(pick == nil ? [] : .isSelected)
-        .accessibilityAction { onTap() }
+        .accessibilityAction { clicked(item, state, model, actions) }
+        .accessibilityAction(named: Text("Keywords")) { actions.menu.editKeywords(item) }
         .accessibilityValue(Text(verbatim: pick.map(String.init) ?? ""))
         .accessibilityHint(picking ? Text("Select") : Text("Copies to the clipboard"))
     }
 
+    /// Device · app · time, then the folder or the pin and the keywords. Of these at least one shows: the app goes first, then the sign for a snippet
+    /// and then the end of the device's name.
     @ViewBuilder
-    private func leading(_ content: ClipContent, _ sc: StoredClip) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        switch content {
-        case _ where sc.clip.isSensitive:
-            symbolTile("lock.fill", tint: Brand.warning)
-        case .image:
-            if let img = Thumbnails.shared.image(id: sc.id, url: model.node.blobURL(for: sc.id)) {
-                Image(nsImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 36, height: 36)
-                    .clipShape(shape)
-                    .overlay(shape.strokeBorder(Color.primary.opacity(0.1)))
-            } else {
-                symbolTile("photo", tint: .secondary)
+    private var caption: some View {
+        if item.keywords.isEmpty {
+            line(app: true, words: 0)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                line(app: true, words: 3).fixedSize()
+                line(app: false, words: 3).fixedSize()
+                line(app: false, words: 2).fixedSize()
+                line(app: false, words: 1).fixedSize()
+                line(app: false, words: 1, tag: false)
             }
-        case .link:
-            symbolTile("link", tint: Brand.iris)
-        case .color(let hex):
-            shape.fill(Format.color(hex) ?? .gray)
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.15)))
-                .padding(4)
-        case .text:
-            symbolTile("text.alignleft", tint: .secondary)
         }
     }
 
-    private func symbolTile(_ symbol: String, tint: Color) -> some View {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(tint == Brand.iris || tint == Brand.warning ? tint.opacity(0.12) : Color.primary.opacity(0.06))
-            .overlay(Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(tint))
+    private func line(app: Bool, words: Int, tag: Bool = true) -> some View {
+        let sc = item.clip
+        return HStack(spacing: 4) {
+            Image(systemName: model.sourceSymbol(sc))
+                .font(.system(size: 9.5))
+            Text(verbatim: model.sourceName(sc))
+                .lineLimit(1)
+                .layoutPriority(2)
+            if app, let app = sc.clip.app { AppName(name: app, dot: .leading) }
+            Text(verbatim: "·").fixedSize()
+            Text(verbatim: Format.relative(sc.orderingTs))
+                .lineLimit(1)
+                .layoutPriority(3)
+            // The results of a search are not in their folders.
+            if !state.typed.isEmpty, let folder = item.folder {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(Brand.iris)
+                Text(verbatim: folder)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            } else if item.pinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(Brand.iris)
+            }
+            if words > 0 { KeywordLabels(words: item.keywords, query: state.typed, count: words).layoutPriority(4) }
+            if tag, sc.clip.isSnippet { SnippetTag() }
+        }
+    }
+
+    @ViewBuilder
+    private func leading(_ content: ClipContent, _ sc: StoredClip) -> some View {
+        let picture = LinkPicture.of(sc, in: model, side: 200)
+        Tile(model: model, sc: sc, content: content, picture: picture)
+            // A picture of a page is mostly twice as wide as high.
+            .frame(width: picture?.isWide == true ? 58 : 36, height: 36)
+    }
+
+    /// Judged by the beginning, which is enough and quick for a text of any length.
+    static func looksLikeCode(_ t: String) -> Bool {
+        let lines = t.prefix(4000).split(whereSeparator: \.isNewline)
+        guard lines.count > 1 else { return false }
+        let codeish = lines.prefix(6).filter { $0.hasPrefix("  ") || $0.hasPrefix("\t") || $0.hasSuffix("{") || $0.hasSuffix(";") || $0.hasSuffix(")") }
+        return codeish.count >= 2
     }
 
     @ViewBuilder
@@ -711,7 +547,7 @@ struct ClipRow: View {
                 .lineLimit(2)
                 .truncationMode(.tail)
         case .link(let url):
-            let host = url.host() ?? url.absoluteString, path = url.path().count > 1 ? url.path() : ""
+            let (host, path) = url.legible
             if let title = sc.title {
                 Text(verbatim: title)
                     .font(.system(size: 13, weight: .semibold))
@@ -732,7 +568,7 @@ struct ClipRow: View {
                 .font(.system(size: 13, design: .monospaced))
                 .lineLimit(1)
         case .image:
-            if let found = model.foundInImage(item, query: state.query) {
+            if let found = model.foundInImage(item, query: state.typed) {
                 Text("In the image: \(found)")
                     .font(.system(size: 13))
                     .lineLimit(2)
@@ -743,14 +579,6 @@ struct ClipRow: View {
                     .lineLimit(1)
             }
         }
-    }
-
-    /// Judged by the beginning, which is enough and quick for a text of any length.
-    static func looksLikeCode(_ t: String) -> Bool {
-        let lines = t.prefix(4000).split(whereSeparator: \.isNewline)
-        guard lines.count > 1 else { return false }
-        let codeish = lines.prefix(6).filter { $0.hasPrefix("  ") || $0.hasPrefix("\t") || $0.hasSuffix("{") || $0.hasSuffix(";") || $0.hasSuffix(")") }
-        return codeish.count >= 2
     }
 
     @ViewBuilder
@@ -806,7 +634,7 @@ struct ClipRow: View {
 }
 
 /// The number of a picked item, or an empty circle.
-private struct PickMark: View {
+struct PickMark: View {
     let pick: Int?
 
     var body: some View {

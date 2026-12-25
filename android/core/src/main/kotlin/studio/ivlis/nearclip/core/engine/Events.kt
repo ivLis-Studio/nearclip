@@ -116,6 +116,10 @@ sealed class EngineEvent {
     data class FolderChanged(val id: String, val name: String) : EngineEvent()
     /** The title of a link was stored, from here or from another device (PROTOCOL §14.4). */
     data class TitleStored(val id: String, val title: String) : EngineEvent()
+    /** The keywords of a stored clip changed, here or on another device (PROTOCOL §15.2). */
+    data class KeywordsChanged(val id: String, val words: List<String>) : EngineEvent()
+    /** The picture of a link was stored, from here or from another device (PROTOCOL §15.3): [sha] is the SHA-256 of the JPEG. */
+    data class LinkPictureStored(val id: String, val sha: String) : EngineEvent()
     /** What the devices of the group get changed, here or on another device (PROTOCOL §14.5): all rules that are kept now. */
     data class RulesChanged(val rules: List<RuleItem>) : EngineEvent()
     data class MembersChanged(val members: List<MemberRecord>) : EngineEvent()

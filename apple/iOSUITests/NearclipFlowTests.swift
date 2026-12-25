@@ -33,15 +33,20 @@ final class NearclipFlowTests: XCTestCase {
     /// pasted what, can lie over the place for some seconds.
     private func tap(_ element: XCUIElement, every seconds: TimeInterval = 6, until isDone: () -> Bool, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 10), "there is nothing to touch", line: line)
+        if !answers(element, every: seconds, until: isDone) { XCTFail("the touch has no effect", line: line) }
+    }
+
+    /// Whether touching it, again if need be, does what it is for.
+    private func answers(_ element: XCUIElement, every seconds: TimeInterval = 6, until isDone: () -> Bool) -> Bool {
         for _ in 0..<4 {
             if element.exists, element.isHittable { element.tap() }
             let end = Date().addingTimeInterval(seconds)
             while Date() < end {
-                if isDone() { return }
+                if isDone() { return true }
                 usleep(200_000)
             }
         }
-        XCTFail("the touch has no effect", line: line)
+        return false
     }
 
     /// Touches the button that closes what it is in.
@@ -323,6 +328,9 @@ final class NearclipFlowTests: XCTestCase {
         XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: state), object: element)], timeout: timeout) == .completed
     }
 
+    /// The keyboard of a simulator can be the one of the Mac, which nobody sees.
+    private func hasCursor(_ field: XCUIElement) -> Bool { field.exists && field.value(forKey: "hasKeyboardFocus") as? Bool == true }
+
     /// Copies a text and sends it with the system's Paste button.
     private func send(_ text: String) {
         UIPasteboard.general.string = text
@@ -353,10 +361,11 @@ final class NearclipFlowTests: XCTestCase {
     }
 
     /// Touches something in a dialog of the Files app, which may first have to be shown the files on this phone.
-    private func inFiles(_ element: XCUIElement, picture name: String, until isDone: (() -> Bool)? = nil) {
+    /// - Parameter reopen: Opens the dialog again. The one of the simulator sometimes stays empty or stops answering, and a new one does not.
+    private func inFiles(_ element: XCUIElement, picture name: String, until isDone: (() -> Bool)? = nil, reopen: (() -> Void)? = nil) {
         // It opens with the files used last. Each of these leads on once.
         var ways = [app.buttons["Browse"].firstMatch, app.cells.matching(NSPredicate(format: "label CONTAINS 'On My iPhone'")).firstMatch]
-        let end = Date().addingTimeInterval(90)
+        let end = Date().addingTimeInterval(reopen == nil ? 90 : 45)
         var ready = false
         while !ready, Date() < end {
             ready = element.exists && element.isEnabled && element.isHittable
@@ -364,9 +373,16 @@ final class NearclipFlowTests: XCTestCase {
             if !ready { sleep(1) }
         }
         shot(name)
-        if !ready { print("Files hierarchy: \(app.debugDescription)") }
-        XCTAssertTrue(ready, "\(name): the dialog looks different")
-        tap(element, until: isDone ?? { !element.exists })
+        if ready, answers(element, until: isDone ?? { !element.exists }) { return }
+        guard let reopen else {
+            print("Files hierarchy: \(app.debugDescription)")
+            return XCTFail("\(name): the dialog " + (ready ? "does not answer" : "looks different"))
+        }
+        print("The Files dialog " + (ready ? "does not answer" : "stays empty") + ": once more")
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+        top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        reopen()
+        inFiles(element, picture: name, until: isDone)
     }
 
     /// What is new in 1.7 (DESIGN.md §9), on the app that testOnboardingPairSyncAndSend has paired. When it gets the name of this
@@ -485,14 +501,23 @@ final class NearclipFlowTests: XCTestCase {
         tap(app.buttons["home.settings"]) { app.buttons["sheet.done"].exists }
         let received = reveal("settings.filesFolder")
         let choice = app.buttons["Choose a folder…"].firstMatch
-        tap(received) { choice.exists }
+        func chooseFolder() {
+            tap(received) { choice.exists }
+            sleep(1)
+            tap(choice) { !choice.exists }
+        }
+        chooseFolder()
+        inFiles(app.buttons["Open"].firstMatch, picture: "97-choose-folder", reopen: chooseFolder)
+        // "Done" of the settings lies under "Open", and gets the second touch when a slow dialog closes at that moment.
         sleep(1)
-        tap(choice) { !choice.exists }
-        inFiles(app.buttons["Open"].firstMatch, picture: "97-choose-folder")
+        if !app.buttons["sheet.done"].exists {
+            tap(app.buttons["home.settings"]) { app.buttons["sheet.done"].exists }
+            reveal("settings.filesFolder")
+        }
         XCTAssertTrue(became("label CONTAINS 'iPhone'", received), received.label)
         shot("98-files")
         for setting in ["settings.receiveWifi", "settings.receiveMobile", "settings.clearSensitive", "settings.retentionText",
-                        "settings.retentionImages", "settings.linkTitles", "backup.create"] { reveal(setting) }
+                        "settings.retentionImages", "settings.linkPreviews", "backup.create"] { reveal(setting) }
         shot("99-settings")
 
         // A backup of this phone, which goes through the system's dialogs both ways.
@@ -503,11 +528,13 @@ final class NearclipFlowTests: XCTestCase {
         }
         shot("100-backup")
         app.buttons["backup.save"].tap()
-        inFiles(app.buttons.matching(NSPredicate(format: "identifier != 'backup.save' AND label IN {'Save', 'Move'}")).firstMatch, picture: "101-save")
+        inFiles(app.buttons.matching(NSPredicate(format: "identifier != 'backup.save' AND label IN {'Save', 'Move'}")).firstMatch, picture: "101-save",
+                reopen: { self.app.buttons["backup.save"].tap() })
         XCTAssertTrue(became("label CONTAINS 'Backup saved'", message))
         tap(app.buttons["backup.done"]) { !message.exists }
         reveal("backup.restore").tap()
-        inFiles(any.matching(NSPredicate(format: "label BEGINSWITH 'Nearclip 20'")).firstMatch, picture: "102-open") { password.exists }
+        inFiles(any.matching(NSPredicate(format: "label BEGINSWITH 'Nearclip 20'")).firstMatch, picture: "102-open", until: { password.exists },
+                reopen: { self.reveal("backup.restore").tap() })
         password.tap()
         password.typeText("correct horse")
         app.buttons["restore.unlock"].tap()
@@ -530,6 +557,61 @@ final class NearclipFlowTests: XCTestCase {
         tap(saved) { !(saved.exists && saved.isHittable) }
         sleep(2)
         shot("105-opened")
+    }
+
+    /// What is new in 1.8 (DESIGN.md §10), on the app that testOnboardingPairSyncAndSend has paired. When it gets the name of this
+    /// test, the peer of tools/acceptance/ios_ci.py sends an account number, and a link with a title, a picture and a keyword.
+    func testWhatIsNewIn18() throws {
+        executionTimeAllowance = 600
+        app.launchArguments = language()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        // Nearclip closes its connections while it is away. What is sent right after it opens again still goes onto the clipboard of the
+        // computer (PROTOCOL.md §6.2), and tools/acceptance/ios_ci.py looks whether it did.
+        XCUIDevice.shared.press(.home)
+        sleep(12)
+        stopWaitingForAnimations()
+        send("testWhatIsNewIn18")
+        let account = row("110-234-567890"), link = row("Three Days in Lisbon")
+        XCTAssertTrue(account.waitForExistence(timeout: 30), "nothing from the peer")
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "no title")
+        XCTAssertTrue(became("label CONTAINS '#Holidays'", link), link.label)
+        shot("110-link")
+        choose("View larger", in: link)
+        XCTAssertTrue(app.textViews["large.text"].waitForExistence(timeout: 5), "the large view did not open")
+        let keywords = app.descendants(matching: .any)["large.keywords"].firstMatch
+        XCTAssertTrue(keywords.exists && keywords.label.contains("#Holidays"), keywords.label)
+        shot("111-large-link")
+        close("large.done")
+
+        // Three keywords: with the button, with a comma, and what is still in the field when the sheet closes. They pin the item.
+        choose("Add keywords…", in: account)
+        let field = app.textFields["keywords.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the editor did not open")
+        tap(field) { hasCursor(field) }
+        field.typeText("Rent")
+        app.buttons["keywords.add"].tap()
+        XCTAssertTrue(app.buttons["Remove keyword Rent"].waitForExistence(timeout: 5))
+        field.typeText("Landlord,Bank")
+        XCTAssertTrue(app.buttons["Remove keyword Landlord"].waitForExistence(timeout: 5))
+        shot("112-keywords")
+        close("sheet.done")
+        XCTAssertTrue(became("label CONTAINS '#Rent'", account), account.label)
+        sleep(1)
+        shot("113-keywords-row")
+
+        // The search finds both by their keywords, and says why.
+        let search = app.searchFields.firstMatch
+        for _ in 0..<3 where !(search.exists && search.isHittable) { app.swipeDown() }
+        tap(search) { hasCursor(search) }
+        search.typeText("ban")
+        XCTAssertTrue(became("exists == false", link), "the search finds too much")
+        XCTAssertTrue(became("label CONTAINS '#Bank'", account), account.label)
+        shot("114-search")
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "holi")
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "the keyword of the other device finds nothing")
+        XCTAssertFalse(account.exists)
+        shot("115-search-link")
     }
 
     /// Exercises the real system share extension, hosted by Safari, against the same paired CLI peer.

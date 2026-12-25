@@ -35,6 +35,7 @@ tasks.test {
     systemProperty("nearclip.imageLocationVectors", rootProject.file("../spec/image-location-vectors.json").absolutePath)
     systemProperty("nearclip.groupRules", rootProject.file("../spec/group-rules.json").absolutePath)
     systemProperty("nearclip.linkTitles", rootProject.file("../spec/link-titles.json").absolutePath)
+    systemProperty("nearclip.search", rootProject.file("../spec/search.json").absolutePath)
     systemProperty("nearclip.backupVectors", rootProject.file("../spec/backup-vectors.json").absolutePath)
     testLogging {
         events("passed", "failed", "skipped")

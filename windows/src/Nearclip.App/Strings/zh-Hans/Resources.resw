@@ -70,7 +70,6 @@
   <data name="AddDevice_Ellipsis" xml:space="preserve"><value>添加设备…</value></data>
   <data name="Settings_Ellipsis" xml:space="preserve"><value>设置…</value></data>
   <data name="Quit" xml:space="preserve"><value>退出 Nearclip</value></data>
-  <data name="Search_Placeholder" xml:space="preserve"><value>搜索历史记录</value></data>
   <data name="Filter_All" xml:space="preserve"><value>全部</value></data>
   <data name="Filter_Text" xml:space="preserve"><value>文本</value></data>
   <data name="Filter_Links" xml:space="preserve"><value>链接</value></data>
@@ -179,8 +178,6 @@
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>发送和接收最大 32 MB 的图片。</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>收到内容时显示通知</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>任务栏上方会短暂出现一张小卡片。</value></data>
-  <data name="Gen_Paste" xml:space="preserve"><value>从历史记录中选择后直接粘贴</value></data>
-  <data name="Gen_PasteBody" xml:space="preserve"><value>用快捷键打开历史记录时，Nearclip 会在你刚才使用的应用中替你按下 Ctrl+V。</value></data>
   <data name="Gen_Appearance" xml:space="preserve"><value>外观</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>主题</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>使用 Windows 设置</value></data>
@@ -285,7 +282,6 @@
   <data name="Files_Accept" xml:space="preserve"><value>接受</value></data>
   <data name="Files_Decline" xml:space="preserve"><value>拒绝</value></data>
   <data name="Files_Retry" xml:space="preserve"><value>重试</value></data>
-  <data name="Files_Remove" xml:space="preserve"><value>移除</value></data>
   <data name="Files_Save" xml:space="preserve"><value>另存为…</value></data>
   <data name="Files_FileType" xml:space="preserve"><value>文件</value></data>
   <data name="Files_Preparing" xml:space="preserve"><value>正在准备文件…</value></data>
@@ -367,7 +363,6 @@
   <data name="CopyPlain" xml:space="preserve"><value>复制为纯文本</value></data>
   <data name="CopyClean" xml:space="preserve"><value>去除跟踪信息后复制</value></data>
   <data name="CopyAs" xml:space="preserve"><value>复制为</value></data>
-  <data name="ActionCall" xml:space="preserve"><value>拨打 {0}</value></data>
   <data name="ActionCallOn" xml:space="preserve"><value>用 {0} 拨打</value></data>
   <data name="ActionEmail" xml:space="preserve"><value>发邮件给 {0}</value></data>
   <data name="ActionMaps" xml:space="preserve"><value>在地图中打开</value></data>
@@ -388,7 +383,6 @@
   <data name="CopyTogether" xml:space="preserve"><value>一起复制</value></data>
   <data name="CopiedTogether" xml:space="preserve"><value>已一起复制 {0} 项</value></data>
   <data name="ImagesLeftOut" xml:space="preserve"><value>图片未包含在内。</value></data>
-  <data name="DeleteSelectedTitle" xml:space="preserve"><value>要从所有设备删除所选的 {0} 项吗？</value></data>
   <data name="ClipboardUndo" xml:space="preserve"><value>撤销</value></data>
   <data name="ClipboardReplaced" xml:space="preserve"><value>{0} 替换了你的剪贴板</value></data>
   <data name="ClipboardRestored" xml:space="preserve"><value>已恢复之前复制的内容</value></data>
@@ -453,7 +447,6 @@
   <data name="ShortcutTitle" xml:space="preserve"><value>此项的快捷键</value></data>
   <data name="ShortcutPrompt" xml:space="preserve"><value>请按下按键</value></data>
   <data name="ShortcutInfoPaste" xml:space="preserve"><value>在任何应用中，将此项粘贴到光标所在位置。</value></data>
-  <data name="ShortcutInfoCopy" xml:space="preserve"><value>复制此项，然后按 {0} 粘贴。</value></data>
   <data name="ShortcutTaken" xml:space="preserve"><value>这组按键已被使用。</value></data>
   <data name="ShortcutModifier" xml:space="preserve"><value>请至少包含 {0} 之一。</value></data>
   <data name="ShortcutCopied" xml:space="preserve"><value>已复制。按 {0} 粘贴。</value></data>
@@ -482,8 +475,6 @@
   <data name="FolderDeleted" xml:space="preserve"><value>已删除文件夹</value></data>
   <data name="SettingSourceApp" xml:space="preserve"><value>记录来源应用</value></data>
   <data name="SettingSourceAppInfo" xml:space="preserve"><value>在历史记录中显示在设备旁边，你的其他设备也能看到。</value></data>
-  <data name="SettingLinkTitles" xml:space="preserve"><value>显示链接标题</value></data>
-  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>在此设备上复制链接时，Nearclip 会打开一次网页以读取标题。登录链接等可能只能使用一次的链接不会被打开。</value></data>
   <data name="QrCopy" xml:space="preserve"><value>复制二维码内容</value></data>
   <data name="QrOpen" xml:space="preserve"><value>打开二维码中的 {0}</value></data>
   <data name="QrCopied" xml:space="preserve"><value>已复制二维码内容</value></data>
@@ -560,4 +551,40 @@
   <data name="FolderOpenA11y" xml:space="preserve"><value>文件夹“{0}”，{1} 项，已展开</value></data>
   <data name="FolderClosedA11y" xml:space="preserve"><value>文件夹“{0}”，{1} 项，已折叠</value></data>
   <data name="ShareSend" xml:space="preserve"><value>发送</value></data>
+  <data name="KeywordsTitle" xml:space="preserve"><value>关键词</value></data>
+  <data name="KeywordsAdd" xml:space="preserve"><value>添加关键词…</value></data>
+  <data name="KeywordsEdit" xml:space="preserve"><value>编辑关键词…</value></data>
+  <data name="KeywordsHint" xml:space="preserve"><value>输入关键词后按 Enter</value></data>
+  <data name="KeywordsNew" xml:space="preserve"><value>新关键词</value></data>
+  <data name="KeywordsFull" xml:space="preserve"><value>每项最多 {0} 个关键词</value></data>
+  <data name="KeywordsInfo" xml:space="preserve"><value>用这些词也能搜索到此项内容，在你的所有设备上都有效。它会被固定，不会随时间删除。</value></data>
+  <data name="KeywordsRemove" xml:space="preserve"><value>移除关键词“{0}”</value></data>
+  <data name="KeywordsCommas" xml:space="preserve"><value>用逗号分隔</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>搜索内容或关键词</value></data>
+  <data name="SettingLinkPreviews" xml:space="preserve"><value>显示链接预览</value></data>
+  <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>在此设备上复制链接时，Nearclip 会打开一次网页以获取标题和图片。登录链接等可能只能使用一次的链接不会被打开。</value></data>
+  <data name="WindowPage" xml:space="preserve"><value>历史记录窗口</value></data>
+  <data name="WindowPageInfo" xml:space="preserve"><value>按下快捷键时打开的窗口。</value></data>
+  <data name="LookTitle" xml:space="preserve"><value>样式</value></data>
+  <data name="LookPopup" xml:space="preserve"><value>弹出窗口</value></data>
+  <data name="LookPopupInfo" xml:space="preserve"><value>小窗口中的列表</value></data>
+  <data name="LookBar" xml:space="preserve"><value>屏幕底部</value></data>
+  <data name="LookBarInfo" xml:space="preserve"><value>横向排开的卡片</value></data>
+  <data name="LookTry" xml:space="preserve"><value>试一试</value></data>
+  <data name="CardSize" xml:space="preserve"><value>卡片大小</value></data>
+  <data name="CardLarge" xml:space="preserve"><value>大</value></data>
+  <data name="CardSmall" xml:space="preserve"><value>单行</value></data>
+  <data name="CardSizeInfo" xml:space="preserve"><value>也可以拖动底部栏的上边缘。</value></data>
+  <data name="CardSizePopup" xml:space="preserve"><value>用于屏幕底部样式。</value></data>
+  <data name="CardMakeLarge" xml:space="preserve"><value>放大卡片</value></data>
+  <data name="CardMakeSmall" xml:space="preserve"><value>缩小卡片</value></data>
+  <data name="FolderPinned" xml:space="preserve"><value>已固定到“{0}”</value></data>
+  <data name="FolderA11y" xml:space="preserve"><value>文件夹 {0}，{1} 项</value></data>
+  <data name="ChooseTitle" xml:space="preserve"><value>选择项目时</value></data>
+  <data name="ChooseCopyInfo" xml:space="preserve"><value>在需要的位置按 {0}</value></data>
+  <data name="ChoosePaste" xml:space="preserve"><value>直接粘贴</value></data>
+  <data name="ChoosePasteInfo" xml:space="preserve"><value>直接进入你刚才使用的应用</value></data>
+  <data name="ChooseOncePaste" xml:space="preserve"><value>按 {0} 可仅此一次直接粘贴。</value></data>
+  <data name="ChooseOnceCopy" xml:space="preserve"><value>按 {0} 可仅此一次只复制。</value></data>
+  <data name="KeysFilter" xml:space="preserve"><value>下一个或上一个筛选条件</value></data>
 </root>

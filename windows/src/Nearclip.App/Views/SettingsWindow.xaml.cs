@@ -20,6 +20,7 @@ public sealed partial class SettingsWindow : Window
         SetTitleBar(TitleBar);
         WindowHelper.SetIcon(this);
         WindowHelper.CenterOnScreen(this, 940 * WindowHelper.Growth, 680 * WindowHelper.Growth);
+        foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>()) item.Loaded += (_, _) => MakeRoomFor(item);
         _pages = new SettingsPages(this);
         AppHost.Current.Model.Changed += OnChanged;
         // The first keyboard focus goes to the selected page's item, as in Windows Settings (not to the first item).
@@ -39,11 +40,21 @@ public sealed partial class SettingsWindow : Window
 
     void OnChanged(ModelChange change) => _pages?.OnModelChanged(_page, change);
 
+    /// <summary>With large text the name of a page can be longer than the pane is wide.</summary>
+    void MakeRoomFor(NavigationViewItem item)
+    {
+        item.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        // The items have a margin on both sides.
+        Nav.OpenPaneLength = Math.Max(Nav.OpenPaneLength, Math.Ceiling(item.DesiredSize.Width) + 8);
+        item.InvalidateMeasure();
+    }
+
     public void Navigate(string page)
     {
         var item = page switch
         {
             "devices" => NavDevices,
+            "window" => NavWindow,
             "privacy" => NavPrivacy,
             "history" => NavHistory,
             "about" => NavAbout,

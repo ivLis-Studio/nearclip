@@ -128,7 +128,7 @@ internal sealed partial class AppModel
         : clip;
 
     /// <summary>Writes a history item to this PC's clipboard.</summary>
-    public Task CopyAsync(ClipItem item) => PutAsync(item.Clip);
+    public Task<bool> CopyAsync(ClipItem item) => PutAsync(item.Clip);
 
     /// <summary>The pinned item with this clip, for its shortcut (DESIGN.md §9.2).</summary>
     public StoredClip? FindPinned(string id) => History.Find(c => c.Id == id && c.Pinned && !_deleting.Contains(id));
@@ -137,13 +137,15 @@ internal sealed partial class AppModel
     public Task CopyCodeAsync(StoredClip sc) => PutAsync(sc);
 
     /// <summary>Without the HTML and RTF it was copied with.</summary>
-    public Task CopyPlainAsync(ClipItem item) => PutAsync(item.Clip with { Clip = item.Clip.Clip with { Html = null, Rtf = null } });
+    public Task<bool> CopyPlainAsync(ClipItem item) => PutAsync(item.Clip with { Clip = item.Clip.Clip with { Html = null, Rtf = null } });
 
     /// <summary>Something made from an item: its link without tracking, or its color written another way.</summary>
-    public async Task CopyValueAsync(ClipItem item, string value)
+    public async Task<bool> CopyValueAsync(ClipItem item, string value)
     {
         var clip = item.Clip.Clip with { Text = value, Html = null, Rtf = null, Snippet = null };
-        if (await PutAsync(item.Clip with { Clip = clip })) ClipboardChanged();
+        if (!await PutAsync(item.Clip with { Clip = clip })) return false;
+        ClipboardChanged();
+        return true;
     }
 
     /// <summary>Joins the texts in the order they were selected, copies the result here and sends it like a new copy. Images are

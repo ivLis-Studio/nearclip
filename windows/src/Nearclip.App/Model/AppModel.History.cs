@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.UI.Dispatching;
+using Nearclip.App.Platform;
 using Nearclip.Core;
 
 namespace Nearclip.App.Model;
@@ -105,7 +106,7 @@ internal sealed partial class AppModel
 
     // ------------------------------------------------------------------ folders for pinned items (§9.5)
 
-    /// <summary>These clips are in another folder now, or have a title.</summary>
+    /// <summary>These clips are in another folder now, or have other keywords, a title or a picture.</summary>
     void Update(IReadOnlyList<StoredClip> clips)
     {
         var changed = clips.ToDictionary(c => c.Id);
@@ -165,21 +166,87 @@ internal sealed partial class AppModel
     /// <summary>The days that have items.</summary>
     public HashSet<DateOnly> HistoryDates => Items.Select(i => HistoryScope.DayOf(i.Clip)).ToHashSet();
 
-    // ------------------------------------------------------------------ titles and QR codes (§9.7, §9.8)
+    // ------------------------------------------------------------------ search and keywords (§10.1, §10.2)
 
-    public LinkTitleReader TitleReader { get; }
+    readonly HistorySearch _search = new();
+
+    /// <summary>The items of a filter, newest first, or what a search finds among them, the best ones first. That is known at once unless the search has
+    /// something new to go through. Null: the list was wanted once more meanwhile.</summary>
+    public async Task<List<ClipItem>?> ItemsAsync(HistoryFilter filter, string query, HistoryScope scope)
+    {
+        var items = Items.Where(i => i.Matches(filter) && scope.Contains(i.Clip)).ToList();
+        var searches = query.Trim().Length > 0;
+        if (await _search.FindAsync(query, searches ? Searched(items).ToList() : []) is not { } results) return null;
+        foreach (var item in items) (item.Search, item.Found) = (null, null);
+        if (!searches) return items;
+        var found = items.Zip(results).Where(i => i.Second.Rank is not null).OrderBy(i => i.Second.Rank).ToList();
+        foreach (var (item, result) in found) (item.Search, item.Found) = (_search.Query, result.Line);
+        return found.Select(i => i.First).ToList();
+    }
+
+    /// <summary>What the search goes through (PROTOCOL.md §15.4). A masked item is found by what it shows, so that a search cannot reveal it.</summary>
+    IEnumerable<HistorySearch.Item> Searched(IEnumerable<ClipItem> items)
+    {
+        // Once for all of them, because reading a text of the app takes a moment.
+        var (image, thisDevice) = (Loc.Raw("Kind_Image"), Loc.Raw("ThisPC"));
+        foreach (var item in items)
+        {
+            var clip = item.Clip.Clip;
+            string?[] fields = [item.Title, clip.App, item.Folder, clip.Src == DeviceId ? thisDevice : Loc.Plain(SourceName(item.Clip)), clip.IsImage ? image : null,
+                LegibleAddress(item), IsMasked(item) ? Loc.Plain(Format.SensitiveTitle(clip)) : clip.Text];
+            yield return new(item.Id, item.Keywords, fields.OfType<string>().ToList(), Settings.SearchImages ? item.Clip.ImageText : null);
+        }
+    }
+
+    /// <summary>A link with letters in place of their codes. Null when that is no other text.</summary>
+    string? LegibleAddress(ClipItem item) =>
+        item.Link is not null && !IsMasked(item) && LinkTitles.Legible(item.Text) is var address && address != item.Text ? address : null;
+
+    /// <summary>Gives every copy of an item these keywords. With any it gets pinned, so that it stays.</summary>
+    public void SetKeywords(ClipItem item, IReadOnlyList<string> keywords) =>
+        _node.SetKeywords((Items.Find(i => i.Ids.Contains(item.Id)) ?? item).Ids, keywords);
+
+    // ------------------------------------------------------------------ previews of links and QR codes (§10.3, §9.8)
+
+    public LinkPreviewReader Previews { get; }
 
     public QrCodeReader QrCodes { get; }
 
-    /// <summary>The page behind a link that was just copied here is opened once, unless its title is known from an earlier copy.</summary>
-    async Task ReadTitleAsync(StoredClip sc)
+    /// <summary>The page behind a link that was just copied here is opened once for its title and its picture. What an earlier copy has goes with this
+    /// one, and a page that was read before is not opened again (PROTOCOL.md §15.3).</summary>
+    async Task ReadPreviewAsync(StoredClip sc)
     {
-        bool Wanted() => Settings is { LinkTitles: true, Paused: false } && History.Any(c => c.Id == sc.Id && c.Title is null);
+        // A page can be here before the history of the app has the clip.
+        bool Wanted() => Settings is { LinkTitles: true, Paused: false } && _node.Has(sc.Id);
         if (!Settings.LinkTitles || sc.StaysHere || sc.Clip is not { IsText: true, IsSensitive: false, IsCode: false, Text: { } link }) return;
         if (LinkTitles.AddressToRead(link) is not { } address) return;
         var key = KeyOf(sc);
-        var title = History.FirstOrDefault(c => c.Title is not null && KeyOf(c) == key)?.Title ?? await TitleReader.ReadAsync(address, Wanted);
-        if (title is { Length: > 0 } && Settings.LinkTitles) _node.SetTitle(sc.Id, title);
+        var earlier = History.Where(c => c.Id != sc.Id && KeyOf(c) == key).ToList();
+        if (earlier.Find(c => c.Title is not null) is { Title: { } known }) _node.SetTitle(sc.Id, known);
+        if (earlier.Where(c => c.LinkPicture is not null).Select(c => c.HasLinkPicture ? _node.ReadBlob(c.Id) : []).FirstOrDefault(p => p is not null) is { } read)
+        {
+            Keep(read);
+            return;
+        }
+
+        if (await Previews.ReadPageAsync(address, Wanted) is not var (title, source) || !Wanted()) return;
+        _node.SetTitle(sc.Id, title);
+        if (source is null)
+        {
+            Keep([]);
+            return;
+        }
+        // When the network fails it is not known whether there is one.
+        if (await Previews.ReadPictureAsync(source) is not { } data) return;
+        var jpeg = await Task.Run(() => ImageCodec.PreviewAsync(data));
+        if (Wanted()) Keep(jpeg ?? []);
+
+        // Empty: there is none.
+        void Keep(byte[] picture)
+        {
+            if (picture.Length == 0) _node.SetNoLinkPicture(sc.Id);
+            else _node.SetLinkPicture(sc.Id, picture);
+        }
     }
 
     /// <summary>Copies what a QR code in an image says, on this PC only.</summary>

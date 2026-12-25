@@ -51,6 +51,33 @@ extension Peer {
 
 /// PROTOCOL.md §12 between real nodes over loopback.
 final class HistorySyncTests: PeerTestCase {
+    // MARK: §6.2 What was copied before the other device was there
+
+    func testWhatWasJustCopiedStillReachesTheClipboard() throws {
+        let clock = FakeClock()
+        let a = try peer("Phone", clock: clock) { $0.liveRetry = 60_000 }, b = try peer("Mac", clock: clock)
+        pair(a, b)
+        func copy(_ text: String, on p: Peer) throws -> StoredClip {
+            clock.advance(1_000)
+            return try XCTUnwrap(p.node.sendText(text))
+        }
+        /// Where the Mac puts what the phone copied while its app was not connected.
+        func places(_ copied: () throws -> [StoredClip]) throws -> [String] {
+            a.goOffline(from: b)
+            let clips = try copied()
+            clock.advance(500)
+            a.comeBack(to: b)
+            return clips.compactMap { arrived(b, $0.id) }.map { $0.2 ? "clipboard" : $0.1 ? "nowhere" : "history" }
+        }
+        XCTAssertEqual(try places { [try copy("first", on: a), try copy("last", on: a)] }, ["history", "clipboard"])
+        XCTAssertEqual(try places { [try XCTUnwrap(a.node.sendImage(NCCrypto.random(300_000), mime: "image/png", width: 10, height: 10))] }, ["clipboard"])
+        XCTAssertEqual(try places { let clip = try copy("a minute ago", on: a); clock.advance(60_000); return [clip] }, ["history"])
+        XCTAssertEqual(try places { let clip = try copy("before something from the history", on: a); clock.advance(1_000); a.node.noteClipboardWritten(); return [clip] }, ["history"])
+        // The Mac has a newer copy of its own, and keeps it.
+        XCTAssertEqual(try places { let clip = try copy("before the copy on the Mac", on: a); _ = try copy("on the Mac", on: b); return [clip] }, ["nowhere"])
+        XCTAssertEqual(try places { [try XCTUnwrap(a.node.saveSnippet("saved, not copied"))] }, ["history"])
+    }
+
     // MARK: §12.2 Clearing history
 
     func testClearReachesAnOfflinePeerKeepsPinsAndSurvivesRestart() throws {

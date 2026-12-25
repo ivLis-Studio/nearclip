@@ -74,9 +74,11 @@ internal static class ImageCodec
     public static async Task<(byte[] Bgra, int W, int H)> DecodeAsync(byte[] data, uint maxPixels = uint.MaxValue)
     {
         using var stream = new InMemoryRandomAccessStream();
-        await stream.WriteAsync(data.AsBuffer());
-        stream.Seek(0);
-        var decoder = await BitmapDecoder.CreateAsync(stream);
+        return await PixelsAsync(await OpenAsync(data, stream), maxPixels, BitmapAlphaMode.Straight, ColorManagementMode.DoNotColorManage);
+    }
+
+    static async Task<(byte[] Bgra, int W, int H)> PixelsAsync(BitmapDecoder decoder, uint maxPixels, BitmapAlphaMode alpha, ColorManagementMode colors)
+    {
         var scale = Math.Min(1, (double)maxPixels / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
         uint Scaled(uint side) => scale < 1 ? (uint)Math.Max(1, Math.Floor(side * scale)) : side;
         var transform = new BitmapTransform();
@@ -86,8 +88,8 @@ internal static class ImageCodec
             transform.ScaledHeight = Scaled(decoder.PixelHeight);
             transform.InterpolationMode = BitmapInterpolationMode.Fant;
         }
-        var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, transform,
-            ExifOrientationMode.RespectExifOrientation, ColorManagementMode.DoNotColorManage);
+        var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, alpha, transform,
+            ExifOrientationMode.RespectExifOrientation, colors);
         return (pixels.DetachPixelData(), (int)Scaled(decoder.OrientedPixelWidth), (int)Scaled(decoder.OrientedPixelHeight));
     }
 
@@ -104,6 +106,34 @@ internal static class ImageCodec
         using var stream = new InMemoryRandomAccessStream();
         var decoder = await OpenAsync(data, stream);
         return ((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight);
+    }
+
+    /// <summary>The longer side in pixels of the picture that is kept of a page (PROTOCOL.md §15.3).</summary>
+    public const int PreviewSide = 640;
+    const int MostPreviewBytes = 80_000, LeastSide = 64;
+    const long MostPixels = 50_000_000;
+
+    static bool IsGif(ReadOnlySpan<byte> b) => b.StartsWith("GIF87a"u8) || b.StartsWith("GIF89a"u8);
+    static bool IsWebP(ReadOnlySpan<byte> b) => b.Length > 12 && b.StartsWith("RIFF"u8) && b[8..].StartsWith("WEBP"u8);
+
+    /// <summary>What is kept of a picture from the web: a small new JPEG on white, without anything that the file says about itself. Null when there
+    /// is nothing to see in it, or too much.</summary>
+    public static async Task<byte[]?> PreviewAsync(byte[] data)
+    {
+        if (!IsJpeg(data) && !IsPng(data) && !IsGif(data) && !IsWebP(data)) return null;
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            var decoder = await OpenAsync(data, stream);
+            if (Math.Min(decoder.PixelWidth, decoder.PixelHeight) < LeastSide || (long)decoder.PixelWidth * decoder.PixelHeight > MostPixels) return null;
+            var (bgra, w, h) = await PixelsAsync(decoder, PreviewSide, BitmapAlphaMode.Premultiplied, ColorManagementMode.ColorManageToSRgb);
+            for (var i = 0; i < bgra.Length; i += 4)
+                for (var c = i; c < i + 3; c++) bgra[c] = (byte)Math.Min(255, bgra[c] + 255 - bgra[i + 3]);
+            foreach (var quality in new[] { 0.8, 0.65, 0.5, 0.35 })
+                if (await EncodeAsync(bgra, w, h, jpeg: true, quality) is { Length: <= MostPreviewBytes } jpeg) return jpeg;
+        }
+        catch (Exception e) { Log.Write("picture of a link: " + e.GetType().Name); }
+        return null;
     }
 
     /// <summary>The largest bitmap that is drawn: what graphics cards take, and not more than 256 MB.</summary>

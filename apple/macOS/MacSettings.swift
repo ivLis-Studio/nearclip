@@ -7,6 +7,13 @@ import Observation
 final class MacSettings {
     @ObservationIgnored private let defaults: UserDefaults
 
+    /// How the history opens (DESIGN.md §10.4).
+    enum Look: String { case popup, bar }
+    var look: Look { didSet { defaults.set(look.rawValue, forKey: "look") } }
+    /// The height of the history along the bottom of the screen with large cards, and whether they are single lines.
+    var barHeight: CGFloat { didSet { defaults.set(barHeight, forKey: "barHeight") } }
+    var smallCards: Bool { didSet { defaults.set(smallCards, forKey: "smallCards") } }
+    static let barHeights: ClosedRange<CGFloat> = 280...440
     /// The shortcut for "Paste in order"; nil when the user removed it (DESIGN.md §9.1).
     var queueKeys: KeyCombination? { didSet { save(queueKeys, "queueKeys") } }
     /// Shortcuts of pinned items (DESIGN.md §9.2).
@@ -16,6 +23,10 @@ final class MacSettings {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+        look = defaults.string(forKey: "look").flatMap(Look.init) ?? .popup
+        let height = defaults.object(forKey: "barHeight") as? Double ?? 344
+        barHeight = min(max(height, Self.barHeights.lowerBound), Self.barHeights.upperBound)
+        smallCards = defaults.bool(forKey: "smallCards")
         queueKeys = defaults.object(forKey: "queueKeys") == nil ? .queueDefault : Self.load("queueKeys", from: defaults)
         itemKeys = Self.load("itemKeys", from: defaults) ?? []
         let place = defaults.array(forKey: "queuePlace") as? [Double] ?? []

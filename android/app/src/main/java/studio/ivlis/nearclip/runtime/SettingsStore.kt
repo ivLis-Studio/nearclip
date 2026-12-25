@@ -44,8 +44,8 @@ data class AppSettings(
     val hideCapture: Boolean = false,
     /** "Search text in images" (DESIGN §8.6, PROTOCOL §13.4). */
     val searchImages: Boolean = true,
-    /** "Show titles of links" (DESIGN §9.7, PROTOCOL §14.4). */
-    val linkTitles: Boolean = false,
+    /** "Show previews of links" (DESIGN §10.3, PROTOCOL §14.4, §15.3). */
+    val linkPreviews: Boolean = false,
     /** "Languages in images" (DESIGN §9.17), null until the user chooses; see [OcrLanguage.chosen]. */
     val ocrLanguages: Set<OcrLanguage>? = null,
     /** "Clear them from the clipboard too" (DESIGN §9.18). Nothing is cleared while sensitive info is not detected. */
@@ -99,7 +99,7 @@ class SettingsStore(context: Context) {
         cleanLinks = prefs.getBoolean(CLEAN_LINKS, false),
         hideCapture = prefs.getBoolean(HIDE_CAPTURE, false),
         searchImages = prefs.getBoolean(SEARCH_IMAGES, true),
-        linkTitles = prefs.getBoolean(LINK_TITLES, false),
+        linkPreviews = prefs.getBoolean(LINK_PREVIEWS, false),
         ocrLanguages = prefs.getStringSet(OCR_LANGUAGES, null)?.let(OcrLanguage::ofModels)?.ifEmpty { null },
         clearSensitive = prefs.getBoolean(CLEAR_SENSITIVE, true),
         closedFolders = prefs.getStringSet(CLOSED_FOLDERS, null)?.toSet().orEmpty(),
@@ -135,7 +135,7 @@ class SettingsStore(context: Context) {
             putBoolean(CLEAN_LINKS, next.cleanLinks)
             putBoolean(HIDE_CAPTURE, next.hideCapture)
             putBoolean(SEARCH_IMAGES, next.searchImages)
-            putBoolean(LINK_TITLES, next.linkTitles)
+            putBoolean(LINK_PREVIEWS, next.linkPreviews)
             putStringSet(OCR_LANGUAGES, next.ocrLanguages?.map { it.model }?.toSet())
             putBoolean(CLEAR_SENSITIVE, next.clearSensitive)
             putStringSet(CLOSED_FOLDERS, next.closedFolders)
@@ -210,7 +210,8 @@ class SettingsStore(context: Context) {
         const val CLEAN_LINKS = "cleanLinks"
         const val HIDE_CAPTURE = "hideCapture"
         const val SEARCH_IMAGES = "searchImages"
-        const val LINK_TITLES = "linkTitles"
+        /** In 1.7 it was "Show titles of links", and what the user chose there stays. */
+        const val LINK_PREVIEWS = "linkTitles"
         const val OCR_LANGUAGES = "ocrLanguages"
         const val LANGUAGES_READ = "languagesRead"
         const val CLEAR_SENSITIVE = "clearSensitive"

@@ -77,7 +77,7 @@ public struct RuleItem: Codable, Hashable, Sendable {
 public enum GroupRules {
     // MARK: Names (§14.2)
 
-    private static func isSpace(_ u: Unicode.Scalar) -> Bool {
+    static func isSpace(_ u: Unicode.Scalar) -> Bool {
         switch u.value {
         case 0x09...0x0D, 0x20, 0x85, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000: return true
         default: return false

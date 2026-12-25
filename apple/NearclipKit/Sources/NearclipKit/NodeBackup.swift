@@ -62,7 +62,8 @@ extension NearclipNode {
                 (clip.historyFor, clip.recipients, clip.receipt) = (nil, nil, nil)
                 let source = members[clip.src]
                 let item = BackupItem(clip: clip, at: sc.orderingTs, pin: sc.pinTs.map { PinState(pinned: sc.pinned, ts: $0) },
-                                      folder: sc.folderTs.map { FolderState(name: sc.folder ?? "", ts: $0) }, title: sc.title, imageText: sc.imageText,
+                                      folder: sc.folderTs.map { FolderState(name: sc.folder ?? "", ts: $0) },
+                                      keywords: sc.keywordsTs.map { KeywordState(words: sc.keywords ?? [], ts: $0) }, title: sc.title, imageText: sc.imageText,
                                       srcName: source?.name ?? sc.srcName, srcPlatform: source?.platform ?? sc.srcPlatform)
                 guard try writer.add(item, blob: blob) else { return }
                 summary.clips += 1
@@ -100,7 +101,7 @@ extension NearclipNode {
             return (Set(store.state.tombstones.keys), readsImageText, currentMs())
         }
         var fresh: [StoredClip] = []
-        var pins: [(id: String, folder: String?)] = []
+        var pins: [(id: String, folder: String?, keywords: KeywordItem?)] = []
         var picture: (item: StoredClip, data: Data)?
 
         // Pictures go to the disk one by one. Their items follow at the end, all at once.
@@ -124,7 +125,7 @@ extension NearclipNode {
                 }
                 if let known = ids.contains(sc.id) ? sc.id : contents[sc.contentId] {
                     result.known += 1
-                    if sc.pinned { pins.append((known, sc.folder)) }
+                    if sc.pinned { pins.append((known, sc.folder, sc.keywordsTs.map { KeywordItem(id: known, words: sc.keywords ?? [], ts: $0) })) }
                     return
                 }
                 // Deleted on some device since the backup was made. Restoring it is the newer wish.
@@ -157,9 +158,12 @@ extension NearclipNode {
             }
             store.add(contentsOf: added)
             if !added.isEmpty { emit(.clipsRestored(added)) }
-            for p in pins where store.clip(p.id)?.pinned == false {
+            for p in pins {
+                // Its keywords, unless it ever had some here (§15.2).
+                if let keywords = p.keywords, let here = store.clip(p.id), here.keywordsTs == nil { applyKeywords([keywords], from: nil) }
+                guard let here = store.clip(p.id), !here.pinned else { continue }
                 // The folder it had, unless it was in another one here.
-                if let name = p.folder, store.clip(p.id)?.folderTs == nil { moveLocally([p.id], name) }
+                if let name = p.folder, here.folderTs == nil { moveLocally([p.id], name) }
                 pinLocally(p.id, true)
             }
             prune()
@@ -202,6 +206,10 @@ extension NearclipNode {
         if let folder = item.folder, Wire.isTime(folder.ts) {
             let name = GroupRules.folderName(folder.name)
             (sc.folder, sc.folderTs) = (name.isEmpty ? nil : name, min(folder.ts, now))
+        }
+        if let keywords = item.keywords, Wire.isTime(keywords.ts) {
+            let words = HistorySearch.cleanKeywords(keywords.words)
+            (sc.keywords, sc.keywordsTs) = (words.isEmpty ? nil : words, min(keywords.ts, now))
         }
         if c.isLink { sc.title = line(item.title, 200) }
         if c.isImage, readsText { sc.imageText = item.imageText.map(cleanImageText) }

@@ -9,19 +9,14 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
-import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import studio.ivlis.nearclip.core.model.Clip
-import studio.ivlis.nearclip.runtime.Nearclip
 import studio.ivlis.nearclip.ui.MainActivity
 import studio.ivlis.nearclip.ui.Routes
 import java.io.ByteArrayOutputStream
@@ -29,35 +24,8 @@ import kotlin.math.abs
 
 /** The large view (DESIGN §9.3) with real fingers: two of them, a double tap, dragging, and selecting a part of a text. */
 @RunWith(AndroidJUnit4::class)
-class LargeViewTest {
-    private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val context = instrumentation.targetContext
-    private val runtime = Nearclip.get(context)
-    private val original = runtime.settings.value
-    private val made = ArrayList<String>()
-
-    @Before
-    fun quiet() = runtime.settings.update { it.copy(onboardingDone = true, sendOnOpen = false, copyNewestOnOpen = false, appLock = false, hideCapture = false) }
-
-    @After
-    fun restore() {
-        runtime.engine.delete(made)
-        runtime.settings.update { original }
-    }
-
-    private fun waitUntil(message: String, condition: () -> Boolean) {
-        val end = System.nanoTime() + 10_000_000_000L
-        while (!condition() && System.nanoTime() < end) Thread.sleep(50)
-        assertTrue(message, condition())
-    }
-
-    private fun view(clip: Clip, block: () -> Unit) {
-        made.add(clip.id)
-        ActivityScenario.launch<MainActivity>(MainActivity.routeIntent(context, Routes.view(clip.id))).use {
-            Thread.sleep(1_500)
-            block()
-        }
-    }
+class LargeViewTest : OnScreen() {
+    private fun view(clip: Clip, block: () -> Unit) = open(MainActivity.routeIntent(context, Routes.view(made(clip).id)), block)
 
     // ---- pictures ----
 
@@ -80,11 +48,11 @@ class LargeViewTest {
 
     private fun corners() = listOf(-0.4f to -0.4f, 0.4f to -0.4f, -0.4f to 0.4f, 0.4f to 0.4f).map { (dx, dy) -> colorAt(dx, dy) }
 
-    /** The middle of the picture's window. */
+    /** The middle of the picture's window, which can take a moment to open. */
     private fun middle(): Pair<Float, Float> {
         val label = context.getString(R.string.image_from, runtime.thisDeviceLabel())
         val box = android.graphics.Rect()
-        checkNotNull(find { it.contentDescription == label }) { "no picture on the screen" }.getBoundsInScreen(box)
+        waitUntil("no picture on the screen") { find { it.contentDescription == label }?.getBoundsInScreen(box) != null }
         return box.exactCenterX() to box.exactCenterY()
     }
 
@@ -137,7 +105,7 @@ class LargeViewTest {
 
     @Test
     fun fingersZoomAndMoveAPicture() = view(quarters()) {
-        assertEquals("all of the picture", COLORS, corners())
+        waitUntil("not all of the picture") { corners() == COLORS }
         val (x, y) = middle()
         // Around a point in the upper left quarter, which then fills the window.
         pinch(x - 250, y - 250, 120f, 900f)
@@ -155,15 +123,6 @@ class LargeViewTest {
     }
 
     // ---- text ----
-
-    private fun find(what: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        fun look(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-            if (node == null || what(node)) return node
-            for (i in 0 until node.childCount) look(node.getChild(i))?.let { return it }
-            return null
-        }
-        return look(instrumentation.uiAutomation.rootInActiveWindow)
-    }
 
     private fun select(node: AccessibilityNodeInfo, from: Int, to: Int) {
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -184,7 +143,7 @@ class LargeViewTest {
         view(runtime.engine.sendText("Order $stamp ships tomorrow").clip!!) {
             select(checkNotNull(find { it.isTextSelectable && it.text?.contains(stamp) == true }), 6, 6 + stamp.length)
             waitUntil("the part is not in the history") { stamp in texts() }
-            made.add(runtime.engine.state.value.history.first { it.text == stamp }.id)
+            made(runtime.engine.state.value.history.first { it.text == stamp })
             assertEquals("the item stays as it is", 1, texts().count { it == "Order $stamp ships tomorrow" })
         }
     }
@@ -214,7 +173,7 @@ class LargeViewTest {
         view(clip) {
             assertNotNull(find { it.text?.toString() == clip.text })
             runtime.engine.delete(listOf(clip.id))
-            val home = context.getString(R.string.search_history)
+            val home = context.getString(R.string.search_hint)
             waitUntil("the view of a deleted item stays open") { find { it.text == home || it.contentDescription == home } != null }
         }
     }

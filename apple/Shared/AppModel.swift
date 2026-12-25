@@ -85,12 +85,14 @@ final class AppModel {
     private(set) var deviceId: String
     private(set) var deviceName: String
     private(set) var platform: String
-    private(set) var members: [MemberRecord] = []
+    private(set) var members: [MemberRecord] = [] { didSet { ranks.known = [:] } }
     private(set) var online: Set<String> = []
     private(set) var lastSeen: [String: Int64] = [:]
     @ObservationIgnored private var groupId = ""
     private(set) var history: [StoredClip] = [] { didSet { rebuildItems() } }
     private(set) var items: [ClipItem] = []
+    /// How items fit the last search. A list is drawn again and again, and some texts have megabytes to go through.
+    @ObservationIgnored private var ranks: (query: String, known: [String: HistorySearch.Rank?]) = ("", [:])
     private(set) var fileTransfers: [FileTransfer] = []
     private(set) var nearby: [NearbyDevice] = []
     private(set) var port: UInt16 = 0
@@ -108,7 +110,7 @@ final class AppModel {
     /// Received files and images in history on this device (§12.9); refreshed by `refreshStorage()`.
     private(set) var storage: StorageUsage?
     /// Sensitive items the user chose to show (DESIGN.md §7.1).
-    private(set) var revealed = Set<String>()
+    private(set) var revealed = Set<String>() { didSet { ranks.known = [:] } }
     /// App lock (DESIGN.md §7.3): history, settings and toast contents stay hidden until the user unlocks.
     private(set) var locked = false
     private(set) var unlocking = false
@@ -143,7 +145,7 @@ final class AppModel {
     @ObservationIgnored private var onClipboard: String?
     @ObservationIgnored private var pauseTask: Task<Void, Never>?
     @ObservationIgnored private(set) lazy var imageReader = ImageReader(model: self)
-    @ObservationIgnored private lazy var titleReader = LinkTitleReader(model: self)
+    @ObservationIgnored private lazy var previewReader = LinkPreviewReader(model: self)
     /// Where received files go (DESIGN.md §9.13).
     let filesFolder: ReceivedFilesFolder
     /// What a section of Settings has opened on top of it.
@@ -371,39 +373,58 @@ final class AppModel {
         return DeviceStyle.symbol(platform: m?.platform ?? "", model: m?.model)
     }
 
+    /// The items of a filter. Of a search the ones that fit, the best ones first (PROTOCOL.md §15.4).
     func items(filter: HistoryFilter, query: String) -> [ClipItem] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let now = nowMs()
-        return (scope.isActive ? rows(in: scope) : items).filter { item in
+        let shown = (scope.isActive ? rows(in: scope) : items).filter { item in
             let clip = item.clip.clip
             // Expired codes and sensitive text are gone before the engine's next sweep (PROTOCOL.md §11, §12.6).
             guard !item.clip.isExpired(at: now) else { return false }
             switch filter {
-            case .all: break
-            case .text: guard clip.isText, !ClipContent.of(clip).isLink else { return false }
-            case .links: guard ClipContent.of(clip).isLink else { return false }
-            case .images: guard clip.isImage else { return false }
-            case .pinned: guard item.pinned else { return false }
+            case .all: return true
+            case .text: return clip.isText && !ClipContent.of(clip).isLink
+            case .links: return ClipContent.of(clip).isLink
+            case .images: return clip.isImage
+            case .pinned: return item.pinned
             }
-            guard !q.isEmpty else { return true }
-            // A masked item is found by its device, not by what it hides.
-            if !isMasked(item), let t = clip.text, t.lowercased().contains(q) { return true }
-            if sourceName(item.clip).lowercased().contains(q) { return true }
-            if [clip.app, item.clip.title, item.folder].contains(where: { $0?.lowercased().contains(q) == true }) { return true }
-            if clip.isImage, String(localized: "Image").lowercased().contains(q) { return true }
-            return foundInImage(item, query: q) != nil
         }
+        let search = HistorySearch(query)
+        guard !search.isEmpty else { return shown }
+        // What the ranks that are known already depend on.
+        _ = (members, revealed, settings.searchImages)
+        if ranks.query != query { ranks = (query, [:]) }
+        let ranked = shown.compactMap { item in rank(item, search).map { (rank: $0, item: item) } }
+        return HistorySearch.Rank.allCases.flatMap { rank in ranked.filter { $0.rank == rank }.map(\.item) }
     }
 
-    /// The line of an image's recognized text that matches a search (DESIGN.md §8.6).
+    private func rank(_ item: ClipItem, _ search: HistorySearch) -> HistorySearch.Rank? {
+        if let known = ranks.known[item.id] { return known }
+        let clip = item.clip.clip
+        // The text comes last, because it can be long. A masked item is found by what it shows.
+        let shown = isMasked(item) ? Self.maskedTitle(clip) : clip.text
+        let fields = [sourceName(item.clip), clip.app, item.clip.title, item.folder, clip.isImage ? String(localized: "Image") : nil,
+                      settings.searchImages ? item.clip.imageText : nil, isMasked(item) ? nil : Self.legibleAddress(clip), shown]
+        let rank = search.rank(keywords: item.keywords, fields: fields.compactMap { $0 })
+        ranks.known[item.id] = .some(rank)
+        return rank
+    }
+
+    /// A link with letters in place of their codes (PROTOCOL.md §15.4); nil when that is no other text.
+    private static func legibleAddress(_ clip: Clip) -> String? {
+        guard let text = clip.text, text.utf8.count <= 10_000, text.utf8.contains(UInt8(ascii: "%")), ClipContent.of(clip).isLink else { return nil }
+        return LinkTitles.legible(text)
+    }
+
+    /// The line of an image's recognized text with the first word of a search that is in it (DESIGN.md §8.6).
     func foundInImage(_ item: ClipItem, query: String) -> String? {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard settings.searchImages, !q.isEmpty, let text = item.clip.imageText,
-              let match = text.range(of: q, options: [.caseInsensitive, .widthInsensitive]) else { return nil }
-        return Format.excerpt(text, around: match)
+        guard settings.searchImages, let text = item.clip.imageText, let found = HistorySearch(query).found(in: text) else { return nil }
+        return Format.excerpt(found.text, around: found.range)
     }
 
-    private func rebuildItems() { items = rows() }
+    private func rebuildItems() {
+        items = rows()
+        ranks.known = [:]
+    }
 
     /// One row per content: its newest copy, with the ids of all of them. With filters the newest copy that fits, so that the
     /// row says what was asked for.
@@ -411,6 +432,8 @@ final class AppModel {
         var index: [String: Int] = [:]
         var out: [ClipItem] = []
         var fits: [Bool] = []
+        /// When the keywords of each row were changed. The latest change of all copies counts.
+        var changed: [Int64] = []
         out.reserveCapacity(history.count)
         for sc in history where pendingDeletion?.clips.contains(sc.id) != true {
             let receiptPeer = sc.groupId == groupId && sc.clip.receipt == true && sc.clip.src == deviceId
@@ -421,6 +444,7 @@ final class AppModel {
                 if let receiptPeer, out[i].receipts[receiptPeer] == nil { out[i].receipts[receiptPeer] = sc }
                 if sc.pinned { out[i].pinned = true }
                 if out[i].folder == nil { out[i].folder = folder }
+                if let ts = sc.keywordsTs, ts > changed[i] { (out[i].keywords, changed[i]) = (sc.keywords ?? [], ts) }
                 if !fits[i], scope?.contains(sc) == true {
                     out[i].clip = sc
                     fits[i] = true
@@ -428,8 +452,9 @@ final class AppModel {
                 continue
             }
             index[sc.contentId] = out.count
-            out.append(ClipItem(clip: sc, ids: [sc.id], pinned: sc.pinned, folder: folder, receipts: receiptPeer.map { [$0: sc] } ?? [:]))
+            out.append(ClipItem(clip: sc, ids: [sc.id], pinned: sc.pinned, folder: folder, keywords: sc.keywords ?? [], receipts: receiptPeer.map { [$0: sc] } ?? [:]))
             fits.append(scope?.contains(sc) ?? true)
+            changed.append(sc.keywordsTs ?? 0)
         }
         guard scope != nil else { return out }
         return zip(out, fits).filter(\.1).map(\.0).sorted { $0.clip.orderingTs > $1.clip.orderingTs }
@@ -718,23 +743,27 @@ final class AppModel {
     // MARK: - Snippets (PROTOCOL.md §12.4)
 
     @discardableResult
-    func saveSnippet(_ text: String, folder: String = "") -> Bool {
+    func saveSnippet(_ text: String, folder: String = "", keywords: [String] = []) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
-        return node.saveSnippet(t, folder: folder) != nil
+        return node.saveSnippet(t, folder: folder, keywords: keywords) != nil
     }
 
-    /// Editing saves a new snippet and deletes the old one. `folder`: where it goes, empty for none.
+    /// Editing saves a new snippet and deletes the old one. `folder`: where it goes, empty for none. `keywords`: all of them.
     @discardableResult
-    func editSnippet(_ item: ClipItem, text: String, folder: String) -> Bool {
+    func editSnippet(_ item: ClipItem, text: String, folder: String, keywords: [String]) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, item.clip.clip.isSnippet else { return false }
         if t == item.clip.clip.text {
             node.setFolder(item.ids, folder)
+            node.setKeywords(item.ids, keywords)
             return true
         }
-        return node.replaceSnippet(item.clip.id, with: t, folder: folder) != nil
+        return node.replaceSnippet(item.clip.id, with: t, folder: folder, keywords: keywords) != nil
     }
+
+    /// Words the search finds an item by, whatever is in it (DESIGN.md §10.1). It gets pinned with them.
+    func setKeywords(_ item: ClipItem, _ words: [String]) { node.setKeywords(item.ids, words) }
 
     // MARK: - Sensitive items (PROTOCOL.md §12.6, DESIGN.md §7.1)
 
@@ -1385,7 +1414,7 @@ final class AppModel {
         case .clipAdded(let sc, let live, let apply, let local):
             insert(sc)
             guard !local else {
-                titleReader.read(sc)
+                previewReader.read(sc)
                 return
             }
             if sc.clip.isCode {

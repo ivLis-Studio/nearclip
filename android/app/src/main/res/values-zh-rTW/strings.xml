@@ -53,7 +53,6 @@
     <string name="notification_shizuku_off">Shizuku 已關閉</string>
     <string name="notification_paused_text">不會傳送或接收任何內容。</string>
     <string name="pair_prompt_notification">請確認「%1$s」顯示 %2$s。</string>
-    <string name="search_history">搜尋記錄</string>
     <string name="clear_search">清除搜尋</string>
     <string name="filter_all">全部</string>
     <string name="filter_text">文字</string>
@@ -474,7 +473,6 @@
     <string name="copy_clean">去除追蹤資訊後複製</string>
     <string name="copy_as">複製為</string>
     <string name="action_call">撥打 %1$s</string>
-    <string name="action_call_on">用 %1$s 撥打</string>
     <string name="action_email">寄電子郵件給 %1$s</string>
     <string name="action_maps">在地圖中開啟</string>
     <string name="action_open">開啟 %1$s</string>
@@ -532,7 +530,6 @@
     <string name="check_old_version">%1$s 上的 Nearclip 版本為 %2$s</string>
     <string name="check_old_version_info">請在該裝置上更新，以使用全部新功能。</string>
     <string name="fix_open_settings">開啟設定</string>
-    <string name="fix_allow">允許</string>
     <string name="fix_turn_on">開啟</string>
     <string name="fix_pair">重新配對</string>
     <string name="setting_hide_capture">在螢幕分享中隱藏 Nearclip</string>
@@ -564,8 +561,6 @@
     <string name="folder_delete">刪除資料夾</string>
     <string name="folder_delete_info">其中的項目會保持釘選。</string>
     <string name="folder_deleted">已刪除資料夾</string>
-    <string name="setting_link_titles">顯示連結標題</string>
-    <string name="setting_link_titles_info">在此裝置上複製連結時，Nearclip 會開啟一次網頁以讀取標題。登入連結等可能只能使用一次的連結不會被開啟。</string>
     <string name="qr_copy">複製 QR 碼內容</string>
     <string name="qr_open">開啟 QR 碼中的 %1$s</string>
     <string name="qr_copied">已複製 QR 碼內容</string>
@@ -574,7 +569,6 @@
     <string name="retention_text">文字和連結保留時間</string>
     <string name="retention_images">圖片保留時間</string>
     <string name="backup_title">備份</string>
-    <string name="backup_file">Nearclip 備份</string>
     <string name="backup_info">將歷史記錄和釘選項目儲存到一個受密碼保護的檔案中。</string>
     <string name="backup_create">備份…</string>
     <string name="backup_restore">回復…</string>
@@ -619,7 +613,6 @@
     <string name="files_folder_info">其他裝置傳來的檔案會立即儲存到那裡。</string>
     <string name="files_folder_app">Nearclip 內</string>
     <string name="files_folder_choose">選擇資料夾…</string>
-    <string name="files_folder_open">開啟資料夾</string>
     <string name="files_folder_missing">無法儲存到 %1$s。恢復之前，新檔案會保留在 Nearclip 中。</string>
     <string name="file_saved_to">已儲存到 %1$s</string>
     <string name="receive_auto">不詢問直接接收檔案</string>
@@ -639,4 +632,15 @@
     <string name="setting_clear_sensitive_info">複製 3 分鐘後清除；如果期間複製了其他內容則保留。</string>
     <string name="file_open_failed">無法開啟檔案。</string>
     <string name="restore_incomplete">未能回復所有項目。請檢查可用的儲存空間，然後再試一次。</string>
+    <string name="keywords_title">關鍵字</string>
+    <string name="keywords_add">加入關鍵字…</string>
+    <string name="keywords_edit">編輯關鍵字…</string>
+    <string name="keywords_new">新關鍵字</string>
+    <string name="keywords_full">每個項目最多 %1$s 個關鍵字</string>
+    <string name="keywords_info">用這些字也能搜尋到此項目，在你的所有裝置上都有效。它會被釘選，不會隨時間刪除。</string>
+    <string name="keywords_remove">移除關鍵字「%1$s」</string>
+    <string name="keywords_commas">以逗號分隔</string>
+    <string name="search_hint">搜尋內容或關鍵字</string>
+    <string name="setting_link_previews">顯示連結預覽</string>
+    <string name="setting_link_previews_info">在此裝置上複製連結時，Nearclip 會開啟一次網頁以取得標題和圖片。登入連結等可能只能使用一次的連結不會被開啟。</string>
 </resources>

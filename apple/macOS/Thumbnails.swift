@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import NearclipKit
 
 /// Downsampled image thumbnails for history rows and toasts.
 @MainActor
@@ -18,6 +19,14 @@ final class Thumbnails {
         if let img = cached(id: id, maxPixel: maxPixel) { return img }
         let cg = await Task.detached(priority: .userInitiated) { Self.make(url: url, maxPixel: maxPixel) }.value
         guard let cg else { return nil }
+        return keep(cg, id: id, maxPixel: maxPixel)
+    }
+
+    /// The same for a picture of the history, which is read in the background too.
+    func load(id: String, maxPixel: Int, from node: NearclipNode) async -> NSImage? {
+        if let img = cached(id: id, maxPixel: maxPixel) { return img }
+        let cg = await Task.detached(priority: .userInitiated) { Self.make(url: node.blobURL(for: id), maxPixel: maxPixel) }.value
+        guard let cg, !Task.isCancelled else { return nil }
         return keep(cg, id: id, maxPixel: maxPixel)
     }
 

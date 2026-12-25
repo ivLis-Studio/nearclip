@@ -3,7 +3,7 @@
 on the installed package, and those for what is different in a package: the list of all apps, nearclip: links, backups with a double click, the
 startup task, the rules of the firewall, the language, files for other apps, and the share sheet.
 
-  windows/scripts/package-msix.ps1 -Version 1.7.0 -TestCertificate -OutDir DIR
+  windows/scripts/package-msix.ps1 -Version 1.8.0 -TestCertificate -OutDir DIR
   python tools/acceptance/windows_store_ci.py --packages DIR [--cli Nearclip.Cli.exe] [--shots DIR] [--only sharing,again]
 """
 import argparse, collections, csv, ctypes, hashlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time, traceback, winreg

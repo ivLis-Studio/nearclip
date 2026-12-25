@@ -1,0 +1,211 @@
+import NearclipKit
+import SwiftUI
+
+/// What the history shows, as a popup or along the bottom of the screen (DESIGN.md §4.4, §10.4).
+@MainActor
+@Observable
+final class PanelState {
+    /// Along the bottom of the screen: one row of cards, newest first.
+    var isBar = false
+    /// The window is up, or on its way there.
+    var isUp = false
+    /// What the search field holds. SwiftUI passes a syllable of Korean on only when the next one begins.
+    var query = "" { didSet { typed = query } }
+    /// What can be read in the search field, with the syllable that is still being put together. This is what is looked for (DESIGN.md §10.2).
+    var typed = ""
+    var filter: HistoryFilter = .all { didSet { folder = nil } }
+    /// A folder that shows in place of a filter, along the bottom.
+    var folder: String?
+    var selection: String?
+    /// The selection was moved with the arrow keys after the last typing: Space belongs to the list then.
+    var isBrowsing = false
+    /// Bumped to put the cursor into the search field.
+    var focusToken = 0
+    /// Bumped whenever the panel opens so permission banners re-check the system state.
+    var openToken = 0
+    /// "New snippet" or Edit, shown over the list (DESIGN.md §7.1).
+    var snippetEditor: SnippetEditing?
+    /// Items picked for "Copy together" or Delete, in the order they were picked; nil while not selecting (DESIGN.md §8.2).
+    private(set) var picked: [String]?
+    /// Text shown as a QR code over the list (DESIGN.md §8.1).
+    var qrText: String?
+    /// The item that gets a shortcut, in a dialog over the list (DESIGN.md §9.2).
+    var shortcutItem: ClipItem?
+    /// The folder that is being named, in a dialog over the list (DESIGN.md §9.5).
+    var naming: FolderNaming?
+    /// The item whose keywords are being changed, in place of the search field and the filters (DESIGN.md §10.1).
+    var keywords: KeywordDraft?
+    /// What the chosen item says while the window goes away (DESIGN.md §10.5).
+    var said: Said?
+    /// The card that is being dragged, along the bottom.
+    var dragged: String?
+    /// How far the wheel of a mouse has turned, for the row of cards.
+    var wheel: CGFloat = 0
+    /// The filters and folders above them, when there are more than there is room for.
+    @ObservationIgnored let folderLine = RowScroller()
+
+    struct Said: Equatable {
+        var id: String
+        /// How to go on when it was only copied.
+        var detail: String?
+    }
+
+    /// Something over the list has the keys.
+    var hasDialog: Bool { snippetEditor != nil || shortcutItem != nil || naming != nil }
+
+    func closeDialog() { (snippetEditor, shortcutItem, naming) = (nil, nil, nil) }
+
+    /// Everything the last visit left behind.
+    func reset() {
+        query = ""
+        isBrowsing = false
+        (qrText, keywords, said, dragged) = (nil, nil, nil, nil)
+        closeDialog()
+        endPicking()
+    }
+
+    enum SnippetEditing: Equatable {
+        case new
+        case edit(ClipItem)
+    }
+
+    struct Section: Identifiable {
+        var id: String
+        var title: String
+        /// The rows under the header; none for a folder that is closed.
+        var items: [ClipItem]
+        /// Pinned items in a folder (DESIGN.md §9.5).
+        var folder: PinnedFolder?
+    }
+
+    func sections(_ model: AppModel) -> [Section] {
+        if isBar { return [Section(id: "row", title: "", items: row(model))] }
+        let items = model.items(filter: filter, query: typed)
+        // A search shows every match, also in folders that are closed.
+        if !typed.isEmpty {
+            return items.isEmpty ? [] : [Section(id: "results", title: filter == .pinned ? String(localized: "Pinned") : String(localized: "Results"), items: items)]
+        }
+        var out: [Section] = []
+        let pinned = model.byFolder(items.filter(\.pinned))
+        if !pinned.loose.isEmpty || !pinned.folders.isEmpty {
+            out.append(Section(id: "pinned", title: String(localized: "Pinned"), items: pinned.loose))
+            out += pinned.folders.map { Section(id: Self.stop($0.name), title: $0.name, items: model.isOpen($0.name) ? $0.items : [], folder: $0) }
+        }
+        var current: Section?
+        for item in items where !item.pinned {
+            let title = Format.daySection(item.clip.orderingTs)
+            if current?.title != title {
+                if let c = current { out.append(c) }
+                current = Section(id: "day-\(title)", title: title, items: [])
+            }
+            current?.items.append(item)
+        }
+        if let c = current { out.append(c) }
+        return out
+    }
+
+    func flat(_ model: AppModel) -> [ClipItem] { sections(model).flatMap(\.items) }
+
+    /// The cards along the bottom: pinned ones stand at their time, and by folder where only they show.
+    private func row(_ model: AppModel) -> [ClipItem] {
+        if let folder { return model.items(filter: .pinned, query: typed).filter { $0.folder == folder } }
+        let items = model.items(filter: filter, query: typed)
+        guard filter == .pinned, typed.isEmpty else { return items }
+        let pinned = model.byFolder(items)
+        return pinned.loose + pinned.folders.flatMap(\.items)
+    }
+
+    // MARK: Filters and folders in one line
+
+    /// The next filter or folder, or the one before.
+    func changePlace(_ by: Int, _ model: AppModel) {
+        let filters = HistoryFilter.allCases, folders = model.folders
+        let now = folder.flatMap(folders.firstIndex).map { $0 + filters.count } ?? filters.firstIndex(of: filter) ?? 0
+        let next = min(max(now + by, 0), filters.count + folders.count - 1)
+        if next < filters.count { filter = filters[next] } else { folder = folders[next - filters.count] }
+    }
+
+    // MARK: Folders between the rows
+
+    /// The header of a folder is a stop of the arrow keys like a row, so that they can open and close it.
+    private static func stop(_ folder: String) -> String { "folder/" + folder }
+
+    static func stops(_ sections: [Section]) -> [String] {
+        sections.flatMap { section in (section.folder == nil ? [] : [section.id]) + section.items.map(\.id) }
+    }
+
+    /// The folder whose header is selected.
+    func selectedFolder(_ model: AppModel) -> String? { model.folders.first { Self.stop($0) == selection } }
+
+    /// From a row to the header of its folder; false when it is in none.
+    func selectFolder(ofSelectedIn model: AppModel) -> Bool {
+        guard let section = sections(model).first(where: { $0.folder != nil && $0.items.contains { $0.id == selection } }) else { return false }
+        selection = section.id
+        return true
+    }
+
+    // MARK: Several items at once
+
+    /// Which one of the picked items this is, by any of its copies: with a filter a row stands for the newest one that fits.
+    func place(of item: ClipItem) -> Int? { picked?.firstIndex(where: item.ids.contains) }
+
+    func togglePick(_ item: ClipItem, _ model: AppModel) {
+        guard model.canSelect(item) else { return }
+        if let i = place(of: item) { picked?.remove(at: i) } else { picked = (picked ?? []) + [item.id] }
+        selection = item.id
+    }
+
+    /// Adds everything from the last picked item to this one.
+    func extendPick(to item: ClipItem, _ model: AppModel) {
+        let flat = flat(model), last = picked?.last ?? selection
+        guard let from = flat.firstIndex(where: { item in last.map(item.ids.contains) ?? false }),
+              let to = flat.firstIndex(where: { $0.id == item.id }) else { return togglePick(item, model) }
+        pick(from <= to ? Array(flat[from...to]) : flat[to...from].reversed(), model)
+        selection = item.id
+    }
+
+    func pick(_ items: [ClipItem], _ model: AppModel) {
+        picked = (picked ?? []) + items.filter { model.canSelect($0) && place(of: $0) == nil }.map(\.id)
+    }
+
+    func endPicking() { picked = nil }
+
+    /// The picked items that are still in the history, in the order they were picked.
+    func pickedItems(_ model: AppModel) -> [ClipItem] {
+        guard let picked else { return [] }
+        let items = Dictionary(model.items.flatMap { item in item.ids.map { ($0, item) } }, uniquingKeysWith: { a, _ in a })
+        return picked.compactMap { items[$0] }.filter(model.canSelect)
+    }
+}
+
+struct PanelActions {
+    var menu: ClipMenuActions
+    /// What the user does with an item as a rule, copying or pasting it. `other`: this once the other one (DESIGN.md §10.5).
+    var choose: (ClipItem, _ other: Bool) -> Void
+    var copyTogether: () -> Void
+    /// Starts "Paste in order" with the picked items, or with an empty list; ends it when it is on.
+    var pasteInOrder: ([ClipItem]) -> Void
+    var toggleQueue: () -> Void
+    var addDevice: () -> Void
+    var transfers: () -> Void
+    var settings: (SettingsPage) -> Void
+    var close: () -> Void
+    /// A card left the row along the bottom, or was let go again. Whether somebody took it; nil when the system does not say.
+    var endDrag: (_ taken: Bool?) -> Void
+    /// Ends the keywords editor, with what is still in its field.
+    var closeKeywords: () -> Void
+}
+
+/// A click on an item chooses it. ⌘-click picks items and ⇧-click extends the choice, and once something is picked every click picks
+/// (DESIGN.md §8.2). With ⌥ it is the other one of copying and pasting.
+@MainActor
+func clicked(_ item: ClipItem, _ state: PanelState, _ model: AppModel, _ actions: PanelActions) {
+    let flags = NSEvent.modifierFlags
+    if flags.contains(.shift) {
+        state.extendPick(to: item, model)
+    } else if flags.contains(.command) || state.picked != nil {
+        state.togglePick(item, model)
+    } else {
+        actions.choose(item, flags.contains(.option))
+    }
+}

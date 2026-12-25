@@ -31,6 +31,9 @@ public sealed partial class NearclipNode : IDisposable
         /// <summary>How long after installing a rotated key a member that has not reconnected counts as needing pairing
         /// again (PROTOCOL.md §12.8).</summary>
         public TimeSpan RepairGrace { get; init; } = TimeSpan.FromSeconds(30);
+        /// <summary>What was copied here last still goes out as a copy, and not as history, to a device that connects within this time (PROTOCOL.md §6.2). Zero:
+        /// never, for tests of the history.</summary>
+        public TimeSpan LiveRetry { get; init; }
     }
 
     sealed record Discovered(string Id, string Name, string Platform, string Gt, bool Pm, IReadOnlyList<Endpoint> Endpoints);
@@ -178,6 +181,9 @@ public sealed partial class NearclipNode : IDisposable
 
     public NodeSnapshot Snapshot() => Q.Invoke(SnapshotInternal);
 
+    /// <summary>Whether a clip is in the history. A new one is there at once, while <see cref="Event"/> tells of it a moment later.</summary>
+    public bool Has(string id) => Q.Invoke(() => _store.Has(Ids.Norm(id)));
+
     public string BlobPath(string id) => _store.BlobPath(Ids.Norm(id));
 
     public byte[]? ReadBlob(string id) => _store.ReadBlob(Ids.Norm(id));
@@ -212,9 +218,11 @@ public sealed partial class NearclipNode : IDisposable
     /// <summary>Saves text the user wrote in the app as a snippet (PROTOCOL.md §12.4): pinned, sent to every device as
     /// history rather than to their clipboards, not a clipboard action here, never sensitive.</summary>
     /// <param name="folder">The folder it is saved in (§14.3), null or empty for none.</param>
-    public StoredClip? SaveSnippet(string text, string? folder = null) => Q.Invoke(() => SaveSnippet(text, GroupRules.FolderName(folder ?? ""), null));
+    /// <param name="keywords">What the search finds it by (§15.2), null or empty for none.</param>
+    public StoredClip? SaveSnippet(string text, string? folder = null, IEnumerable<string>? keywords = null) =>
+        Q.Invoke(() => SaveSnippet(text, GroupRules.FolderName(folder ?? ""), Search.CleanKeywords(keywords ?? []), null));
 
-    StoredClip? SaveSnippet(string text, string folder, string? replaces)
+    StoredClip? SaveSnippet(string text, string folder, string[] keywords, string? replaces)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         if (System.Text.Encoding.UTF8.GetByteCount(text) > Wire.MaxText)
@@ -222,16 +230,17 @@ public sealed partial class NearclipNode : IDisposable
             Emit(new NodeEvent.TooLarge("text"));
             return null;
         }
-        return Produce(new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Snippet: true, Replaces: replaces), null, live: false, folder);
+        return Produce(new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Snippet: true, Replaces: replaces), null, live: false, folder, keywords);
     }
 
     /// <summary>Editing a snippet saves a new one that names the old one, and then deletes the old one everywhere (PROTOCOL.md §12.4,
     /// §14.1).</summary>
     /// <param name="folder">The folder of the new one. Null: that of the old one.</param>
-    public StoredClip? EditSnippet(string id, string text, string? folder = null) => Q.Invoke(() =>
+    /// <param name="keywords">The keywords of the new one. Null: those of the old one.</param>
+    public StoredClip? EditSnippet(string id, string text, string? folder = null, IEnumerable<string>? keywords = null) => Q.Invoke(() =>
     {
         if (_store.Get(Ids.Norm(id)) is not { Clip.IsSnippet: true } old) return null;
-        var saved = SaveSnippet(text, folder is null ? old.Folder : GroupRules.FolderName(folder), old.Id);
+        var saved = SaveSnippet(text, folder is null ? old.Folder : GroupRules.FolderName(folder), keywords is null ? old.Keywords : Search.CleanKeywords(keywords), old.Id);
         if (saved is not null) ApplyDeletes([new IdTs(old.Id, Now())], null);
         return saved;
     });
@@ -1110,10 +1119,7 @@ public sealed partial class NearclipNode : IDisposable
                 break;
             case "clip":
                 if (Prop(o, "clip") is { } ce && ReadClip(ce) is { } clip)
-                {
-                    var state = ReadState(o);
-                    HandleClip(clip, Bool(o, "live") ?? false, Long(o, "ageMs"), new ClipState(s.SupportsPins ? state.Pin : null, s.SupportsFolders ? state.Folder : null), s);
-                }
+                    HandleClip(clip, Bool(o, "live") ?? false, Long(o, "ageMs"), ReadState(o).For(s), s);
                 break;
             case "clip_receipt":
                 HandleClipReceipt(o, s);
@@ -1162,6 +1168,12 @@ public sealed partial class NearclipNode : IDisposable
                 break;
             case "title":
                 HandleTitle(o, s);
+                break;
+            case "keywords":
+                HandleKeywords(o, s);
+                break;
+            case "linkpic":
+                HandleLinkPicture(o, s);
                 break;
             case "rules":
                 HandleRules(o, s);

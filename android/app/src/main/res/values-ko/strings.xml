@@ -53,7 +53,6 @@
     <string name="notification_shizuku_off">Shizuku 꺼짐</string>
     <string name="notification_paused_text">아무것도 보내거나 받지 않습니다.</string>
     <string name="pair_prompt_notification">‘%1$s’에 표시된 연결 코드가 %2$s인지 확인하세요.</string>
-    <string name="search_history">기록 검색</string>
     <string name="clear_search">검색어 지우기</string>
     <string name="filter_all">전체</string>
     <string name="filter_text">텍스트</string>
@@ -474,7 +473,6 @@
     <string name="copy_clean">추적 정보 빼고 복사</string>
     <string name="copy_as">다른 형식으로 복사</string>
     <string name="action_call">%1$s에 전화하기</string>
-    <string name="action_call_on">%1$s에서 전화 걸기</string>
     <string name="action_email">%1$s에 메일 쓰기</string>
     <string name="action_maps">지도에서 보기</string>
     <string name="action_open">%1$s 열기</string>
@@ -532,7 +530,6 @@
     <string name="check_old_version">%1$s의 Nearclip은 %2$s 버전이에요</string>
     <string name="check_old_version_info">새 기능을 모두 쓰려면 그 기기에서 업데이트하세요.</string>
     <string name="fix_open_settings">설정 열기</string>
-    <string name="fix_allow">허용</string>
     <string name="fix_turn_on">켜기</string>
     <string name="fix_pair">다시 연결</string>
     <string name="setting_hide_capture">화면 공유와 녹화에서 숨기기</string>
@@ -564,8 +561,6 @@
     <string name="folder_delete">폴더 삭제</string>
     <string name="folder_delete_info">안에 있던 항목은 고정된 채로 남아요.</string>
     <string name="folder_deleted">폴더를 삭제했어요</string>
-    <string name="setting_link_titles">링크 제목 표시</string>
-    <string name="setting_link_titles_info">이 기기에서 링크를 복사하면 제목을 읽으려고 그 페이지를 한 번 열어요. 로그인 링크처럼 한 번만 열릴 수 있는 링크는 열지 않아요.</string>
     <string name="qr_copy">QR 코드 내용 복사</string>
     <string name="qr_open">QR 코드의 %1$s 열기</string>
     <string name="qr_copied">QR 코드 내용을 복사했어요</string>
@@ -574,7 +569,6 @@
     <string name="retention_text">텍스트와 링크 보관 기간</string>
     <string name="retention_images">이미지 보관 기간</string>
     <string name="backup_title">백업</string>
-    <string name="backup_file">Nearclip 백업</string>
     <string name="backup_info">기록과 고정 항목을 비밀번호로 잠근 파일 하나에 담아요.</string>
     <string name="backup_create">백업하기…</string>
     <string name="backup_restore">복원하기…</string>
@@ -619,7 +613,6 @@
     <string name="files_folder_info">다른 기기에서 보낸 파일을 바로 그 폴더에 저장해요.</string>
     <string name="files_folder_app">Nearclip 안에 보관</string>
     <string name="files_folder_choose">폴더 고르기…</string>
-    <string name="files_folder_open">폴더 열기</string>
     <string name="files_folder_missing">%1$s 폴더에 저장할 수 없어요. 다시 될 때까지 새 파일은 Nearclip에 보관해요.</string>
     <string name="file_saved_to">%1$s에 저장됨</string>
     <string name="receive_auto">묻지 않고 파일 받기</string>
@@ -639,4 +632,15 @@
     <string name="setting_clear_sensitive_info">복사하고 3분이 지나면 지워요. 그사이 다른 걸 복사했다면 건드리지 않아요.</string>
     <string name="file_open_failed">파일을 열지 못했어요.</string>
     <string name="restore_incomplete">모두 복원하지는 못했어요. 남은 저장 공간을 확인한 뒤 다시 시도하세요.</string>
+    <string name="keywords_title">키워드</string>
+    <string name="keywords_add">키워드 달기…</string>
+    <string name="keywords_edit">키워드 바꾸기…</string>
+    <string name="keywords_new">새 키워드</string>
+    <string name="keywords_full">키워드는 %1$s개까지 달 수 있어요</string>
+    <string name="keywords_info">이 키워드로 검색해도 찾을 수 있어요. 오래돼도 지워지지 않게 고정되고, 내 모든 기기에 적용돼요.</string>
+    <string name="keywords_remove">‘%1$s’ 키워드 빼기</string>
+    <string name="keywords_commas">쉼표로 나눠 쓰세요</string>
+    <string name="search_hint">내용이나 키워드 검색</string>
+    <string name="setting_link_previews">링크 미리보기</string>
+    <string name="setting_link_previews_info">이 기기에서 링크를 복사하면 그 페이지를 한 번 열어 제목과 사진을 가져와요. 로그인 링크처럼 한 번만 열릴 수 있는 링크는 열지 않아요.</string>
 </resources>

@@ -297,8 +297,8 @@ fun SettingsScreen(
                         icon = R.drawable.ic_image,
                         onClick = { imageRetentionOpen = true },
                     )
-                    toggle(R.string.setting_link_titles, R.string.setting_link_titles_info, R.drawable.ic_link, settings.linkTitles) { v ->
-                        actions.update { it.copy(linkTitles = v) }
+                    toggle(R.string.setting_link_previews, R.string.setting_link_previews_info, R.drawable.ic_link, settings.linkPreviews) { v ->
+                        actions.update { it.copy(linkPreviews = v) }
                     }
                     toggle(R.string.setting_image_search, R.string.setting_image_search_info, R.drawable.ic_image_search, settings.searchImages) { v ->
                         actions.update { it.copy(searchImages = v) }

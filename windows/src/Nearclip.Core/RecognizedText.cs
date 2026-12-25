@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 
 namespace Nearclip.Core;
@@ -28,13 +27,12 @@ public static class RecognizedText
     /// <summary>Chinese characters, kana and the punctuation and full-width forms used with them.</summary>
     static bool IsUnspaced(Rune r) => r.Value is >= 0x2E80 and <= 0x312F or >= 0x31A0 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or >= 0xFF01 and <= 0xFF9F or >= 0x20000 and <= 0x3FFFF;
 
-    /// <summary>The line that contains <paramref name="query"/>, shortened around it to about <paramref name="length"/>
-    /// characters. Null when the text does not contain it. Case and full-width forms do not matter.</summary>
-    public static string? Find(string text, string query, int length = 60)
+    /// <summary>The line with the first word of a search that the text has, shortened around it to about <paramref name="length"/> characters.
+    /// Null when it has none of them.</summary>
+    public static string? Find(string text, SearchQuery query, int length = 60)
     {
-        if (query.Length == 0) return null;
-        var at = CultureInfo.CurrentCulture.CompareInfo.IndexOf(text, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreWidth, out var found);
-        if (at < 0 || found == 0) return null;
+        text = Search.Compose(text);
+        if (query.FirstIn(text) is not var (at, found)) return null;
         var start = text.LastIndexOf('\n', at) + 1;
         var end = text.IndexOf('\n', at + found);
         if (end < 0) end = text.Length;

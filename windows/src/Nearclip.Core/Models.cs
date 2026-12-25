@@ -41,8 +41,11 @@ public static class Wire
     public const int MaxLink = 8192;
     public const int MaxFolderItems = 200;
     public const int MaxTitleItems = 50;
+    /// <summary>Items per message about keywords (PROTOCOL.md §15.2), and the picture of a link in bytes (§15.3).</summary>
+    public const int MaxKeywordItems = 200;
+    public const int MaxLinkPicture = 100_000;
 
-    /// <summary>Whether the time of a change counts (PROTOCOL.md §0): of a pin, a folder, a rule, a deletion or a member record.</summary>
+    /// <summary>Whether the time of a change counts (PROTOCOL.md §0): of a pin, a folder, keywords, a rule, a deletion or a member record.</summary>
     public static bool IsTime(long ts) => ts is > 0 and <= MaxTime;
 }
 
@@ -117,7 +120,9 @@ public sealed record Clip(
 /// <see cref="ImageText"/> the text recognized in an image (§13.4; empty: it has none, null: not read yet).
 /// <see cref="Folder"/> is the folder it belongs to while it is pinned (empty: none) and <see cref="FolderTs"/> the time that
 /// changed last (0: never, §14.3), <see cref="Title"/> the title of the page behind a link (§14.4) and <see cref="RestoredAt"/>
-/// when the clip came back from a backup (§14.7). <see cref="Renewed"/>: it got a new id then, because the old one was deleted.</summary>
+/// when the clip came back from a backup (§14.7). <see cref="Renewed"/>: it got a new id then, because the old one was deleted.
+/// <see cref="KeywordsTs"/> is the time <see cref="Keywords"/> changed last (0: never, §15.2) and <see cref="LinkPicture"/> the SHA-256 of
+/// the picture of the page behind a link (§15.3; empty: the page has none, null: not known). The picture is where that of an image is.</summary>
 public sealed record StoredClip(
     Clip Clip,
     string GroupId,
@@ -135,11 +140,21 @@ public sealed record StoredClip(
     long FolderTs = 0,
     string? Title = null,
     long? RestoredAt = null,
-    bool Renewed = false)
+    bool Renewed = false,
+    long KeywordsTs = 0,
+    string? LinkPicture = null)
 {
+    /// <summary>The words the user gave it, so that the search finds it by them (§15.2).</summary>
+    public string[] Keywords { get; init; } = [];
+
     /// <summary>When it was copied, in this device's clock. Within the times that count, whatever an older version stored.</summary>
     public long OrderingTs => Math.Clamp(LocalOrder ?? Math.Min(Clip.Ts, ReceivedAt > 0 ? ReceivedAt : Clip.Ts), 0, Wire.MaxTime);
     public string Id => Clip.Id;
+
+    public bool HasLinkPicture => LinkPicture is { Length: > 0 };
+
+    /// <summary>What goes with it to other devices and into a backup.</summary>
+    internal ClipState State => new(PinTs > 0 ? (Pinned, PinTs) : null, FolderTs > 0 ? (Folder, FolderTs) : null, KeywordsTs > 0 ? (Keywords, KeywordsTs) : null);
 
     /// <summary>What retention and "Clear history" count from: a restored clip starts anew (§14.7).</summary>
     public long AgesFrom => RestoredAt ?? OrderingTs;
@@ -157,10 +172,11 @@ public sealed record IdTs(string Id, long Ts);
 
 /// <summary>An entry of <c>inv.clips</c>: <see cref="AgeMs"/> for <c>clear1</c> peers (§12.2), pin state for <c>pin1</c> peers (§12.4),
 /// <see cref="Read"/> (<c>txt</c>) for <c>imgtext1</c> peers: the image was read, and whether it has a text (§13.4), <see cref="Image"/>
-/// (<c>k</c>): it is an image (§14.1), the folder for <c>folder1</c> peers (§14.3) and <see cref="Titled"/> (<c>ttl</c>) for
-/// <c>title1</c> peers: the link has a title (§14.4).</summary>
+/// (<c>k</c>): it is an image (§14.1), the folder for <c>folder1</c> peers (§14.3), <see cref="Titled"/> (<c>ttl</c>) for
+/// <c>title1</c> peers: the link has a title (§14.4), the keywords for <c>keyword1</c> peers (§15.2) and <see cref="Pictured"/>
+/// (<c>pic</c>) for <c>linkpic1</c> peers: the link has a picture (§15.3).</summary>
 public sealed record InvEntry(string Id, long Ts, long? AgeMs = null, bool? Pinned = null, long? PinTs = null, bool? Read = null, bool? Image = null,
-    string? Folder = null, long? FolderTs = null, bool? Titled = null);
+    string? Folder = null, long? FolderTs = null, bool? Titled = null, string[]? Words = null, long? WordsTs = null, bool? Pictured = null);
 
 /// <summary>Local storage shown in Settings (PROTOCOL.md §12.9).</summary>
 public sealed record StorageUsage(int Files, long FileBytes, int Images, long ImageBytes);
@@ -281,6 +297,10 @@ public abstract record NodeEvent
     public sealed record FoldersChanged(IReadOnlyList<StoredClip> Clips) : NodeEvent;
     /// <summary>These links have a title now (PROTOCOL.md §14.4).</summary>
     public sealed record TitlesStored(IReadOnlyList<StoredClip> Clips) : NodeEvent;
+    /// <summary>These clips have other keywords now, by a change here or on another device (PROTOCOL.md §15.2).</summary>
+    public sealed record KeywordsChanged(IReadOnlyList<StoredClip> Clips) : NodeEvent;
+    /// <summary>This link has a picture now (PROTOCOL.md §15.3).</summary>
+    public sealed record LinkPictureStored(StoredClip Clip) : NodeEvent;
     /// <summary>What the devices of the group get changed: the rules of all of them (PROTOCOL.md §14.5).</summary>
     public sealed record RulesChanged(IReadOnlyList<RuleItem> Rules) : NodeEvent;
     /// <summary>A backup was restored (PROTOCOL.md §14.7). The new and newly pinned clips are not reported one by one: read the

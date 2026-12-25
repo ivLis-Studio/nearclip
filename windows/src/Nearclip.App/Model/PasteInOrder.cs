@@ -35,9 +35,6 @@ internal sealed class PasteInOrder : ICopyList
     /// until the app is through with it.</summary>
     public bool IsCollecting => Queue is { State: not PasteQueueState.Done } or { IsBusy: true };
 
-    /// <summary>The window the user works in, for when the card had the focus.</summary>
-    public IntPtr LastApp { get; private set; }
-
     public event Action? Changed;
 
     static long Now => Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency;
@@ -185,7 +182,7 @@ internal sealed class PasteInOrder : ICopyList
     {
         if (Queue is not { } queue) return;
         Look();
-        if (_gesture.IsHidden) _gesture.Acted(Now - Native.SinceInput(), inFront: ProcessOf(Native.GetOpenClipboardWindow()) == ProcessOf(_front));
+        if (_gesture.IsHidden) _gesture.Acted(Now - Native.SinceInput(), inFront: Native.ProcessOf(Native.GetOpenClipboardWindow()) == Native.ProcessOf(_front));
         // The app is waiting for the content. The card can show the paste a moment later.
         if (queue.Asked(_gesture, all, Now)) _ui.TryEnqueue(Update);
     }
@@ -197,7 +194,6 @@ internal sealed class PasteInOrder : ICopyList
         {
             _front = front;
             _gesture.IsHidden = front != IntPtr.Zero && Native.HasMoreRights(front);
-            if (IsApp(front)) LastApp = front;
         }
         if (Queue is not { } queue) return;
         var news = queue.Pressed(_gesture, Now);
@@ -222,22 +218,6 @@ internal sealed class PasteInOrder : ICopyList
         return true;
     }
 
-    /// <summary>Neither Nearclip nor the taskbar.</summary>
-    static bool IsApp(IntPtr window) => ProcessOf(window) is var process && process != 0 && process != Environment.ProcessId &&
-        ClassOf(window) is not ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland");
-
-    static uint ProcessOf(IntPtr window)
-    {
-        Native.GetWindowThreadProcessId(window, out var process);
-        return process;
-    }
-
-    static string ClassOf(IntPtr window)
-    {
-        var name = new char[64];
-        return new string(name, 0, Native.GetClassName(window, name, name.Length));
-    }
-
     void Look()
     {
         static KeyLook Key(int code)
@@ -260,10 +240,10 @@ internal sealed class PasteInOrder : ICopyList
     static bool PointsAtNearclip()
     {
         Native.GetCursorPos(out var pointer);
-        return ProcessOf(Native.WindowFromPoint(pointer)) == Environment.ProcessId;
+        return Native.ProcessOf(Native.WindowFromPoint(pointer)) == Environment.ProcessId;
     }
 
-    static bool IsTerminal(IntPtr window) => ClassOf(window) is "ConsoleWindowClass" or "CASCADIA_HOSTING_WINDOW_CLASS" or "PuTTY" or "mintty";
+    static bool IsTerminal(IntPtr window) => Native.ClassOf(window) is "ConsoleWindowClass" or "CASCADIA_HOSTING_WINDOW_CLASS" or "PuTTY" or "mintty";
 
     // ------------------------------------------------------------------ copies
 

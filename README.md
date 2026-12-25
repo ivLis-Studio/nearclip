@@ -37,13 +37,12 @@ https://github.com/user-attachments/assets/d8bc854c-e50d-4059-b01a-d28369d9fb0b
 
 <p align="center"><sub>39 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
-## New in 1.7
+## New in 1.8
 
-Copy several things on your computer, paste as usual, and they go in one after another. A shortcut pastes a pinned text
-into any app. Space opens a clip large, history filters by device and date, and pinned items sort into folders that look
-the same everywhere. You decide what each device gets and when, where received files go and how large they may be on
-mobile data. A deletion can be undone, history backs up into one file with a password, and Nearclip is in the share menus
-of the Mac and Windows. See the [1.7 release notes](docs/releases/1.7.0.md).
+Give an item your own words as **keywords** and find it by them on every device. Links show the title and the picture of
+their page. On a computer the history can open as one wide row of cards along the bottom of the screen, and you decide
+whether the item you pick is copied or pasted right away. The Mac has a new Settings window with a search. See the
+[1.8 release notes](docs/releases/1.8.0.md).
 
 ## Copy on one. Paste on any other.
 
@@ -99,9 +98,13 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
   *Receiving an image from iPhone…* with the size and a progress bar at once — in the toast on computers, as a card in
   the phone apps, as a quiet banner on Android in the background — and the same place turns into *Copied from iPhone*.
 - **One shared history** on every device: search, filters by kind, device and date, a large view, drag and drop, delete
-  everywhere with an undo. Clips from a computer show the app they came from, and links can show their titles (off by
-  default). **Pins and snippets** sync too, with the folders you sort them into. Snippets fill in today's date, the time,
-  the weekday or your last copied text when you copy them.
+  everywhere with an undo. Clips from a computer show the app they came from, and links can show the title and the picture
+  of their page (off by default). **Pins and snippets** sync too, with the folders you sort them into. Snippets fill in
+  today's date, the time, the weekday or your last copied text when you copy them.
+- **Keywords.** Your own words for an item, like “account” for a bank number. Search finds it by them on every device. It
+  takes several words in any order, and Korean by its first consonants or while a syllable is still being typed.
+- **A popup, or a row of cards.** On a computer the history opens as a small window or along the bottom of the screen. The
+  item you pick is copied, or pasted right into the app you were using. ⌥ or Alt does the other one, just that once.
 - **Text in images.** Search your history for the words in a screenshot, or copy the text out of any image. It is
   recognized on your own devices (Vision on Apple devices, Windows.Media.Ocr on Windows, Tesseract on Android), which
   share the result with each other. QR codes in images open or copy the same way. Nothing is uploaded.
@@ -277,7 +280,7 @@ scripts/build-ipa.sh <NearclipiOS.xcarchive>   # …or repackage an archive, suc
 
 The **App Store** builds come from the same project: `NearclipiOS` (iPhone and iPad) and `NearclipAppStore`, the Mac app
 sandboxed (`apple/AppStore/Nearclip.entitlements`: network client and server, user-selected files). The sandboxed build
-compiles with `APPSTORE`, which leaves out "Paste after choosing" (sending ⌘V to another app); it keeps its data in its
+compiles with `APPSTORE`, which leaves out "Paste right away" (sending ⌘V to another app); it keeps its data in its
 container, so it does not share pairing with the Developer ID build. Archive with a released Xcode and upload with
 `xcodebuild -exportArchive` (method `app-store-connect`, destination `upload`). Listing copy is in
 `docs/store/app-store.json`; the screenshots come from `apple/tools/appstore_shots.py` (iPhone and iPad simulators),
@@ -295,7 +298,7 @@ only, no Visual Studio needed).
 | Kotlin engine | `cd android && ./gradlew :core:test` |
 | C# engine | `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj` |
 | Tailnet bridge (Go, against an in-process control server) | `cd tailnet && go test ./...` |
-| **Cross-implementation interop** (Swift × Kotlin × C#, 282 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6 and 1.7) | `python3 tools/interop/run.py` |
+| **Cross-implementation interop** (Swift × Kotlin × C#, 303 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6 to 1.8) | `python3 tools/interop/run.py` |
 | iOS UI flow (onboarding → pair → catch-up → send; remote; licenses) | `xcodebuild test -scheme NearclipiOS …` (see `apple/iOSUITests`) |
 | Windows app on a desktop with mouse and keyboard (pairing, merging, every surface, screenshots; runs on Windows) | `python tools/acceptance/windows_ci.py --shots DIR` |
 | Mac app on a desktop with mouse and keyboard (pasting into TextEdit, Safari and Chrome, every surface, screenshots; for a Mac nobody is using) | `python3 tools/acceptance/mac_ci.py --shots DIR` |
@@ -311,18 +314,26 @@ only, no Visual Studio needed).
 <details>
 <summary><b>What has been verified</b></summary>
 
-- **Engines**: Swift 203 tests, Kotlin 199 tests, C# 448 tests, Go bridge tests: every value in `spec/` (protocol, verification
-  codes, links, colors, phone numbers, dates, photo locations, folder names, rules, link titles, backups) plus real localhost
+- **Engines**: Swift 218 tests, Kotlin 241 tests, C# 478 tests, Go bridge tests: every value in `spec/` (protocol, verification
+  codes, links, colors, phone numbers, dates, photo locations, folder names, rules, pages of links, searches, backups) plus real localhost
   pairing/sync scenarios, damaged and hostile data from other devices, and the tailnet dialing/discovery logic. The functions that all
   three engines share were also compared with each other on random input.
-- **Interop**: `tools/interop/run.py` passes **282/282** scenarios across Swift × Kotlin × C# (QR and code pairing in every
+- **Interop**: `tools/interop/run.py` passes **303/303** scenarios across Swift × Kotlin × C# (QR and code pairing in every
   direction, live text in Korean + emoji, multi-chunk images, delete everywhere, catch-up after restart, removal,
   re-adding a removed device, 3-hop mesh forwarding in every permutation, image progress for every ordered pair, and
   remote: every ordered pair pairs on the LAN, comes back with remote connection on, finds the other through the
   tailnet and syncs both ways; a verification code keeps its mark across 3-hop forwarding). New with 1.6: merging two groups
   while a member is away or was removed before, links opened on another device, battery levels, text in images, photos
   without their location and the connection check. New with 1.7: folders, link titles, rules for a device, times of day, limits for
-  files, backups and app names. With a 1.6 device on one side, 405 further runs pass.
+  files, backups and app names. New with 1.8: keywords, pictures of links, the search, and copies made a moment before the other device
+  connects. With 1.7 on some of the devices, 1,638 further runs pass, and a device keeps everything it has when it goes to 1.8, back to 1.7
+  and to 1.8 again.
+- **1.8 in the real apps**: the Mac app on macOS 15, 26 and 27 and the Windows app on a hosted Windows desktop, worked with real keys and a
+  real mouse. Both looks of the history were tried: choosing and pasting into the app in front, Korean that is still being typed in the
+  search and in keywords, cards dragged to folders and into other apps, and links with the picture of their page. They were also opened over
+  an app that has all of the screen, and on two displays beside and below each other, on Windows with a different scaling on each. The iPhone app ran in the
+  simulator, the Android app on Android 8, 10, 11, 13, 14 and 16. All screens were looked at in light and dark, on Windows also with large
+  text, at 150 % scaling and in contrast themes.
 - **1.7 in the real apps**: the Mac app on macOS 15 and 26 and the Windows app on a hosted Windows desktop, both worked with real keys and
   a real mouse. Pasting in order was checked in TextEdit, Safari, Chrome, Notepad and Edge, with images, with other copies in between, and next to
   another program that reads the clipboard. The iPhone app ran in the simulator, the Android app on Android 8, 11, 13 and 16. All
@@ -353,8 +364,8 @@ only, no Visual Studio needed).
   apps listed a peer that was not reachable over the LAN as *Connected · Remote* and received its clip. **Against the
   real Tailscale service**: the macOS app and the Android app signed in, listed each other as *Connected · Remote* after
   the LAN path was taken away, and synced both ways over a direct WireGuard path.
-- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 and 1.7 and verification codes from real SMS and KakaoTalk
-  on Samsung and Pixel phones among them); two genuinely different networks (NAT traversal
+- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 to 1.8 and verification codes from real SMS and KakaoTalk
+  on Samsung and Pixel phones among them); the history along the bottom with several screens and over full-screen apps; two genuinely different networks (NAT traversal
   across the internet and the DERP fallback); iPhone and Windows against the real Tailscale service; battery use.
 
 </details>

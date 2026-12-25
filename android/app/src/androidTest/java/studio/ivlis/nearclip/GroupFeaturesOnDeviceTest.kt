@@ -27,12 +27,13 @@ import studio.ivlis.nearclip.core.model.LinkTitles
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.RuleKind
 import studio.ivlis.nearclip.core.model.RuleTimes
+import studio.ivlis.nearclip.core.model.Search
 import studio.ivlis.nearclip.ui.devices.Rules
 import java.nio.file.Files
 import java.util.Locale
 
 /**
- * The cases of spec/ for PROTOCOL §14 on a device, which brings its own Unicode tables, regular expressions, character sets and
+ * The cases of spec/ for PROTOCOL §14 and §15 on a device, which brings its own Unicode tables, regular expressions, character sets and
  * cryptography. A backup from a phone has to open on a computer.
  */
 @RunWith(AndroidJUnit4::class)
@@ -43,6 +44,7 @@ class GroupFeaturesOnDeviceTest {
     private fun JsonObject.objects(name: String) = getValue(name).jsonArray.map { it.jsonObject }
     private fun JsonObject.cases(name: String) = objects(name).also { assertTrue(name, it.isNotEmpty()) }
     private fun JsonObject.text(name: String) = get(name)?.jsonPrimitive?.contentOrNull
+    private fun JsonObject.texts(name: String) = getValue(name).jsonArray.map { it.jsonPrimitive.content }
     private fun JsonObject.number(name: String) = getValue(name).jsonPrimitive.intOrNull!!
 
     @Test
@@ -80,10 +82,25 @@ class GroupFeaturesOnDeviceTest {
     }
 
     @Test
-    fun titlesOfPagesAreTheReferences() {
+    fun titlesAndPicturesOfPagesAreTheReferences() {
         val spec = spec("link-titles.json")
+        val page = spec.text("page")!!
         for (case in spec.cases("links")) assertEquals(case.toString(), case.text("open"), LinkTitles.addressToRead(case.text("in")!!))
-        for (case in spec.cases("pages")) assertEquals(case.toString(), case.text("title"), LinkTitles.pageTitle(Base64.decode(case.text("body"), Base64.DEFAULT), case.text("type").orEmpty()))
+        for (case in spec.cases("pages")) {
+            val body = Base64.decode(case.text("body"), Base64.DEFAULT)
+            assertEquals(case.toString(), case.text("title"), LinkTitles.pageTitle(body, case.text("type").orEmpty()))
+            assertEquals(case.toString(), case.text("picture"), LinkTitles.pagePicture(body, case.text("type").orEmpty(), page))
+        }
+        for (case in spec.cases("pictures")) assertEquals(case.toString(), case.text("out"), LinkTitles.pictureAddress(case.text("in")!!, page))
+        for (case in spec.cases("addresses")) assertEquals(case.toString(), case.text("out"), LinkTitles.legible(case.text("in")!!))
+    }
+
+    @Test
+    fun theSearchFindsWhatTheReferenceFinds() {
+        val spec = spec("search.json")
+        for (case in spec.cases("find")) assertEquals(case.toString(), case.text("out"), Search.find(case.text("word")!!, case.text("text")!!))
+        for (case in spec.cases("rank")) assertEquals(case.toString(), case["out"], JsonPrimitive(Search.rank(case.text("query")!!, case.texts("keywords"), case.texts("fields"))))
+        for (case in spec.cases("keywords")) assertEquals(case.toString(), case.texts("out"), Search.cleanKeywords(case.texts("in")))
     }
 
     @Test

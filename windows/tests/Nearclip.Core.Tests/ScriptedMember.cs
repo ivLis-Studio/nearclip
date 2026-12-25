@@ -7,7 +7,7 @@ namespace Nearclip.Core.Tests;
 
 /// <summary>A member session the test drives by hand (PROTOCOL.md §4): it has the group key, so the node takes it as a
 /// member. Its welcome advertises no features at all (an older device: no clear1, no pin1) or every feature of this
-/// build, or those of 1.6. It reads what the node sends and sends what the test gives it.</summary>
+/// build, or those of 1.6 or 1.7. It reads what the node sends and sends what the test gives it.</summary>
 internal sealed class ScriptedMember : IDisposable
 {
     readonly TcpClient _tcp;
@@ -18,7 +18,7 @@ internal sealed class ScriptedMember : IDisposable
     public string Id { get; }
 
     /// <param name="id">The device it is, to come back as the same one.</param>
-    /// <param name="app">Its Nearclip version. 1.6.0 also leaves out the features of 1.7.</param>
+    /// <param name="app">Its Nearclip version. 1.6.0 and 1.7.0 also leave out the features that came later.</param>
     public ScriptedMember(TestPeer node, bool features, string? id = null, string app = "test")
     {
         Id = id ?? Ids.New();
@@ -38,7 +38,9 @@ internal sealed class ScriptedMember : IDisposable
         var now = Clock.NowMs();
         var me = new MemberRecord(Id, features ? "Current device" : "Older device", "cli", null, app, now, now, false);
         var welcome = Encoding.UTF8.GetString(WireJson.Welcome(me, [], [], extended: features));
-        Send(app == "1.6.0" ? welcome.Replace(",\"folder1\",\"title1\",\"rules1\"", "") : welcome);
+        var later = app switch { "1.6.0" => 5, "1.7.0" => 2, _ => 0 };
+        foreach (var feature in WireJson.Features.TakeLast(later)) welcome = welcome.Replace($",\"{feature}\"", "");
+        Send(welcome);
     }
 
     byte[]? Read(double seconds)

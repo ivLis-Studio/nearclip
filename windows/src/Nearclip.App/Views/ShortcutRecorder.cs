@@ -21,7 +21,10 @@ internal sealed class ShortcutRecorder
 
     /// <summary>The keys that were pressed, once they can be used.</summary>
     public HotKey? Keys { get; private set; }
+    public event Action? Changed;
     public FrameworkElement Content { get; }
+    /// <summary>What the keys are for.</summary>
+    public Control Field => _field;
 
     public ShortcutRecorder(ClipItem item)
     {
@@ -32,18 +35,6 @@ internal sealed class ShortcutRecorder
         content.Children.Add(_field);
         content.Children.Add(_problem);
         Content = content;
-    }
-
-    /// <summary>The dialog saves only keys that work.</summary>
-    public void Attach(ContentDialog dialog)
-    {
-        dialog.IsPrimaryButtonEnabled = false;
-        dialog.Opened += (_, _) =>
-        {
-            Host.SuspendHotKeys();
-            _field.Focus(FocusState.Programmatic);
-        };
-        dialog.Closed += (_, _) => Host.ResumeHotKeys();
         _field.PreviewKeyDown += (_, e) =>
         {
             var keys = ShortcutInput.Read(e.Key);
@@ -51,7 +42,7 @@ internal sealed class ShortcutRecorder
             if (keys.Modifiers is 0 or Native.MOD_SHIFT && e.Key is VirtualKey.Escape or VirtualKey.Enter or VirtualKey.Tab) return;
             e.Handled = true;
             Take(keys);
-            dialog.IsPrimaryButtonEnabled = Keys is not null;
+            Changed?.Invoke();
         };
     }
 

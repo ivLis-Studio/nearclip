@@ -29,6 +29,7 @@ FOLDER = "Nearclip files"
 KOREAN = "오늘 회의는 세 시에 시작합니다. 장소는 서울 본사 대회의실입니다."
 JAPANESE = "会議は三時に始まります。場所は東京の本社です。"
 LINK = "https://example.com/release-test"
+PAGE = "https://ivlis-studio.github.io/nearclip/"
 
 
 def catalog():
@@ -60,6 +61,11 @@ class Node(collections.namedtuple("Node", "text desc box checkable checked enabl
 def says(what):
     """A label, exactly, or a function that knows the node."""
     return what if callable(what) else lambda n: what in (n.text, n.desc)
+
+
+def is_search(n):
+    """The search field of the history. Until 1.7 it had another name."""
+    return any(name in (n.text, n.desc) for name in (t("search_hint"), "Search history"))
 
 
 class Phone:
@@ -223,7 +229,7 @@ class Phone:
         self.open()
         for _ in range(6):
             nodes = self.nodes()
-            if any(n.label == t("search_history") for n in nodes):
+            if any(is_search(n) for n in nodes):
                 clear = next((n for n in nodes if n.label == t("clear_search")), None)
                 if clear:
                     self.touch(*clear.middle)
@@ -240,7 +246,7 @@ class Phone:
                 self.key("KEYCODE_BACK")
         self.sh(f"am force-stop {PKG}")
         self.open()
-        self.find(t("search_history"), "the history")
+        self.find(is_search, "the history")
 
     def row(self, text):
         """The row of an item. Its description has the text, the device and the time."""
@@ -284,10 +290,10 @@ class Phone:
     def pasted(self):
         """What is on the clipboard, read by pasting it into the search field."""
         self.history()
-        self.tap(t("search_history"))
+        self.tap(is_search, "the search")
         self.key("KEYCODE_PASTE", wait=1.2)
         self.hide_keyboard()
-        text = next((n.text for n in self.nodes() if n.desc == t("search_history") or n.text and n.box[1] < self.size[1] * 0.25 and n.width > self.size[0] * 0.4), "")
+        text = next((n.text for n in self.nodes() if is_search(n) or n.text and n.box[1] < self.size[1] * 0.25 and n.width > self.size[0] * 0.4), "")
         return text
 
     def share(self, text):
@@ -383,7 +389,7 @@ class Release:
         self.phone.open()
         for label in ("get_started", "continue_label", "skip_for_now"):
             self.phone.tap(t(label), timeout=40)
-        self.phone.find(t("search_history"), "the history")
+        self.phone.find(is_search, "the history")
 
     def from_peer(self, text, shown=None):
         """Sends a text to the phone. [shown] is what its row says, when that is not the text."""
@@ -443,6 +449,7 @@ class Release:
         p.tap(t("new_snippet"))
         self.snippet = "Kind regards from the release test"
         p.type(self.snippet)
+        p.find(lambda n: self.snippet in n.text, "all of the snippet")  # A slow emulator still types when the command is done.
         self.peer.mark()
         p.tap(t("save"))
         self.peer.expect("the snippet", is_clip(text=self.snippet), timeout=30)
@@ -754,20 +761,39 @@ class Release:
         p.find(t("file_saved_to", folder))
         p.shot("received-file")
 
-    def link_titles(self):
-        p = self.phone
-        p.settings(t("setting_link_titles"))
-        p.tap(t("setting_link_titles"))
-        assert p.switched(t("setting_link_titles")), "the switch stayed off"
+    def keywords(self):
+        """Keywords from the menu of an item. The peer gets them, and the search finds the item by them."""
+        p, text = self.phone, self.from_peer("110-234-567890")
+        self.peer.mark()
+        p.menu(text, t("keywords_add"))
+        p.find(t("keywords_info"))
+        p.type("rent")
+        p.key("KEYCODE_ENTER")
+        p.find(t("keywords_remove", "rent"))
+        p.tap(t("done"))
+        self.peer.expect("the keyword", lambda e: e.get("ev") == "keywords" and e.get("words") == ["rent"], timeout=30)
         p.history()
-        self.from_phone("https://example.com/")
+        p.tap(is_search, "the search")
+        p.type("ren")
+        p.find(lambda n: text in n.desc and "rent" in n.desc, "the item with its keyword")
+        p.shot("keywords")
+
+    def link_previews(self):
+        p = self.phone
+        p.settings(t("setting_link_previews"))
+        p.tap(t("setting_link_previews"))
+        assert p.switched(t("setting_link_previews")), "the switch stayed off"
+        p.history()
+        self.from_phone(PAGE)
         try:
             title = self.peer.expect("a title", lambda e: e.get("ev") == "title", timeout=30)
-            print("  title:", title["title"], flush=True)
         except AssertionError:
-            print("  no title: this computer may not reach example.com", flush=True)
+            print(f"  no title: this computer may not reach {PAGE}", flush=True)
+        else:
+            print("  title:", title["title"], flush=True)
+            self.peer.expect("the picture of the page", lambda e: e.get("ev") == "link_picture", timeout=30)
         p.history()
-        p.shot("link-title")
+        p.shot("link-preview")
 
     def languages(self):
         p = self.phone
@@ -832,10 +858,10 @@ class Release:
             p.sh(f"am force-stop {PKG}")
             p.open()
             time.sleep(3)
-            assert not p.look(t("search_history"), 1), "the history shows although it is locked"
+            assert not p.look(is_search, 1), "the history shows although it is locked"
             p.type("1111")
             p.key("KEYCODE_ENTER", wait=2)
-            p.find(t("search_history"), "the history after the PIN")
+            p.find(is_search, "the history after the PIN")
             p.settings(t("app_lock"))
             p.tap(t("app_lock"))
         finally:
@@ -880,7 +906,7 @@ class Release:
         rest = [
             ("texts-both-ways", self.texts_after_update), ("large-view-and-korean-text", self.large_view_of_text), ("text-in-image", self.text_in_image),
             ("large-view-of-image", self.large_view_of_image), ("qr-code", self.qr_code), ("filters", self.filters), ("folder", self.folder), ("undo", self.undo),
-            ("rule", self.rule), ("backup", self.backup), ("received-files", self.received_files), ("link-titles", self.link_titles),
+            ("rule", self.rule), ("backup", self.backup), ("received-files", self.received_files), ("keywords", self.keywords), ("link-previews", self.link_previews),
             ("languages", self.languages), ("licenses", self.licenses), ("app-lock", self.app_lock), ("killed-in-background", self.killed_in_background),
             ("new-user", self.new_user),
         ]

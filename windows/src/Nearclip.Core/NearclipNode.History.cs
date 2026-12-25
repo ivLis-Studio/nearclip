@@ -65,6 +65,7 @@ public sealed partial class NearclipNode
             _store.Remove(it.Id);
             _store.State.PendingPins.Remove(it.Id);
             _store.State.PendingFolders.Remove(it.Id);
+            _store.State.PendingKeywords.Remove(it.Id);
         }
         _store.State.Clear = marker;
         _store.SaveSoon();
@@ -94,16 +95,19 @@ public sealed partial class NearclipNode
     });
 
     /// <param name="folder">The folder it goes into with that, null to leave it where it is.</param>
-    void ChangePin(StoredClip sc, bool pinned, string? folder = null)
+    /// <param name="keywords">The keywords it gets with that, null to leave those it has.</param>
+    void ChangePin(StoredClip sc, bool pinned, string? folder = null, string[]? keywords = null)
     {
         var changed = sc with { Pinned = pinned, PinTs = TimeOfChange(sc.PinTs) };
         if (folder is not null) changed = changed with { Folder = folder, FolderTs = TimeOfChange(sc.FolderTs) };
+        if (keywords is not null) changed = changed with { Keywords = keywords, KeywordsTs = TimeOfChange(sc.KeywordsTs) };
         // The others have not heard of a restored clip before it is pinned (§14.7). It goes to the members of today then.
         var isNew = sc.StaysHere && !changed.StaysHere;
         if (isNew) changed = changed with { Clip = Address(sc.Clip with { Recipients = null }, sc.OrderingTs) };
         if (_store.Replace(changed) is not { } updated) return;
         Emit(new NodeEvent.ClipUpdated(updated));
         if (folder is not null) Emit(new NodeEvent.FoldersChanged([updated]));
+        if (keywords is not null) Emit(new NodeEvent.KeywordsChanged([updated]));
         if (isNew)
         {
             Share(updated.Id);
@@ -111,6 +115,7 @@ public sealed partial class NearclipNode
         }
         SendPins([updated], null);
         if (folder is not null) SendFolders([updated], null);
+        if (keywords is not null) SendKeywords([updated], null);
     }
 
     /// <summary>Pin changes to every <c>pin1</c> session that may receive the clip (the rules of §6.1, §6.2 and §11).</summary>
@@ -171,6 +176,7 @@ public sealed partial class NearclipNode
     {
         Expire(_store.State.PendingPins, p => p.At);
         Expire(_store.State.PendingFolders, f => f.At);
+        Expire(_store.State.PendingKeywords, k => k.At);
 
         void Expire<T>(Dictionary<string, T> pending, Func<T, long> arrived)
         {
@@ -231,6 +237,7 @@ public sealed partial class NearclipNode
     internal bool IsClearTombstone(string id) => Q.Invoke(() => _store.State.ClearTombstones.Contains(Ids.Norm(id)));
     internal int PendingPinCount => Q.Invoke(() => _store.State.PendingPins.Count);
     internal int PendingFolderCount => Q.Invoke(() => _store.State.PendingFolders.Count);
+    internal int PendingKeywordCount => Q.Invoke(() => _store.State.PendingKeywords.Count);
     internal long QueuedFor(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer)?.Queued ?? 0);
     internal long LastClipboardAction => Q.Invoke(() => _newestLocalTs);
 

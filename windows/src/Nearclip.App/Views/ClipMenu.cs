@@ -23,11 +23,12 @@ internal static class ClipMenu
     }
 
     /// <summary>The menu of a folder (DESIGN.md §9.5).</summary>
-    public static MenuFlyout For(FolderRow folder)
+    /// <param name="withKeys">It is a row of the list, where keys do the same.</param>
+    public static MenuFlyout For(FolderRow folder, bool withKeys = true)
     {
-        var delete = Entry(Loc.S("FolderDelete"), "\uE74D", () => Model.RemoveFolder(folder.Name), "Delete");
+        var delete = Entry(Loc.S("FolderDelete"), "\uE74D", () => Model.RemoveFolder(folder.Name), withKeys ? "Delete" : "");
         ToolTipService.SetToolTip(delete, Loc.S("FolderDeleteInfo"));
-        return new MenuFlyout { Items = { Entry(Loc.S("FolderRename"), "\uE8AC", () => Host.Flyout?.RenameFolder(folder.Name), "F2"), delete } };
+        return new MenuFlyout { Items = { Entry(Loc.S("FolderRename"), "\uE8AC", () => Host.History?.RenameFolder(folder.Name), withKeys ? "F2" : ""), delete } };
     }
 
     /// <summary>Where these items can go: out of their folder, into another one or into a new one.</summary>
@@ -42,7 +43,7 @@ internal static class ClipMenu
         yield return Choice(Loc.S("FolderNone"), "");
         foreach (var folder in Model.Folders) yield return Choice(folder, folder);
         yield return new MenuFlyoutSeparator();
-        yield return Entry(Loc.S("FolderNew"), "\uE710", () => Host.Flyout?.NewFolder(items));
+        yield return Entry(Loc.S("FolderNew"), "\uE710", () => Host.History?.NewFolder(items));
     }
 
     static MenuFlyoutItem Entry(string text, string glyph, Action click, string shortcut = "")
@@ -63,15 +64,18 @@ internal static class ClipMenu
     static IEnumerable<MenuFlyoutItemBase> Entries(ClipItem item)
     {
         var clip = item.Clip.Clip;
-        yield return Entry(Loc.S("Copy"), "\uE8C8", () => Host.Flyout?.CopyItem(item));
-        yield return Entry(Loc.S("ViewLarge"), "\uE740", () => Host.Flyout?.ViewLarge(item), "Space");
+        // What the user does with an item as a rule comes first (DESIGN.md §10.5).
+        var rule = Model.Settings.PasteAfterChoosing;
+        foreach (var pastes in new[] { rule, !rule })
+            yield return Entry(Loc.S(pastes ? "ChoosePaste" : "Copy"), pastes ? "\uE77F" : "\uE8C8", () => Host.History?.Take(item, pastes), pastes == rule ? "Enter" : "Alt+Enter");
+        yield return Entry(Loc.S("ViewLarge"), "\uE740", () => Host.History?.ViewLarge(item), "Space");
         if (clip.HasFormats)
-            yield return Entry(Loc.S("CopyPlain"), "\uE8D2", () => Host.Flyout?.CopyItem(item, () => Model.CopyPlainAsync(item)), "Shift+Enter");
+            yield return Entry(Loc.S("CopyPlain"), "\uE8D2", () => Host.History?.Choose(item, plain: true), "Shift+Enter");
         if (item.Link is not null && TextTools.CleanLink(item.Text) is { } clean)
-            yield return Entry(Loc.S("CopyClean"), "\uE71B", () => Host.Flyout?.CopyItem(item, () => Model.CopyValueAsync(item, clean)));
+            yield return Entry(Loc.S("CopyClean"), "\uE71B", () => Host.History?.Take(item, rule, () => Model.CopyValueAsync(item, clean)));
         if (item.Color is { } color)
             yield return Submenu(Loc.S("CopyAs"), "\uE790", new[] { color.Hex, color.Rgb, color.Hsl }
-                .Select(value => Entry(value, "", () => Host.Flyout?.CopyItem(item, () => Model.CopyValueAsync(item, value)))));
+                .Select(value => Entry(value, "", () => Host.History?.Take(item, rule, () => Model.CopyValueAsync(item, value)))));
         if (item.Kind == ClipKind.Image && !item.Clip.LocalOnly)
             // Recognizes the text on this PC and copies it here only (DESIGN.md §7.1).
             yield return Entry(Loc.S("CopyText"), "\uE8D2", () => _ = Model.CopyTextAsync(item));
@@ -87,7 +91,7 @@ internal static class ClipMenu
             yield return Entry(Loc.S(masked ? "Show" : "Hide"), masked ? "\uE890" : "\uED1A", () => Model.ToggleReveal(item));
         }
         if (item.IsSnippet)
-            yield return Entry(Loc.S("Edit"), "\uE70F", () => Host.Flyout?.EditSnippet(item));
+            yield return Entry(Loc.S("Edit"), "\uE70F", () => Host.History?.EditSnippet(item));
         foreach (var action in TextActions(item).Take(MaxTextActions))
             yield return action;
         if (item.Link is { } link)
@@ -108,17 +112,20 @@ internal static class ClipMenu
                 yield return Entry(Loc.F("Clip_RetryTo", Model.DeviceNameOf(peer)), "", () => Model.RetryClip(sent));
         if (item.CanPin || item.Pinned)
             yield return Entry(Loc.S(item.Pinned ? "Unpin" : "Pin"), item.Pinned ? "\uE77A" : "\uE718", () => Model.TogglePin(item), "Ctrl+P");
+        // Folders and shortcuts are for pinned items (DESIGN.md §9.2, §9.5), and keywords for all that can be (§10.1).
+        if (item.Pinned)
+            yield return Submenu(Loc.S("FolderMove"), "\uE8DE", Folders(new[] { item }));
+        if (item.CanPin)
+            yield return Entry(Loc.S(item.Keywords.Length > 0 ? "KeywordsEdit" : "KeywordsAdd"), "\uE8EC", () => Host.History?.EditKeywords(item), "Ctrl+K");
         if (item.Pinned)
         {
-            // Folders and shortcuts are for pinned items (DESIGN.md §9.2, §9.5).
-            yield return Submenu(Loc.S("FolderMove"), "\uE8DE", Folders(new[] { item }));
             var keys = Host.Shortcuts.For(item);
-            yield return Entry(Loc.S(keys is null ? "ShortcutSet" : "ShortcutChange"), "\uE765", () => Host.Flyout?.SetShortcut(item), keys?.Short ?? "");
+            yield return Entry(Loc.S(keys is null ? "ShortcutSet" : "ShortcutChange"), "\uE765", () => Host.History?.SetShortcut(item), keys?.Short ?? "");
             if (keys is not null)
-                yield return Entry(Loc.S("ShortcutRemove"), "", () => Host.Flyout?.RemoveShortcut(item));
+                yield return Entry(Loc.S("ShortcutRemove"), "", () => Host.History?.RemoveShortcut(item));
         }
         if (Model.CanSelect(item))
-            yield return Entry(Loc.S("Select"), "\uE762", () => Host.Flyout?.Pick(item));
+            yield return Entry(Loc.S("Select"), "\uE762", () => Host.History?.Pick(item));
         yield return new MenuFlyoutSeparator();
         yield return Entry(Loc.S("DeleteEverywhere"), "\uE74D", () => Model.Delete(item), "Delete");
     }

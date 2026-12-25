@@ -34,6 +34,9 @@ public final class NearclipNode: @unchecked Sendable {
         /// Tests and demos: send image chunks at about this many bytes per second, like a slow network, so the
         /// receiving side's progress can be seen (PROTOCOL.md §6.6). 0: as fast as the connection takes them.
         public var blobPace = 0
+        /// What was copied here last still goes out as a copy, and not as history, to a device that connects within this many ms (PROTOCOL.md §6.2).
+        /// 0: never, for tests of the history.
+        public var liveRetry: Int64 = 0
         /// Unix time in ms. Tests pass a fake clock; history ordering, expiry and markers read it.
         public var clock: @Sendable () -> Int64 = { nowMs() }
         /// A member that missed a key rotation is reported as needing pairing again after this long (PROTOCOL.md §12.8).
@@ -48,10 +51,10 @@ public final class NearclipNode: @unchecked Sendable {
 
         public init(stateDirectory: URL, deviceName: String, platform: String, model: String? = nil,
                     appVersion: String? = nil, port: UInt16 = 45821, bonjour: Bool = true, secretStore: SecretStore,
-                    tailnet: TailnetOptions? = nil) {
+                    tailnet: TailnetOptions? = nil, liveRetry: Int64 = 0) {
             self.stateDirectory = stateDirectory; self.deviceName = deviceName; self.platform = platform
             self.model = model; self.appVersion = appVersion; self.port = port; self.bonjour = bonjour
-            self.secretStore = secretStore; self.tailnet = tailnet
+            self.secretStore = secretStore; self.tailnet = tailnet; self.liveRetry = liveRetry
         }
     }
 
@@ -129,6 +132,8 @@ public final class NearclipNode: @unchecked Sendable {
     private(set) var running = false
     private var timer: DispatchSourceTimer?
     var newestLocalTs: Int64 = 0
+    /// What was copied here last. It no longer counts when `newestLocalTs` says that something else came onto the clipboard since.
+    private var lastCopy: (id: String, at: Int64)?
     /// "Sync images": off refuses incoming images (PROTOCOL.md §12.3).
     var syncImages = true
     /// "Receive copied files automatically" (§12.7).
@@ -283,7 +288,7 @@ public final class NearclipNode: @unchecked Sendable {
         return (store.state.policies?[id] ?? SyncPolicy()).permits(c, sending: true) && obeysRule(of: id, c, order: order)
     }
 
-    /// The same for a stored clip and for what is known about it: its pin, folder, text or title.
+    /// The same for a stored clip and for what is known about it: its pin, folder, keywords, text, title or picture.
     func canSend(_ sc: StoredClip, to s: PeerSession) -> Bool {
         sc.groupId == store.state.groupId && sc.staysHere != true && canSend(sc.clip, order: sc.orderingTs, to: s)
     }
@@ -350,29 +355,31 @@ public final class NearclipNode: @unchecked Sendable {
     }
 
     /// Saves text the user wrote in the app as a snippet (PROTOCOL.md §12.4): pinned on every device, never written to
-    /// another device's clipboard, never treated as sensitive. `folder`: where it goes (§14.3).
+    /// another device's clipboard, never treated as sensitive. `folder`: where it goes (§14.3). `keywords`: what finds it (§15.2).
     @discardableResult
-    public func saveSnippet(_ text: String, folder: String? = nil) -> StoredClip? { queue.sync { saveSnippetInternal(text, folder: folder) } }
+    public func saveSnippet(_ text: String, folder: String? = nil, keywords: [String] = []) -> StoredClip? {
+        queue.sync { saveSnippetInternal(text, folder: folder, keywords: keywords) }
+    }
 
     /// Editing a snippet saves the new text, which names the old snippet, and then deletes that one everywhere (§14.1). It
-    /// stays in its folder unless `folder` names another one; empty for none.
+    /// stays in its folder unless `folder` names another one; empty for none. The same goes for its keywords.
     @discardableResult
-    public func replaceSnippet(_ id: String, with text: String, folder: String? = nil) -> StoredClip? {
+    public func replaceSnippet(_ id: String, with text: String, folder: String? = nil, keywords: [String]? = nil) -> StoredClip? {
         queue.sync {
             guard let old = store.clip(id.lowercased()), old.clip.isSnippet,
-                  let new = saveSnippetInternal(text, folder: folder ?? old.folder, replacing: old.id) else { return nil }
+                  let new = saveSnippetInternal(text, folder: folder ?? old.folder, keywords: keywords ?? old.keywords ?? [], replacing: old.id) else { return nil }
             applyDeletes([IdTs(id: old.id, ts: currentMs())], from: nil)
             return new
         }
     }
 
-    private func saveSnippetInternal(_ text: String, folder: String?, replacing old: String? = nil) -> StoredClip? {
+    private func saveSnippetInternal(_ text: String, folder: String?, keywords: [String], replacing old: String? = nil) -> StoredClip? {
         guard !text.isEmpty else { return nil }
         guard text.utf8.count <= Wire.maxText else { emit(.tooLarge(kind: "text")); return nil }
         var c = Clip(id: newNearclipId(), ts: currentMs(), src: deviceId, kind: "text", text: text)
         c.snippet = true
         c.replaces = old
-        return produce(c, blob: nil, folder: GroupRules.folderName(folder ?? ""))
+        return produce(c, blob: nil, folder: GroupRules.folderName(folder ?? ""), keywords: HistorySearch.cleanKeywords(keywords))
     }
 
     @discardableResult
@@ -1220,6 +1227,8 @@ public final class NearclipNode: @unchecked Sendable {
         s.supportsFolders = msg.features?.contains("folder1") == true
         s.supportsTitles = msg.features?.contains("title1") == true
         s.supportsRules = msg.features?.contains("rules1") == true
+        s.supportsKeywords = msg.features?.contains("keyword1") == true
+        s.supportsLinkPictures = msg.features?.contains("linkpic1") == true
         var device = msg.device
         device.id = pid
         mergeMembers((msg.members ?? []) + [device], from: s)
@@ -1303,6 +1312,10 @@ public final class NearclipNode: @unchecked Sendable {
             if let m = try? dec.decode(FolderMsg.self, from: json) { applyFolders(m.items ?? [], from: s) }
         case "title":
             if let m = try? dec.decode(TitleMsg.self, from: json) { receiveTitles(m, from: s) }
+        case "keywords":
+            if let m = try? dec.decode(KeywordMsg.self, from: json) { applyKeywords(m.items ?? [], from: s) }
+        case "linkpic":
+            if let m = try? dec.decode(LinkPictureMsg.self, from: json) { receiveLinkPicture(m, from: s) }
         case "rules":
             receiveRules(json, from: s)
         case "error":
@@ -1387,8 +1400,8 @@ public final class NearclipNode: @unchecked Sendable {
 
     // MARK: - Clips
 
-    /// `folder`: where a new snippet goes.
-    private func produce(_ original: Clip, blob: Data?, folder: String = "") -> StoredClip {
+    /// `folder` and `keywords`: of a new snippet.
+    private func produce(_ original: Clip, blob: Data?, folder: String = "", keywords: [String] = []) -> StoredClip {
         var c = original
         c.normalizeExtensions()
         let now = currentMs()
@@ -1398,11 +1411,13 @@ public final class NearclipNode: @unchecked Sendable {
         if !c.isCode && !snippet {
             newestLocalTs = now
             store.state.clipboardOrder = newestLocalTs
+            lastCopy = (c.id, now)
         }
         var sc = StoredClip(clip: c, groupId: store.state.groupId, pinned: snippet, receivedAt: now,
                             srcName: deviceName, srcPlatform: platform, textFile: nil)
         if snippet { sc.pinTs = now }
-        if !folder.isEmpty { (sc.folder, sc.folderTs) = (folder, now) }
+        if !folder.isEmpty { put(&sc, into: folder, ts: now) }
+        if !keywords.isEmpty { put(&sc, keywords: keywords, ts: now) }
         store.add(sc, blob: blob)
         for s in online.values { sendClip(c, blob: blob, live: !snippet, to: s) }
         emit(.clipAdded(sc, live: !snippet, apply: false, local: true))
@@ -1443,9 +1458,11 @@ public final class NearclipNode: @unchecked Sendable {
         if s.supportsPins, let stored, c.isPinnable, let ts = stored.pinTs, ts > 0 { pin = PinState(pinned: stored.pinned, ts: ts) }
         // And its folder to `folder1` peers (§14.3).
         let folder = s.supportsFolders ? stored?.folderTs.map { FolderState(name: stored?.folder ?? "", ts: $0) } : nil
+        // And its keywords to `keyword1` peers (§15.2).
+        let keywords = s.supportsKeywords ? stored?.keywordsTs.map { KeywordState(words: stored?.keywords ?? [], ts: $0) } : nil
         if c.isImage {
             guard let blob else { return }
-            s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age, pin: pin, folder: folder))
+            s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age, pin: pin, folder: folder, keywords: keywords))
             if config.blobPace > 0 {
                 sendChunksPaced(clipId: c.id, blob: blob, offset: 0, index: 0, to: s)
                 return
@@ -1460,8 +1477,11 @@ public final class NearclipNode: @unchecked Sendable {
             }
             if let stored { sendImageTexts([stored], to: s) }
         } else {
-            s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age, pin: pin, folder: folder))
-            if let stored { sendTitles([stored], to: s) }
+            s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age, pin: pin, folder: folder, keywords: keywords))
+            if let stored {
+                sendTitles([stored], to: s)
+                sendLinkPicture(stored, to: s)
+            }
         }
     }
 
@@ -1488,8 +1508,9 @@ public final class NearclipNode: @unchecked Sendable {
         let live = m.live ?? false
         guard c.kind == "text" || c.kind == "image" else { return }
         let now = currentMs()
-        // A pin or a folder with a time that does not count is none (§0).
+        // A pin, a folder or keywords with a time that does not count are none (§0).
         let pin = m.pin.flatMap { Wire.isTime($0.ts) ? $0 : nil }, folder = m.folder.flatMap { Wire.isTime($0.ts) ? $0 : nil }
+        let keywords = m.keywords.flatMap { Wire.isTime($0.ts) ? $0 : nil }
         if !canReceive(c) || !inHistoryScope(c, from: s, live: live) || store.state.tombstones[c.id] != nil {
             // The named recipient of a manual clip says why it did not take it; it stores nothing (§12.3).
             if let reason = refusal(c), c.hasValidIdentity, !c.isExpired(at: now), c.receipt == true, c.recipients == [deviceId],
@@ -1503,6 +1524,7 @@ public final class NearclipNode: @unchecked Sendable {
             sendClipReceipt(existing, to: s)
             if let pin { applyPin(PinItem(id: c.id, pinned: pin.pinned, ts: pin.ts), from: s) }
             if let folder { applyFolders([FolderItem(id: c.id, name: folder.name, ts: folder.ts)], from: s) }
+            if let keywords { applyKeywords([KeywordItem(id: c.id, words: keywords.words, ts: keywords.ts)], from: s) }
             if c.isImage { s.skipBlobs.insert(c.id) }
             return
         }
@@ -1516,7 +1538,7 @@ public final class NearclipNode: @unchecked Sendable {
         }
         if c.isText {
             guard let t = c.text, t.utf8.count <= Wire.maxText else { return }
-            acceptClip(c, blob: nil, order: order, live: live, pin: pin, folder: folder, from: s)
+            acceptClip(c, blob: nil, order: order, live: live, pin: pin, folder: folder, keywords: keywords, from: s)
         } else {
             guard let size = c.size, size > 0, size <= Wire.maxImage, let sha = c.sha, sha.count == 64 else {
                 s.skipBlobs.insert(c.id)
@@ -1525,7 +1547,7 @@ public final class NearclipNode: @unchecked Sendable {
             }
             guard s.pendingBlobs[c.id] == nil, s.pendingBlobs.count < Self.maxPendingImages else { return }
             s.skipBlobs.remove(c.id)
-            s.pendingBlobs[c.id] = PendingBlob(clip: c, live: live, order: order, data: Data(), next: 0, pin: pin, folder: folder)
+            s.pendingBlobs[c.id] = PendingBlob(clip: c, live: live, order: order, data: Data(), next: 0, pin: pin, folder: folder, keywords: keywords)
             if live { startTransfer(c, size: size, session: s) }
         }
     }
@@ -1569,7 +1591,7 @@ public final class NearclipNode: @unchecked Sendable {
             dropTransfer(clipId, session: s, reason: "cancelled")
             return
         }
-        acceptClip(p.clip, blob: p.data, order: p.order, live: p.live, pin: p.pin, folder: p.folder, from: s)
+        acceptClip(p.clip, blob: p.data, order: p.order, live: p.live, pin: p.pin, folder: p.folder, keywords: p.keywords, from: s)
     }
 
     /// Makes room for one more image by giving up the one that has waited longest for its next piece.
@@ -1580,7 +1602,7 @@ public final class NearclipNode: @unchecked Sendable {
         dropTransfer(oldest, session: s, reason: "corrupt")
     }
 
-    private func acceptClip(_ c: Clip, blob: Data?, order: Int64, live: Bool, pin: PinState?, folder: FolderState?, from s: PeerSession) {
+    private func acceptClip(_ c: Clip, blob: Data?, order: Int64, live: Bool, pin: PinState?, folder: FolderState?, keywords: KeywordState?, from s: PeerSession) {
         let now = currentMs()
         guard canReceive(c), inHistoryScope(c, from: s, live: live), admits(c, order: order, pinned: pin?.pinned == true, now: now) else {
             dropTransfer(c.id, session: s, reason: "cancelled")
@@ -1596,9 +1618,13 @@ public final class NearclipNode: @unchecked Sendable {
             // The same for its folder (§14.3).
             if let folder { put(&sc, into: GroupRules.folderName(folder.name), ts: folder.ts) }
             if let f = store.state.pendingFolders?[c.id], folderWins(f.name, ts: f.ts, over: sc) { put(&sc, into: f.name, ts: f.ts) }
+            // And for its keywords (§15.2).
+            if let keywords { put(&sc, keywords: HistorySearch.cleanKeywords(keywords.words), ts: keywords.ts) }
+            if let k = store.state.pendingKeywords?[c.id], keywordsWin(k.words, ts: k.ts, over: sc) { put(&sc, keywords: k.words, ts: k.ts) }
         }
         store.state.pendingPins?[c.id] = nil
         store.state.pendingFolders?[c.id] = nil
+        store.state.pendingKeywords?[c.id] = nil
         guard store.add(sc, blob: blob) else {
             dropTransfer(c.id, session: s, reason: "storage")
             return
@@ -1744,6 +1770,8 @@ public final class NearclipNode: @unchecked Sendable {
             if sc.clip.isImage { e.k = sc.clip.kind }
             if s.supportsFolders, let ts = sc.folderTs { e.folder = sc.folder ?? ""; e.folderTs = ts }
             if s.supportsTitles, sc.title != nil { e.ttl = true }
+            if s.supportsKeywords, let ts = sc.keywordsTs { e.words = sc.keywords ?? []; e.wordsTs = ts }
+            if s.supportsLinkPictures, sc.linkPicture == true { e.pic = true }
             return e
         }
         var clips = Array(store.history.lazy.filter { $0.orderingTs >= now - 7 * 86_400_000 && offered($0) }.prefix(200).map(entry))
@@ -1775,7 +1803,9 @@ public final class NearclipNode: @unchecked Sendable {
         var want: [String] = []
         var unread: [StoredClip] = []
         var untitled: [StoredClip] = []
+        var unpictured: [String] = []
         var folders: [FolderItem] = []
+        var keywords: [KeywordItem] = []
         // Each clip once: what is missing there can be much longer than the entry that says so.
         var listed = Set<String>()
         for entry in (m.clips ?? []).prefix(Self.maxInventory) where listed.insert(entry.id.lowercased()).inserted {
@@ -1784,8 +1814,10 @@ public final class NearclipNode: @unchecked Sendable {
                 if s.supportsClipReceipts { sendClipReceipt(sc, to: s) }
                 if s.supportsPins, let pinned = entry.pinned, let ts = entry.pinTs { applyPin(PinItem(id: id, pinned: pinned, ts: ts), from: s) }
                 if let name = entry.folder, let ts = entry.folderTs { folders.append(FolderItem(id: id, name: name, ts: ts)) }
+                if let words = entry.words, let ts = entry.wordsTs { keywords.append(KeywordItem(id: id, words: words, ts: ts)) }
                 if entry.txt == nil || (entry.txt == false && sc.imageText != "") { unread.append(sc) }
                 if entry.ttl != true { untitled.append(sc) }
+                if entry.pic != true && sc.linkPicture == true { unpictured.append(id) }
             } else if wants(entry, now: now, namesImages: s.supportsRules) {
                 want.append(id)
             }
@@ -1793,11 +1825,16 @@ public final class NearclipNode: @unchecked Sendable {
         for start in stride(from: 0, to: folders.count, by: Self.maxFolderItems) {
             applyFolders(Array(folders[start..<min(start + Self.maxFolderItems, folders.count)]), from: s)
         }
+        for start in stride(from: 0, to: keywords.count, by: Self.maxKeywordItems) {
+            applyKeywords(Array(keywords[start..<min(start + Self.maxKeywordItems, keywords.count)]), from: s)
+        }
         for start in stride(from: 0, to: want.count, by: Self.maxWanted) { s.sendJSON(WantMsg(ids: Array(want[start..<min(start + Self.maxWanted, want.count)]))) }
         // Texts of images that the other device has not read, or in which it found none (§13.4).
         sendImageTexts(unread, to: s)
         // Titles of links that it does not have (§14.4).
         sendTitles(untitled, to: s)
+        // And their pictures (§15.3).
+        sendLinkPicturesLater(unpictured, to: s)
     }
 
     /// Whether to request an inventory entry this device lacks: not deleted here, within retention and newer than the
@@ -1857,8 +1894,15 @@ public final class NearclipNode: @unchecked Sendable {
             }
             s.backlog.removeFirst()
             guard let sc = store.clip(id), sc.groupId == store.state.groupId else { continue }
-            sendClip(sc.clip, blob: sc.clip.isImage ? store.blobData(id) : nil, live: false, to: s)
+            sendClip(sc.clip, blob: sc.clip.isImage ? store.blobData(id) : nil, live: isJustCopied(id), to: s)
         }
+    }
+
+    /// Copied here a moment ago, before the other device was connected: the app of an iPhone only connects when it is opened. It belongs on the other
+    /// clipboards like any copy.
+    private func isJustCopied(_ id: String) -> Bool {
+        guard let lastCopy, lastCopy.id == id, lastCopy.at == newestLocalTs else { return false }
+        return currentMs() - lastCopy.at < config.liveRetry
     }
 
     /// `fromInventory`: a pinned clip from before the clear marker stays. Such a tombstone comes from a clear on a device
@@ -1883,6 +1927,7 @@ public final class NearclipNode: @unchecked Sendable {
             store.state.tombstones[id] = ts
             store.state.pendingPins?[id] = nil
             store.state.pendingFolders?[id] = nil
+            store.state.pendingKeywords?[id] = nil
             store.remove(id)
             fresh.append(IdTs(id: id, ts: ts))
         }
@@ -1957,6 +2002,7 @@ public final class NearclipNode: @unchecked Sendable {
         store.state.clear = nil
         store.state.pendingPins = nil
         store.state.pendingFolders = nil
+        store.state.pendingKeywords = nil
         store.state.rekeyedAt = nil
         store.state.sessionAt = nil
         groupKey = key

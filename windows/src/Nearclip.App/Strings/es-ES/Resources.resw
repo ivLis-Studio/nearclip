@@ -70,7 +70,6 @@
   <data name="AddDevice_Ellipsis" xml:space="preserve"><value>Añadir dispositivo…</value></data>
   <data name="Settings_Ellipsis" xml:space="preserve"><value>Configuración…</value></data>
   <data name="Quit" xml:space="preserve"><value>Salir de Nearclip</value></data>
-  <data name="Search_Placeholder" xml:space="preserve"><value>Buscar en el historial</value></data>
   <data name="Filter_All" xml:space="preserve"><value>Todo</value></data>
   <data name="Filter_Text" xml:space="preserve"><value>Texto</value></data>
   <data name="Filter_Links" xml:space="preserve"><value>Enlaces</value></data>
@@ -179,8 +178,6 @@ Pega allí.</value></data>
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>Envía y recibe imágenes de hasta 32 MB.</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>Mostrar una notificación al recibir un clip</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>Aparece un momento una pequeña tarjeta sobre la barra de tareas.</value></data>
-  <data name="Gen_Paste" xml:space="preserve"><value>Pegar al elegir del historial</value></data>
-  <data name="Gen_PasteBody" xml:space="preserve"><value>Si abres el historial con el atajo, Nearclip presiona Ctrl+V por ti en la app que estabas usando.</value></data>
   <data name="Gen_Appearance" xml:space="preserve"><value>Apariencia</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>Tema</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>Usar la configuración de Windows</value></data>
@@ -285,7 +282,6 @@ Pega allí.</value></data>
   <data name="Files_Accept" xml:space="preserve"><value>Aceptar</value></data>
   <data name="Files_Decline" xml:space="preserve"><value>Rechazar</value></data>
   <data name="Files_Retry" xml:space="preserve"><value>Reintentar</value></data>
-  <data name="Files_Remove" xml:space="preserve"><value>Quitar de la lista</value></data>
   <data name="Files_Save" xml:space="preserve"><value>Guardar como…</value></data>
   <data name="Files_FileType" xml:space="preserve"><value>Archivo</value></data>
   <data name="Files_Preparing" xml:space="preserve"><value>Preparando archivo…</value></data>
@@ -367,7 +363,6 @@ Pega allí.</value></data>
   <data name="CopyPlain" xml:space="preserve"><value>Copiar sin formato</value></data>
   <data name="CopyClean" xml:space="preserve"><value>Copiar sin rastreo</value></data>
   <data name="CopyAs" xml:space="preserve"><value>Copiar como</value></data>
-  <data name="ActionCall" xml:space="preserve"><value>Llamar al {0}</value></data>
   <data name="ActionCallOn" xml:space="preserve"><value>Llamar con {0}</value></data>
   <data name="ActionEmail" xml:space="preserve"><value>Escribir a {0}</value></data>
   <data name="ActionMaps" xml:space="preserve"><value>Abrir en Mapas</value></data>
@@ -388,7 +383,6 @@ Pega allí.</value></data>
   <data name="CopyTogether" xml:space="preserve"><value>Copiar juntos</value></data>
   <data name="CopiedTogether" xml:space="preserve"><value>Copiados juntos: {0}</value></data>
   <data name="ImagesLeftOut" xml:space="preserve"><value>Las imágenes se han omitido.</value></data>
-  <data name="DeleteSelectedTitle" xml:space="preserve"><value>¿Eliminar los elementos seleccionados de todos los dispositivos? ({0})</value></data>
   <data name="ClipboardUndo" xml:space="preserve"><value>Deshacer</value></data>
   <data name="ClipboardReplaced" xml:space="preserve"><value>{0} ha sustituido tu portapapeles</value></data>
   <data name="ClipboardRestored" xml:space="preserve"><value>Tu copia anterior está de vuelta</value></data>
@@ -453,7 +447,6 @@ Pega allí.</value></data>
   <data name="ShortcutTitle" xml:space="preserve"><value>Atajo de este elemento</value></data>
   <data name="ShortcutPrompt" xml:space="preserve"><value>Pulsa las teclas</value></data>
   <data name="ShortcutInfoPaste" xml:space="preserve"><value>Pega este elemento donde esté el cursor, en cualquier app.</value></data>
-  <data name="ShortcutInfoCopy" xml:space="preserve"><value>Copia este elemento. Después pulsa {0} para pegarlo.</value></data>
   <data name="ShortcutTaken" xml:space="preserve"><value>Esas teclas ya están en uso.</value></data>
   <data name="ShortcutModifier" xml:space="preserve"><value>Usa al menos una de estas teclas: {0}.</value></data>
   <data name="ShortcutCopied" xml:space="preserve"><value>Copiado. Pulsa {0} para pegar.</value></data>
@@ -482,8 +475,6 @@ Pega allí.</value></data>
   <data name="FolderDeleted" xml:space="preserve"><value>Carpeta eliminada</value></data>
   <data name="SettingSourceApp" xml:space="preserve"><value>Recordar la app de origen</value></data>
   <data name="SettingSourceAppInfo" xml:space="preserve"><value>El historial la muestra junto al dispositivo. Tus otros dispositivos también la ven.</value></data>
-  <data name="SettingLinkTitles" xml:space="preserve"><value>Mostrar títulos de los enlaces</value></data>
-  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>Cuando copias un enlace en este dispositivo, Nearclip abre la página una vez para leer su título. No abre enlaces de inicio de sesión ni otros que quizá solo funcionen una vez.</value></data>
   <data name="QrCopy" xml:space="preserve"><value>Copiar contenido del código QR</value></data>
   <data name="QrOpen" xml:space="preserve"><value>Abrir {0} del código QR</value></data>
   <data name="QrCopied" xml:space="preserve"><value>Contenido del código QR copiado</value></data>
@@ -560,4 +551,40 @@ Pega allí.</value></data>
   <data name="FolderOpenA11y" xml:space="preserve"><value>Carpeta {0}, elementos: {1}, abierta</value></data>
   <data name="FolderClosedA11y" xml:space="preserve"><value>Carpeta {0}, elementos: {1}, cerrada</value></data>
   <data name="ShareSend" xml:space="preserve"><value>Enviar</value></data>
+  <data name="KeywordsTitle" xml:space="preserve"><value>Palabras clave</value></data>
+  <data name="KeywordsAdd" xml:space="preserve"><value>Añadir palabras clave…</value></data>
+  <data name="KeywordsEdit" xml:space="preserve"><value>Editar palabras clave…</value></data>
+  <data name="KeywordsHint" xml:space="preserve"><value>Escribe una palabra y pulsa Intro</value></data>
+  <data name="KeywordsNew" xml:space="preserve"><value>Nueva palabra clave</value></data>
+  <data name="KeywordsFull" xml:space="preserve"><value>Hasta {0} palabras clave por elemento</value></data>
+  <data name="KeywordsInfo" xml:space="preserve"><value>La búsqueda también encuentra el elemento por estas palabras en todos tus dispositivos. Queda fijado para que no se borre con el tiempo.</value></data>
+  <data name="KeywordsRemove" xml:space="preserve"><value>Quitar la palabra clave {0}</value></data>
+  <data name="KeywordsCommas" xml:space="preserve"><value>Sepáralas con comas</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>Buscar texto o palabras clave</value></data>
+  <data name="SettingLinkPreviews" xml:space="preserve"><value>Mostrar vista previa de los enlaces</value></data>
+  <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>Cuando copias un enlace en este dispositivo, Nearclip abre la página una vez para obtener su título y su imagen. No abre enlaces de inicio de sesión ni otros que quizá solo funcionen una vez.</value></data>
+  <data name="WindowPage" xml:space="preserve"><value>Ventana del historial</value></data>
+  <data name="WindowPageInfo" xml:space="preserve"><value>Lo que se abre al pulsar el atajo.</value></data>
+  <data name="LookTitle" xml:space="preserve"><value>Aspecto</value></data>
+  <data name="LookPopup" xml:space="preserve"><value>Ventana emergente</value></data>
+  <data name="LookPopupInfo" xml:space="preserve"><value>Una lista en una ventana pequeña</value></data>
+  <data name="LookBar" xml:space="preserve"><value>Parte inferior de la pantalla</value></data>
+  <data name="LookBarInfo" xml:space="preserve"><value>Tarjetas en una fila ancha</value></data>
+  <data name="LookTry" xml:space="preserve"><value>Probar</value></data>
+  <data name="CardSize" xml:space="preserve"><value>Tamaño de las tarjetas</value></data>
+  <data name="CardLarge" xml:space="preserve"><value>Grande</value></data>
+  <data name="CardSmall" xml:space="preserve"><value>Una línea</value></data>
+  <data name="CardSizeInfo" xml:space="preserve"><value>También puedes arrastrar el borde superior de la barra.</value></data>
+  <data name="CardSizePopup" xml:space="preserve"><value>Para la fila en la parte inferior de la pantalla.</value></data>
+  <data name="CardMakeLarge" xml:space="preserve"><value>Tarjetas más grandes</value></data>
+  <data name="CardMakeSmall" xml:space="preserve"><value>Tarjetas más pequeñas</value></data>
+  <data name="FolderPinned" xml:space="preserve"><value>Fijado en {0}</value></data>
+  <data name="FolderA11y" xml:space="preserve"><value>Carpeta {0}, elementos: {1}</value></data>
+  <data name="ChooseTitle" xml:space="preserve"><value>Al elegir un elemento</value></data>
+  <data name="ChooseCopyInfo" xml:space="preserve"><value>Pulsa {0} donde lo quieras</value></data>
+  <data name="ChoosePaste" xml:space="preserve"><value>Pegar al momento</value></data>
+  <data name="ChoosePasteInfo" xml:space="preserve"><value>Va directo a la app que estabas usando</value></data>
+  <data name="ChooseOncePaste" xml:space="preserve"><value>{0} pega al momento, solo esa vez.</value></data>
+  <data name="ChooseOnceCopy" xml:space="preserve"><value>{0} solo copia, esa única vez.</value></data>
+  <data name="KeysFilter" xml:space="preserve"><value>Filtro siguiente o anterior</value></data>
 </root>

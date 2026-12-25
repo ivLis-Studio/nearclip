@@ -7,7 +7,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 func errlog(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
 
 func usage() -> Never {
-    errlog("usage: nearclip-cli --state <dir> --name <name> [--port <n>] [--local-time <weekday,minute,second>] [--tailnet <dir> [--tailnet-control <url>]]")
+    errlog("usage: nearclip-cli --state <dir> --name <name> [--port <n>] [--live-retry <seconds>] [--local-time <weekday,minute,second>] [--tailnet <dir> [--tailnet-control <url>]]")
     exit(2)
 }
 
@@ -41,6 +41,7 @@ var tailnetDir: String?
 var tailnetControl: String?
 var lanDial = true
 var blobPace = 0
+var liveRetry: Int64 = 0
 let localClock = LocalClock()
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let a = args.next() {
@@ -53,6 +54,7 @@ while let a = args.next() {
     case "--tailnet-control": tailnetControl = args.next()
     case "--remote-only": lanDial = false  // demos: neither dial nor advertise LAN endpoints (like a phone on LTE)
     case "--pace": blobPace = Int(args.next() ?? "") ?? 0  // demos: send image chunks at this many bytes per second
+    case "--live-retry": liveRetry = Int64(args.next() ?? "") ?? 0
     case "--local-time":
         let time = (args.next() ?? "").split(separator: ",").compactMap { Int($0) }
         guard time.count == 3 else { usage() }
@@ -92,7 +94,14 @@ func emit(_ obj: [String: Any]) {
     if sc.pinned { o["pinned"] = true }
     if let f = sc.folder { o["folder"] = f }
     if let t = sc.title { o["title"] = t }
+    if let k = sc.keywords { o["keywords"] = k }
+    if let p = pictureSha(sc) { o["linkPicture"] = p }
     return o
+}
+
+/// The picture of a link, by its checksum (§15.3).
+@Sendable func pictureSha(_ sc: StoredClip) -> String? {
+    sc.linkPicture == true ? node.linkPicture(for: sc.id).map { Hex.encode(NCCrypto.sha256($0)) } : nil
 }
 
 /// A value of the engine in the form it has in the messages.
@@ -117,10 +126,10 @@ if let tailnetDir {
 }
 let node: NearclipNode
 do {
-    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.7.0",
+    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.8.0",
                                      port: port, bonjour: false,
                                      secretStore: FileSecretStore(directory: stateURL.appendingPathComponent("secrets")),
-                                     tailnet: tailnetOptions)
+                                     tailnet: tailnetOptions, liveRetry: liveRetry * 1000)
     config.lanDial = lanDial
     config.blobPace = blobPace
     // Tests see a member that missed a key rotation at once (PROTOCOL.md §12.8).
@@ -169,15 +178,20 @@ if node.snapshot().deviceName != name { node.rename(name) }
 nonisolated(unsafe) var lastTailnet = ""
 /// How requests to open a link are answered (§13.2). Like the texts below, only used on `out`.
 nonisolated(unsafe) var openAnswer = OpenResult.opened
-/// Texts of images, folders and titles as they were reported last, to tell which of them changed (§13.4, §14.3, §14.4).
+/// Texts of images, folders, titles, keywords and pictures of links as they were reported last, to tell which of them changed (§13.4, §14.3,
+/// §14.4, §15.2, §15.3).
 nonisolated(unsafe) var imageTexts: [String: String] = [:]
 nonisolated(unsafe) var folders: [String: String] = [:]
 nonisolated(unsafe) var titles: [String: String] = [:]
+nonisolated(unsafe) var keywords: [String: [String]] = [:]
+nonisolated(unsafe) var pictures = Set<String>()
 
 @Sendable func remember(_ sc: StoredClip) {
     imageTexts[sc.id] = sc.imageText
     folders[sc.id] = sc.folder
     titles[sc.id] = sc.title
+    keywords[sc.id] = sc.keywords
+    if sc.linkPicture == true { pictures.insert(sc.id) }
 }
 node.snapshot().history.forEach(remember)
 
@@ -241,6 +255,8 @@ node.onEvent = { ev in
         if let text = sc.imageText, text != imageTexts[sc.id] { emit(["ev": "image_text", "id": sc.id, "text": text]) }
         if sc.folder != folders[sc.id] { emit(["ev": "folder", "id": sc.id, "name": sc.folder ?? ""]) }
         if let title = sc.title, title != titles[sc.id] { emit(["ev": "title", "id": sc.id, "title": title]) }
+        if sc.keywords != keywords[sc.id] { emit(["ev": "keywords", "id": sc.id, "words": sc.keywords ?? []]) }
+        if !pictures.contains(sc.id), let sha = pictureSha(sc) { emit(["ev": "link_picture", "id": sc.id, "sha": sha]) }
         remember(sc)
     case .clipsRestored(let clips):
         clips.forEach(remember)
@@ -262,7 +278,7 @@ func quit() -> Never {
     exit(0)
 }
 
-/// Runs a function of §14.2 to §14.6; nil for one that does not exist.
+/// Runs a function of §14.2 to §14.6 or §15.2 to §15.4; nil for one that does not exist.
 @Sendable func vector(_ fn: String, _ o: [String: Any]) -> Any? {
     let text = o["text"] as? String ?? "", rule = (o["rule"] as? [String: Any]).flatMap(GroupRules.cleanRule)
     switch fn {
@@ -278,7 +294,15 @@ func quit() -> Never {
                                     wifi: o["wifi"] as? Int64, mobile: o["mobile"] as? Int64).rawValue
     case "older": return GroupRules.isOlder(o["app"] as? String, than: o["than"] as? String ?? "")
     case "page_title":
-        return LinkTitles.pageTitle(Data(base64Encoded: o["body"] as? String ?? "") ?? Data(), contentType: o["type"] as? String ?? "")
+        return LinkTitles.page(Data(base64Encoded: o["body"] as? String ?? "") ?? Data(), contentType: o["type"] as? String ?? "").title
+    case "page_picture":
+        return LinkTitles.page(Data(base64Encoded: o["body"] as? String ?? "") ?? Data(), contentType: o["type"] as? String ?? "")
+            .picture(from: o["page"] as? String ?? "") ?? NSNull()
+    case "picture_address": return LinkTitles.pictureAddress(text, on: o["page"] as? String ?? "") ?? NSNull()
+    case "legible": return LinkTitles.legible(text)
+    case "clean_keywords": return HistorySearch.cleanKeywords(o["words"] as? [String] ?? [])
+    case "find": return HistorySearch.find(o["word"] as? String ?? "", in: text) ?? NSNull()
+    case "rank": return HistorySearch(o["query"] as? String ?? "").rank(keywords: o["keywords"] as? [String] ?? [], fields: o["fields"] as? [String] ?? [])?.rawValue ?? NSNull()
     default: return nil
     }
 }
@@ -342,6 +366,10 @@ func handle(_ cmd: String, _ o: [String: Any]) {
         node.setFolder(o["ids"] as? [String] ?? [], o["name"] as? String ?? "")
     case "title":
         if let id = o["id"] as? String, let t = o["title"] as? String { node.setTitle(id, t) }
+    case "keywords":
+        node.setKeywords(o["ids"] as? [String] ?? [], o["words"] as? [String] ?? [])
+    case "link_picture":
+        if let id = o["id"] as? String, let data = (o["data"] as? String).flatMap({ Data(base64Encoded: $0) }) { node.setLinkPicture(id, data) }
     case "rule":
         guard let device = o["device"] as? String, let rule = GroupRules.cleanRule(o) else {
             out.async { emit(["ev": "error", "msg": "bad rule"]) }
