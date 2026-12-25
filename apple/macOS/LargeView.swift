@@ -327,32 +327,34 @@ struct LargeView: View {
         let picture = LinkPicture.of(item.clip, in: model)
         return GeometryReader { window in
             ScrollView {
-                if let picture, picture.isWide {
-                    // As high as it is without a scroll bar beside it. If the bar made it lower, everything could fit without the bar, which then would come and go
-                    // for ever.
-                    Color.clear
-                        .frame(height: window.size.width / picture.ratio)
-                        .overlay(Image(decorative: picture.image, scale: 1).resizable().scaledToFill())
-                        .clipped()
-                }
-                VStack(alignment: .leading, spacing: Self.linkSpacing) {
-                    if let picture, !picture.isWide {
-                        LinkPictureView(picture: picture, symbolSize: 26)
-                            .frame(width: Self.logoSide, height: Self.logoSide)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                VStack(spacing: 0) {
+                    if let picture, picture.isWide {
+                        // As high as it is without a scroll bar beside it. If the bar made it lower, everything could fit without the bar, which then would come and go
+                        // for ever.
+                        Color.clear
+                            .frame(height: window.size.width / picture.ratio)
+                            .overlay(Image(decorative: picture.image, scale: 1).resizable().scaledToFill())
+                            .clipped()
                     }
-                    if let title = item.clip.title {
-                        Text(verbatim: title).font(Font(Self.titleFont as CTFont))
+                    VStack(alignment: .leading, spacing: Self.linkSpacing) {
+                        if let picture, !picture.isWide {
+                            LinkPictureView(picture: picture, symbolSize: 26)
+                                .frame(width: Self.logoSide, height: Self.logoSide)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                        }
+                        if let title = item.clip.title {
+                            Text(verbatim: title).font(Font(Self.titleFont as CTFont))
+                        }
+                        Text(verbatim: item.clip.clip.text ?? "")
+                            .font(Font(Self.addressFont as CTFont))
+                            .foregroundStyle(item.clip.title == nil ? .primary : .secondary)
                     }
-                    Text(verbatim: item.clip.clip.text ?? "")
-                        .font(Font(Self.addressFont as CTFont))
-                        .foregroundStyle(item.clip.title == nil ? .primary : .secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Self.textInset.width + 5)
+                    .padding(.vertical, Self.textInset.height)
                 }
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Self.textInset.width + 5)
-                .padding(.vertical, Self.textInset.height)
             }
         }
     }
