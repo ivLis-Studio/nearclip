@@ -1288,6 +1288,10 @@ def scenario_open(x_impl, x_cmd, y_impl, y_cmd, tmp):
     def asked():
         return [e for e in y.events[y.cursor:] if e.get("ev") == "open_request"]
 
+    def answer(result):
+        y.send(cmd="open_answer", result=result)
+        query(y, "members", "members")   # Y has read the line above before X asks
+
     try:
         pair_qr(x, y)
         phone = next(m for m in query(x, "members", "members")["members"] if m["id"] == y.id)["platform"] in ("android", "ios")
@@ -1295,9 +1299,9 @@ def scenario_open(x_impl, x_cmd, y_impl, y_cmd, tmp):
         assert ask(link) == "opened"
         ev = y.expect("request", lambda e: e.get("ev") == "open_request")
         assert ev.get("url") == link and ev.get("from") == x.id, ev
-        y.send(cmd="open_answer", result="tap")
+        answer("tap")
         assert ask("http://example.com") == "tap"
-        y.send(cmd="open_answer", result="opened")
+        answer("opened")
         got = ask("tel:+82105550123")
         assert (got, len(asked())) == (("opened", 1) if phone else ("refused", 0)), f"tel: {got}, {asked()}"
         for bad in ("file:///etc/passwd", "javascript:alert(1)", "https://", "https://example.com/a b", "nearclip://pair?v=1", "tel:1;2", "https://example.com/" + "a" * 8200):
