@@ -329,8 +329,8 @@ private struct FolderButton: View {
 private struct UpperEdge: View {
     let settings: MacSettings
     let windowHeight: CGFloat
-    /// Where on the edge it was taken, seen from the edge.
-    @State private var grip: CGFloat?
+    /// Where on the edge it was taken, seen from the edge, and the height for large cards until then.
+    @State private var grip: (place: CGFloat, height: CGFloat)?
 
     var body: some View {
         Color.clear
@@ -341,11 +341,15 @@ private struct UpperEdge: View {
             .gesture(
                 DragGesture(minimumDistance: 2, coordinateSpace: .global)
                     .onChanged { drag in
-                        let from = grip ?? HistoryBar.height(settings) - (windowHeight - drag.startLocation.y)
+                        let from = grip ?? (HistoryBar.height(settings) - (windowHeight - drag.startLocation.y), settings.barHeight)
                         grip = from
-                        HistoryBar.resize(settings, to: windowHeight - drag.location.y + from)
+                        HistoryBar.resize(settings, to: windowHeight - drag.location.y + from.place)
                     }
-                    .onEnded { _ in grip = nil }
+                    .onEnded { _ in
+                        // On the way to small cards it went through every height. Large ones come back as they were.
+                        if settings.smallCards, let grip { settings.barHeight = grip.height }
+                        grip = nil
+                    }
             )
             .simultaneousGesture(TapGesture(count: 2).onEnded { withAnimation(.snappy(duration: 0.26)) { settings.smallCards.toggle() } })
             .accessibilityHidden(true)
