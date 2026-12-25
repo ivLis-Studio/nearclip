@@ -508,6 +508,12 @@ final class NearclipFlowTests: XCTestCase {
         }
         chooseFolder()
         inFiles(app.buttons["Open"].firstMatch, picture: "97-choose-folder", reopen: chooseFolder)
+        // "Done" of the settings lies under "Open", and gets the second touch when a slow dialog closes at that moment.
+        sleep(1)
+        if !app.buttons["sheet.done"].exists {
+            tap(app.buttons["home.settings"]) { app.buttons["sheet.done"].exists }
+            reveal("settings.filesFolder")
+        }
         XCTAssertTrue(became("label CONTAINS 'iPhone'", received), received.label)
         shot("98-files")
         for setting in ["settings.receiveWifi", "settings.receiveMobile", "settings.clearSensitive", "settings.retentionText",
