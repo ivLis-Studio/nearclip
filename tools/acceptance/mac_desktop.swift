@@ -217,8 +217,12 @@ func drag(_ from: CGPoint, _ way: [CGPoint]) {
 func useInput(_ wanted: String) -> String? {
     func id(_ source: TISInputSource) -> String? { TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String } }
     let before = TISCopyCurrentKeyboardInputSource().flatMap { id($0.takeRetainedValue()) }
-    let all = TISCreateInputSourceList([kTISPropertyInputSourceID: wanted] as CFDictionary, true)?.takeRetainedValue() as? [TISInputSource] ?? []
-    guard let source = all.first, TISEnableInputSource(source) == noErr, TISSelectInputSource(source) == noErr else { return nil }
+    func find(_ id: String) -> TISInputSource? {
+        (TISCreateInputSourceList([kTISPropertyInputSourceID: id] as CFDictionary, true)?.takeRetainedValue() as? [TISInputSource])?.first
+    }
+    // A mode only comes with the input method it belongs to.
+    if let method = find(wanted.split(separator: ".").dropLast().joined(separator: ".")) { TISEnableInputSource(method) }
+    guard let source = find(wanted), TISEnableInputSource(source) == noErr, TISSelectInputSource(source) == noErr else { return nil }
     return before
 }
 

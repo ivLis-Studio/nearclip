@@ -501,7 +501,13 @@ final class HistoryPanelController {
         let isEmpty = (panel.firstResponder as? NSTextView)?.string.isEmpty ?? draft.text.isEmpty
         switch Int(e.keyCode) {
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            if draft.isEmpty { endKeywords() } else { draft.add() }
+            guard !draft.isEmpty else {
+                endKeywords()
+                break
+            }
+            draft.add()
+            // SwiftUI empties the field a moment later. Whoever types on quickly would do so behind the old word.
+            (panel.firstResponder as? NSTextView)?.string = ""
         case kVK_Escape:
             endKeywords()
         case kVK_Delete where flags.isEmpty && isEmpty:

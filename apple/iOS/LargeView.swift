@@ -62,7 +62,7 @@ private struct LargeLinkPicture: View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         Group {
             if picture.isWide {
-                Image(decorative: picture.image, scale: 1).resizable().scaledToFit().frame(maxHeight: 320)
+                Image(decorative: picture.image, scale: 1).resizable().aspectRatio(picture.ratio, contentMode: .fit).frame(maxWidth: 320 * picture.ratio)
             } else {
                 LinkPictureView(picture: picture, symbolSize: 26).frame(width: 96, height: 96)
             }

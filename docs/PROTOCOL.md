@@ -1333,7 +1333,8 @@ picture the page offers for previews. Other devices get the result and never ask
 `spec/search.json`. The fields of an item are its text (what is shown of it while it is masked), title, app, folder, the name of its device, the
 text in an image when "Search text in images" is on, and the word for its kind when it is an image.
 
-* Every word of the search has to be in one of the keywords or fields. Capitals and full-width forms make no difference.
+* Every word of the search has to be in one of the keywords or fields. Capitals and full-width forms make no difference. A `#` in front of a word is
+  left out where keywords are compared, because they are shown with one.
 * Korean is compared the way it is typed. The last syllable stands for everything it can still become, so "계ㅈ" and "계조" find "계좌" and "각" finds
   "가구". A consonant stands for every syllable that begins with it: "ㄱㅈ" finds "계좌". The two letters of "ㄳ" count one by one.
 * Items with a keyword that is exactly the search come first, then those with one that begins with it, then the others, each in their usual order.

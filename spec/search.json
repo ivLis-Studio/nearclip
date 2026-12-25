@@ -760,6 +760,19 @@
    "out": 2
   },
   {
+   "query": "110 \uff03\uacc4\uc88c",
+   "keywords": [
+    "\uacc4\uc88c",
+    "\uad6d\ubbfc\uc740\ud589 \ubaa8\uc784\ud1b5\uc7a5"
+   ],
+   "fields": [
+    "110-000-000000",
+    "iPhone",
+    "\uba54\ubaa8"
+   ],
+   "out": 2
+  },
+  {
    "query": "c#",
    "keywords": [
     "c# \ucc45"

@@ -18,6 +18,7 @@ struct KeywordsSheet: View {
                             .submitLabel(.done)
                             .disabled(draft.isFull)
                             .onSubmit(submit)
+                            .onChange(of: draft.text) { draft.addAtComma() }
                             .accessibilityIdentifier("keywords.field")
                         Button("Add") { draft.add() }
                             .fontWeight(.semibold)

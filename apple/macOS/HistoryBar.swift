@@ -133,7 +133,8 @@ private struct UpperLine: View {
             } else {
                 filters
                 Spacer(minLength: 0)
-                news
+                // The folders need the room while a card is on its way to one of them.
+                if state.dragged == nil { news }
             }
             HStack(spacing: 2) {
                 BarButton(symbol: model.fileTransfers.contains { $0.status == .offered } ? "arrow.left.arrow.right.circle.fill" : "arrow.left.arrow.right.circle",

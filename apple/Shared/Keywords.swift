@@ -8,8 +8,8 @@ final class KeywordDraft: Identifiable {
     let item: ClipItem
     @ObservationIgnored private let model: AppModel
     private(set) var words: [String]
-    /// What is typed for the next one. A comma ends it as well.
-    var text = "" { didSet { if text.contains(where: Self.commas.contains) { add() } } }
+    /// What is typed for the next one.
+    var text = ""
 
     private static let commas: Set<Character> = [",", "，", "、"]
     static func split(_ text: String) -> [String] { text.split(whereSeparator: commas.contains).map(String.init) }
@@ -29,14 +29,22 @@ final class KeywordDraft: Identifiable {
 
     /// What was typed becomes a keyword, also when the editor closes.
     func add() {
-        let all = HistorySearch.cleanKeywords(words + Self.split(text))
+        keep(words + Self.split(text))
         text = ""
-        if all != words { keep(all) }
+    }
+
+    /// A comma ends a keyword too. The field may still show it for a moment while the next one is being typed behind it.
+    func addAtComma() {
+        guard let comma = text.lastIndex(where: Self.commas.contains) else { return }
+        keep(words + Self.split(String(text[..<comma])))
+        text = String(text[text.index(after: comma)...])
     }
 
     func remove(_ word: String) { keep(words.filter { $0 != word }) }
 
-    private func keep(_ all: [String]) {
+    private func keep(_ list: [String]) {
+        let all = HistorySearch.cleanKeywords(list)
+        guard all != words else { return }
         withAnimation(.snappy(duration: 0.2)) { words = all }
         model.setKeywords(item, all)
     }

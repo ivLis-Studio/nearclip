@@ -123,7 +123,7 @@ def rank(query, keywords, fields):
         return 0
     if any(_end(whole, k, 0) is not None for k in folded):
         return 1
-    fits = all(any(find(_tag(w), k) is not None for k in keywords) or any(find(w, f) is not None for f in fields) for w in wanted)
+    fits = all(any(find(_tag(fold(w)), k) is not None for k in keywords) or any(find(w, f) is not None for f in fields) for w in wanted)
     return 2 if fits else None
 
 
@@ -177,7 +177,7 @@ ITEM = (["계좌", "국민은행 모임통장"], ["110-000-000000", "iPhone", "�
 RANK = [
     ("계좌", *ITEM), ("#계좌", *ITEM), (" 계좌 ", *ITEM), ("계", *ITEM), ("ㄱㅈ", *ITEM), ("#ㄱㅈ", *ITEM), ("국민은행", *ITEM), ("국민은행 모임통장", *ITEM), ("국민은행\u3000 모임", *ITEM), ("모임", *ITEM), ("#모임", *ITEM),
     ("110", *ITEM), ("110 계좌", *ITEM), ("계좌 110", *ITEM), ("iphone 메모", *ITEM), ("iphone 사진", *ITEM), ("신한", *ITEM), ("", *ITEM), ("  ", *ITEM), ("#", *ITEM),
-    ("#1f", [], ["#1F2937"]), ("#", [], ["C#"]), ("c#", ["c# 책"], []), ("Wi-Fi", ["WI-FI"], []), ("ａｂ", ["AB"], []), ("ab", ["abc", "AB"], []), ("회의 링크", ["회의"], ["회의실 링크"]), ("링크 회의", ["회의"], ["링크"]),
+    ("#1f", [], ["#1F2937"]), ("#", [], ["C#"]), ("110 ＃계좌", *ITEM), ("c#", ["c# 책"], []), ("Wi-Fi", ["WI-FI"], []), ("ａｂ", ["AB"], []), ("ab", ["abc", "AB"], []), ("회의 링크", ["회의"], ["회의실 링크"]), ("링크 회의", ["회의"], ["링크"]),
     ("a b", [], ["a", "b"]), ("a b", [], ["a"]), ("hello world", [], ["world, hello"]), ("각", ["가구"], []), ("가구", ["가구점", "가구"], []),
 ]
 KEYWORDS = [["계좌"], ["#계좌", "계좌"], ["  # 계좌  번호 "], ["\u1100\u1168\u110c\u116a", "계좌"], ["Wi-Fi", "wi-fi", "ＷＩ-ＦＩ"], ["", " ", "#", "##", "\u200b"], ["C#", "C++"], ["a\nb", "a\tb"],

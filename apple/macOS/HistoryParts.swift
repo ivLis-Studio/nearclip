@@ -353,6 +353,7 @@ struct KeywordEditor: View {
             .textFieldStyle(.plain)
             .font(.system(size: 13))
             .disabled(draft.isFull)
+            .onChange(of: draft.text) { draft.addAtComma() }
             .padding(.horizontal, 10)
             .frame(height: 30)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
