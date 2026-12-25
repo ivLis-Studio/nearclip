@@ -665,8 +665,10 @@ final class NearclipFlowTests: XCTestCase {
         shot("124-around-top")
         tap(back) { !fifth.exists }
         XCTAssertTrue(sixth.waitForExistence(timeout: 5), "the results have not come back")
-        let cancel = app.buttons["Cancel"].firstMatch, cross = app.buttons["Close"].firstMatch
-        tap(cancel.exists ? cancel : cross) { app.buttons["home.settings"].exists && app.buttons["home.settings"].isHittable }
+        // The button that ends the search says "Cancel", "Close" or "close", as the version of iOS has it.
+        tap(app.buttons.matching(NSPredicate(format: "label ==[c] 'cancel' OR label ==[c] 'close'")).firstMatch) {
+            app.buttons["home.settings"].exists && app.buttons["home.settings"].isHittable
+        }
 
         // A rule for a folder, also for what is there already. The folder is closed, and the link stands at its time.
         tap(app.buttons["home.settings"]) { app.buttons["sheet.done"].exists }
