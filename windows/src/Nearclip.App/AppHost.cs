@@ -86,6 +86,7 @@ internal sealed class AppHost
             SecretStore = secrets,
             Discovery = Discovery,
             Tailnet = tailnet,
+            LiveRetry = TimeSpan.FromMinutes(1),
         });
         Model = new AppModel(Node, settings, dispatcher, secrets);
         _messages = new MessageWindow(Program.InstanceKey);

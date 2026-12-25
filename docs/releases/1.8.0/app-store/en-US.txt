@@ -3,5 +3,6 @@
 • Previews of links: the title and the picture of the page, on all your devices. Turn it on in Settings.
 • The history along the bottom of the screen: one wide row of cards instead of the popup, if you like (Mac).
 • A new Settings window with a search (Mac).
+• Fixed: what you send from an iPhone or iPad right after opening Nearclip now goes onto the clipboard of your other devices, not only into their history.
 • Fixed: when the share window didn’t appear, the app you were sharing from stayed stuck (Mac).
 Update all your devices so that keywords and pictures of links show everywhere.

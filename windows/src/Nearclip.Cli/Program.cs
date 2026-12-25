@@ -15,6 +15,7 @@ string? tailnetDir = null;
 string? tailnetControl = null;
 var platform = "cli";
 var appVersion = "1.8.0";
+var liveRetry = 0;
 // What this device's clock is ahead of the real one, for the hours of a rule (PROTOCOL.md §14.5).
 var clockShift = TimeSpan.Zero;
 for (var i = 0; i < args.Length; i++)
@@ -29,6 +30,7 @@ for (var i = 0; i < args.Length; i++)
         // Demo flag, like the Swift CLI: look like that kind of device.
         case "--platform" when i + 1 < args.Length: platform = args[++i]; break;
         case "--app-version" when i + 1 < args.Length: appVersion = args[++i]; break;
+        case "--live-retry" when i + 1 < args.Length && int.TryParse(args[i + 1], out var seconds): i++; liveRetry = seconds; break;
         case "--local-time" when i + 1 < args.Length && args[i + 1].Split(',') is [var day, var minute, var second] &&
             int.TryParse(day, out var d) && int.TryParse(minute, out var m) && int.TryParse(second, out var s): i++; clockShift = ShiftTo(d, m, s); break;
         default: Usage(); break;
@@ -132,6 +134,7 @@ try
             Path.Combine(Path.GetFullPath(tailnetDir), "tailnet.log"), TestMode: tailnetControl is not null),
         // A member that missed a key rotation counts as needing pairing again at once (PROTOCOL.md §12.8).
         RepairGrace = TimeSpan.Zero,
+        LiveRetry = TimeSpan.FromSeconds(liveRetry),
         LocalTime = ms => DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime + clockShift,
     });
 }

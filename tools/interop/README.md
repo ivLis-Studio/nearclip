@@ -5,6 +5,8 @@ every ordered pair of implementations:
 
 * **pair-qr+sync** — QR pairing, live text both ways (Korean + emoji), a 2.6 MB image (3 chunks),
   delete propagation, catch-up after the joiner restarts with the same state, removal → `left`.
+* **just-copied** — what X copied last while Y was away reaches Y's clipboard when Y is back within the minute, also an image. The
+  copy before that, a code and an older copy do not.
 * **pair-code** — numeric comparison: one decline, then accept; catch-up of an earlier clip; rename gossip.
 * **add-device** — initiate from an existing member, verify decline and a wrong code leave the group intact,
   then add a third member and test forwarding and restart.

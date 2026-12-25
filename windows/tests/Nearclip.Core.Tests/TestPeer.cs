@@ -30,6 +30,7 @@ internal sealed class TestPeer : IDisposable
     readonly string _platform;
     readonly string _app;
     readonly Func<long, DateTime>? _localTime;
+    readonly TimeSpan _liveRetry;
     List<NodeEvent> _events = [];
     int _cursor;
 
@@ -40,7 +41,7 @@ internal sealed class TestPeer : IDisposable
 
     /// <param name="app">Its Nearclip version. The usual one says nothing about it, like that of a device before 1.7.</param>
     public TestPeer(string name, string? dir = null, FakeClock? clock = null, IDiscovery? discovery = null, string platform = "cli", string app = "test",
-        Func<long, DateTime>? localTime = null)
+        Func<long, DateTime>? localTime = null, TimeSpan liveRetry = default)
     {
         Name = name;
         Dir = dir ?? Path.Combine(Path.GetTempPath(), "nearclip-test-" + Guid.NewGuid().ToString("N"));
@@ -49,6 +50,7 @@ internal sealed class TestPeer : IDisposable
         _platform = platform;
         _app = app;
         _localTime = localTime;
+        _liveRetry = liveRetry;
         Node = Make();
         Node.Start();
     }
@@ -68,6 +70,7 @@ internal sealed class TestPeer : IDisposable
             LocalTime = _localTime,
             Discovery = _discovery,
             RepairGrace = TimeSpan.Zero,
+            LiveRetry = _liveRetry,
         });
         node.Event += e =>
         {

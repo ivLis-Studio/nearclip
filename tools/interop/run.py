@@ -214,6 +214,42 @@ def scenario_pair(x_impl, x_cmd, y_impl, y_cmd, tmp):
     finally:
         x.quit(); y.quit()
 
+def scenario_just_copied(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """6.2: what X copied last, a moment before Y connects, reaches the clipboard of Y. What it copied before that is history, and so is a copy that is older."""
+    x = Peer(x_impl, x_cmd, f"{x_impl}-sender"); y = Peer(y_impl, y_cmd, f"{y_impl}-late")
+    path = os.path.join(tmp, f"late-{x_impl}-{y_impl}.png"); open(path, "wb").write(os.urandom(300_000))
+
+    def copied_while_away(*commands, rest=0):
+        y.quit()
+        x.expect("Y away", lambda e: e.get("ev") == "peer_down" and e.get("id") == y.id)
+        for command in commands: x.send(**command)
+        time.sleep(rest)
+        y.restart()
+        x.mark()
+        return [y.expect("what was copied", lambda e: e.get("ev") == "clip" and (e.get("text") == command.get("text") if "text" in command else e.get("kind") == "image"), timeout=60)
+                for command in commands]
+
+    try:
+        pair_qr(x, y)
+        text = lambda name: {"cmd": "send_text", "text": f"{name} {tag()}"}
+        x.extra = ["--live-retry", "50"]
+        x.restart()
+        x.expect("Y again", lambda e: e.get("ev") == "peer_up" and e.get("id") == y.id, timeout=60)
+        first, last = copied_while_away(text("first"), text("last"))
+        assert (last["live"], last["apply"]) == (True, True), last
+        assert (first["live"], first["apply"]) == (False, False), first
+        _, image = copied_while_away(text("before"), {"cmd": "send_image", "path": path, "mime": "image/png"})
+        assert (image["live"], image["apply"]) == (True, True), image
+        code, = copied_while_away({"cmd": "send_text", "text": "482915", "otp": True})
+        assert not code["apply"], code
+        x.extra = ["--live-retry", "2"]
+        x.restart()
+        x.expect("Y again", lambda e: e.get("ev") == "peer_up" and e.get("id") == y.id, timeout=60)
+        old, = copied_while_away(text("old"), rest=2.5)
+        assert (old["live"], old["apply"]) == (False, False), old
+    finally:
+        x.quit(); y.quit()
+
 def scenario_clip_receipts(x_impl, x_cmd, y_impl, y_cmd, tmp):
     x = Peer(x_impl, x_cmd, f"{x_impl}-sender")
     y = Peer(y_impl, y_cmd, f"{y_impl}-protected", state=tempfile.mkdtemp(dir=tmp))
@@ -1953,7 +1989,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--impl", action="append", default=[], help="name=command")
     ap.add_argument("--only", default="")
-    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,merge,merge-away,merge-known,merge-removed,rejoin,add-device,mesh,readd,remote,"
+    ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,just-copied,code,clip-receipts,transfer,files,file-recovery,merge,merge-away,merge-known,merge-removed,rejoin,add-device,mesh,readd,remote,"
                                                     "clear,clear-pins,pins,refused,rich,sensitive,fileclip,repair,text-tools,open,battery,photo,image-text,check,"
                                                     "vectors,source,folders,titles,rules,schedule,reception,backup-vectors,backup,keywords,link-pictures")
     ap.add_argument("--keep", action="store_true", help="keep temp state dirs")
@@ -1973,6 +2009,7 @@ def main():
     cases = []
     for (xi, xc), (yi, yc) in itertools.product(names, names):
         cases.append((f"pair-qr+sync  {xi:>6} invites {yi:<6}", scenario_pair, (xi, xc, yi, yc, tmp)))
+        cases.append((f"just copied   {xi:>6} for     {yi:<6}", scenario_just_copied, (xi, xc, yi, yc, tmp)))
         cases.append((f"pair-code     {xi:>6} invites {yi:<6}", scenario_code, (xi, xc, yi, yc, tmp)))
         cases.append((f"clip receipts {xi:>6} sends   {yi:<6}", scenario_clip_receipts, (xi, xc, yi, yc, tmp)))
         cases.append((f"transfer      {xi:>6} sends   {yi:<6}", scenario_transfer, (xi, xc, yi, yc, tmp)))
@@ -2029,7 +2066,7 @@ def main():
     if args.scenarios:
         wanted = {"merge": scenario_merge, "merge-away": scenario_merge_away, "merge-known": scenario_merge_known,
                   "merge-removed": scenario_merge_removed, "rejoin": scenario_rejoin, "add-device": scenario_add_device, "pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
-                  "readd": scenario_readd, "remote": scenario_remote, "files": scenario_files, "file-recovery": scenario_file_recovery,
+                  "readd": scenario_readd, "remote": scenario_remote, "files": scenario_files, "file-recovery": scenario_file_recovery, "just-copied": scenario_just_copied,
                   "clip-receipts": scenario_clip_receipts, "clear": scenario_clear, "clear-pins": scenario_clear_pins, "pins": scenario_pins,
                   "refused": scenario_refused, "rich": scenario_rich, "sensitive": scenario_sensitive,
                   "fileclip": scenario_fileclip, "repair": scenario_repair, "text-tools": scenario_text_tools, "open": scenario_open,

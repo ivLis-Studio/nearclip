@@ -180,7 +180,8 @@ class NearclipEngine(
     private var codeInvite: CodeInvite? = null
     private val codeAttempts = ArrayDeque<Long>()
     private var join: JoinOp? = null
-    private val pendingLive = LinkedHashMap<String, Long>()
+    /** What was copied here last, and when. It no longer counts when [PersistedState.newestLocalTs] says that something else came onto the clipboard since. */
+    private var lastCopy: Pair<String, Long>? = null
     /**
      * Live images arriving from other devices (PROTOCOL §6.6), by clip id. The same clip can come through several
      * sessions (forwarding); a transfer ends when one of them delivers it or all of them are gone.
@@ -2028,20 +2029,15 @@ class NearclipEngine(
         sendBattery(s)
         // Before anything that a rule may keep from a device (PROTOCOL §14.5).
         if (s.supportsRules && st.rules.isNotEmpty()) s.sendJson(Msg.rules(st.rules.values.toList()))
-        flushPendingLive(s)
         sendInventory(s)
         fileTransfers.connected(s, group.id, ::mayOffer)
         finishChecksWhenConnected()
     }
 
-    private fun flushPendingLive(s: MemberSession) {
-        if (pendingLive.isEmpty()) return
-        val now = clock()
-        pendingLive.values.removeAll { it < now }
-        for (id in pendingLive.keys) {
-            val c = index[id] ?: continue
-            if (c.groupId == group.id) sendClip(s, c, live = true)
-        }
+    /** Copied here a moment ago, before the other device was connected. It belongs on the other clipboards like any copy. */
+    private fun isJustCopied(c: Clip): Boolean {
+        val (id, at) = lastCopy ?: return false
+        return id == c.id && at == st.newestLocalTs && clock() - at < config.liveRetryMs
     }
 
     private fun registerOnline(s: MemberSession): Boolean {
@@ -2270,7 +2266,10 @@ class NearclipEngine(
             else -> scoped
         }
         val c = addressed.copy(receipt = addressed.receipt && !addressed.localOnly && addressed.recipients?.size == 1)
-        if (!c.isCode && live) st.newestLocalTs = clock()
+        if (!c.isCode && live) {
+            st.newestLocalTs = clock()
+            lastCopy = c.id to st.newestLocalTs
+        }
         markPersist()
         addToHistory(c)
         var sent = 0
@@ -2280,7 +2279,6 @@ class NearclipEngine(
             }
         }
         emit(EngineEvent.ClipAdded(c, live = live, apply = false, local = true, sentTo = sent))
-        if (live && sent == 0 && !c.localOnly && !c.receipt && config.liveRetryMs > 0) pendingLive[c.id] = clock() + config.liveRetryMs
         prune()
         return SendResult(index[c.id] ?: c, sent, tooLarge = c.localOnly)
     }
@@ -2600,7 +2598,7 @@ class NearclipEngine(
             val c = index[id] ?: continue
             if (c.groupId != group.id || !c.shareable) continue
             if (c.isImage && (c.size ?: 0) > if (s.supportsFiles) FileTransfers.AUTO_LIMIT.toLong() else Clip.MAX_CATCHUP_IMAGE_BYTES) continue
-            sendClip(s, c, live = false)
+            sendClip(s, c, live = isJustCopied(c))
         }
     }
 
@@ -2623,7 +2621,6 @@ class NearclipEngine(
             st.pendingFolders.remove(it.id)
             st.pendingKeywords.remove(it.id)
             if (removeFromHistory(it.id)) removed.add(it.id)
-            pendingLive.remove(it.id)
             fresh.add(deletion)
         }
         if (fresh.isEmpty()) return
@@ -2666,7 +2663,6 @@ class NearclipEngine(
             st.tombstones[c.id] = now
             st.clearTombstones.add(c.id)
             removeFromHistory(c.id)
-            pendingLive.remove(c.id)
             fresh.add(Tombstone(c.id, now))
         }
         st.clearMarker = ClearMarker(id, at, group.id)

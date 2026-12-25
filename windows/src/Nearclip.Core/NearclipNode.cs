@@ -31,6 +31,9 @@ public sealed partial class NearclipNode : IDisposable
         /// <summary>How long after installing a rotated key a member that has not reconnected counts as needing pairing
         /// again (PROTOCOL.md §12.8).</summary>
         public TimeSpan RepairGrace { get; init; } = TimeSpan.FromSeconds(30);
+        /// <summary>What was copied here last still goes out as a copy, and not as history, to a device that connects within this time (PROTOCOL.md §6.2). Zero:
+        /// never, for tests of the history.</summary>
+        public TimeSpan LiveRetry { get; init; }
     }
 
     sealed record Discovered(string Id, string Name, string Platform, string Gt, bool Pm, IReadOnlyList<Endpoint> Endpoints);

@@ -115,7 +115,7 @@ private fun membersJson(list: List<MemberRecord>, repair: Map<String, String>) =
 }
 
 private fun usage(): Nothing {
-    log("usage: cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]] [--local-time <weekday>,<minute>,<second>]")
+    log("usage: cli --state <dir> --name <name> [--port <n>] [--live-retry <seconds>] [--tailnet <dir> [--tailnet-control <url>]] [--local-time <weekday>,<minute>,<second>]")
     exitProcess(2)
 }
 
@@ -239,6 +239,7 @@ fun main(args: Array<String>) {
     var port = 0
     var tailnetDir: String? = null
     var tailnetControl: String? = null
+    var liveRetry = 0L
     var i = 0
     while (i < args.size) {
         when (args[i]) {
@@ -247,6 +248,7 @@ fun main(args: Array<String>) {
             "--port" -> port = args.getOrNull(++i)?.toIntOrNull()?.takeIf { it in 0..65535 } ?: usage()
             "--tailnet" -> tailnetDir = args.getOrNull(++i) ?: usage()
             "--tailnet-control" -> tailnetControl = args.getOrNull(++i) ?: usage()
+            "--live-retry" -> liveRetry = args.getOrNull(++i)?.toLongOrNull() ?: usage()
             "--local-time" -> {
                 val time = args.getOrNull(++i)?.split(',')?.map { it.toIntOrNull() ?: usage() }?.takeIf { it.size == 3 } ?: usage()
                 LocalClock.set(time[0], time[1], time[2])
@@ -267,7 +269,7 @@ fun main(args: Array<String>) {
     }
     val engine = try {
         NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.8.0", port = port,
-            tailnet = tailnet, repairGraceMs = 0, localTime = LocalClock::at))
+            tailnet = tailnet, repairGraceMs = 0, liveRetryMs = liveRetry * 1000, localTime = LocalClock::at))
     } catch (e: Exception) {
         log("init failed: ${e}")
         exitProcess(1)

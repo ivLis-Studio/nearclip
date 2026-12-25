@@ -48,6 +48,38 @@ import kotlin.test.assertTrue
 
 /** PROTOCOL §12 between in-process engines over 127.0.0.1, with fake clocks where time matters. */
 class HistoryFeaturesTest : EngineTest() {
+    /** PROTOCOL §6.2: what was copied last, a moment before the other device is there, still reaches its clipboard. */
+    @Test
+    fun whatWasJustCopiedStillReachesTheClipboard() {
+        var skew = 0L
+        val clock = { System.currentTimeMillis() + skew }
+        val a = Node("Phone that opens", clock = clock, tune = { it.copy(liveRetryMs = 60_000) })
+        val b = Node("Mac that waits", clock = clock)
+        pairQr(a, b)
+        fun copy(text: String): String {
+            skew += 1_000
+            a.engine.sendText(text)
+            return text
+        }
+        /** Where the Mac puts what the phone copied while the two were not connected. */
+        fun places(copiedOnTheMac: String? = null, copied: () -> List<String>): List<String> {
+            b.engine.setPaused(true)
+            a.until("apart") { b.id !in a.engine.snapshot().online }
+            val texts = copied()
+            skew += 500
+            b.mark()
+            b.engine.setPaused(false)
+            copiedOnTheMac?.let(b.engine::sendText)
+            b.engine.connect(a.endpoint)
+            return texts.map { b.clip(it) }.map { if (it.apply) "clipboard" else if (it.live) "nowhere" else "history" }
+        }
+        assertEquals(listOf("history", "clipboard"), places { listOf(copy("first"), copy("last")) })
+        assertEquals(listOf("history"), places { listOf(copy("a minute ago")).also { skew += 60_000 } })
+        assertEquals(listOf("history"), places { listOf(copy("before something from the history")).also { skew += 1_000; a.engine.noteClipboardWritten() } })
+        // The Mac has a newer copy of its own, and keeps it.
+        assertEquals(listOf("nowhere"), places(copiedOnTheMac = "on the Mac") { listOf(copy("before the copy on the Mac")) })
+    }
+
     /** PROTOCOL §12.2: a peer that was away deletes what it alone had, the clearing side never asks for it, pins stay. */
     @Test
     fun clearReachesAnOfflinePeerAndKeepsPins() {

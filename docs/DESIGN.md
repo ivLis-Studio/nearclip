@@ -128,6 +128,8 @@ resource system (String Catalog, `strings.xml`, `.resw`). Device-platform words 
     captures text and links in the background with Shizuku; it is off until the user opts in.
   * iOS: when the app opens and the clipboard changed: auto-send if "Paste from Other Apps" is
     allowed, otherwise a prominent card with the system **Paste** button ("Send what you copied").
+    The devices connect a moment later, and the copy still lands on their clipboards (PROTOCOL.md §6.2). The app waits up to
+    three seconds for them before it says that the copy is only saved.
 * Verification codes (PROTOCOL.md §6.7): a phone sends just the code from a new text message (Android: also
   KakaoTalk) to the other devices, with nothing to confirm on the phone. Android reads the messaging apps'
   notifications ("Send verification codes", on by default; Android 15+ needs the one-time "Let Nearclip see codes"

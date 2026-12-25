@@ -3,5 +3,6 @@
 • Vorschau von Links: Titel und Bild der Seite auf allen deinen Geräten. Einschalten kannst du sie in den Einstellungen.
 • Verlauf am unteren Bildschirmrand: auf Wunsch eine breite Reihe von Karten statt des Popups (Mac).
 • Ein neues Einstellungsfenster mit Suche (Mac).
+• Behoben: Was du gleich nach dem Öffnen von Nearclip vom iPhone oder iPad sendest, landet jetzt in der Zwischenablage deiner anderen Geräte und nicht nur in deren Verlauf.
 • Behoben: Erschien das Teilen-Fenster nicht, blieb die App blockiert, aus der geteilt wurde (Mac).
 Aktualisiere alle deine Geräte, damit Schlagwörter und Bilder von Links überall erscheinen.

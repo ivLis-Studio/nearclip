@@ -408,6 +408,12 @@ than 16 MiB are skipped during catch-up for older peers. If the requesting peer 
 catch-up limit is 30,000,000 bytes. A requester MUST NOT re-request an image in the same session.
 One `want` names at most 500 ids. A device that lacks more sends several.
 
+**What was just copied** is no history yet (1.8, Android before that). A device answers with `live: true` when it is asked for the clip that was
+copied on it last, less than 60 s ago, and nothing else has come onto its clipboard since. The app of an iPhone only connects when it is
+opened, so what the user sends in the first moment comes before any session is open, and belongs on the other clipboards all the same. Receivers
+need nothing for it: rule 3 of 6.1 applies it, unless their own clipboard has changed later. It also covers a copy that went out on a session which
+4.4 closed.
+
 With `freshhistory1`, the joiner may include a new UUID as its `device.historyToken` in `pair_request`.
 It preserves that token for the membership lifetime and advertises it again in each member
 `welcome`. The native apps use this mode by default. Selecting “Import recent clipboard history”
@@ -652,7 +658,8 @@ object per line on **stdin** (commands). stderr is free-form logging.
 | `quit` | | send `bye` (shutdown) on all sessions and exit 0 |
 
 The CLI keeps all state (identity, group, members, known endpoints, history, blobs, tombstones) in
-`--state`, so it can be restarted to test catch-up. It never touches a system clipboard.
+`--state`, so it can be restarted to test catch-up. It never touches a system clipboard. What was just copied (6.2) goes out
+as history, unless `--live-retry <seconds>` says for how long it does not.
 
 Section 12 adds these commands and fields (every implementation's CLI supports them):
 

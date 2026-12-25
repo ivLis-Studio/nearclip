@@ -12,9 +12,9 @@ public sealed class HistoryTests : IDisposable
 {
     readonly List<TestPeer> _peers = [];
 
-    TestPeer Peer(string name, FakeClock? clock = null, IDiscovery? discovery = null)
+    TestPeer Peer(string name, FakeClock? clock = null, IDiscovery? discovery = null, TimeSpan liveRetry = default)
     {
-        var p = new TestPeer(name, clock: clock, discovery: discovery);
+        var p = new TestPeer(name, clock: clock, discovery: discovery, liveRetry: liveRetry);
         _peers.Add(p);
         return p;
     }
@@ -27,6 +27,53 @@ public sealed class HistoryTests : IDisposable
     static StoredClip? Find(TestPeer p, string id) => p.Node.Snapshot().History.FirstOrDefault(c => c.Id == id);
 
     static List<string> IdsIn(JsonElement message, string key) => WireJson.ReadIdTs(message, key).Select(x => x.Id).ToList();
+
+    // ---------------------------------------------------------------- §6.2
+
+    [Fact]
+    public void WhatWasJustCopied_StillReachesTheClipboardOfADeviceThatConnectsNow()
+    {
+        var clock = new FakeClock();
+        var a = Peer("Copying PC", clock, liveRetry: TimeSpan.FromMinutes(1));
+        var b = Peer("Late PC", clock);
+        Pair(a, b);
+        Assert.Equal(["history", "clipboard"], Places(() => [Copy("first"), Copy("last")]));
+        Assert.Equal(["clipboard"], Places(() => [a.Node.SendImage(NcCrypto.Random(300_000), "image/png", 10, 10)!]));
+        Assert.Equal(["history"], Places(() => Then(Copy("a minute ago"), () => clock.Advance(TimeSpan.FromMinutes(1)))));
+        Assert.Equal(["history"], Places(() => Then(Copy("before something from the history"), () =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            a.Node.NoteClipboardWritten();
+        })));
+        // The other one has a newer copy of its own, and keeps it.
+        Assert.Equal(["nowhere"], Places(() => Then(Copy("before the copy there"), () => Copy("copied there", b))));
+
+        StoredClip Copy(string text, TestPeer? on = null)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            return (on ?? a).Node.SendText(text)!;
+        }
+
+        static StoredClip[] Then(StoredClip clip, Action next)
+        {
+            next();
+            return [clip];
+        }
+
+        // Where the other device puts what was copied while the two were not connected.
+        List<string> Places(Func<StoredClip[]> copied)
+        {
+            b.Mark();
+            a.Node.SetPaused(true);
+            b.Wait<NodeEvent.PeerDown>("a away", e => e.Id == a.Id);
+            var clips = copied();
+            clock.Advance(TimeSpan.FromMilliseconds(500));
+            b.Mark();
+            a.Node.SetPaused(false);
+            a.Node.Connect("127.0.0.1", b.Port);
+            return clips.Select(c => b.Wait<NodeEvent.ClipAdded>("what was copied", e => e.Clip.Id == c.Id)).Select(e => e.Apply ? "clipboard" : e.Live ? "nowhere" : "history").ToList();
+        }
+    }
 
     // ---------------------------------------------------------------- §12.2
 

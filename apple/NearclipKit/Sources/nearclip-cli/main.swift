@@ -7,7 +7,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 func errlog(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
 
 func usage() -> Never {
-    errlog("usage: nearclip-cli --state <dir> --name <name> [--port <n>] [--local-time <weekday,minute,second>] [--tailnet <dir> [--tailnet-control <url>]]")
+    errlog("usage: nearclip-cli --state <dir> --name <name> [--port <n>] [--live-retry <seconds>] [--local-time <weekday,minute,second>] [--tailnet <dir> [--tailnet-control <url>]]")
     exit(2)
 }
 
@@ -41,6 +41,7 @@ var tailnetDir: String?
 var tailnetControl: String?
 var lanDial = true
 var blobPace = 0
+var liveRetry: Int64 = 0
 let localClock = LocalClock()
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let a = args.next() {
@@ -53,6 +54,7 @@ while let a = args.next() {
     case "--tailnet-control": tailnetControl = args.next()
     case "--remote-only": lanDial = false  // demos: neither dial nor advertise LAN endpoints (like a phone on LTE)
     case "--pace": blobPace = Int(args.next() ?? "") ?? 0  // demos: send image chunks at this many bytes per second
+    case "--live-retry": liveRetry = Int64(args.next() ?? "") ?? 0
     case "--local-time":
         let time = (args.next() ?? "").split(separator: ",").compactMap { Int($0) }
         guard time.count == 3 else { usage() }
@@ -127,7 +129,7 @@ do {
     var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.8.0",
                                      port: port, bonjour: false,
                                      secretStore: FileSecretStore(directory: stateURL.appendingPathComponent("secrets")),
-                                     tailnet: tailnetOptions)
+                                     tailnet: tailnetOptions, liveRetry: liveRetry * 1000)
     config.lanDial = lanDial
     config.blobPace = blobPace
     // Tests see a member that missed a key rotation at once (PROTOCOL.md §12.8).

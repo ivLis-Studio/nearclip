@@ -34,6 +34,9 @@ public final class NearclipNode: @unchecked Sendable {
         /// Tests and demos: send image chunks at about this many bytes per second, like a slow network, so the
         /// receiving side's progress can be seen (PROTOCOL.md §6.6). 0: as fast as the connection takes them.
         public var blobPace = 0
+        /// What was copied here last still goes out as a copy, and not as history, to a device that connects within this many ms (PROTOCOL.md §6.2).
+        /// 0: never, for tests of the history.
+        public var liveRetry: Int64 = 0
         /// Unix time in ms. Tests pass a fake clock; history ordering, expiry and markers read it.
         public var clock: @Sendable () -> Int64 = { nowMs() }
         /// A member that missed a key rotation is reported as needing pairing again after this long (PROTOCOL.md §12.8).
@@ -48,10 +51,10 @@ public final class NearclipNode: @unchecked Sendable {
 
         public init(stateDirectory: URL, deviceName: String, platform: String, model: String? = nil,
                     appVersion: String? = nil, port: UInt16 = 45821, bonjour: Bool = true, secretStore: SecretStore,
-                    tailnet: TailnetOptions? = nil) {
+                    tailnet: TailnetOptions? = nil, liveRetry: Int64 = 0) {
             self.stateDirectory = stateDirectory; self.deviceName = deviceName; self.platform = platform
             self.model = model; self.appVersion = appVersion; self.port = port; self.bonjour = bonjour
-            self.secretStore = secretStore; self.tailnet = tailnet
+            self.secretStore = secretStore; self.tailnet = tailnet; self.liveRetry = liveRetry
         }
     }
 
@@ -129,6 +132,8 @@ public final class NearclipNode: @unchecked Sendable {
     private(set) var running = false
     private var timer: DispatchSourceTimer?
     var newestLocalTs: Int64 = 0
+    /// What was copied here last. It no longer counts when `newestLocalTs` says that something else came onto the clipboard since.
+    private var lastCopy: (id: String, at: Int64)?
     /// "Sync images": off refuses incoming images (PROTOCOL.md §12.3).
     var syncImages = true
     /// "Receive copied files automatically" (§12.7).
@@ -1406,6 +1411,7 @@ public final class NearclipNode: @unchecked Sendable {
         if !c.isCode && !snippet {
             newestLocalTs = now
             store.state.clipboardOrder = newestLocalTs
+            lastCopy = (c.id, now)
         }
         var sc = StoredClip(clip: c, groupId: store.state.groupId, pinned: snippet, receivedAt: now,
                             srcName: deviceName, srcPlatform: platform, textFile: nil)
@@ -1888,8 +1894,15 @@ public final class NearclipNode: @unchecked Sendable {
             }
             s.backlog.removeFirst()
             guard let sc = store.clip(id), sc.groupId == store.state.groupId else { continue }
-            sendClip(sc.clip, blob: sc.clip.isImage ? store.blobData(id) : nil, live: false, to: s)
+            sendClip(sc.clip, blob: sc.clip.isImage ? store.blobData(id) : nil, live: isJustCopied(id), to: s)
         }
+    }
+
+    /// Copied here a moment ago, before the other device was connected: the app of an iPhone only connects when it is opened. It belongs on the other
+    /// clipboards like any copy.
+    private func isJustCopied(_ id: String) -> Bool {
+        guard let lastCopy, lastCopy.id == id, lastCopy.at == newestLocalTs else { return false }
+        return currentMs() - lastCopy.at < config.liveRetry
     }
 
     /// `fromInventory`: a pinned clip from before the clear marker stays. Such a tombstone comes from a clear on a device

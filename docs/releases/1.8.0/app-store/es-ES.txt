@@ -3,5 +3,6 @@
 • Vista previa de los enlaces: el título y la imagen de la página en todos tus dispositivos. Se activa en Ajustes.
 • El historial en la parte inferior de la pantalla: si lo prefieres, una fila ancha de tarjetas en lugar de la ventana emergente (Mac).
 • Una nueva ventana de ajustes con buscador (Mac).
+• Corregido: lo que envías desde un iPhone o iPad justo después de abrir Nearclip llega ahora al portapapeles de tus otros dispositivos, y no solo a su historial.
 • Corregido: si no aparecía la ventana para compartir, la app desde la que compartías se quedaba bloqueada (Mac).
 Actualiza todos tus dispositivos para ver las palabras clave y las imágenes de los enlaces en todas partes.

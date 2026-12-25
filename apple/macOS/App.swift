@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             node = try NearclipNode(config: .init(stateDirectory: dir, deviceName: MacSystem.computerName, platform: "mac",
                                                   model: MacSystem.model, appVersion: MacSystem.appVersion, port: port,
-                                                  bonjour: true, secretStore: MacSystem.secretStore(dir), tailnet: tailnet))
+                                                  bonjour: true, secretStore: MacSystem.secretStore(dir), tailnet: tailnet, liveRetry: 60_000))
         } catch {
             let alert = NSAlert()
             alert.messageText = String(localized: "Nearclip couldn't start")

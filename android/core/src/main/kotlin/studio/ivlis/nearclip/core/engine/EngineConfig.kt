@@ -30,9 +30,9 @@ data class EngineConfig(
     val maxItems: Int = 1000,
     val syncImages: Boolean = true,
     /**
-     * When > 0, a clip produced while no member session is open is sent live (before the inventory) to every
-     * member that connects within this window. Phones use this so that a clip sent from a cold start (tile,
-     * share sheet) still lands on the other clipboards instead of arriving as catch-up. 0 = off (CLI default).
+     * What was copied here last still goes out as a copy, and not as history, to a member that connects within this time
+     * (PROTOCOL §6.2): a clip sent from a cold start (tile, share sheet) lands on the other clipboards like any other.
+     * 0: never, for tests of the history (CLI default).
      */
     val liveRetryMs: Long = 0,
     /** Our own reachable IPv4 listener addresses (no loopback, no link-local). */

@@ -60,6 +60,7 @@ public sealed partial class NearclipNode
         {
             _newestLocalTs = now;
             _store.State.ClipboardOrder = _newestLocalTs;
+            _lastCopy = (c.Id, now);
         }
         var sc = new StoredClip(c, GroupId, c.IsSnippet, now, DeviceName, Platform, PinTs: c.IsSnippet ? now : 0, Folder: folder, FolderTs: folder.Length > 0 ? now : 0,
             KeywordsTs: keywords is { Length: > 0 } ? now : 0) { Keywords = keywords ?? [] };
@@ -564,11 +565,17 @@ public sealed partial class NearclipNode
             byte[]? blob = null;
             // Images larger than 16 MiB are skipped for older peers.
             if (sc.Clip.IsImage && ((sc.Clip.Size ?? 0) > (s.SupportsFiles ? AutomaticTransferLimit : Wire.MaxCatchUpImage) || (blob = _store.ReadBlob(id)) is null)) continue;
-            SendClip(sc.Clip, blob, false, s);
+            SendClip(sc.Clip, blob, IsJustCopied(id), s);
         }
         while (s.IsMember && s.Queued < BacklogBytes && s.Pictures.Next() is { } link)
             if (_store.Get(link) is { } sc) SendLinkPicture(sc, s);
     }
+
+    /// <summary>What was copied here last. It no longer counts when <see cref="_newestLocalTs"/> says that something else came onto the clipboard since.</summary>
+    (string Id, long At) _lastCopy = ("", 0);
+
+    /// <summary>Copied here a moment ago, before the other device was connected. It belongs on the other clipboards like any copy.</summary>
+    bool IsJustCopied(string id) => _lastCopy.Id == id && _lastCopy.At == _newestLocalTs && Now() - _lastCopy.At < _o.LiveRetry.TotalMilliseconds;
 
     // ================================================================ deletion (§6.3)
 
