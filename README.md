@@ -37,13 +37,12 @@ https://github.com/user-attachments/assets/d8bc854c-e50d-4059-b01a-d28369d9fb0b
 
 <p align="center"><sub>39 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
-## New in 1.7
+## New in 1.8
 
-Copy several things on your computer, paste as usual, and they go in one after another. A shortcut pastes a pinned text
-into any app. Space opens a clip large, history filters by device and date, and pinned items sort into folders that look
-the same everywhere. You decide what each device gets and when, where received files go and how large they may be on
-mobile data. A deletion can be undone, history backs up into one file with a password, and Nearclip is in the share menus
-of the Mac and Windows. See the [1.7 release notes](docs/releases/1.7.0.md).
+Give an item your own words as **keywords** and find it by them on every device. Links show the title and the picture of
+their page. On a computer the history can open as one wide row of cards along the bottom of the screen, and you decide
+whether the item you pick is copied or pasted right away. The Mac has a new Settings window with a search. See the
+[1.8 release notes](docs/releases/1.8.0.md).
 
 ## Copy on one. Paste on any other.
 
@@ -99,9 +98,13 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
   *Receiving an image from iPhone…* with the size and a progress bar at once — in the toast on computers, as a card in
   the phone apps, as a quiet banner on Android in the background — and the same place turns into *Copied from iPhone*.
 - **One shared history** on every device: search, filters by kind, device and date, a large view, drag and drop, delete
-  everywhere with an undo. Clips from a computer show the app they came from, and links can show their titles (off by
-  default). **Pins and snippets** sync too, with the folders you sort them into. Snippets fill in today's date, the time,
-  the weekday or your last copied text when you copy them.
+  everywhere with an undo. Clips from a computer show the app they came from, and links can show the title and the picture
+  of their page (off by default). **Pins and snippets** sync too, with the folders you sort them into. Snippets fill in
+  today's date, the time, the weekday or your last copied text when you copy them.
+- **Keywords.** Your own words for an item, like “account” for a bank number. Search finds it by them on every device. It
+  takes several words in any order, and Korean by its first consonants or while a syllable is still being typed.
+- **A popup, or a row of cards.** On a computer the history opens as a small window or along the bottom of the screen. The
+  item you pick is copied, or pasted right into the app you were using. ⌥ or Alt does the other one, just that once.
 - **Text in images.** Search your history for the words in a screenshot, or copy the text out of any image. It is
   recognized on your own devices (Vision on Apple devices, Windows.Media.Ocr on Windows, Tesseract on Android), which
   share the result with each other. QR codes in images open or copy the same way. Nothing is uploaded.
@@ -277,7 +280,7 @@ scripts/build-ipa.sh <NearclipiOS.xcarchive>   # …or repackage an archive, suc
 
 The **App Store** builds come from the same project: `NearclipiOS` (iPhone and iPad) and `NearclipAppStore`, the Mac app
 sandboxed (`apple/AppStore/Nearclip.entitlements`: network client and server, user-selected files). The sandboxed build
-compiles with `APPSTORE`, which leaves out "Paste after choosing" (sending ⌘V to another app); it keeps its data in its
+compiles with `APPSTORE`, which leaves out "Paste right away" (sending ⌘V to another app); it keeps its data in its
 container, so it does not share pairing with the Developer ID build. Archive with a released Xcode and upload with
 `xcodebuild -exportArchive` (method `app-store-connect`, destination `upload`). Listing copy is in
 `docs/store/app-store.json`; the screenshots come from `apple/tools/appstore_shots.py` (iPhone and iPad simulators),

@@ -740,7 +740,8 @@ its ids. Every new control has an accessibility label, works with the keyboard o
 ### 10.2 Search
 
 * The field says `search_hint`. What it finds and in which order is `rank` in `spec/search.py`. A search on the way counts: the text with the syllable that is still being put
-  together is what is looked for, also while the system marks it as unfinished. A row found in an image shows the line with the first word that is in it (8.6).
+  together is what is looked for, also while the system marks it as unfinished. A click on something else finishes the syllable first, in every field: a button that empties the
+  field or saves would otherwise leave it there or out. A row found in an image shows the line with the first word that is in it (8.6).
 * With results in the order of their rank there are no day headers, as before.
 
 ### 10.3 Previews of links
@@ -766,7 +767,7 @@ do the same things with the same keys. Each choice is a picture of a small deskt
   * An image on its way stands first, with its progress.
 * **Size.** Dragging the upper edge changes the height between 280 and 440 and is remembered. Below that the cards become single lines (`card_small`, height 140). A double click on the edge and the button
   switch between both.
-* **Dragging a card** onto a folder button pins it there (`folder_pinned` in the upper line). When a card leaves the bar, the bar steps aside, so that a text field below it can take the card. When another
+* **Dragging a card** onto a folder button pins it there (`folder_pinned` in the upper line). While a card is being dragged, the folders have the whole upper line, because a notice can leave no room for them. When a card leaves the bar, the bar steps aside, so that a text field below it can take the card. When another
   app takes it, the bar stays away; otherwise it comes back.
 * What the popup shows over its list (snippet editor, keywords, folder names, shortcuts, QR code) stands in the middle of the bar's lower half of the screen, and banners in the upper line. The keywords editor takes the
   place of the upper line. App lock shows its page in the bar.

@@ -1,0 +1,7 @@
+• Keywords: give an item your own words, like “account” for a bank number, and search finds it by them. They look the same on all your devices.
+• Better search: type several words in any order. Items with a matching keyword come first.
+• Previews of links: the title and the picture of the page, on all your devices. Turn it on in Settings.
+• The history along the bottom of the screen: one wide row of cards instead of the popup, if you like (Mac).
+• A new Settings window with a search (Mac).
+• Fixed: when the share window didn’t appear, the app you were sharing from stayed stuck (Mac).
+Update all your devices so that keywords and pictures of links show everywhere.

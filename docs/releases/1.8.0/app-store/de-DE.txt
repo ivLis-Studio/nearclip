@@ -1,0 +1,7 @@
+• Schlagwörter: Gib einem Eintrag eigene Wörter, etwa „Konto“ für eine Bankverbindung, und die Suche findet ihn darüber. Sie sind auf allen deinen Geräten gleich.
+• Bessere Suche: mehrere Wörter in beliebiger Reihenfolge. Einträge mit passendem Schlagwort stehen vorn.
+• Vorschau von Links: Titel und Bild der Seite auf allen deinen Geräten. Einschalten kannst du sie in den Einstellungen.
+• Verlauf am unteren Bildschirmrand: auf Wunsch eine breite Reihe von Karten statt des Popups (Mac).
+• Ein neues Einstellungsfenster mit Suche (Mac).
+• Behoben: Erschien das Teilen-Fenster nicht, blieb die App blockiert, aus der geteilt wurde (Mac).
+Aktualisiere alle deine Geräte, damit Schlagwörter und Bilder von Links überall erscheinen.
