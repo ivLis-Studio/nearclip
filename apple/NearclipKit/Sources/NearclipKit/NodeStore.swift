@@ -489,7 +489,7 @@ final class NodeStore {
         var s = state
         s.members = Array(members.values).sorted { $0.addedAt < $1.addedAt }
         // Empty ones last: their items can be on the way to another piece.
-        let changed = pieces.changed.map { n in (n: n, clips: (pieces.ids[n] ?? []).compactMap(clip)) }.sorted { $0.clips.count > $1.clips.count }
+        let changed = pieces.changed.map { n in (n: n, clips: (pieces.ids[n] ?? []).compactMap(index).sorted().map { history[$0] }) }.sorted { $0.clips.count > $1.clips.count }
         for piece in changed where piece.clips.isEmpty { pieces.forget(piece.n) }
         pieces.changed = []
         let deletions = deletionsChanged ? PersistedDeletions(at: tombstones, cleared: clearTombstones, back: backTombstones) : nil

@@ -1796,6 +1796,8 @@ def along_the_bottom(run):
         run.receive(phone, "\n".join(names))
         row = app.history()
         app.still()
+        # It slides in within its window, and until it is there a click goes through to the program behind.
+        time.sleep(0.6)
         app.click("history.keepOpen")
         run.screen("bottom-kept")
         wait("pressed pin", lambda: app.expect("history.keepOpen").selected)
@@ -2200,7 +2202,8 @@ def whole_history(run):
         keys("ctrl+cmd+v")
         timed("opening it", 2, lambda: any(e.id == "history.search" and e.focused for e in app.elements()))
         desktop("type", text=last)
-        timed("finding the oldest item", 2, lambda: [e.name.startswith(last) for e in app.rows()] == [True])
+        # The number can also be in the last part of another one, which is there by chance.
+        timed("finding the oldest item", 2, lambda: (found := [e.name for e in app.rows()]) and all("8999" in name for name in found) and any(name.startswith(last) for name in found))
         keys("esc")
         timed("all of them again", 2, lambda: any(e.name.startswith("filled 0 of") for e in app.rows()))
         # The list goes on when its end is reached.
@@ -2214,6 +2217,11 @@ def whole_history(run):
         app.shot("history-long", history)
         keys("esc")
         app.gone(history)
+    except Exception:
+        # Before the app is gone.
+        run.evidence("whole-history")
+        print("  it shows:", *app.elements(), sep="\n    ", flush=True)
+        raise
     finally:
         app.stop()
         other.quit()

@@ -27,6 +27,8 @@ struct HomeView: View {
     /// The whole history shows around an item that was found, which is lit up for a moment (DESIGN.md §11.7).
     @State private var before: FoundBefore?
     @State private var glowing: String?
+    /// This row is to stay in the middle until the list stands still or is touched.
+    @State private var centered: String?
     /// The rule that fills a folder, in a sheet (DESIGN.md §11.4).
     @State private var rule: RuleDraft?
     /// "New snippet" (nil item) or Edit, in a sheet (DESIGN.md §7.1).
@@ -73,10 +75,37 @@ struct HomeView: View {
     private var list: some View {
         let model = env.model, shown = shown(model)
         return ScrollViewReader { proxy in
-            rows(shown, model) { id in
-                // The field of the search opens or closes meanwhile, and iOS puts the list back to its top at the end of that.
-                DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
-                for wait in [0.4, 0.8] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } } }
+            rows(shown, model) { center($0, proxy) }
+                .modifier(ScrollWatch(touched: { centered = nil }, backAtTop: { if let centered { proxy.scrollTo(centered, anchor: .center) } }))
+        }
+    }
+
+    /// The field of the search opens or closes meanwhile, and iOS puts the list back to its top at the end of that, which takes a slow phone a while.
+    private func center(_ id: String, _ proxy: ScrollViewProxy) {
+        centered = id
+        for wait in ScrollWatch.isPossible ? [0, 0.4, 0.8, 1.4, 2.2] : [0, 0.4, 0.8] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                guard centered == id else { return }
+                withAnimation(wait == 0 ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if centered == id { centered = nil } }
+    }
+
+    /// Before iOS 18 a view does not hear when its list is touched.
+    private struct ScrollWatch: ViewModifier {
+        let touched: () -> Void
+        let backAtTop: () -> Void
+
+        static var isPossible: Bool { if #available(iOS 18.0, *) { true } else { false } }
+
+        func body(content: Content) -> some View {
+            if #available(iOS 18.0, *) {
+                content
+                    .onScrollPhaseChange { _, phase in if phase == .tracking || phase == .interacting { touched() } }
+                    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 1 } action: { _, isAtTop in if isAtTop { backAtTop() } }
+            } else {
+                content
             }
         }
     }

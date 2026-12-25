@@ -170,15 +170,19 @@ private struct UpperLine: View {
                 ScrollViewReader { line in
                     ScrollView(.horizontal) { HStack(spacing: 4) { filtersAndFolders }.background(RowScroller.Probe(scroller: state.folderLine)) }
                         .scrollIndicators(.never)
-                        // With the keys one may be chosen that is out of sight.
-                        .onChange(of: state.folder) {
-                            withAnimation(.snappy(duration: 0.2)) { if let folder = state.folder { line.scrollTo(folder) } else { line.scrollTo(state.filter.id) } }
-                        }
+                        .onChange(of: state.folder) { bringChosen(into: line) }
+                        .onChange(of: state.filter) { bringChosen(into: line) }
+                        .onChange(of: state.openToken) { bringChosen(into: line) }
                 }
                 newSnippet.labelStyle(.iconOnly)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// With the keys one may be chosen that is out of sight, and with the mouse one that is cut off.
+    private func bringChosen(into line: ScrollViewProxy) {
+        withAnimation(.snappy(duration: 0.2)) { if let folder = state.folder { line.scrollTo(folder) } else { line.scrollTo(state.filter.id) } }
     }
 
     @ViewBuilder

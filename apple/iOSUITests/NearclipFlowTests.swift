@@ -183,6 +183,12 @@ final class NearclipFlowTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@ AND NOT label CONTAINS %@", text, other)).firstMatch
     }
 
+    /// What the rows say that are there at one moment. To ask one after the other fails when the list goes on meanwhile.
+    private func rowLabels() -> [String] {
+        func labels(_ element: XCUIElementSnapshot) -> [String] { (element.identifier == "clip.row" ? [element.label] : []) + element.children.flatMap(labels) }
+        return (try? app.snapshot()).map(labels) ?? []
+    }
+
     private var toast: XCUIElement { app.descendants(matching: .any)["toast"] }
 
     /// The animation of an open context menu never counts as finished, so XCTest waits a minute at every step with one. This
@@ -744,8 +750,7 @@ final class NearclipFlowTests: XCTestCase {
         var last = 0
         for _ in 0..<45 where last < 200 {
             app.swipeUp(velocity: .fast)
-            let rows = app.buttons.matching(identifier: "clip.row")
-            last = max(last, Int(rows.element(boundBy: rows.count - 1).label.dropFirst(7).prefix { $0.isNumber }) ?? 0)
+            last = max(last, rowLabels().compactMap { $0.hasPrefix("filled ") ? Int($0.dropFirst(7).prefix { $0.isNumber }) : nil }.max() ?? 0)
         }
         print("  scrolled to", last)
         XCTAssertGreaterThanOrEqual(last, 200, "the list does not go on")

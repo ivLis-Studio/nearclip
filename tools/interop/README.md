@@ -98,6 +98,13 @@ python3 tools/interop/run.py --impl dotnet="dotnet /path/Nearclip.Cli.dll"
 python3 tools/interop/run.py --impl old=/path/to/an/older/cli --only swift,old
 ```
 
+`updown.py` updates a device that has been in use with an older version: everything it had is still there and in the same order, it connects without being
+paired again, and going back to the old version for a while loses nothing either. It needs the CLI of that version.
+
+```sh
+python3 tools/interop/updown.py --peer /path/to/the/new/cli --engine kotlin=/path/to/the/old/cli,/path/to/the/new/cli
+```
+
 ## Building the peers
 
 | Implementation | Build | Auto-detected path |

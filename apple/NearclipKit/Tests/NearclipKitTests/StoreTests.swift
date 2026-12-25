@@ -62,6 +62,16 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(try open().history, kept)
     }
 
+    func testItemsOfTheSameMomentKeepTheirOrder() throws {
+        let store = try open()
+        for i in 0..<230 { store.add(item("text \(i)", at: 1_000 + Int64(i / 40)), blob: nil) }
+        store.saveNow()
+        XCTAssertEqual(try open().history, store.history)
+        XCTAssertNotNil(store.update(store.history[50].id) { $0.folder = "Work" })
+        store.saveNow()
+        XCTAssertEqual(try open().history, store.history)
+    }
+
     func testTheHistoryOfAnOlderVersionMovesIntoPieces() throws {
         let vault = try LocalVault(secrets: secrets), html = String(repeating: "<b>bold</b>", count: 2_000), long = String(repeating: "long ", count: 60_000)
         var items = (0..<250).map { item("text \($0)", at: 1_000 + Int64($0), pinned: $0 % 50 == 0) } + [item("formatted", at: 9_000, html: html), item(long, at: 9_001)]
