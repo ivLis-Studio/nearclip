@@ -500,7 +500,7 @@ final class NearclipFlowTests: XCTestCase {
         inFiles(app.buttons.matching(NSPredicate(format: "identifier != 'backup.save' AND label IN {'Save', 'Move'}")).firstMatch, picture: "101-save")
         XCTAssertTrue(became("label CONTAINS 'Backup saved'", message))
         tap(app.buttons["backup.done"]) { !message.exists }
-        app.buttons["backup.restore"].tap()
+        reveal("backup.restore").tap()
         inFiles(any.matching(NSPredicate(format: "label BEGINSWITH 'Nearclip 20'")).firstMatch, picture: "102-open") { password.exists }
         password.tap()
         password.typeText("correct horse")

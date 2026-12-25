@@ -366,6 +366,8 @@ schemes:
       config: Debug
     test:
       config: Debug
+      # Recording the screen all the time takes so much of a runner that the simulator loses touches.
+      preferredScreenCaptureFormat: screenshots
       targets:
         - NearclipiOSUITests
   NearclipWidgets:
