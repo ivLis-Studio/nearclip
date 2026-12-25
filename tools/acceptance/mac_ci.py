@@ -252,6 +252,24 @@ class Reader:
         print("  the other program", *self.process.communicate(timeout=10)[0].splitlines(), sep="\n    ", flush=True)
 
 
+class SecondDisplay:
+    """One more display for as long as it is needed: "right" of the main one, "below" it or to its "left"."""
+    program = None
+
+    def __init__(self, where):
+        self.where = where
+
+    def __enter__(self):
+        self.process = subprocess.Popen([self.program, "1400", "900", self.where], stdout=subprocess.PIPE, encoding="utf-8")
+        self.main, self.second = (Box({"rect": rect}) for rect in json.loads(self.process.stdout.readline()))
+        return self
+
+    def __exit__(self, *_):
+        self.process.kill()
+        self.process.wait(10)
+        time.sleep(3)
+
+
 # ---------------------------------------------------------------------- programs to copy from and paste into
 
 def choose(pid, *titles):
@@ -418,9 +436,10 @@ tell();
 
     def focus(self):
         """In front, with the cursor in the first field."""
-        bring_to_front(self.pid)
 
         def look():
+            # Another program that is still starting can come before it, and would get the click.
+            bring_to_front(self.pid)
             window = max((w for w in desktop.windows() if w.pid == self.pid), key=lambda w: w.width * w.height)
             click([window.left + window.width * 0.4, window.top + window.height * 0.7])
             time.sleep(0.4)
@@ -877,6 +896,8 @@ class Run:
         self.app.start(trusted=trusted)
         for peer in self.peers:
             peer.expect("the app", named("peer_up", id=self.id), timeout=30)
+        # Both sides can dial at the same moment. Then one of the two connections is dropped, and a text that was sent on it comes as an old one.
+        time.sleep(0.5)
         for _ in range(0 if trusted else 15):
             if answer_system():
                 break
@@ -1759,6 +1780,66 @@ def along_the_bottom(run):
         app.gone(row)
 
 
+def displays(run):
+    """The history opens on the display with the pointer, wherever a second one stands: the popup within it, the row along its lower edge. The large view comes there too."""
+    try:
+        for look in ("bar", "popup"):
+            run.app.stop()
+            run.app.set(look=look)
+            app = run.begin()
+            for text in ("Third", "Second", "First"):
+                run.receive(run.phone, text)
+            for where in ("right", "below", "left"):
+                with SecondDisplay(where) as both:
+                    for number, area in ((2, both.second), (1, both.main)):
+                        def within(window):
+                            return area.left <= window.left and window.left + window.width <= area.left + area.width and \
+                                area.top <= window.top and window.top + window.height <= area.top + area.height
+                        desktop("move", at=area.center)
+                        time.sleep(0.5)
+                        history = app.history()
+                        app.still()
+                        capture(run.shots / f"displays-{look}-{where}-{number}.png", "-D", str(number))
+                        assert within(history), f"{history} is not on display {number}: {area.rect}"
+                        if look == "bar":
+                            assert [history.left, history.width, history.top + history.height] == [area.left, area.width, area.top + area.height], f"{history} is not along the edge of {area.rect}"
+                        keys("space")
+                        view = app.window(app.text("View larger"))
+                        assert within(view), f"{view} is not on display {number}: {area.rect}"
+                        keys("esc")
+                        app.gone(view)
+                        keys("esc")
+                        app.gone(history)
+    finally:
+        run.app.stop()
+        run.app.set(look=None)
+
+
+def full_screen(run):
+    """Over a program that has all of the screen the history opens there as well, and what is chosen goes into that program."""
+    try:
+        for look in ("bar", "popup"):
+            run.app.stop()
+            run.app.set(look=look)
+            app = run.begin()
+            for text in ("Third", "Second", "First"):
+                run.receive(run.phone, text)
+            with TextEdit() as notes:
+                window = next(e for e in desktop.elements(notes.pid) if e.role == "Window")
+                desktop("set", n=window.n, attribute="AXFullScreen", to=True)
+                time.sleep(3)
+                history = app.history()
+                app.still()
+                run.screen(f"full-screen-{look}")
+                assert notes.in_front, "the history took the front"
+                keys("cmd+2", "cmd+v", gap=0.03)
+                wait("the text in TextEdit", lambda: notes.written() == "Second")
+                app.gone(history)
+    finally:
+        run.app.stop()
+        run.app.set(look=None)
+
+
 def finding(run):
     """The search of the settings: a setting by another word for it. Its page opens at the row."""
     app = run.app
@@ -2426,6 +2507,9 @@ def newest_xcode():
 def build(folder, app, cli):
     """The helper, and the app and the command line peer when they are not given, all at the same time."""
     commands = {"mac_desktop": ["swiftc", "-O", "-swift-version", "5", "-o", folder / "mac_desktop", Path(__file__).with_name("mac_desktop.swift")]}
+    if ON_RUNNER:
+        SecondDisplay.program = folder / "mac_display"
+        commands["mac_display"] = ["clang", "-fobjc-arc", "-framework", "Cocoa", "-o", SecondDisplay.program, Path(__file__).with_name("mac_display.m")]
     if not cli:
         commands["nearclip-cli"] = ["swift", "build", "--package-path", ROOT / "apple/NearclipKit", "--product", "nearclip-cli"]
     if not app:
@@ -2456,7 +2540,7 @@ STEPS = {
     "shortcuts": lambda run: shortcuts(run, True), "shortcuts-untrusted": lambda run: shortcuts(run, False),
     "viewing": viewing, "undoing": undoing, "keyboard": keyboard, "icon": icon, "quitting": quitting,
     "choosing": lambda run: choosing(run, True), "choosing-untrusted": lambda run: choosing(run, False),
-    "keywords": keywords, "korean": korean, "bottom": bottom, "finding": finding, "previews": previews,
+    "keywords": keywords, "korean": korean, "bottom": bottom, "displays": displays, "full-screen": full_screen, "finding": finding, "previews": previews,
     "sharing": sharing, "sharing-alone": sharing_alone, "sharing-often": sharing_often, "services": services,
     "sharing-lost": sharing_lost,
     # While these wait for the clipboard to be cleared, the looks have one of their own.

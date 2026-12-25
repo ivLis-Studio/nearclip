@@ -33,15 +33,20 @@ final class NearclipFlowTests: XCTestCase {
     /// pasted what, can lie over the place for some seconds.
     private func tap(_ element: XCUIElement, every seconds: TimeInterval = 6, until isDone: () -> Bool, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 10), "there is nothing to touch", line: line)
+        if !answers(element, every: seconds, until: isDone) { XCTFail("the touch has no effect", line: line) }
+    }
+
+    /// Whether touching it, again if need be, does what it is for.
+    private func answers(_ element: XCUIElement, every seconds: TimeInterval = 6, until isDone: () -> Bool) -> Bool {
         for _ in 0..<4 {
             if element.exists, element.isHittable { element.tap() }
             let end = Date().addingTimeInterval(seconds)
             while Date() < end {
-                if isDone() { return }
+                if isDone() { return true }
                 usleep(200_000)
             }
         }
-        XCTFail("the touch has no effect", line: line)
+        return false
     }
 
     /// Touches the button that closes what it is in.
@@ -356,7 +361,8 @@ final class NearclipFlowTests: XCTestCase {
     }
 
     /// Touches something in a dialog of the Files app, which may first have to be shown the files on this phone.
-    private func inFiles(_ element: XCUIElement, picture name: String, until isDone: (() -> Bool)? = nil) {
+    /// - Parameter reopen: Opens the dialog again. The one of the simulator sometimes stops answering, and a new one does not.
+    private func inFiles(_ element: XCUIElement, picture name: String, until isDone: (() -> Bool)? = nil, reopen: (() -> Void)? = nil) {
         // It opens with the files used last. Each of these leads on once.
         var ways = [app.buttons["Browse"].firstMatch, app.cells.matching(NSPredicate(format: "label CONTAINS 'On My iPhone'")).firstMatch]
         let end = Date().addingTimeInterval(90)
@@ -369,7 +375,13 @@ final class NearclipFlowTests: XCTestCase {
         shot(name)
         if !ready { print("Files hierarchy: \(app.debugDescription)") }
         XCTAssertTrue(ready, "\(name): the dialog looks different")
-        tap(element, until: isDone ?? { !element.exists })
+        guard !answers(element, until: isDone ?? { !element.exists }) else { return }
+        guard let reopen else { return XCTFail("\(name): the touch has no effect") }
+        print("The Files dialog does not answer: once more")
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+        top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        reopen()
+        inFiles(element, picture: name, until: isDone)
     }
 
     /// What is new in 1.7 (DESIGN.md §9), on the app that testOnboardingPairSyncAndSend has paired. When it gets the name of this
@@ -488,10 +500,13 @@ final class NearclipFlowTests: XCTestCase {
         tap(app.buttons["home.settings"]) { app.buttons["sheet.done"].exists }
         let received = reveal("settings.filesFolder")
         let choice = app.buttons["Choose a folder…"].firstMatch
-        tap(received) { choice.exists }
-        sleep(1)
-        tap(choice) { !choice.exists }
-        inFiles(app.buttons["Open"].firstMatch, picture: "97-choose-folder")
+        func chooseFolder() {
+            tap(received) { choice.exists }
+            sleep(1)
+            tap(choice) { !choice.exists }
+        }
+        chooseFolder()
+        inFiles(app.buttons["Open"].firstMatch, picture: "97-choose-folder", reopen: chooseFolder)
         XCTAssertTrue(became("label CONTAINS 'iPhone'", received), received.label)
         shot("98-files")
         for setting in ["settings.receiveWifi", "settings.receiveMobile", "settings.clearSensitive", "settings.retentionText",
@@ -542,6 +557,10 @@ final class NearclipFlowTests: XCTestCase {
         app.launchArguments = language()
         app.launch()
         XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        // Nearclip closes its connections while it is away. What is sent right after it opens again still goes onto the clipboard of the
+        // computer (PROTOCOL.md §6.2), and tools/acceptance/ios_ci.py looks whether it did.
+        XCUIDevice.shared.press(.home)
+        sleep(12)
         stopWaitingForAnimations()
         send("testWhatIsNewIn18")
         let account = row("110-234-567890"), link = row("Three Days in Lisbon")

@@ -141,6 +141,8 @@ try:
     subprocess.run(command,env=env,check=True,timeout=2400)
     peer.expect('pairing test clip from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')=='Hello from Nearclip! This is a test clip.',timeout=15)
     peer.expect('text sent from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')==message,timeout=15)
+    late=peer.expect('text sent right after Nearclip opened',lambda e:e.get('ev')=='clip' and e.get('text')=='testWhatIsNewIn18',timeout=15)
+    assert late['live'] and late['apply'],late
     peer.expect('items copied together',lambda e:e.get('ev')=='clip' and e.get('text')==dinner+'\n'+article,timeout=15)
     assert peer.expect('link opened on the computer',lambda e:e.get('ev')=='open_request',timeout=15)['url']==article
     peer.expect('snippet from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')=='See you on {date}',timeout=15)
