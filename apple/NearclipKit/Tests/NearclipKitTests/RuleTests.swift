@@ -62,6 +62,10 @@ final class RuleTests: PeerTestCase {
         let a = try device("Mac", clock: clock), b = try device("Phone", clock: clock), c = try device("Tablet", clock: clock)
         pair(a, b); pair(a, c)
         set(links, c, on: a, everywhere: [b, c])
+        // Both of the next changes get the time right after this one.
+        let ahead = try XCTUnwrap(a.node.ruleItems().first).ts + 9_000_000
+        send(RulesMsg(items: [item(c, ahead, [.code])]), from: c, to: a)
+        for p in [a, b] { p.waitUntil("from the future") { self.rule(p, c).kinds == [.code] } }
         b.goOffline(from: a)
         let hours = DeviceRule(when: RuleTimes(days: [1], from: 540, to: 1080))
         a.node.setRule(hours, for: c.node.deviceId)
