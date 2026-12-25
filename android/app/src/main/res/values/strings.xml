@@ -483,7 +483,6 @@
     <string name="copy_clean">Copy without tracking</string>
     <string name="copy_as">Copy as</string>
     <string name="action_call">Call %1$s</string>
-    <string name="action_call_on">Call with %1$s</string>
     <string name="action_email">Email %1$s</string>
     <string name="action_maps">Open in Maps</string>
     <string name="action_open">Open %1$s</string>
@@ -541,7 +540,6 @@
     <string name="check_old_version">%1$s has Nearclip %2$s</string>
     <string name="check_old_version_info">Update it there to use everything new.</string>
     <string name="fix_open_settings">Open Settings</string>
-    <string name="fix_allow">Allow</string>
     <string name="fix_turn_on">Turn on</string>
     <string name="fix_pair">Pair again</string>
     <string name="setting_hide_capture">Hide Nearclip in screen sharing</string>
@@ -581,7 +579,6 @@
     <string name="retention_text">Keep text and links for</string>
     <string name="retention_images">Keep images for</string>
     <string name="backup_title">Backup</string>
-    <string name="backup_file">Nearclip backup</string>
     <string name="backup_info">Keeps history and pinned items in one file, locked with a password.</string>
     <string name="backup_create">Back up…</string>
     <string name="backup_restore">Restore…</string>
@@ -626,7 +623,6 @@
     <string name="files_folder_info">Files other devices send are saved there right away.</string>
     <string name="files_folder_app">In Nearclip</string>
     <string name="files_folder_choose">Choose a folder…</string>
-    <string name="files_folder_open">Open folder</string>
     <string name="files_folder_missing">Can’t save to %1$s. New files stay in Nearclip until it works again.</string>
     <string name="file_saved_to">Saved to %1$s</string>
     <string name="receive_auto">Receive files without asking</string>

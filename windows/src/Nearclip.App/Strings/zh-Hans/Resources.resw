@@ -282,7 +282,6 @@
   <data name="Files_Accept" xml:space="preserve"><value>接受</value></data>
   <data name="Files_Decline" xml:space="preserve"><value>拒绝</value></data>
   <data name="Files_Retry" xml:space="preserve"><value>重试</value></data>
-  <data name="Files_Remove" xml:space="preserve"><value>移除</value></data>
   <data name="Files_Save" xml:space="preserve"><value>另存为…</value></data>
   <data name="Files_FileType" xml:space="preserve"><value>文件</value></data>
   <data name="Files_Preparing" xml:space="preserve"><value>正在准备文件…</value></data>
@@ -364,7 +363,6 @@
   <data name="CopyPlain" xml:space="preserve"><value>复制为纯文本</value></data>
   <data name="CopyClean" xml:space="preserve"><value>去除跟踪信息后复制</value></data>
   <data name="CopyAs" xml:space="preserve"><value>复制为</value></data>
-  <data name="ActionCall" xml:space="preserve"><value>拨打 {0}</value></data>
   <data name="ActionCallOn" xml:space="preserve"><value>用 {0} 拨打</value></data>
   <data name="ActionEmail" xml:space="preserve"><value>发邮件给 {0}</value></data>
   <data name="ActionMaps" xml:space="preserve"><value>在地图中打开</value></data>
@@ -385,7 +383,6 @@
   <data name="CopyTogether" xml:space="preserve"><value>一起复制</value></data>
   <data name="CopiedTogether" xml:space="preserve"><value>已一起复制 {0} 项</value></data>
   <data name="ImagesLeftOut" xml:space="preserve"><value>图片未包含在内。</value></data>
-  <data name="DeleteSelectedTitle" xml:space="preserve"><value>要从所有设备删除所选的 {0} 项吗？</value></data>
   <data name="ClipboardUndo" xml:space="preserve"><value>撤销</value></data>
   <data name="ClipboardReplaced" xml:space="preserve"><value>{0} 替换了你的剪贴板</value></data>
   <data name="ClipboardRestored" xml:space="preserve"><value>已恢复之前复制的内容</value></data>
@@ -450,7 +447,6 @@
   <data name="ShortcutTitle" xml:space="preserve"><value>此项的快捷键</value></data>
   <data name="ShortcutPrompt" xml:space="preserve"><value>请按下按键</value></data>
   <data name="ShortcutInfoPaste" xml:space="preserve"><value>在任何应用中，将此项粘贴到光标所在位置。</value></data>
-  <data name="ShortcutInfoCopy" xml:space="preserve"><value>复制此项，然后按 {0} 粘贴。</value></data>
   <data name="ShortcutTaken" xml:space="preserve"><value>这组按键已被使用。</value></data>
   <data name="ShortcutModifier" xml:space="preserve"><value>请至少包含 {0} 之一。</value></data>
   <data name="ShortcutCopied" xml:space="preserve"><value>已复制。按 {0} 粘贴。</value></data>

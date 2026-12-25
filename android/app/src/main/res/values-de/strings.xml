@@ -481,7 +481,6 @@
     <string name="copy_clean">Ohne Tracking kopieren</string>
     <string name="copy_as">Kopieren als</string>
     <string name="action_call">%1$s anrufen</string>
-    <string name="action_call_on">Mit %1$s anrufen</string>
     <string name="action_email">E-Mail an %1$s</string>
     <string name="action_maps">In Karten öffnen</string>
     <string name="action_open">%1$s öffnen</string>
@@ -539,7 +538,6 @@
     <string name="check_old_version">%1$s hat Nearclip %2$s</string>
     <string name="check_old_version_info">Aktualisiere es dort, um alle Neuerungen zu nutzen.</string>
     <string name="fix_open_settings">Einstellungen öffnen</string>
-    <string name="fix_allow">Erlauben</string>
     <string name="fix_turn_on">Einschalten</string>
     <string name="fix_pair">Erneut koppeln</string>
     <string name="setting_hide_capture">Nearclip bei Bildschirmfreigabe ausblenden</string>
@@ -579,7 +577,6 @@
     <string name="retention_text">Text und Links behalten für</string>
     <string name="retention_images">Bilder behalten für</string>
     <string name="backup_title">Backup</string>
-    <string name="backup_file">Nearclip-Backup</string>
     <string name="backup_info">Sichert Verlauf und fixierte Einträge in einer Datei mit Passwort.</string>
     <string name="backup_create">Backup erstellen …</string>
     <string name="backup_restore">Wiederherstellen …</string>
@@ -624,7 +621,6 @@
     <string name="files_folder_info">Dateien von anderen Geräten werden sofort dort gesichert.</string>
     <string name="files_folder_app">In Nearclip</string>
     <string name="files_folder_choose">Ordner auswählen …</string>
-    <string name="files_folder_open">Ordner öffnen</string>
     <string name="files_folder_missing">In %1$s kann nicht gesichert werden. Neue Dateien bleiben in Nearclip, bis es wieder geht.</string>
     <string name="file_saved_to">In %1$s gesichert</string>
     <string name="receive_auto">Dateien ohne Nachfrage empfangen</string>

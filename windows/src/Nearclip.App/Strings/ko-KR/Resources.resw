@@ -282,7 +282,6 @@
   <data name="Files_Accept" xml:space="preserve"><value>받기</value></data>
   <data name="Files_Decline" xml:space="preserve"><value>거절</value></data>
   <data name="Files_Retry" xml:space="preserve"><value>다시 시도</value></data>
-  <data name="Files_Remove" xml:space="preserve"><value>목록에서 삭제</value></data>
   <data name="Files_Save" xml:space="preserve"><value>다른 이름으로 저장…</value></data>
   <data name="Files_FileType" xml:space="preserve"><value>파일</value></data>
   <data name="Files_Preparing" xml:space="preserve"><value>파일 준비 중…</value></data>
@@ -364,7 +363,6 @@
   <data name="CopyPlain" xml:space="preserve"><value>서식 빼고 복사</value></data>
   <data name="CopyClean" xml:space="preserve"><value>추적 정보 빼고 복사</value></data>
   <data name="CopyAs" xml:space="preserve"><value>다른 형식으로 복사</value></data>
-  <data name="ActionCall" xml:space="preserve"><value>{0}에 전화하기</value></data>
   <data name="ActionCallOn" xml:space="preserve"><value>{0}에서 전화 걸기</value></data>
   <data name="ActionEmail" xml:space="preserve"><value>{0}에 메일 쓰기</value></data>
   <data name="ActionMaps" xml:space="preserve"><value>지도에서 보기</value></data>
@@ -385,7 +383,6 @@
   <data name="CopyTogether" xml:space="preserve"><value>한 번에 복사</value></data>
   <data name="CopiedTogether" xml:space="preserve"><value>{0}개를 한 번에 복사했어요</value></data>
   <data name="ImagesLeftOut" xml:space="preserve"><value>이미지는 빠졌어요.</value></data>
-  <data name="DeleteSelectedTitle" xml:space="preserve"><value>선택한 {0}개를 모든 기기에서 삭제할까요?</value></data>
   <data name="ClipboardUndo" xml:space="preserve"><value>되돌리기</value></data>
   <data name="ClipboardReplaced" xml:space="preserve"><value>{0}에서 온 복사로 클립보드가 바뀌었어요</value></data>
   <data name="ClipboardRestored" xml:space="preserve"><value>이전에 복사한 내용으로 되돌렸어요</value></data>
@@ -450,7 +447,6 @@
   <data name="ShortcutTitle" xml:space="preserve"><value>이 항목의 단축키</value></data>
   <data name="ShortcutPrompt" xml:space="preserve"><value>키를 누르세요</value></data>
   <data name="ShortcutInfoPaste" xml:space="preserve"><value>어느 앱에서든 커서가 있는 곳에 이 항목을 붙여넣어요.</value></data>
-  <data name="ShortcutInfoCopy" xml:space="preserve"><value>이 항목을 복사해요. 그다음 {0}를 눌러 붙여넣으세요.</value></data>
   <data name="ShortcutTaken" xml:space="preserve"><value>이미 쓰고 있는 키예요.</value></data>
   <data name="ShortcutModifier" xml:space="preserve"><value>{0} 중 하나를 함께 누르세요.</value></data>
   <data name="ShortcutCopied" xml:space="preserve"><value>복사했어요. {0}를 눌러 붙여넣으세요.</value></data>

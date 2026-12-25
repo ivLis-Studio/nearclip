@@ -282,7 +282,6 @@ Paste there.</value></data>
   <data name="Files_Accept" xml:space="preserve"><value>Accept</value></data>
   <data name="Files_Decline" xml:space="preserve"><value>Decline</value></data>
   <data name="Files_Retry" xml:space="preserve"><value>Try again</value></data>
-  <data name="Files_Remove" xml:space="preserve"><value>Remove</value></data>
   <data name="Files_Save" xml:space="preserve"><value>Save as…</value></data>
   <data name="Files_FileType" xml:space="preserve"><value>File</value></data>
   <data name="Files_Preparing" xml:space="preserve"><value>Preparing file…</value></data>
@@ -364,7 +363,6 @@ Paste there.</value></data>
   <data name="CopyPlain" xml:space="preserve"><value>Copy as plain text</value></data>
   <data name="CopyClean" xml:space="preserve"><value>Copy without tracking</value></data>
   <data name="CopyAs" xml:space="preserve"><value>Copy as</value></data>
-  <data name="ActionCall" xml:space="preserve"><value>Call {0}</value></data>
   <data name="ActionCallOn" xml:space="preserve"><value>Call with {0}</value></data>
   <data name="ActionEmail" xml:space="preserve"><value>Email {0}</value></data>
   <data name="ActionMaps" xml:space="preserve"><value>Open in Maps</value></data>
@@ -385,7 +383,6 @@ Paste there.</value></data>
   <data name="CopyTogether" xml:space="preserve"><value>Copy together</value></data>
   <data name="CopiedTogether" xml:space="preserve"><value>Copied together: {0}</value></data>
   <data name="ImagesLeftOut" xml:space="preserve"><value>Images were left out.</value></data>
-  <data name="DeleteSelectedTitle" xml:space="preserve"><value>Delete the selected items from all devices? ({0})</value></data>
   <data name="ClipboardUndo" xml:space="preserve"><value>Undo</value></data>
   <data name="ClipboardReplaced" xml:space="preserve"><value>{0} replaced your clipboard</value></data>
   <data name="ClipboardRestored" xml:space="preserve"><value>Your earlier copy is back</value></data>
@@ -450,7 +447,6 @@ Paste there.</value></data>
   <data name="ShortcutTitle" xml:space="preserve"><value>Shortcut for this item</value></data>
   <data name="ShortcutPrompt" xml:space="preserve"><value>Press the keys</value></data>
   <data name="ShortcutInfoPaste" xml:space="preserve"><value>Pastes this item wherever the cursor is, in any app.</value></data>
-  <data name="ShortcutInfoCopy" xml:space="preserve"><value>Copies this item. Then press {0} to paste it.</value></data>
   <data name="ShortcutTaken" xml:space="preserve"><value>These keys are already in use.</value></data>
   <data name="ShortcutModifier" xml:space="preserve"><value>Use at least one of {0}.</value></data>
   <data name="ShortcutCopied" xml:space="preserve"><value>Copied. Press {0} to paste.</value></data>

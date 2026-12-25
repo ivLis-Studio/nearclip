@@ -473,7 +473,6 @@
     <string name="copy_clean">トラッキング情報を除いてコピー</string>
     <string name="copy_as">形式を選んでコピー</string>
     <string name="action_call">%1$sに電話</string>
-    <string name="action_call_on">%1$sで電話をかける</string>
     <string name="action_email">%1$sにメール</string>
     <string name="action_maps">マップで開く</string>
     <string name="action_open">%1$sを開く</string>
@@ -531,7 +530,6 @@
     <string name="check_old_version">%1$sのNearclipはバージョン%2$sです</string>
     <string name="check_old_version_info">新機能をすべて使うには、そのデバイスで更新してください。</string>
     <string name="fix_open_settings">設定を開く</string>
-    <string name="fix_allow">許可</string>
     <string name="fix_turn_on">オンにする</string>
     <string name="fix_pair">再ペアリング</string>
     <string name="setting_hide_capture">画面共有と収録でNearclipを隠す</string>
@@ -571,7 +569,6 @@
     <string name="retention_text">テキストとリンクの保存期間</string>
     <string name="retention_images">画像の保存期間</string>
     <string name="backup_title">バックアップ</string>
-    <string name="backup_file">Nearclipバックアップ</string>
     <string name="backup_info">履歴とピン留めした項目を、パスワードで保護した1つのファイルに保存します。</string>
     <string name="backup_create">バックアップを作成…</string>
     <string name="backup_restore">復元…</string>
@@ -616,7 +613,6 @@
     <string name="files_folder_info">ほかのデバイスから届いたファイルをすぐにそこへ保存します。</string>
     <string name="files_folder_app">Nearclip内</string>
     <string name="files_folder_choose">フォルダを選択…</string>
-    <string name="files_folder_open">フォルダを開く</string>
     <string name="files_folder_missing">%1$sに保存できません。保存できるようになるまで、新しいファイルはNearclipに残ります。</string>
     <string name="file_saved_to">%1$sに保存しました</string>
     <string name="receive_auto">確認せずにファイルを受信</string>

@@ -282,7 +282,6 @@ Dort einfügen.</value></data>
   <data name="Files_Accept" xml:space="preserve"><value>Annehmen</value></data>
   <data name="Files_Decline" xml:space="preserve"><value>Ablehnen</value></data>
   <data name="Files_Retry" xml:space="preserve"><value>Erneut versuchen</value></data>
-  <data name="Files_Remove" xml:space="preserve"><value>Entfernen</value></data>
   <data name="Files_Save" xml:space="preserve"><value>Speichern unter…</value></data>
   <data name="Files_FileType" xml:space="preserve"><value>Datei</value></data>
   <data name="Files_Preparing" xml:space="preserve"><value>Datei wird vorbereitet…</value></data>
@@ -364,7 +363,6 @@ Dort einfügen.</value></data>
   <data name="CopyPlain" xml:space="preserve"><value>Ohne Formatierung kopieren</value></data>
   <data name="CopyClean" xml:space="preserve"><value>Ohne Tracking kopieren</value></data>
   <data name="CopyAs" xml:space="preserve"><value>Kopieren als</value></data>
-  <data name="ActionCall" xml:space="preserve"><value>{0} anrufen</value></data>
   <data name="ActionCallOn" xml:space="preserve"><value>Mit {0} anrufen</value></data>
   <data name="ActionEmail" xml:space="preserve"><value>E-Mail an {0}</value></data>
   <data name="ActionMaps" xml:space="preserve"><value>In Karten öffnen</value></data>
@@ -385,7 +383,6 @@ Dort einfügen.</value></data>
   <data name="CopyTogether" xml:space="preserve"><value>Zusammen kopieren</value></data>
   <data name="CopiedTogether" xml:space="preserve"><value>Zusammen kopiert: {0}</value></data>
   <data name="ImagesLeftOut" xml:space="preserve"><value>Bilder wurden ausgelassen.</value></data>
-  <data name="DeleteSelectedTitle" xml:space="preserve"><value>Ausgewählte Einträge von allen Geräten löschen? ({0})</value></data>
   <data name="ClipboardUndo" xml:space="preserve"><value>Rückgängig</value></data>
   <data name="ClipboardReplaced" xml:space="preserve"><value>{0} hat deine Zwischenablage ersetzt</value></data>
   <data name="ClipboardRestored" xml:space="preserve"><value>Deine vorherige Kopie ist wieder da</value></data>
@@ -450,7 +447,6 @@ Dort einfügen.</value></data>
   <data name="ShortcutTitle" xml:space="preserve"><value>Tastenkürzel für diesen Eintrag</value></data>
   <data name="ShortcutPrompt" xml:space="preserve"><value>Tasten drücken</value></data>
   <data name="ShortcutInfoPaste" xml:space="preserve"><value>Fügt diesen Eintrag in jeder App an der Cursorposition ein.</value></data>
-  <data name="ShortcutInfoCopy" xml:space="preserve"><value>Kopiert diesen Eintrag. Füge ihn dann mit {0} ein.</value></data>
   <data name="ShortcutTaken" xml:space="preserve"><value>Diese Tasten sind schon belegt.</value></data>
   <data name="ShortcutModifier" xml:space="preserve"><value>Verwende mindestens eine dieser Tasten: {0}.</value></data>
   <data name="ShortcutCopied" xml:space="preserve"><value>Kopiert. Mit {0} einfügen.</value></data>

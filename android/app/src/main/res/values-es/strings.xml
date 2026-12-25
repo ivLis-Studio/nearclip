@@ -491,7 +491,6 @@
     <string name="copy_clean">Copiar sin rastreo</string>
     <string name="copy_as">Copiar como</string>
     <string name="action_call">Llamar al %1$s</string>
-    <string name="action_call_on">Llamar con %1$s</string>
     <string name="action_email">Escribir a %1$s</string>
     <string name="action_maps">Abrir en Mapas</string>
     <string name="action_open">Abrir %1$s</string>
@@ -549,7 +548,6 @@
     <string name="check_old_version">%1$s tiene Nearclip %2$s</string>
     <string name="check_old_version_info">Actualízalo allí para usar todas las novedades.</string>
     <string name="fix_open_settings">Abrir Ajustes</string>
-    <string name="fix_allow">Permitir</string>
     <string name="fix_turn_on">Activar</string>
     <string name="fix_pair">Volver a vincular</string>
     <string name="setting_hide_capture">Ocultar Nearclip al compartir pantalla</string>
@@ -589,7 +587,6 @@
     <string name="retention_text">Conservar textos y enlaces</string>
     <string name="retention_images">Conservar imágenes</string>
     <string name="backup_title">Copia de seguridad</string>
-    <string name="backup_file">Copia de Nearclip</string>
     <string name="backup_info">Guarda el historial y los elementos fijados en un archivo protegido con contraseña.</string>
     <string name="backup_create">Crear copia…</string>
     <string name="backup_restore">Restaurar…</string>
@@ -634,7 +631,6 @@
     <string name="files_folder_info">Los archivos que envían otros dispositivos se guardan ahí enseguida.</string>
     <string name="files_folder_app">En Nearclip</string>
     <string name="files_folder_choose">Elegir una carpeta…</string>
-    <string name="files_folder_open">Abrir carpeta</string>
     <string name="files_folder_missing">No se puede guardar en %1$s. Los archivos nuevos se quedan en Nearclip hasta que vuelva a funcionar.</string>
     <string name="file_saved_to">Guardado en %1$s</string>
     <string name="receive_auto">Recibir archivos sin preguntar</string>

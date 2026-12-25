@@ -282,7 +282,6 @@ Pega allí.</value></data>
   <data name="Files_Accept" xml:space="preserve"><value>Aceptar</value></data>
   <data name="Files_Decline" xml:space="preserve"><value>Rechazar</value></data>
   <data name="Files_Retry" xml:space="preserve"><value>Reintentar</value></data>
-  <data name="Files_Remove" xml:space="preserve"><value>Quitar de la lista</value></data>
   <data name="Files_Save" xml:space="preserve"><value>Guardar como…</value></data>
   <data name="Files_FileType" xml:space="preserve"><value>Archivo</value></data>
   <data name="Files_Preparing" xml:space="preserve"><value>Preparando archivo…</value></data>
@@ -364,7 +363,6 @@ Pega allí.</value></data>
   <data name="CopyPlain" xml:space="preserve"><value>Copiar sin formato</value></data>
   <data name="CopyClean" xml:space="preserve"><value>Copiar sin rastreo</value></data>
   <data name="CopyAs" xml:space="preserve"><value>Copiar como</value></data>
-  <data name="ActionCall" xml:space="preserve"><value>Llamar al {0}</value></data>
   <data name="ActionCallOn" xml:space="preserve"><value>Llamar con {0}</value></data>
   <data name="ActionEmail" xml:space="preserve"><value>Escribir a {0}</value></data>
   <data name="ActionMaps" xml:space="preserve"><value>Abrir en Mapas</value></data>
@@ -385,7 +383,6 @@ Pega allí.</value></data>
   <data name="CopyTogether" xml:space="preserve"><value>Copiar juntos</value></data>
   <data name="CopiedTogether" xml:space="preserve"><value>Copiados juntos: {0}</value></data>
   <data name="ImagesLeftOut" xml:space="preserve"><value>Las imágenes se han omitido.</value></data>
-  <data name="DeleteSelectedTitle" xml:space="preserve"><value>¿Eliminar los elementos seleccionados de todos los dispositivos? ({0})</value></data>
   <data name="ClipboardUndo" xml:space="preserve"><value>Deshacer</value></data>
   <data name="ClipboardReplaced" xml:space="preserve"><value>{0} ha sustituido tu portapapeles</value></data>
   <data name="ClipboardRestored" xml:space="preserve"><value>Tu copia anterior está de vuelta</value></data>
@@ -450,7 +447,6 @@ Pega allí.</value></data>
   <data name="ShortcutTitle" xml:space="preserve"><value>Atajo de este elemento</value></data>
   <data name="ShortcutPrompt" xml:space="preserve"><value>Pulsa las teclas</value></data>
   <data name="ShortcutInfoPaste" xml:space="preserve"><value>Pega este elemento donde esté el cursor, en cualquier app.</value></data>
-  <data name="ShortcutInfoCopy" xml:space="preserve"><value>Copia este elemento. Después pulsa {0} para pegarlo.</value></data>
   <data name="ShortcutTaken" xml:space="preserve"><value>Esas teclas ya están en uso.</value></data>
   <data name="ShortcutModifier" xml:space="preserve"><value>Usa al menos una de estas teclas: {0}.</value></data>
   <data name="ShortcutCopied" xml:space="preserve"><value>Copiado. Pulsa {0} para pegar.</value></data>

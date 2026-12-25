@@ -473,7 +473,6 @@
     <string name="copy_clean">去除跟踪信息后复制</string>
     <string name="copy_as">复制为</string>
     <string name="action_call">拨打 %1$s</string>
-    <string name="action_call_on">用 %1$s 拨打</string>
     <string name="action_email">发邮件给 %1$s</string>
     <string name="action_maps">在地图中打开</string>
     <string name="action_open">打开 %1$s</string>
@@ -531,7 +530,6 @@
     <string name="check_old_version">%1$s 上的 Nearclip 版本为 %2$s</string>
     <string name="check_old_version_info">请在那台设备上更新，以使用全部新功能。</string>
     <string name="fix_open_settings">打开设置</string>
-    <string name="fix_allow">允许</string>
     <string name="fix_turn_on">开启</string>
     <string name="fix_pair">重新配对</string>
     <string name="setting_hide_capture">在屏幕共享中隐藏 Nearclip</string>
@@ -571,7 +569,6 @@
     <string name="retention_text">文字和链接保留时间</string>
     <string name="retention_images">图片保留时间</string>
     <string name="backup_title">备份</string>
-    <string name="backup_file">Nearclip 备份</string>
     <string name="backup_info">将历史记录和固定内容保存到一个受密码保护的文件中。</string>
     <string name="backup_create">备份…</string>
     <string name="backup_restore">恢复…</string>
@@ -616,7 +613,6 @@
     <string name="files_folder_info">其他设备发来的文件会立即保存到那里。</string>
     <string name="files_folder_app">Nearclip 内</string>
     <string name="files_folder_choose">选择文件夹…</string>
-    <string name="files_folder_open">打开文件夹</string>
     <string name="files_folder_missing">无法保存到 %1$s。恢复之前，新文件会保留在 Nearclip 中。</string>
     <string name="file_saved_to">已保存到 %1$s</string>
     <string name="receive_auto">不询问直接接收文件</string>

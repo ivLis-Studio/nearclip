@@ -282,7 +282,6 @@
   <data name="Files_Accept" xml:space="preserve"><value>受け入れる</value></data>
   <data name="Files_Decline" xml:space="preserve"><value>拒否</value></data>
   <data name="Files_Retry" xml:space="preserve"><value>再試行</value></data>
-  <data name="Files_Remove" xml:space="preserve"><value>削除</value></data>
   <data name="Files_Save" xml:space="preserve"><value>名前を付けて保存…</value></data>
   <data name="Files_FileType" xml:space="preserve"><value>ファイル</value></data>
   <data name="Files_Preparing" xml:space="preserve"><value>ファイルを準備中…</value></data>
@@ -364,7 +363,6 @@
   <data name="CopyPlain" xml:space="preserve"><value>書式なしでコピー</value></data>
   <data name="CopyClean" xml:space="preserve"><value>トラッキング情報を除いてコピー</value></data>
   <data name="CopyAs" xml:space="preserve"><value>形式を選んでコピー</value></data>
-  <data name="ActionCall" xml:space="preserve"><value>{0}に電話</value></data>
   <data name="ActionCallOn" xml:space="preserve"><value>{0}で電話をかける</value></data>
   <data name="ActionEmail" xml:space="preserve"><value>{0}にメール</value></data>
   <data name="ActionMaps" xml:space="preserve"><value>マップで開く</value></data>
@@ -385,7 +383,6 @@
   <data name="CopyTogether" xml:space="preserve"><value>まとめてコピー</value></data>
   <data name="CopiedTogether" xml:space="preserve"><value>{0}件をまとめてコピーしました</value></data>
   <data name="ImagesLeftOut" xml:space="preserve"><value>画像は含まれていません。</value></data>
-  <data name="DeleteSelectedTitle" xml:space="preserve"><value>選択した{0}件をすべてのデバイスから削除しますか？</value></data>
   <data name="ClipboardUndo" xml:space="preserve"><value>元に戻す</value></data>
   <data name="ClipboardReplaced" xml:space="preserve"><value>{0}からのコピーでクリップボードが置き換わりました</value></data>
   <data name="ClipboardRestored" xml:space="preserve"><value>前にコピーした内容に戻しました</value></data>
@@ -450,7 +447,6 @@
   <data name="ShortcutTitle" xml:space="preserve"><value>この項目のショートカット</value></data>
   <data name="ShortcutPrompt" xml:space="preserve"><value>キーを押してください</value></data>
   <data name="ShortcutInfoPaste" xml:space="preserve"><value>どのアプリでも、カーソルの位置にこの項目を貼り付けます。</value></data>
-  <data name="ShortcutInfoCopy" xml:space="preserve"><value>この項目をコピーします。続けて{0}で貼り付けてください。</value></data>
   <data name="ShortcutTaken" xml:space="preserve"><value>このキーはすでに使われています。</value></data>
   <data name="ShortcutModifier" xml:space="preserve"><value>{0}のいずれかを含めてください。</value></data>
   <data name="ShortcutCopied" xml:space="preserve"><value>コピーしました。{0}で貼り付けます。</value></data>
