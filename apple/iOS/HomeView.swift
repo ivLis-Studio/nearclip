@@ -32,6 +32,8 @@ struct HomeView: View {
     /// The item in the large view, and the folder that is being named (DESIGN.md §9.3, §9.5).
     @State private var large: LargeItem?
     @State private var naming: FolderNaming?
+    /// The item whose keywords are being changed, in a sheet (DESIGN.md §10.1).
+    @State private var keywords: KeywordDraft?
 
     private struct SnippetSheet: Identifiable {
         let id = UUID()
@@ -108,7 +110,7 @@ struct HomeView: View {
             case .devices: DevicesView(env: env, embedded: true)
             }
         }
-        .searchable(text: $query, prompt: Text("Search history"))
+        .searchable(text: $query, prompt: Text("Search text or keywords"))
         .refreshable { model.refresh() }
         .overlay {
             if dropTargeted { DropOverlay() }
@@ -141,6 +143,10 @@ struct HomeView: View {
                     .presentationDetents([.medium, .large])
             }
             .sheet(item: $qrText) { QRSheet(text: $0.id) }
+            .sheet(item: $keywords) {
+                KeywordsSheet(model: model, draft: $0)
+                    .presentationDetents([.medium, .large])
+            }
             .sheet(item: $event) { EventEditor(event: $0) { event = nil }.ignoresSafeArea() }
             .sheet(isPresented: $showTransfers) { FileTransferView(model: model) }
             .fullScreenCover(item: $large) { LargeView(env: env, id: $0.id) }
@@ -182,8 +188,7 @@ struct HomeView: View {
     // MARK: Rows
 
     private func row(_ item: ClipItem) -> some View {
-        ClipRowView(env: env, item: item, picked: picked.map { $0.contains(where: item.ids.contains) },
-                    foundText: env.model.foundInImage(item, query: query), actions: menuActions,
+        ClipRowView(env: env, item: item, picked: picked.map { $0.contains(where: item.ids.contains) }, query: query, actions: menuActions,
                     onTap: { if picked == nil { env.copy(item) } else { togglePick(item) } })
     }
 
@@ -352,10 +357,11 @@ struct HomeView: View {
     }
 
     private var menuActions: ClipMenuActions {
-        ClipMenuActions(copy: { env.copy($0) }, copyOther: { env.copy($0) }, edit: { snippet = SnippetSheet(item: $0) },
+        ClipMenuActions(copy: { env.copy($0) }, copyOther: { _, run in env.copy(run) }, edit: { snippet = SnippetSheet(item: $0) },
                         showQR: { qrText = env.model.qrText($0).map(QRText.init) }, select: { togglePick($0) },
                         open: { UIApplication.shared.open($0) }, addEvent: { event = $0 },
-                        viewLarge: { large = LargeItem(id: $0.id) }, newFolder: { naming = .new($0) })
+                        viewLarge: { large = LargeItem(id: $0.id) }, newFolder: { naming = .new($0) },
+                        editKeywords: { keywords = KeywordDraft($0, in: env.model) })
     }
 
     private var newSnippetButton: some View {
@@ -789,8 +795,8 @@ struct ClipRowView: View {
     let item: ClipItem
     /// Whether this item is picked; nil while nothing is being picked.
     let picked: Bool?
-    /// The line of the image's text that matches the search.
-    let foundText: String?
+    /// What is being searched for, empty for nothing.
+    let query: String
     let actions: ClipMenuActions
     let onTap: () -> Void
     /// So much of a name can still be recognized.
@@ -801,6 +807,7 @@ struct ClipRowView: View {
         let sc = item.clip
         let content = ClipContent.of(sc.clip)
         let masked = model.isMasked(item)
+        let picture = LinkPicture.of(sc, in: model, side: 220)
         Button(action: onTap) {
             HStack(spacing: 12) {
                 if let picked {
@@ -810,8 +817,8 @@ struct ClipRowView: View {
                         .opacity(model.canSelect(item) ? 1 : 0)
                         .accessibilityHidden(true)
                 }
-                leading(content, sc)
-                    .frame(width: 44, height: 44)
+                leading(content, sc, picture)
+                    .frame(width: picture?.isWide == true ? 70 : 44, height: 44)
                 VStack(alignment: .leading, spacing: 4) {
                     if masked {
                         // Sensitive text stays masked until it is shown (DESIGN.md §7.1).
@@ -824,6 +831,7 @@ struct ClipRowView: View {
                     source(sc)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if !item.keywords.isEmpty { keywords }
                     if sc.clip.isSensitive { SensitiveCountdown(clip: sc) }
                     ClipReceiptLabels(item: item, model: model)
                 }
@@ -911,7 +919,7 @@ struct ClipRowView: View {
     }
 
     @ViewBuilder
-    private func leading(_ content: ClipContent, _ sc: StoredClip) -> some View {
+    private func leading(_ content: ClipContent, _ sc: StoredClip, _ picture: LinkPicture.Shown?) -> some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         switch content {
         case _ where sc.clip.isSensitive: tile("lock.fill", Brand.warning)
@@ -922,7 +930,9 @@ struct ClipRowView: View {
             } else {
                 tile("photo", Color.secondary)
             }
-        case .link: tile("link", Brand.iris)
+        case .link:
+            LinkPictureView(picture: picture, symbolSize: 17).clipShape(shape)
+                .overlay { if picture != nil { shape.strokeBorder(Color.primary.opacity(0.08)) } }
         case .color(let hex):
             shape.fill(Format.color(hex) ?? .gray)
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.12)))
@@ -959,14 +969,31 @@ struct ClipRowView: View {
         case .color(let hex):
             Text(verbatim: Format.colorTitle(hex)).font(.body.monospaced()).lineLimit(1)
         case .image:
-            if let foundText {
-                Text("In the image: \(foundText)").font(.body).lineLimit(2)
+            if let found = env.model.foundInImage(item, query: query) {
+                Text("In the image: \(found)").font(.body).lineLimit(2)
             } else {
                 let dims = (sc.clip.w ?? 0) > 0 ? "\(sc.clip.w!)×\(sc.clip.h ?? 0) · " : ""
                 (Text("Image").font(.body) + Text(verbatim: "  " + dims + Format.bytes(sc.clip.size ?? 0)).font(.subheadline).foregroundColor(.secondary))
                     .lineLimit(1)
             }
         }
+    }
+}
+
+private extension ClipRowView {
+    /// As many as there is room for, and at least one (DESIGN.md §10.1).
+    var keywords: some View {
+        ViewThatFits(in: .horizontal) {
+            keywords(4).fixedSize()
+            keywords(3).fixedSize()
+            keywords(2).fixedSize()
+            keywords(1)
+        }
+        .font(.caption)
+    }
+
+    private func keywords(_ count: Int) -> some View {
+        HStack(spacing: 6) { KeywordLabels(words: item.keywords, query: query, count: count) }
     }
 }
 
@@ -1064,6 +1091,9 @@ struct ClipPreview: View {
                 .padding(30)
             } else {
                 ScrollView {
+                    if let picture = LinkPicture.of(sc, in: env.model), picture.isWide {
+                        Image(decorative: picture.image, scale: 1).resizable().scaledToFit()
+                    }
                     Text(verbatim: sc.clip.text ?? "")
                         .font(.body)
                         .padding(18)

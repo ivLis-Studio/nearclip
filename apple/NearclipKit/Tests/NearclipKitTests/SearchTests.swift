@@ -38,12 +38,13 @@ final class SearchTests: XCTestCase {
         let plain = "가나다 👨‍👩‍👧 abc", place = try XCTUnwrap(HistorySearch("B").found(in: plain))
         XCTAssertEqual(String(plain[place.range]), "b")
         XCTAssertNil(HistorySearch("").found(in: plain))
+        XCTAssertFalse(HistorySearch(" ").finds(keyword: "가나다"))
         XCTAssertNil(HistorySearch(" \n").rank(keywords: ["a"], fields: ["a"]))
     }
 
-    /// A key press may not stutter with megabytes to go through.
+    /// The time grows with the length of a text and no faster. Tests are not optimized, so a tenth of the longest text has to do.
     func testLongTexts() {
-        let plain = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 93_000), korean = String(repeating: "다람쥐 헌 쳇바퀴에 타고파. ", count: 110_000)
+        let plain = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 9_300), korean = String(repeating: "다람쥐 헌 쳇바퀴에 타고파. ", count: 11_000)
         for (word, text) in [("zebra", plain), ("ㅎㅊㅂㅎ", korean), ("다람쥬", korean), ("the lazy cat", plain)] {
             let start = Date()
             XCTAssertNil(HistorySearch.find(word, in: text))

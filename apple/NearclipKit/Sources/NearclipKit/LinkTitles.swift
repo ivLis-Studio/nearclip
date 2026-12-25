@@ -345,4 +345,7 @@ public enum LinkTitles {
               let asked = URLComponents(string: address)?.encodedHost, isPublic(asked) else { return nil }
         return address
     }
+
+    /// Whether a device may ask this address for a picture, also when the one before sends it there.
+    public static func isPictureAddress(_ address: String) -> Bool { address.lowercased().hasPrefix("https:") && pictureAddress(address, on: address) != nil }
 }

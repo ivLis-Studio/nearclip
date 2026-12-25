@@ -99,6 +99,10 @@ func set(_ attribute: String, _ value: Any, of element: AXUIElement) throws {
         var size = CGSize(width: sides[0], height: sides[1])
         value = AXValueCreate(.cgSize, &size) ?? value
     }
+    if attribute == kAXPositionAttribute, let place = value as? [Double], place.count == 2 {
+        var point = CGPoint(x: place[0], y: place[1])
+        value = AXValueCreate(.cgPoint, &point) ?? value
+    }
     let error = AXUIElementSetAttributeValue(element, attribute as CFString, value)
     guard error == .success else { throw Refusal("\(attribute) cannot be set (\(error.rawValue))") }
 }
@@ -110,7 +114,7 @@ let source = CGEventSource(stateID: .hidSystemState)
 let keyCodes: [String: Int] = [
     "return": kVK_Return, "tab": kVK_Tab, "space": kVK_Space, "esc": kVK_Escape, "delete": kVK_Delete, "left": kVK_LeftArrow, "right": kVK_RightArrow, "up": kVK_UpArrow,
     "down": kVK_DownArrow, "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "=": kVK_ANSI_Equal, "-": kVK_ANSI_Minus, "a": kVK_ANSI_A, "c": kVK_ANSI_C, "k": kVK_ANSI_K,
-    "m": kVK_ANSI_M, "n": kVK_ANSI_N, "q": kVK_ANSI_Q, "v": kVK_ANSI_V, "w": kVK_ANSI_W, "z": kVK_ANSI_Z,
+    "m": kVK_ANSI_M, "n": kVK_ANSI_N, "q": kVK_ANSI_Q, "r": kVK_ANSI_R, "v": kVK_ANSI_V, "w": kVK_ANSI_W, "z": kVK_ANSI_Z,
 ]
 let modifierKeys: [(name: String, code: Int, flag: CGEventFlags)] = [("ctrl", kVK_Control, .maskControl), ("opt", kVK_Option, .maskAlternate), ("shift", kVK_Shift, .maskShift),
                                                                      ("cmd", kVK_Command, .maskCommand)]
@@ -191,18 +195,31 @@ func click(_ at: CGPoint, right: Bool, count: Int, _ held: [String]) {
 }
 
 /// In small steps, like a hand, with a rest before letting go.
-func drag(_ from: CGPoint, _ to: CGPoint) {
+func drag(_ from: CGPoint, _ way: [CGPoint]) {
     mouse(.mouseMoved, from)
     pause(0.15)
     mouse(.leftMouseDown, from)
     pause(0.1)
-    for step in 1...25 {
-        let part = Double(step) / 25
-        mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part))
-        pause(0.02)
+    var at = from
+    for to in way {
+        for step in 1...25 {
+            let part = Double(step) / 25
+            mouse(.leftMouseDragged, CGPoint(x: at.x + (to.x - at.x) * part, y: at.y + (to.y - at.y) * part))
+            pause(0.02)
+        }
+        at = to
+        pause(0.3)
     }
-    pause(0.3)
-    mouse(.leftMouseUp, to)
+    mouse(.leftMouseUp, at)
+}
+
+/// Turns an input method on and uses it. Which one it was before, or nil when the system does not let it.
+func useInput(_ wanted: String) -> String? {
+    func id(_ source: TISInputSource) -> String? { TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String } }
+    let before = TISCopyCurrentKeyboardInputSource().flatMap { id($0.takeRetainedValue()) }
+    let all = TISCreateInputSourceList([kTISPropertyInputSourceID: wanted] as CFDictionary, true)?.takeRetainedValue() as? [TISInputSource] ?? []
+    guard let source = all.first, TISEnableInputSource(source) == noErr, TISSelectInputSource(source) == noErr else { return nil }
+    return before
 }
 
 // MARK: Clipboard
@@ -354,7 +371,7 @@ func answer(_ command: Fields) throws -> Any {
     }
     let pid = pid_t(command["pid"] as? Int ?? 0), held = command["holding"] as? [String] ?? []
     let action = try word("do")
-    if ["keys", "type", "move", "click", "drag", "scroll"].contains(action) { try needRunner() }
+    if ["keys", "type", "move", "click", "drag", "scroll", "input"].contains(action) { try needRunner() }
     switch action {
     case "state":
         let screen = NSScreen.screens.first, frame = screen?.frame ?? .zero, front = NSWorkspace.shared.frontmostApplication
@@ -379,7 +396,8 @@ func answer(_ command: Fields) throws -> Any {
     case "type": type(try word("text"))
     case "move": mouse(.mouseMoved, try point("at"))
     case "click": click(try point("at"), right: command["right"] as? Bool ?? false, count: command["count"] as? Int ?? 1, held)
-    case "drag": drag(try point("at"), try point("to"))
+    case "drag": drag(try point("at"), try (command["way"] as? [[Double]])?.map { CGPoint(x: $0[0], y: $0[1]) } ?? [point("to")])
+    case "input": return useInput(try word("id")) ?? NSNull()
     case "scroll":
         mouse(.mouseMoved, try point("at"))
         CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: Int32(command["lines"] as? Int ?? 0), wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)

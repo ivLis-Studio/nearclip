@@ -2,55 +2,15 @@ import AppKit
 import NearclipKit
 import SwiftUI
 
-enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, devices, privacy, history, about
-    var id: String { rawValue }
-
-    var title: LocalizedStringKey {
-        switch self {
-        case .general: return "General"
-        case .devices: return "Devices"
-        case .privacy: return "Privacy"
-        case .history: return "History"
-        case .about: return "About"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .general: return "gearshape"
-        case .devices: return "laptopcomputer.and.iphone"
-        case .privacy: return "hand.raised"
-        case .history: return "clock.arrow.circlepath"
-        case .about: return "info.circle"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .general: return .gray
-        case .devices: return Brand.iris
-        case .privacy: return .blue
-        case .history: return .orange
-        case .about: return .secondary
-        }
-    }
-}
-
-@MainActor
-@Observable
-final class SettingsNavigation {
-    var page: SettingsPage? = .general
-    /// A backup that was opened in Finder, for the sheet on the History page (DESIGN.md §9.11).
-    var restoring: BackupSource?
-}
-
 @MainActor
 final class WindowManager: NSObject, NSWindowDelegate {
     let model: AppModel
     let monitor: PasteboardMonitor
     let shortcuts: Shortcuts
+    let macSettings: MacSettings
     let nav = SettingsNavigation()
+    /// Shows the history as the settings say (DESIGN.md §10.4).
+    var openHistory: () -> Void = {}
     private var transfersWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var addWindow: NSWindow?
@@ -59,10 +19,11 @@ final class WindowManager: NSObject, NSWindowDelegate {
     /// Settings and Transfers windows on screen: App lock counts them like the panel (DESIGN.md §7.3).
     private var lockedWindows = Set<ObjectIdentifier>()
 
-    init(model: AppModel, monitor: PasteboardMonitor, shortcuts: Shortcuts) {
+    init(model: AppModel, monitor: PasteboardMonitor, shortcuts: Shortcuts, macSettings: MacSettings) {
         self.model = model
         self.monitor = monitor
         self.shortcuts = shortcuts
+        self.macSettings = macSettings
         super.init()
         observeChanges { [weak self] in
             guard let self else { return }
@@ -70,13 +31,18 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
     }
 
-    func showSettings(_ page: SettingsPage = .general) {
-        nav.page = page
+    /// `page`: nil for the last one.
+    func showSettings(_ page: SettingsPage? = nil) {
+        if let page { nav.show(page) }
         if settingsWindow == nil {
             let view = LockGate(model: model) { SettingsView(model: model, nav: nav, windows: self) }
-                .frame(minWidth: 700, minHeight: 480)
-            let w = makeWindow(view, title: String(localized: "Nearclip Settings"), size: NSSize(width: 760, height: 540), resizable: true)
-            w.setFrameAutosaveName("NearclipSettings")
+                .frame(minWidth: 780, minHeight: 520)
+            let w = makeWindow(view, title: String(localized: "Nearclip Settings"), size: NSSize(width: 900, height: 660), resizable: true)
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.isMovableByWindowBackground = true
+            // Another name than before 1.8: that window was too small for these pages.
+            w.setFrameAutosaveName("NearclipSettingsWindow")
             settingsWindow = w
         }
         present(settingsWindow!)
@@ -122,7 +88,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     /// A backup that was opened in Finder (DESIGN.md §9.11).
     func showRestore(_ file: URL) {
-        showSettings(.history)
+        showSettings(.keeping)
         // A window that is locked asks by itself and shows the sheet after that. Once is enough.
         let isAsking = model.locked
         Task {

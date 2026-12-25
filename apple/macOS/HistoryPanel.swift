@@ -3,181 +3,70 @@ import Carbon.HIToolbox
 import NearclipKit
 import SwiftUI
 
+/// Takes the keys without making Nearclip the active app, so that the user stays where they were.
 final class HistoryPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// Not any more once it has given them back and only shows for a moment what was chosen.
+    var takesKeys = true
+    override var canBecomeKey: Bool { takesKeys }
     override var canBecomeMain: Bool { false }
-}
 
-@MainActor
-@Observable
-final class PanelState {
-    var query = ""
-    var filter: HistoryFilter = .all
-    var selection: String?
-    /// The selection was moved with the arrow keys after the last typing: Space belongs to the list then.
-    var isBrowsing = false
-    var focusToken = 0
-    /// Bumped whenever the panel opens so permission banners re-check the system state.
-    var openToken = 0
-    /// "New snippet" or Edit, shown over the list (DESIGN.md §7.1).
-    var snippetEditor: SnippetEditing?
-    /// Items picked for "Copy together" or Delete, in the order they were picked; nil while not selecting (DESIGN.md §8.2).
-    private(set) var picked: [String]?
-    /// Text shown as a QR code over the list (DESIGN.md §8.1).
-    var qrText: String?
-    /// The item that gets a shortcut, in a dialog over the list (DESIGN.md §9.2).
-    var shortcutItem: ClipItem?
-    /// The folder that is being named, in a dialog over the list (DESIGN.md §9.5).
-    var naming: FolderNaming?
-
-    /// Something over the list has the keys.
-    var hasDialog: Bool { snippetEditor != nil || shortcutItem != nil || naming != nil }
-
-    func closeDialog() { (snippetEditor, shortcutItem, naming) = (nil, nil, nil) }
-
-    enum SnippetEditing: Equatable {
-        case new
-        case edit(ClipItem)
-    }
-
-    struct Section: Identifiable {
-        var id: String
-        var title: String
-        /// The rows under the header; none for a folder that is closed.
-        var items: [ClipItem]
-        /// Pinned items in a folder (DESIGN.md §9.5).
-        var folder: PinnedFolder?
-    }
-
-    func sections(_ model: AppModel) -> [Section] {
-        let items = model.items(filter: filter, query: query)
-        // A search shows every match, also in folders that are closed.
-        if !query.isEmpty {
-            return items.isEmpty ? [] : [Section(id: "results", title: filter == .pinned ? String(localized: "Pinned") : String(localized: "Results"), items: items)]
-        }
-        var out: [Section] = []
-        let pinned = model.byFolder(items.filter(\.pinned))
-        if !pinned.loose.isEmpty || !pinned.folders.isEmpty {
-            out.append(Section(id: "pinned", title: String(localized: "Pinned"), items: pinned.loose))
-            out += pinned.folders.map { Section(id: Self.stop($0.name), title: $0.name, items: model.isOpen($0.name) ? $0.items : [], folder: $0) }
-        }
-        var current: Section?
-        for item in items where !item.pinned {
-            let title = Format.daySection(item.clip.orderingTs)
-            if current?.title != title {
-                if let c = current { out.append(c) }
-                current = Section(id: "day-\(title)", title: title, items: [])
-            }
-            current?.items.append(item)
-        }
-        if let c = current { out.append(c) }
-        return out
-    }
-
-    func flat(_ model: AppModel) -> [ClipItem] { sections(model).flatMap(\.items) }
-
-    // MARK: Folders between the rows
-
-    /// The header of a folder is a stop of the arrow keys like a row, so that they can open and close it.
-    private static func stop(_ folder: String) -> String { "folder/" + folder }
-
-    static func stops(_ sections: [Section]) -> [String] {
-        sections.flatMap { section in (section.folder == nil ? [] : [section.id]) + section.items.map(\.id) }
-    }
-
-    /// The folder whose header is selected.
-    func selectedFolder(_ model: AppModel) -> String? { model.folders.first { Self.stop($0) == selection } }
-
-    /// From a row to the header of its folder; false when it is in none.
-    func selectFolder(ofSelectedIn model: AppModel) -> Bool {
-        guard let section = sections(model).first(where: { $0.folder != nil && $0.items.contains { $0.id == selection } }) else { return false }
-        selection = section.id
-        return true
-    }
-
-    // MARK: Several items at once
-
-    /// Which one of the picked items this is, by any of its copies: with a filter a row stands for the newest one that fits.
-    func place(of item: ClipItem) -> Int? { picked?.firstIndex(where: item.ids.contains) }
-
-    func togglePick(_ item: ClipItem, _ model: AppModel) {
-        guard model.canSelect(item) else { return }
-        if let i = place(of: item) { picked?.remove(at: i) } else { picked = (picked ?? []) + [item.id] }
-        selection = item.id
-    }
-
-    /// Adds everything from the last picked item to this one.
-    func extendPick(to item: ClipItem, _ model: AppModel) {
-        let flat = flat(model), last = picked?.last ?? selection
-        guard let from = flat.firstIndex(where: { item in last.map(item.ids.contains) ?? false }),
-              let to = flat.firstIndex(where: { $0.id == item.id }) else { return togglePick(item, model) }
-        pick(from <= to ? Array(flat[from...to]) : flat[to...from].reversed(), model)
-        selection = item.id
-    }
-
-    func pick(_ items: [ClipItem], _ model: AppModel) {
-        picked = (picked ?? []) + items.filter { model.canSelect($0) && place(of: $0) == nil }.map(\.id)
-    }
-
-    func endPicking() { picked = nil }
-
-    /// The picked items that are still in the history, in the order they were picked.
-    func pickedItems(_ model: AppModel) -> [ClipItem] {
-        guard let picked else { return [] }
-        let items = Dictionary(model.items.flatMap { item in item.ids.map { ($0, item) } }, uniquingKeysWith: { a, _ in a })
-        return picked.compactMap { items[$0] }.filter(model.canSelect)
-    }
-}
-
-struct PanelActions {
-    var menu: ClipMenuActions
-    var copyTogether: () -> Void
-    /// Starts "Paste in order" with the picked items, or with an empty list; ends it when it is on.
-    var pasteInOrder: ([ClipItem]) -> Void
-    var toggleQueue: () -> Void
-    var addDevice: () -> Void
-    var transfers: () -> Void
-    var settings: (SettingsPage) -> Void
-    var close: () -> Void
-}
-
-@MainActor
-final class HistoryPanelController {
-    private let model: AppModel
-    private let windows: WindowManager
-    private let monitor: PasteboardMonitor
-    private let queue: PasteQueueController
-    private let shortcuts: Shortcuts
-    let state = PanelState()
-    private var panel: HistoryPanel!
-    /// "View larger" (DESIGN.md §9.3).
-    private(set) var large: LargeViewController!
-    private var keyMonitor: Any?
-    private var dropWait: Timer?
-    static let size = NSSize(width: 380, height: 540)
-
-    init(model: AppModel, windows: WindowManager, monitor: PasteboardMonitor, queue: PasteQueueController, shortcuts: Shortcuts) {
-        self.model = model
-        self.windows = windows
-        self.monitor = monitor
-        self.queue = queue
-        self.shortcuts = shortcuts
-        let p = HistoryPanel(contentRect: NSRect(origin: .zero, size: Self.size),
-                             styleMask: [.borderless, .nonactivatingPanel],
-                             backing: .buffered, defer: false)
+    static func make() -> HistoryPanel {
+        let p = HistoryPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = true
+        p.hasShadow = false
         p.isMovable = false
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
-        p.animationBehavior = .utilityWindow
-        let actions = PanelActions(
+        return p
+    }
+}
+
+/// The windows of the history: the popup, and the row of cards along the bottom of the screen (DESIGN.md §10.4). Only one of them is up.
+@MainActor
+final class HistoryPanelController {
+    private let model: AppModel
+    private let windows: WindowManager
+    private let queue: PasteQueueController
+    private let settings: MacSettings
+    let state = PanelState()
+    private let popup = HistoryPanel.make()
+    /// Made when it is needed for the first time, with the view that slides in it.
+    private lazy var bar = makeBar()
+    private var panel: HistoryPanel { state.isBar ? bar.panel : popup }
+    /// Takes the keys for an instant, see `giveKeysBack`.
+    private let relay = HistoryPanel.make()
+    private var actions: PanelActions!
+    private let shortcuts: Shortcuts
+    /// "View larger" (DESIGN.md §9.3).
+    private(set) var large: LargeViewController!
+    private var eventMonitor: Any?
+    private var dropWait: Timer?
+    private var leaving: DispatchWorkItem?
+    private var dragWatch: Timer?
+    /// Something was chosen. The window only shows that for a moment, and the app in front has the keys already.
+    private var isDone = false
+    /// The row of cards made room for one that is being dragged to another app.
+    private var isAside = false
+    static let size = NSSize(width: 380, height: 540)
+
+    init(model: AppModel, windows: WindowManager, queue: PasteQueueController, shortcuts: Shortcuts, settings: MacSettings) {
+        self.model = model
+        self.windows = windows
+        self.queue = queue
+        self.shortcuts = shortcuts
+        self.settings = settings
+        actions = PanelActions(
             menu: ClipMenuActions(
-                copy: { [weak self] item in self?.copy(item) },
-                copyOther: { [weak self] run in self?.copy(run) },
+                copy: { [weak self] item in self?.take(item, pasting: false) },
+                paste: MacSystem.offersPaste ? { [weak self] item in self?.take(item, pasting: true) } : nil,
+                pastesAsRule: { [model] in MacSystem.offersPaste && model.settings.pasteAfterChoosing },
+                copyOther: { [weak self] item, run in
+                    guard let self else { return }
+                    self.take(item, pasting: self.pastesAsRule, run)
+                },
                 edit: { [weak self] item in self?.state.snippetEditor = .edit(item) },
                 showQR: { [weak self] item in self?.state.qrText = self?.model.qrText(item) },
                 select: { [weak self] item in
@@ -187,33 +76,55 @@ final class HistoryPanelController {
                 open: { NSWorkspace.shared.open($0) },
                 addEvent: { CalendarFile.open($0) },
                 viewLarge: { [weak self] item in self?.large.show(item) },
-                newFolder: { [weak self] items in self?.state.naming = .new(items) }),
+                newFolder: { [weak self] items in self?.state.naming = .new(items) },
+                editKeywords: { [weak self] item in self?.editKeywords(of: item) }),
+            choose: { [weak self] item, other in self?.choose(item, other: other) },
             copyTogether: { [weak self] in self?.copyTogether() },
             pasteInOrder: { [weak self] items in self?.hide(); self?.queue.start(items) },
             toggleQueue: { [weak self] in self?.hide(); self?.queue.toggle() },
             addDevice: { [weak self] in self?.hide(); self?.windows.showAddDevice() },
             transfers: { [weak self] in self?.hide(); self?.windows.showTransfers() },
             settings: { [weak self] page in self?.hide(); self?.windows.showSettings(page) },
-            close: { [weak self] in self?.hide() })
-        let host = NSHostingView(rootView: HistoryView(model: model, state: state, queue: queue, shortcuts: shortcuts, actions: actions))
-        p.contentView = Self.surface(for: host, cornerRadius: 18)
-        panel = p
-        large = LargeViewController(model: model, actions: actions.menu) { [state, model] in state.flat(model) }
+            close: { [weak self] in self?.hide() },
+            endDrag: { [weak self] taken in self?.endDrag(taken: taken) },
+            closeKeywords: { [weak self] in self?.endKeywords() })
+        popup.hasShadow = true
+        popup.animationBehavior = .utilityWindow
+        popup.contentView = Self.surface(for: NSHostingView(rootView: HistoryView(model: model, state: state, queue: queue, shortcuts: shortcuts, actions: actions)), cornerRadius: 18)
+        relay.alphaValue = 0
+        relay.ignoresMouseEvents = true
+        large = LargeViewController(model: model, state: state, actions: actions)
         large.onSelect = { [weak self] item in self?.state.selection = item.id }
         large.onClose = { [weak self] in
-            guard let self, self.panel.isVisible, !self.model.unlocking else { return }
+            guard let self, self.state.isUp, !self.isDone, !self.model.unlocking else { return }
             self.panel.makeKey()
         }
+        large.area = { [weak self] in self.flatMap { $0.state.isUp && $0.state.isBar ? $0.areaAboveBar : nil } }
+        if settings.look == .bar { _ = bar }
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated { self?.lostKeys(note.object as? NSWindow) }
+        }
+        // The search does not wait until a syllable is finished.
+        NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: nil, queue: nil) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, self.state.isUp, let editor = note.object as? NSTextView, editor === self.panel.firstResponder,
+                      (editor.delegate as? NSTextField)?.hint == HistoryView.searchHint else { return }
+                self.state.typed = editor.string
+            }
         }
         // The App lock prompt takes the focus; the panel gets it back when the prompt is gone.
         observeChanges { [weak self] in
             guard let self else { return }
             let prompting = self.model.unlocking
             _ = self.model.locked
-            if !prompting && self.panel.isVisible && !self.panel.isKeyWindow { self.panel.makeKey() }
+            if !prompting && self.state.isUp && !self.isDone && !self.panel.isKeyWindow { self.panel.makeKey() }
         }
+        observeChanges { [weak self] in
+            guard let self else { return }
+            _ = (self.state.focusToken, self.state.keywords?.id, self.model.locked)
+            if self.state.isUp { self.putCursor() }
+        }
+        observeChanges { [weak self] in if self?.state.dragged != nil { self?.followDrag() } }
     }
 
     /// Liquid Glass on macOS 26+, vibrancy before that.
@@ -243,54 +154,86 @@ final class HistoryPanelController {
         return effect
     }
 
-    var isVisible: Bool { panel.isVisible }
+    // MARK: Coming and going
+
+    var isVisible: Bool { state.isUp }
 
     func toggle(anchor: NSView?) {
-        if panel.isVisible { hide() } else { show(anchor: anchor) }
+        if state.isUp { hide() } else { show(anchor: anchor) }
     }
 
     func show(anchor: NSView?) {
-        let wasVisible = panel.isVisible
-        state.query = ""
-        state.isBrowsing = false
-        state.qrText = nil
-        state.closeDialog()
-        state.endPicking()
+        let wasUp = state.isUp
+        leaving?.cancel()
+        leaving = nil
+        if (settings.look == .bar) != state.isBar {
+            panel.orderOut(nil)
+            state.isBar = settings.look == .bar
+        }
+        (isDone, isAside) = (false, false)
+        state.reset()
         state.openToken += 1
+        state.isUp = true
         state.selection = state.flat(model).first?.id
-        position(anchor)
-        if !wasVisible { model.noteShown() }
+        panel.takesKeys = true
+        panel.hideInCapture(model.settings)
+        if state.isBar { placeBar() } else { placePopup(anchor) }
+        if !wasUp { model.noteShown() }
+        if state.isBar && !wasUp { slide(in: true) }
         panel.makeKeyAndOrderFront(nil)
         state.focusToken += 1
-        installKeyMonitor()
+        installEventMonitor()
     }
 
     func hide() {
         dropWait?.invalidate()
         dropWait = nil
-        guard panel.isVisible else { return }
-        panel.orderOut(nil)
-        state.qrText = nil
-        state.closeDialog()
-        state.endPicking()
-        model.scope = HistoryScope()
+        guard state.isUp else { return }
+        // What is still in the field counts too.
+        state.keywords?.add()
+        state.isUp = false
         model.noteHidden()
-        removeKeyMonitor()
+        removeEventMonitor()
+        guard state.isBar, !isAside else { return leave() }
+        giveKeysBack()
+        slide(in: false)
+        let work = DispatchWorkItem { [weak self] in self?.leave() }
+        leaving = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
     }
 
-    /// The list closes when the user turns to something else.
+    /// The window is gone. Until then it looks as it did.
+    private func leave() {
+        leaving = nil
+        panel.orderOut(nil)
+        if state.isBar { bar.content.layer?.removeAnimation(forKey: "slide") }
+        state.reset()
+        model.scope = HistoryScope()
+    }
+
+    /// The app in front has the keys while this window is still there: whoever types on or pastes right away does so there. Only a window that goes
+    /// gives its keys back, so an invisible one takes them over and goes.
+    private func giveKeysBack() {
+        guard panel.isKeyWindow else { return }
+        panel.takesKeys = false
+        relay.setFrame(NSRect(origin: panel.frame.origin, size: NSSize(width: 1, height: 1)), display: false)
+        relay.makeKeyAndOrderFront(nil)
+        relay.orderOut(nil)
+    }
+
+    /// The history closes when the user turns to something else.
     private func lostKeys(_ window: NSWindow?) {
         // The Touch ID or password prompt of App lock takes the focus for a moment.
-        guard panel.isVisible, !model.unlocking else { return }
+        guard state.isUp, !isDone, !model.unlocking else { return }
         // A drag may be starting in another app: stay until the button is up, so it can be dropped here (DESIGN.md §7.1).
-        if NSEvent.pressedMouseButtons & 1 != 0 {
+        if NSEvent.pressedMouseButtons & 1 != 0 || state.dragged != nil {
             dropWait?.invalidate()
             dropWait = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
                 MainActor.assumeIsolated {
-                    guard let self, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                    guard let self, NSEvent.pressedMouseButtons & 1 == 0, self.state.dragged == nil else { return }
                     timer.invalidate()
                     self.dropWait = nil
-                    if !self.hasKeys { self.hide() }
+                    if !self.hasKeys, !self.isDone { self.hide() }
                 }
             }
             return
@@ -298,14 +241,16 @@ final class HistoryPanelController {
         // The window that gets the keys has them a moment later. The list may have to wait until its calendar has faded out.
         let wait = window?.parent === panel ? 0.5 : 0
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-            if let self, !self.hasKeys, !self.model.unlocking { self.hide() }
+            if let self, !self.hasKeys, !self.isDone, !self.model.unlocking { self.hide() }
         }
     }
 
     /// The list stays behind the large view, which shows its items, and behind the calendar of its filters.
     private var hasKeys: Bool { panel.isKeyWindow || large.isKey || panel.childWindows?.contains { $0.isKeyWindow } == true }
 
-    private func position(_ anchor: NSView?) {
+    // MARK: Places
+
+    private func placePopup(_ anchor: NSView?) {
         let size = Self.size
         // The status item can be hidden (notch, menu bar managers); then fall back to a centred panel.
         if let anchor, let win = anchor.window, win.isVisible, win.occlusionState.contains(.visible),
@@ -314,38 +259,97 @@ final class HistoryPanelController {
             let vf = screen.visibleFrame
             let x = min(max(r.midX - size.width / 2, vf.minX + 8), vf.maxX - size.width - 8)
             let y = max(min(r.minY, vf.maxY) - size.height - 6, vf.minY + 8)
-            panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: false)
+            popup.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: false)
         } else {
-            let mouse = NSEvent.mouseLocation
-            let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-            guard let vf = screen?.visibleFrame else { return }
+            guard let vf = Self.screen?.visibleFrame else { return }
             var y = vf.minY + vf.height * 0.6 - size.height / 2
             y = min(max(y, vf.minY + 8), vf.maxY - size.height - 8)
-            panel.setFrame(NSRect(x: vf.midX - size.width / 2, y: y, width: size.width, height: size.height), display: false)
+            popup.setFrame(NSRect(x: vf.midX - size.width / 2, y: y, width: size.width, height: size.height), display: false)
         }
     }
 
-    // MARK: Keyboard
+    /// The one the pointer is on.
+    private static var screen: NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    }
 
-    private func installKeyMonitor() {
-        guard keyMonitor == nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+    /// Over the whole width of the screen, above the Dock. The window is higher than what shows of it: there is room for the shadow, for making
+    /// the cards larger, and for the dialogs.
+    private func placeBar() {
+        guard let frame = Self.screen?.frame else { return }
+        bar.panel.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: min(HistoryBar.room, frame.height)), display: true)
+    }
+
+    private var areaAboveBar: NSRect? {
+        guard let area = bar.panel.screen?.visibleFrame else { return nil }
+        let top = bar.panel.frame.minY + HistoryBar.height(settings) + 12
+        return NSRect(x: area.minX, y: top, width: area.width, height: max(area.maxY - top, 300))
+    }
+
+    private func makeBar() -> (panel: HistoryPanel, content: NSView) {
+        let panel = HistoryPanel.make(), window = NSView()
+        let content = NSHostingView(rootView: HistoryBar(model: model, state: state, queue: queue, shortcuts: shortcuts, settings: settings, actions: actions))
+        panel.level = .statusBar
+        panel.animationBehavior = .none
+        content.sizingOptions = []
+        // It moves within its window, so that nothing of it shows on a screen that is below this one.
+        window.wantsLayer = true
+        content.wantsLayer = true
+        content.autoresizingMask = [.width, .height]
+        window.addSubview(content)
+        panel.contentView = window
+        content.frame = window.bounds
+        return (panel, content)
+    }
+
+    /// The system draws this by itself, so it goes evenly even while the cards are still being made. With "Reduce motion" the row fades.
+    private func slide(in isIn: Bool) {
+        guard let layer = bar.content.layer else { return }
+        let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let key = isStill ? "opacity" : "transform.translation.y"
+        let below = -HistoryBar.height(settings) - 60, away: CGFloat = isStill ? 0 : below, here: CGFloat = isStill ? 1 : 0
+        let isMoving = layer.animation(forKey: "slide") != nil
+        let animation = CABasicAnimation(keyPath: key)
+        animation.fromValue = isMoving ? layer.presentation()?.value(forKeyPath: key) ?? here : isIn ? away : here
+        animation.toValue = isIn ? here : away
+        animation.duration = isIn ? 0.34 : 0.18
+        animation.timingFunction = isIn ? CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1) : CAMediaTimingFunction(name: .easeIn)
+        animation.fillMode = .both
+        // It stays away until its window is.
+        animation.isRemovedOnCompletion = isIn
+        layer.add(animation, forKey: "slide")
+    }
+
+    // MARK: Keyboard and wheel
+
+    private func installEventMonitor() {
+        guard eventMonitor == nil else { return }
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
             // The calendar of the filters has keys of its own.
             guard let self, event.window === self.panel else { return event }
-            return self.handle(event) ? nil : event
+            return (event.type == .keyDown ? self.handle(event) : self.turn(event)) ? nil : event
         }
     }
 
-    private func removeKeyMonitor() {
-        if let m = keyMonitor { NSEvent.removeMonitor(m) }
-        keyMonitor = nil
+    private func removeEventMonitor() {
+        if let m = eventMonitor { NSEvent.removeMonitor(m) }
+        eventMonitor = nil
     }
 
+    /// The wheel of a mouse only knows up and down. A trackpad moves the cards sideways by itself.
+    private func turn(_ e: NSEvent) -> Bool {
+        guard state.isBar, !state.hasDialog, e.phase.isEmpty, e.momentumPhase.isEmpty, abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX) else { return false }
+        state.wheel -= e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 46)
+        return true
+    }
+
+    /// True when nobody else is to get the key.
     private func handle(_ e: NSEvent) -> Bool {
         let flags = e.modifierFlags.intersection([.command, .option, .control, .shift])
         #if DEBUG
         if ProcessInfo.processInfo.environment["NC_DEBUG_KEYS"] != nil {
-            FileHandle.standardError.write(Data("key \(e.keyCode) flags \(flags.rawValue) query '\(state.query)'\n".utf8))
+            FileHandle.standardError.write(Data("key \(e.keyCode) flags \(flags.rawValue) query '\(state.typed)'\n".utf8))
         }
         #endif
         // While locked only Escape works; dialogs keep their own keys.
@@ -360,25 +364,27 @@ final class HistoryPanelController {
             return true
         }
         if isOnControl, [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(e.keyCode)) { return false }
+        guard finishSyllable(before: Int(e.keyCode)) else { return false }
+        if let draft = state.keywords { return handle(e, flags, draft) }
         if let folder = state.selectedFolder(model), handle(e, flags, folder: folder) { return true }
         if state.picked != nil, handlePicking(e, flags) { return true }
         let wasBrowsing = state.isBrowsing
         state.isBrowsing = false
         switch Int(e.keyCode) {
-        case kVK_DownArrow: move(1); state.isBrowsing = true; return true
-        case kVK_UpArrow: move(-1); state.isBrowsing = true; return true
-        case kVK_LeftArrow where flags.isEmpty && state.query.isEmpty:
+        case kVK_LeftArrow where state.isBar && flags == .command: state.changePlace(-1, model); return true
+        case kVK_RightArrow where state.isBar && flags == .command: state.changePlace(1, model); return true
+        case kVK_DownArrow where !state.isBar, kVK_RightArrow where state.isBar && flags.isEmpty: move(1); state.isBrowsing = true; return true
+        case kVK_UpArrow where !state.isBar, kVK_LeftArrow where state.isBar && flags.isEmpty: move(-1); state.isBrowsing = true; return true
+        case kVK_LeftArrow where !state.isBar && flags.isEmpty && state.typed.isEmpty:
             return state.selectFolder(ofSelectedIn: model)
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            guard let item = selectedItem else { return true }
-            // ⇧↩ leaves out the formats (DESIGN.md §8.1).
-            let formatted = item.clip.clip.html != nil || item.clip.clip.rtf != nil
-            if flags == .shift && formatted { copy { [model] in model.copyPlain(item) } } else { copy(item) }
+            // ⇧↩ leaves out the formats (DESIGN.md §8.1), ⌥↩ does the other one of copying and pasting (§10.5).
+            if let item = selectedItem { choose(item, other: flags.contains(.option), plain: flags.contains(.shift)) }
             return true
         case kVK_Escape:
-            if !state.query.isEmpty { state.query = "" } else { hide() }
+            if !state.typed.isEmpty { state.query = "" } else { hide() }
             return true
-        case kVK_Space where flags.isEmpty && (state.query.isEmpty || wasBrowsing):
+        case kVK_Space where flags.isEmpty && (state.typed.isEmpty || wasBrowsing):
             state.isBrowsing = wasBrowsing
             if let item = selectedItem { large.show(item) }
             return true
@@ -388,15 +394,19 @@ final class HistoryPanelController {
         default:
             break
         }
-        guard flags == .command, let ch = e.commandKey else { return false }
-        if let n = Int(ch), (1...9).contains(n) {
+        guard flags.contains(.command), let ch = e.commandKey else { return false }
+        if let n = Int(ch), (1...9).contains(n), flags.subtracting(.option) == .command {
             let flat = state.flat(model)
-            if n - 1 < flat.count { copy(flat[n - 1]) }
+            if n - 1 < flat.count { choose(flat[n - 1], other: flags.contains(.option)) }
             return true
         }
+        guard flags == .command else { return false }
         switch ch {
         case "p":
             if let item = selectedItem { model.togglePin(item) }
+            return true
+        case "k":
+            if let item = selectedItem { editKeywords(of: item) }
             return true
         case "z" where model.pendingDeletion != nil:
             model.undoDeletion()
@@ -414,6 +424,18 @@ final class HistoryPanelController {
         default:
             return false
         }
+    }
+
+    /// Korean that is still being put together stays as it is when a key does something here. Other input methods need these keys for
+    /// themselves, to choose what was meant: false.
+    private func finishSyllable(before key: Int) -> Bool {
+        guard let editor = panel.firstResponder as? NSTextView, editor.hasMarkedText() else { return true }
+        let marked = (editor.string as NSString).substring(with: editor.markedRange())
+        guard marked.unicodeScalars.allSatisfy({ (0x1100...0x11FF).contains($0.value) || (0x3130...0x318F).contains($0.value) || (0xAC00...0xD7A3).contains($0.value) }) else { return false }
+        if [kVK_Return, kVK_ANSI_KeypadEnter, kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Escape].contains(key) {
+            editor.finishSyllable()
+        }
+        return true
     }
 
     private var selectedItem: ClipItem? {
@@ -444,10 +466,10 @@ final class HistoryPanelController {
         switch Int(e.keyCode) {
         case kVK_Escape:
             state.endPicking()
-        case kVK_Space where flags.isEmpty && state.query.isEmpty:
+        case kVK_Space where flags.isEmpty && state.typed.isEmpty:
             if let item = selectedItem { state.togglePick(item, model) }
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            copyTogether()
+            copyTogether(other: flags.contains(.option))
         case kVK_Delete where flags == .command:
             model.deleteWithUndo(state.pickedItems(model))
             state.endPicking()
@@ -466,36 +488,141 @@ final class HistoryPanelController {
         state.selection = stops[min(max(i + delta, 0), stops.count - 1)]
     }
 
-    private func copy(_ item: ClipItem) {
-        copy { [model] in model.copy(item) }
+    // MARK: Keywords (DESIGN.md §10.1)
+
+    private func editKeywords(of item: ClipItem) {
+        guard item.clip.clip.isPinnable else { return }
+        state.selection = item.id
+        state.keywords = KeywordDraft(item, in: model)
     }
+
+    /// Return adds what was typed, and in an empty field it ends the editor like Escape. What is still in the field counts too.
+    private func handle(_ e: NSEvent, _ flags: NSEvent.ModifierFlags, _ draft: KeywordDraft) -> Bool {
+        let isEmpty = (panel.firstResponder as? NSTextView)?.string.isEmpty ?? draft.text.isEmpty
+        switch Int(e.keyCode) {
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if draft.isEmpty { endKeywords() } else { draft.add() }
+        case kVK_Escape:
+            endKeywords()
+        case kVK_Delete where flags.isEmpty && isEmpty:
+            if let last = draft.words.last { draft.remove(last) }
+        default:
+            guard flags == .command, e.commandKey == "k" else { return false }
+            endKeywords()
+        }
+        return true
+    }
+
+    private func endKeywords() {
+        state.keywords?.add()
+        state.keywords = nil
+        state.focusToken += 1
+    }
+
+    /// Into the search field, or into the one for keywords while that is there. SwiftUI leaves the cursor out when it believes that it is there
+    /// already, as after a click on a card, so this looks at the window itself.
+    private func putCursor(patience: Int = 12) {
+        guard !model.locked, !state.hasDialog else { return }
+        let hints = state.keywords.map { [KeywordEditor.hint, $0.fullNote] } ?? [HistoryView.searchHint]
+        func field(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable, hints.contains(field.hint) { return field }
+            return view.subviews.lazy.compactMap(field).first
+        }
+        if let field = panel.contentView.flatMap(field) {
+            if field.currentEditor() == nil || field.currentEditor() !== panel.firstResponder { panel.makeFirstResponder(field) }
+        } else if patience > 0 {
+            // It is only being made.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.015) { [weak self] in if self?.state.isUp == true { self?.putCursor(patience: patience - 1) } }
+        }
+    }
+
+    // MARK: Copying and pasting (DESIGN.md §10.5)
+
+    private var pastesAsRule: Bool { MacSystem.offersPaste && model.settings.pasteAfterChoosing }
+
+    private func choose(_ item: ClipItem, other: Bool, plain: Bool = false) {
+        let isFormatted = item.clip.clip.html != nil || item.clip.clip.rtf != nil
+        take(item, pasting: MacSystem.offersPaste && pastesAsRule != other) { [model] in if plain && isFormatted { model.copyPlain(item) } else { model.copy(item) } }
+    }
+
+    private func take(_ item: ClipItem, pasting: Bool) { take(item, pasting: pasting) { [model] in model.copy(item) } }
 
     /// Runs one of the ways to copy, then gets out of the way.
-    private func copy(_ run: () -> Void) {
-        run()
-        hide()
-        pasteIfWanted()
+    private func take(_ item: ClipItem, pasting: Bool, _ copy: () -> Void) {
+        guard !isDone else { return }
+        copy()
+        // What is chosen for a list waits there for its turn.
+        guard !queue.isOpen else { return hide() }
+        if pasting, MacSystem.canPaste { return paste() }
+        say(on: item, pasting ? String(localized: "Copied. Press \("⌘V") to paste.") + " " + String(localized: "To paste right away, allow it in Settings.") : nil)
     }
 
-    /// The panel stays, so that the notice about what was copied can be read.
-    private func copyTogether() {
+    private func paste() {
+        hide()
+        // The app in front has the keys again by then.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { MacSystem.pasteIntoFrontApp() }
+    }
+
+    /// The item says that it was copied, while the app in front has the keys already. Then the window goes.
+    private func say(on item: ClipItem, _ detail: String?) {
+        guard state.isUp else { return }
+        isDone = true
+        withAnimation(.snappy(duration: 0.16)) { state.said = PanelState.Said(id: item.id, detail: detail) }
+        giveKeysBack()
+        DispatchQueue.main.asyncAfter(deadline: .now() + (detail == nil ? 0.45 : 2)) { [weak self] in if self?.isDone == true { self?.hide() } }
+    }
+
+    /// The panel stays when nothing is pasted, so that the notice about what was copied can be read.
+    private func copyTogether(other: Bool = false) {
         let items = state.pickedItems(model)
         guard items.contains(where: { $0.clip.clip.isText }) else { return }
         model.copyTogether(items)
         state.endPicking()
-        if model.settings.pasteAfterChoosing {
-            hide()
-            pasteIfWanted()
-        }
+        if MacSystem.canPaste, pastesAsRule != other, !queue.isOpen { paste() }
     }
 
-    private func pasteIfWanted() {
-        #if !APPSTORE // the Mac App Store build is sandboxed and cannot send ⌘V to another app
-        // What is chosen for a list waits there for its turn.
-        if model.settings.pasteAfterChoosing && !queue.isOpen && MacSystem.isAccessibilityTrusted {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { MacSystem.pasteIntoFrontApp() }
+    // MARK: Dragging a card to another app (DESIGN.md §10.4)
+
+    /// A card that leaves the row is on its way to another app. The place for it may be under this window, like the text field of a chat at the lower
+    /// edge of the screen, so the window goes out of the way.
+    private func followDrag() {
+        guard dragWatch == nil, state.isUp else { return }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                let isHeld = NSEvent.pressedMouseButtons & 1 != 0
+                if isHeld, !self.isAside, self.state.dragged != nil, !self.barPlace.insetBy(dx: -26, dy: -26).contains(NSEvent.mouseLocation) { self.stepAside() }
+                guard !isHeld else { return }
+                timer.invalidate()
+                self.dragWatch = nil
+                // Before macOS 26 nobody says how it ended.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if self.dragWatch == nil, self.state.dragged != nil || self.isAside { self.endDrag(taken: nil) } }
+            }
         }
-        #endif
+        // Also while the system is busy with the drag.
+        RunLoop.main.add(timer, forMode: .common)
+        dragWatch = timer
+    }
+
+    /// What can be seen of the window.
+    private var barPlace: NSRect {
+        let frame = bar.panel.frame
+        return NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: HistoryBar.height(settings))
+    }
+
+    private func stepAside() {
+        isAside = true
+        large.close()
+        slide(in: false)
+    }
+
+    /// Taken by another app, the card has been pasted and the window is done. Otherwise it comes back.
+    private func endDrag(taken: Bool?) {
+        state.dragged = nil
+        guard isAside else { return lostKeys(nil) }
+        if taken ?? true { return hide() }
+        isAside = false
+        slide(in: true)
+        if state.isUp { bar.panel.makeKey() }
     }
 }
-

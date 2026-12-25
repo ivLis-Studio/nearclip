@@ -323,6 +323,9 @@ final class NearclipFlowTests: XCTestCase {
         XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: state), object: element)], timeout: timeout) == .completed
     }
 
+    /// The keyboard of a simulator can be the one of the Mac, which nobody sees.
+    private func hasCursor(_ field: XCUIElement) -> Bool { field.exists && field.value(forKey: "hasKeyboardFocus") as? Bool == true }
+
     /// Copies a text and sends it with the system's Paste button.
     private func send(_ text: String) {
         UIPasteboard.general.string = text
@@ -492,7 +495,7 @@ final class NearclipFlowTests: XCTestCase {
         XCTAssertTrue(became("label CONTAINS 'iPhone'", received), received.label)
         shot("98-files")
         for setting in ["settings.receiveWifi", "settings.receiveMobile", "settings.clearSensitive", "settings.retentionText",
-                        "settings.retentionImages", "settings.linkTitles", "backup.create"] { reveal(setting) }
+                        "settings.retentionImages", "settings.linkPreviews", "backup.create"] { reveal(setting) }
         shot("99-settings")
 
         // A backup of this phone, which goes through the system's dialogs both ways.
@@ -530,6 +533,57 @@ final class NearclipFlowTests: XCTestCase {
         tap(saved) { !(saved.exists && saved.isHittable) }
         sleep(2)
         shot("105-opened")
+    }
+
+    /// What is new in 1.8 (DESIGN.md §10), on the app that testOnboardingPairSyncAndSend has paired. When it gets the name of this
+    /// test, the peer of tools/acceptance/ios_ci.py sends an account number, and a link with a title, a picture and a keyword.
+    func testWhatIsNewIn18() throws {
+        executionTimeAllowance = 600
+        app.launchArguments = language()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        stopWaitingForAnimations()
+        send("testWhatIsNewIn18")
+        let account = row("110-234-567890"), link = row("Three Days in Lisbon")
+        XCTAssertTrue(account.waitForExistence(timeout: 30), "nothing from the peer")
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "no title")
+        XCTAssertTrue(became("label CONTAINS '#Holidays'", link), link.label)
+        shot("110-link")
+        choose("View larger", in: link)
+        XCTAssertTrue(app.textViews["large.text"].waitForExistence(timeout: 5), "the large view did not open")
+        let keywords = app.descendants(matching: .any)["large.keywords"].firstMatch
+        XCTAssertTrue(keywords.exists && keywords.label.contains("#Holidays"), keywords.label)
+        shot("111-large-link")
+        close("large.done")
+
+        // Three keywords: with the button, with a comma, and what is still in the field when the sheet closes. They pin the item.
+        choose("Add keywords…", in: account)
+        let field = app.textFields["keywords.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the editor did not open")
+        tap(field) { hasCursor(field) }
+        field.typeText("Rent")
+        app.buttons["keywords.add"].tap()
+        XCTAssertTrue(app.buttons["Remove keyword Rent"].waitForExistence(timeout: 5))
+        field.typeText("Landlord,Bank")
+        XCTAssertTrue(app.buttons["Remove keyword Landlord"].waitForExistence(timeout: 5))
+        shot("112-keywords")
+        close("sheet.done")
+        XCTAssertTrue(became("label CONTAINS '#Rent'", account), account.label)
+        sleep(1)
+        shot("113-keywords-row")
+
+        // The search finds both by their keywords, and says why.
+        let search = app.searchFields.firstMatch
+        for _ in 0..<3 where !(search.exists && search.isHittable) { app.swipeDown() }
+        tap(search) { hasCursor(search) }
+        search.typeText("ban")
+        XCTAssertTrue(became("exists == false", link), "the search finds too much")
+        XCTAssertTrue(became("label CONTAINS '#Bank'", account), account.label)
+        shot("114-search")
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "holi")
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "the keyword of the other device finds nothing")
+        XCTAssertFalse(account.exists)
+        shot("115-search-link")
     }
 
     /// Exercises the real system share extension, hosted by Safari, against the same paired CLI peer.

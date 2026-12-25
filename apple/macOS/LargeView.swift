@@ -21,22 +21,24 @@ final class LargeViewController: NSObject, NSWindowDelegate {
 
     let state = State()
     private let model: AppModel
-    private let actions: ClipMenuActions
-    /// The rows of the history as they are shown there.
-    private let items: () -> [ClipItem]
+    private let actions: PanelActions
+    /// The history it opened from.
+    private let history: PanelState
     private var panel: LargePanel?
     private var keyMonitor: Any?
     /// The user gave the window a size, which it keeps for other items.
     private var keepsSize = false
     private var isFitting = false
+    /// The part of the screen that the history leaves free while it is along the bottom.
+    var area: (() -> NSRect?)?
     /// Another item of the list is shown.
     var onSelect: ((ClipItem) -> Void)?
     var onClose: (() -> Void)?
 
-    init(model: AppModel, actions: ClipMenuActions, items: @escaping () -> [ClipItem]) {
+    init(model: AppModel, state: PanelState, actions: PanelActions) {
         self.model = model
         self.actions = actions
-        self.items = items
+        history = state
         super.init()
         // The item is gone (deleted here or elsewhere, or its time was over): the next one takes its place.
         observeChanges { [weak self] in
@@ -63,6 +65,8 @@ final class LargeViewController: NSObject, NSWindowDelegate {
             model.noteShown()
             installKeyMonitor()
         }
+        // Not behind the row of cards when the window is moved or made larger.
+        p.level = area?() == nil ? .floating : .statusBar
         fit(item, animated: wasVisible)
         p.makeKeyAndOrderFront(nil)
     }
@@ -114,10 +118,12 @@ final class LargeViewController: NSObject, NSWindowDelegate {
     private func fit(_ item: ClipItem, animated: Bool) {
         guard let p = panel, !keepsSize || !p.isVisible else { return }
         let screen = p.isVisible ? p.screen : NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
-        guard let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
-        let most = NSSize(width: area.width * 0.75, height: area.height * 0.75)
+        let free = area?()
+        guard let area = free ?? (screen ?? NSScreen.main)?.visibleFrame else { return }
+        let most = NSSize(width: area.width * 0.75, height: free == nil ? area.height * 0.75 : area.height)
         let picture = item.clip.clip.isImage ? model.node.blobData(for: item.id).flatMap(LoadedPicture.size) : nil
-        let content = LargeView.contentSize(item, picture: picture, most: NSSize(width: most.width, height: most.height - LargeView.chrome))
+        let content = LargeView.contentSize(item, picture: picture, preview: LinkPicture.of(item.clip, in: model),
+                                            most: NSSize(width: most.width, height: most.height - LargeView.chrome))
         let size = NSSize(width: min(max(content.width, Self.least.width), most.width),
                           height: min(max(content.height + LargeView.chrome, Self.least.height), most.height))
         let middle = p.isVisible ? NSPoint(x: p.frame.midX, y: p.frame.midY) : NSPoint(x: area.midX, y: area.midY)
@@ -145,9 +151,15 @@ final class LargeViewController: NSObject, NSWindowDelegate {
             case kVK_Escape, kVK_Space: close()
             case kVK_DownArrow: move(1)
             case kVK_UpArrow: move(-1)
-            case kVK_Return, kVK_ANSI_KeypadEnter: choose()
+            case kVK_RightArrow where history.isBar: move(1)
+            case kVK_LeftArrow where history.isBar: move(-1)
+            case kVK_Return, kVK_ANSI_KeypadEnter: choose(other: false)
             default: return false
             }
+            return true
+        }
+        if flags == .option, [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(e.keyCode)) {
+            choose(other: true)
             return true
         }
         guard flags == .command || flags == [.command, .shift] else { return false }
@@ -157,21 +169,23 @@ final class LargeViewController: NSObject, NSWindowDelegate {
         case "0": state.zoom.fit()
         case "w": close()
         // Selected text is copied by the text itself.
-        case "c" where (panel?.firstResponder as? NSTextView)?.selectedRange().length ?? 0 == 0: choose()
+        case "c" where (panel?.firstResponder as? NSTextView)?.selectedRange().length ?? 0 == 0: finish { $0.menu.copy($1) }
         default: return false
         }
         return true
     }
 
     /// Like choosing it in the history, which closes too.
-    private func choose() {
+    private func choose(other: Bool) { finish { $0.choose($1, other) } }
+
+    private func finish(_ take: (PanelActions, ClipItem) -> Void) {
         guard !model.locked, let item = state.item else { return }
         close()
-        actions.copy(item)
+        take(actions, item)
     }
 
     private func move(_ delta: Int) {
-        let list = items()
+        let list = history.flat(model)
         guard !model.locked, let shown = state.item, let i = list.firstIndex(where: { !Set($0.ids).isDisjoint(with: shown.ids) }) else { return }
         select(list, at: min(max(i + delta, 0), list.count - 1))
     }
@@ -185,7 +199,7 @@ final class LargeViewController: NSObject, NSWindowDelegate {
 
     /// The list has no place for an item that is gone. The first one that is older follows it.
     private func leave(_ gone: ClipItem) {
-        let list = items()
+        let list = history.flat(model)
         select(list, at: list.firstIndex { $0.clip.orderingTs <= gone.clip.orderingTs } ?? list.count - 1)
     }
 }
@@ -193,7 +207,7 @@ final class LargeViewController: NSObject, NSWindowDelegate {
 struct LargeView: View {
     let model: AppModel
     let state: LargeViewController.State
-    let actions: ClipMenuActions
+    let actions: PanelActions
     let close: () -> Void
     @State private var picture: LoadedPicture?
     @State private var isBroken = false
@@ -243,6 +257,11 @@ struct LargeView: View {
             }
             .lineLimit(1)
             Spacer(minLength: 8)
+            if !item.keywords.isEmpty {
+                HStack(spacing: 7) { KeywordLabels(words: item.keywords, count: item.keywords.count) }
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+            }
             if sc.clip.isSensitive { SensitiveCountdown(clip: sc, font: .system(size: 11.5)) }
             if item.pinned { Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(Brand.iris).accessibilityLabel(Text("Pinned")) }
         }
@@ -300,10 +319,20 @@ struct LargeView: View {
         isBroken = loaded == nil
     }
 
-    /// The title of the page and the whole address.
+    /// The picture and the title of the page, and the whole address.
     private func link(_ item: ClipItem) -> some View {
-        ScrollView {
+        let picture = LinkPicture.of(item.clip, in: model)
+        return ScrollView {
+            if let picture, picture.isWide {
+                Image(decorative: picture.image, scale: 1).resizable().scaledToFit()
+            }
             VStack(alignment: .leading, spacing: 10) {
+                if let picture, !picture.isWide {
+                    LinkPictureView(picture: picture, symbolSize: 26)
+                        .frame(width: 84, height: 84)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                }
                 if let title = item.clip.title {
                     Text(verbatim: title)
                         .font(.system(size: 19, weight: .semibold))
@@ -360,7 +389,7 @@ struct LargeView: View {
     }
 
     /// The size an item would like to have, without the caption and the footer.
-    static func contentSize(_ item: ClipItem, picture: CGSize?, most: NSSize) -> NSSize {
+    static func contentSize(_ item: ClipItem, picture: CGSize?, preview: LinkPicture.Shown?, most: NSSize) -> NSSize {
         let clip = item.clip.clip
         if let picture {
             let scale = min(1, most.width / picture.width, most.height / picture.height)
@@ -380,6 +409,11 @@ struct LargeView: View {
             let room = NSSize(width: width - 2 * textInset.width - 10, height: .greatestFiniteMagnitude)
             let height = reading(clip).boundingRect(with: room, options: [.usesLineFragmentOrigin, .usesFontLeading]).height
             return NSSize(width: width, height: height + 2 * textInset.height + 8)
+        }
+        if let preview {
+            guard preview.isWide else { return NSSize(width: 520, height: 260) }
+            let width = min(620, most.width)
+            return NSSize(width: width, height: width / preview.ratio + 120)
         }
         return NSSize(width: 520, height: 200)
     }
@@ -423,9 +457,10 @@ struct LargeView: View {
                     .accessibilityIdentifier("large.copyText")
                 qrButtons(item)
             }
-            Button("Copy", systemImage: "doc.on.doc") {
+            let pastes = actions.menu.pastesAsRule()
+            Button(pastes ? "Paste right away" : "Copy", systemImage: pastes ? "text.insert" : "doc.on.doc") {
                 close()
-                actions.copy(item)
+                actions.choose(item, NSEvent.modifierFlags.contains(.option))
             }
             .labelStyle(.titleAndIcon)
             .buttonStyle(.borderedProminent)
@@ -445,7 +480,7 @@ struct LargeView: View {
                 .accessibilityIdentifier("large.qrCopy")
             if let link = model.qrLink(item) {
                 let title = Text("Open \(link.host() ?? link.absoluteString) from the QR code")
-                Button { actions.open(link) } label: { Label { title } icon: { Image(systemName: "safari") } }
+                Button { actions.menu.open(link) } label: { Label { title } icon: { Image(systemName: "safari") } }
                     .help(title)
                     .fixedSize()
                     .accessibilityIdentifier("large.qrOpen")

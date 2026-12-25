@@ -40,8 +40,8 @@ final class AppSettings {
     /// "Keep text and links for" and "Keep images for" in days, 0 for ever (DESIGN.md §9.10).
     var retentionText: Int { didSet { defaults.set(retentionText, forKey: "retentionText") } }
     var retentionImages: Int { didSet { defaults.set(retentionImages, forKey: "retentionImages") } }
-    /// "Clear them from the clipboard too", "Show titles of links" and, on computers, "Remember which app it came from"
-    /// (DESIGN.md §9.18, §9.7, §9.6).
+    /// "Clear them from the clipboard too", "Show previews of links" and, on computers, "Remember which app it came from"
+    /// (DESIGN.md §9.18, §10.3, §9.6).
     var clearSensitive: Bool { didSet { defaults.set(clearSensitive, forKey: "clearSensitive") } }
     var linkTitles: Bool { didSet { defaults.set(linkTitles, forKey: "linkTitles") } }
     var rememberApp: Bool { didSet { defaults.set(rememberApp, forKey: "rememberApp") } }

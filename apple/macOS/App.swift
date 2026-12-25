@@ -30,8 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Development hooks (screenshots, local multi-instance tests):
-        //   NC_STATE_DIR, NC_PORT, NC_DEFAULTS_SUITE, NC_TICKET_FILE, NC_SHOW=panel|add|onboarding|settings:<page>
+        //   NC_STATE_DIR, NC_PORT, NC_DEFAULTS_SUITE, NC_TICKET_FILE, NC_SHOW=panel|add|onboarding|settings:<page>, NC_DARK=1|0
         let env = ProcessInfo.processInfo.environment
+        if let dark = env["NC_DARK"] { NSApp.appearance = NSAppearance(named: dark == "1" ? .darkAqua : .aqua) }
         let defaults = env["NC_DEFAULTS_SUITE"].flatMap { UserDefaults(suiteName: $0) } ?? .standard
         settings = AppSettings(defaults: defaults)
         macSettings = MacSettings(defaults: defaults)
@@ -77,10 +78,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         queue = PasteQueueController(model: model, monitor: monitor)
         queueCard = PasteQueueCard(model: model, controller: queue, settings: macSettings)
         shortcuts = Shortcuts(model: model, settings: settings, macSettings: macSettings)
-        windows = WindowManager(model: model, monitor: monitor, shortcuts: shortcuts)
+        windows = WindowManager(model: model, monitor: monitor, shortcuts: shortcuts, macSettings: macSettings)
         toast = ToastController(model: model)
         toast.isQuiet = { [weak self] in self?.queue.isOpen == true }
-        panel = HistoryPanelController(model: model, windows: windows, monitor: monitor, queue: queue, shortcuts: shortcuts)
+        panel = HistoryPanelController(model: model, windows: windows, queue: queue, shortcuts: shortcuts, settings: macSettings)
+        windows.openHistory = { [weak self] in self?.panel.show(anchor: nil) }
         status = StatusItemController(model: model, panel: panel, windows: windows, queue: queue, shortcuts: shortcuts)
         model.onReceive = { [weak self] sc in self?.toast.show(sc) }
         model.onShownTransfer = { [weak self] t in self?.toast.transfer(t) }
@@ -110,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MacSystem.watchBattery { node.setBattery(MacSystem.battery) }
         model.imageReader.active = true
         watchWindows()
+        finishSyllablesOnClicks()
         // Reconnect quickly after the Mac wakes up or the network changes.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -178,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "onboarding": windows.showOnboarding()
         default:
             if what.hasPrefix("settings") {
-                let page = SettingsPage(rawValue: String(what.dropFirst("settings:".count))) ?? .general
+                let page = SettingsPage(rawValue: String(what.dropFirst("settings:".count)))
                 windows.showSettings(page)
             }
         }
@@ -209,6 +212,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // While a sheet or an alert is open the system refuses to quit without asking anybody, and a restart fails as well.
             // Each of them can be cancelled at any time.
             window.preventsApplicationTerminationWhenModal = false
+        }
+    }
+
+    /// SwiftUI only hears of a syllable of Korean when it is finished. A click does that first, or a button like Save would leave it out, and the one
+    /// that empties a search field would leave it there.
+    private func finishSyllablesOnClicks() {
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            MainActor.assumeIsolated {
+                if let editor = event.window?.firstResponder as? NSTextView, editor.hasMarkedText(), !editor.bounds.contains(editor.convert(event.locationInWindow, from: nil)) {
+                    editor.finishSyllable()
+                }
+            }
+            return event
         }
     }
 
@@ -283,3 +299,10 @@ extension NSWindow {
     }
 }
 
+extension NSTextView {
+    /// What an input method is still putting together stays as it is.
+    func finishSyllable() {
+        inputContext?.discardMarkedText()
+        unmarkText()
+    }
+}

@@ -7,30 +7,6 @@ extension UTType {
     static let nearclipBackup = UTType(exportedAs: "studio.ivlis.nearclip.backup", conformingTo: .data)
 }
 
-/// "Back up…" and "Restore…" in the History settings (DESIGN.md §9.11).
-struct BackupSettings: View {
-    let model: AppModel
-
-    var body: some View {
-        Section {
-            Button("Back up…") { open(.backup) }
-                .disabled(model.items.isEmpty)
-                .accessibilityIdentifier("backup.create")
-                #if os(macOS)
-                .settingsDialogs(model)
-                #endif
-            Button("Restore…") { open(.chooseBackup) }
-                .accessibilityIdentifier("backup.restore")
-        } header: {
-            Text("Backup")
-        } footer: {
-            Text("Keeps history and pinned items in one file, locked with a password.")
-        }
-    }
-
-    private func open(_ dialog: SettingsDialog) { Task { if await model.confirmOwner() { model.settingsDialog = dialog } } }
-}
-
 /// What the sections of Settings open: for backups (DESIGN.md §9.11) and to choose the folder for received files (§9.13).
 enum SettingsDialog: Equatable {
     case backup, chooseBackup, chooseFolder

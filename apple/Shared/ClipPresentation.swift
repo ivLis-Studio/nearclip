@@ -66,6 +66,8 @@ struct ClipItem: Identifiable, Hashable {
     var pinned: Bool
     /// The folder of the pinned item (PROTOCOL.md §14.3).
     var folder: String?
+    /// Words the search finds it by (PROTOCOL.md §15.2): the ones of the copy where they were changed last.
+    var keywords: [String] = []
     var receipts: [String: StoredClip] = [:]
     var id: String { clip.id }
 }
@@ -168,6 +170,8 @@ struct SnippetEditor: View {
     /// Empty for none. `newFolder` is a name that is still being typed.
     @State private var folder = ""
     @State private var newFolder: String?
+    /// With commas between them.
+    @State private var keywords = ""
     @FocusState private var focused: Bool
     @FocusState private var naming: Bool
 
@@ -195,13 +199,22 @@ struct SnippetEditor: View {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
             SnippetTokenRow(text: $text)
             folderRow
+            HStack(spacing: 8) {
+                Label("Keywords", systemImage: "tag").foregroundStyle(.secondary).fixedSize()
+                Spacer(minLength: 8)
+                TextField("Keywords", text: $keywords, prompt: Text("Separate them with commas"))
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityIdentifier("snippet.keywords")
+            }
+            .font(.callout)
             HStack {
                 Spacer()
                 Button("Cancel", action: onClose)
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    let folder = newFolder ?? folder
-                    let saved = editing.map { model.editSnippet($0, text: trimmed, folder: folder) } ?? model.saveSnippet(trimmed, folder: folder)
+                    let folder = newFolder ?? folder, keywords = KeywordDraft.split(keywords)
+                    let saved = editing.map { model.editSnippet($0, text: trimmed, folder: folder, keywords: keywords) }
+                        ?? model.saveSnippet(trimmed, folder: folder, keywords: keywords)
                     if saved { onClose() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -214,6 +227,7 @@ struct SnippetEditor: View {
         .onAppear {
             text = editing?.clip.clip.text ?? ""
             folder = editing?.folder ?? ""
+            keywords = KeywordDraft.joined(editing?.keywords ?? [])
             focused = true
         }
     }
@@ -253,13 +267,16 @@ struct SnippetEditor: View {
 /// What a locked surface shows (DESIGN.md §7.3).
 struct LockedView: View {
     let model: AppModel
+    /// Side by side, where there is no room for one below the other.
+    var isLow = false
 
     var body: some View {
-        VStack(spacing: 14) {
+        let layout = isLow ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 14)), side: CGFloat = isLow ? 44 : 64
+        layout {
             Image("BrandMark")
                 .resizable()
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: side * 0.23, style: .continuous))
                 .accessibilityHidden(true)
             Text("Nearclip is locked")
                 .font(.headline)
@@ -438,166 +455,37 @@ struct RepairNote: View {
     }
 }
 
-/// "Detect sensitive info" (DESIGN.md §7.3).
-struct SensitiveToggle: View {
+struct LockAfterPicker: View {
     let model: AppModel
 
     var body: some View {
-        @Bindable var settings = model.settings
-        Toggle(isOn: $settings.detectSensitive) {
-            Text("Detect sensitive info")
-            Text("Card numbers, API keys and private keys you copy are hidden in history and deleted from every device after 10 minutes.")
+        Picker("Lock after", selection: Binding(get: { model.settings.lockAfter }, set: { model.settings.lockAfter = $0 })) {
+            Text("Immediately").tag(0)
+            Text("1 minute").tag(60)
+            Text("5 minutes").tag(300)
+            Text("15 minutes").tag(900)
+            Text("1 hour").tag(3600)
         }
-        .accessibilityIdentifier("settings.detectSensitive")
-        Toggle(isOn: $settings.clearSensitive) {
-            Text("Clear them from the clipboard too")
-            Text("3 minutes after copying, unless you copied something else.")
-        }
-        .disabled(!settings.detectSensitive)
-        .accessibilityIdentifier("settings.clearSensitive")
+        .accessibilityIdentifier("settings.lockAfter")
     }
 }
 
-/// "App lock" and "Lock after" (DESIGN.md §7.3).
-struct AppLockSettings: View {
+struct RetentionPicker: View {
     let model: AppModel
+    let isForImages: Bool
 
     var body: some View {
-        let available = model.lockAvailable
-        Toggle(isOn: Binding(get: { model.settings.appLock && available }, set: { model.setAppLock($0) })) {
-            Text("App lock")
-            Text(model.lockExplanation(available: available))
-        }
-        .disabled(!available)
-        .accessibilityIdentifier("settings.appLock")
-        if model.settings.appLock && available {
-            Picker("Lock after", selection: Binding(get: { model.settings.lockAfter }, set: { model.settings.lockAfter = $0 })) {
-                Text("Immediately").tag(0)
-                Text("1 minute").tag(60)
-                Text("5 minutes").tag(300)
-                Text("15 minutes").tag(900)
-                Text("1 hour").tag(3600)
-            }
-            .accessibilityIdentifier("settings.lockAfter")
-        }
-    }
-}
-
-/// "Send copied files" (computers) and "Receive copied files automatically" (PROTOCOL.md §12.7).
-struct CopiedFilesToggles: View {
-    let model: AppModel
-
-    var body: some View {
-        @Bindable var settings = model.settings
-        #if os(macOS)
-        Toggle(isOn: $settings.sendCopiedFiles) {
-            Text("Send copied files")
-            Text("Files you copy in Finder go to your other computers, up to 200 MB at a time.")
-        }
-        .accessibilityIdentifier("settings.sendCopiedFiles")
-        #endif
-        Toggle(isOn: Binding(get: { settings.receiveCopiedFiles }, set: { model.setReceiveCopiedFiles($0) })) {
-            Text("Receive copied files automatically")
-            #if os(macOS)
-            Text("Files copied on another computer arrive ready to paste.")
-            #else
-            Text("Files copied on a computer arrive here automatically.")
-            #endif
-        }
-        .accessibilityIdentifier("settings.receiveCopiedFiles")
-    }
-}
-
-/// "Open links from my devices", "Remove location from photos" and "Remove tracking from links" (DESIGN.md §8.8).
-struct LinkAndPhotoToggles: View {
-    let model: AppModel
-
-    var body: some View {
-        @Bindable var settings = model.settings
-        Toggle(isOn: Binding(get: { settings.openLinks }, set: { model.setOpenLinks($0) })) {
-            Text("Open links from my devices")
-            Text("Only when you choose “Open on…” on another device.")
-        }
-        .accessibilityIdentifier("settings.openLinks")
-        Toggle(isOn: Binding(get: { settings.removePhotoLocation }, set: { model.setRemovePhotoLocation($0) })) {
-            Text("Remove location from photos")
-            Text("Copied photos reach your other devices without the place they were taken. Files stay unchanged.")
-        }
-        .accessibilityIdentifier("settings.removePhotoLocation")
-        Toggle(isOn: $settings.cleanLinks) {
-            Text("Remove tracking from links")
-            Text("Links you copy here reach your other devices without parts like utm_source or fbclid.")
-        }
-        .accessibilityIdentifier("settings.cleanLinks")
-    }
-}
-
-/// "Search text in images" (DESIGN.md §8.6).
-struct ImageSearchToggle: View {
-    let model: AppModel
-
-    var body: some View {
-        Toggle(isOn: Binding(get: { model.settings.searchImages }, set: { model.setSearchImages($0) })) {
-            Text("Search text in images")
-            Text("Reads the text in copied images on your devices. Nothing is uploaded.")
-        }
-        .accessibilityIdentifier("settings.searchImages")
-    }
-}
-
-/// "Show titles of links" and, on computers, "Remember which app it came from" (DESIGN.md §9.7, §9.6).
-struct LinkTitleAndAppToggles: View {
-    let model: AppModel
-
-    var body: some View {
-        @Bindable var settings = model.settings
-        Toggle(isOn: $settings.linkTitles) {
-            Text("Show titles of links")
-            Text("When you copy a link on this device, Nearclip opens the page once to read its title. Sign-in links and others that may work only once are left alone.")
-        }
-        .accessibilityIdentifier("settings.linkTitles")
-        #if os(macOS)
-        Toggle(isOn: $settings.rememberApp) {
-            Text("Remember which app it came from")
-            Text("History shows it next to the device. Your other devices see it too.")
-        }
-        .accessibilityIdentifier("settings.rememberApp")
-        #endif
-    }
-}
-
-/// "Keep text and links for" and "Keep images for" (DESIGN.md §9.10).
-struct RetentionPickers: View {
-    let model: AppModel
-
-    var body: some View {
-        picker("Keep text and links for", model.settings.retentionText) { model.setRetention(text: $0) }
-            .accessibilityIdentifier("settings.retentionText")
-        picker("Keep images for", model.settings.retentionImages) { model.setRetention(images: $0) }
-            .accessibilityIdentifier("settings.retentionImages")
-    }
-
-    private func picker(_ title: LocalizedStringKey, _ days: Int, set: @escaping (Int) -> Void) -> some View {
-        Picker(title, selection: Binding(get: { days }, set: set)) {
+        Picker(isForImages ? "Keep images for" : "Keep text and links for", selection: Binding {
+            isForImages ? model.settings.retentionImages : model.settings.retentionText
+        } set: { days in
+            if isForImages { model.setRetention(images: days) } else { model.setRetention(text: days) }
+        }) {
             Text("1 day").tag(1)
             Text("7 days").tag(7)
             Text("30 days").tag(30)
             Text("Forever").tag(0)
         }
-    }
-}
-
-/// "Hide Nearclip in screen sharing" (DESIGN.md §8.8).
-struct HideInCaptureToggle: View {
-    let model: AppModel
-
-    var body: some View {
-        @Bindable var settings = model.settings
-        Toggle(isOn: $settings.hideInCapture) {
-            Text("Hide Nearclip in screen sharing")
-            Text("Your clips don’t show up in calls, recordings or screenshots.")
-        }
-        .accessibilityIdentifier("settings.hideInCapture")
+        .accessibilityIdentifier(isForImages ? "settings.retentionImages" : "settings.retentionText")
     }
 }
 
@@ -764,4 +652,3 @@ enum Format {
         return String(code.prefix(3)) + " " + String(code.suffix(3))
     }
 }
-

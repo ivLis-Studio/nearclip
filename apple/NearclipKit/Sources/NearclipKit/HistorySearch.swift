@@ -39,7 +39,7 @@ public struct HistorySearch: Sendable {
     }
 
     /// Whether a keyword is one of those that were looked for.
-    public func finds(keyword: String) -> Bool { whole.begins(keyword) || tags.contains { $0.found(in: keyword) != nil } }
+    public func finds(keyword: String) -> Bool { !isEmpty && (whole.begins(keyword) || tags.contains { $0.found(in: keyword) != nil }) }
 
     /// The first piece of a text that one of the words stands for, and the text it is in: the same one, with composed characters.
     public func found(in text: String) -> (text: String, range: Range<String.Index>)? { words.lazy.compactMap { $0.found(in: text) }.first }

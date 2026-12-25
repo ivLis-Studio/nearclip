@@ -77,14 +77,17 @@ enum MacSystem {
 
     static var isAccessibilityTrusted: Bool { AXIsProcessTrusted() }
 
-    /// Whether Nearclip may press ⌘V in another app. The Mac App Store build is sandboxed and cannot.
-    static var canPaste: Bool {
+    /// Whether this edition presses ⌘V in other apps. The Mac App Store build is sandboxed and does not.
+    static var offersPaste: Bool {
         #if APPSTORE
         return false
         #else
-        return isAccessibilityTrusted
+        return true
         #endif
     }
+
+    /// Whether it may do so now.
+    static var canPaste: Bool { offersPaste && (isAccessibilityTrusted || CGPreflightPostEventAccess()) }
 
     static func requestAccessibility() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String

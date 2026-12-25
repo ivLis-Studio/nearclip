@@ -232,6 +232,14 @@ def picture(name, **what):
     return path
 
 
+def page_picture(title):
+    """The picture of a page as the devices keep it, for a command of a peer."""
+    png = picture("Page", width=640, height=336, lines=[title])
+    jpeg = png.with_suffix(".jpg")
+    subprocess.run(["sips", "-s", "format", "jpeg", str(png), "--out", str(jpeg)], check=True, timeout=30, capture_output=True)
+    return base64.b64encode(jpeg.read_bytes()).decode()
+
+
 class Reader:
     """A program that reads the clipboard every time it changes, as clipboard managers do."""
 
@@ -303,6 +311,13 @@ class TextEdit(Document):
         area = wait("text area", self.area)
         click([area.left + 60, area.top + area.height / 2])
         keys("cmd+down")
+
+    def spread(self):
+        """Over nearly the whole screen, also below the history along its lower edge."""
+        window = next(e for e in desktop.elements(self.pid) if e.role == "Window")
+        desktop("set", n=window.n, attribute="AXPosition", to=[140, 40])
+        desktop("set", n=window.n, attribute="AXSize", to=[1000, desktop("state")["screen"][1] - 50])
+        self.focus()
 
     def copy(self, line):
         """Selects one of its lines and copies it."""
@@ -586,7 +601,7 @@ class App:
         if ON_RUNNER:
             subprocess.run(["osascript", "-e", f'tell application "System Events" to tell appearance preferences to set dark mode to {str(dark).lower()}'], check=True, timeout=30)
         else:
-            arguments += ["-AppleInterfaceStyle", "Dark"] if dark else ["-NSRequiresAquaSystemAppearance", "YES"]
+            env["NC_DARK"] = "1" if dark else "0"
         if trusted:
             with open(self.log, "a") as log:
                 # With the priorities of an app: what a shell starts gets its timers late.
@@ -705,6 +720,15 @@ class App:
         """Clicks the button with this text."""
         self.click(self.expect(name=self.text(key, *arguments), role="Button"))
 
+    def set(self, **settings):
+        """Changes stored settings for the next start. None: as if they had never been touched."""
+        for key, value in settings.items():
+            if value is None:
+                subprocess.run(["defaults", "delete", self.suite, key], capture_output=True, timeout=20)
+            else:
+                kind = "-bool" if isinstance(value, bool) else "-string"
+                subprocess.run(["defaults", "write", self.suite, key, kind, str(value).lower() if kind == "-bool" else value], check=True, timeout=20)
+
     def shot(self, name, *windows):
         """Pictures of these windows, or of all it shows, each without what is behind it."""
         still = self.still()
@@ -771,8 +795,12 @@ class App:
     def history(self):
         """Opens it with its shortcut."""
         keys("ctrl+cmd+v")
-        wait("cursor in the search", lambda: any(e.role == "TextField" and e.focused for e in self.elements()))
+        self.typing_in("history.search")
         return self.window(holding="history.scope")
+
+    def typing_in(self, id):
+        """Waits for the cursor in this field."""
+        wait(f"cursor in {id}", lambda: any(e.id == id and e.focused for e in self.elements()))
 
     def rows(self):
         """The items of the history that are in view."""
@@ -785,6 +813,10 @@ class App:
     def lost(self, text):
         """The history no longer has this item."""
         wait(f"history without '{text}'", lambda: self.find("history.scope") and not any(e.name.startswith(text) for e in self.rows()))
+
+    def clip_card(self, text):
+        """The card of an item in the row along the bottom of the screen. It begins with where the item is from."""
+        return wait(f"card with '{text}'", lambda: next((e for e in self.elements() if e.id == "history.card" and text in e.name), None))
 
     # The card for pasting in order
 
@@ -1485,6 +1517,280 @@ def icon(run):
     app.gone(card)
 
 
+def choosing(run, trusted):
+    """What a chosen item does. At first it is copied, and with ⌥ it is pasted right away. With the other choice in the settings it is the other way round. Without the
+    permission it is only copied, and the history and the settings say how to go on."""
+    app, phone, suffix = run.app, run.phone, "" if trusted else "-not-allowed"
+    for pastes in (False, True):
+        if pastes:
+            app.start(show="settings:window", trusted=trusted)
+            window = app.window(app.text("Nearclip Settings"))
+            assert not app.find("settings.permission")
+            app.click("settings.choose.paste")
+            app.saying("%@ only copies, just that once.", "⌥↩")
+            if not trusted:
+                app.saying("macOS has to allow this once")
+            else:
+                assert not app.find("settings.permission"), "the settings ask for a permission that is there"
+            park()
+            app.shot(f"settings-choose{suffix}", window)
+        app = run.begin(trusted=trusted)
+        run.receive(phone, "Chosen")
+        with TextEdit() as notes:
+            def written(text):
+                wait(f"'{text}' in TextEdit", lambda: notes.written() == text)
+            history = app.history()
+            app.row("Chosen")
+            keys("return" if pastes else "opt+return")
+            if trusted:
+                written("Chosen")
+                app.gone(history, 2)
+                keys("return")
+                app.history()
+                app.row("Chosen")
+                # The program in front has the keys again at once.
+                keys("opt+return" if pastes else "return", "cmd+v", gap=0.05)
+                written("Chosen\nChosen")
+            else:
+                app.saying("Copied. Press %@ to paste.", "⌘V")
+                app.shot(f"choose-{'rule' if pastes else 'once'}{suffix}", history)
+                keys("cmd+v")
+                written("Chosen")
+            app.gone(history)
+    app.stop()
+    app.set(pasteAfterChoosing=None)
+
+
+def keywords(run):
+    """Keywords: ended by Return, by a comma and by closing the editor. The search finds the item by them, the phone gets them, and its own change shows here."""
+    app, phone, account = run.begin(), run.phone, "110-234-567890"
+    run.receive(phone, "Something else")
+    run.receive(phone, account)
+    clip = next(clip["id"] for clip in history_ids(phone) if clip.get("text") == account)
+
+    def sent(*words):
+        phone.expect(f"keywords {words}", lambda e: e.get("ev") == "keywords" and e["id"] == clip and e["words"] == list(words))
+    history = app.history()
+    app.row(account)
+    phone.mark()
+    keys("cmd+k")
+    app.typing_in("keywords.field")
+    app.saying("Search finds the item by these words too, on all your devices. It gets pinned so that it isn’t deleted over time.")
+    desktop("type", text="Rent")
+    keys("return")
+    app.expect(name=app.text("Remove keyword %@", "Rent"))
+    desktop("type", text="Landlord,Bank")
+    app.expect(name=app.text("Remove keyword %@", "Landlord"))
+    park()
+    app.shot("keywords-editor", history)
+    keys("esc")
+    sent("Rent", "Landlord", "Bank")
+    assert app.shows(history), "the history closed with the editor"
+    app.typing_in("history.search")
+    wait("keywords in the row", lambda: "#Rent" in app.row(account).name)
+    assert next(c for c in history_ids(phone) if c["id"] == clip).get("pinned"), "it is not pinned"
+    app.shot("keywords-row", history)
+    desktop("type", text="ban")
+    wait("the account alone", lambda: [e.name.startswith(account) for e in app.rows()] == [True])
+    assert "#Bank" in app.row(account).name, f"the row does not say why it was found: {app.row(account)}"
+    app.shot("keywords-search", history)
+    keys("esc")
+    app.row("Something else")
+    phone.send(cmd="keywords", ids=[clip], words=["Wohnung"])
+    wait("the keyword of the phone", lambda: "#Wohnung" in app.row(account).name)
+    # Backspace in the empty field takes the last one away, and Return closes the editor.
+    app.menu(app.row(account))
+    app.choose(app.text("Edit keywords…"))
+    app.typing_in("keywords.field")
+    phone.mark()
+    keys("delete")
+    sent()
+    keys("return")
+    app.typing_in("history.search")
+    keys("esc")
+    app.gone(history)
+
+
+def korean(run):
+    """The search counts a syllable that is still being put together, and Return right behind it chooses what it found."""
+    app, phone, account = run.begin(), run.phone, "국민은행 000-00-000000"
+    for text in (account, "가을 모임 장소"):
+        run.receive(phone, text)
+    history = app.history()
+    before = desktop("input", id="com.apple.inputmethod.Korean.2SetKorean")
+    assert before, "the system does not turn the Korean input method on"
+    try:
+        time.sleep(0.5)
+        keys("r")
+        time.sleep(0.4)
+        # "구" is on its way to "국".
+        keys("n")
+        wait("the account alone", lambda: [e.name.startswith(account) for e in app.rows()] == [True])
+        app.shot("korean-search", history)
+        keys("r", "return", gap=0.03)
+        wait("the account on the clipboard", lambda: desktop.text() == account)
+        app.gone(history)
+    finally:
+        desktop("input", id=before)
+
+
+def bottom(run):
+    """The history along the bottom of the screen, over a program that keeps the front: chosen in the settings, worked with keys and the mouse, and made smaller at its edge."""
+    app, phone = run.app, run.phone
+    app.start(show="settings:window")
+    window = app.window(app.text("Nearclip Settings"))
+    app.click("settings.look.bar")
+    park()
+    app.shot("settings-bottom", window)
+    app.click("settings.try")
+    row = app.window(holding="history.scope")
+    width, height = desktop("state")["screen"]
+    assert [row.left, row.width, row.top + row.height] == [0, width, height], f"the row is at {row}"
+    keys("esc")
+    app.gone(row)
+    # It is remembered.
+    app = run.begin()
+    phone.send(cmd="snippet", text="Kind regards")
+    snippet = phone.expect("snippet", named("snippet"))["id"]
+    phone.send(cmd="folder", ids=[snippet], name="Work")
+    for text in ("Third", "Second", "First"):
+        run.receive(phone, text)
+    with TextEdit() as notes:
+        notes.spread()
+
+        def written(text):
+            wait(f"'{text}' in TextEdit", lambda: notes.written() == text)
+
+        def open_row():
+            row = app.history()
+            app.clip_card("First")
+            app.still()
+            return row
+        row = open_row()
+        run.screen("bottom")
+        assert notes.in_front, "the row took the front"
+        # The program in front has the keys while the card still says what was copied.
+        keys("cmd+2", "cmd+v", gap=0.03)
+        written("Second")
+        app.gone(row)
+        open_row()
+        keys("right", "right", "opt+return")
+        written("SecondThird")
+        app.gone(row, 2)
+        desktop("type", text="!")
+        written("SecondThird!")
+
+        # Above the row its window is still there, but nothing of it shows.
+        row = open_row()
+        click([600, row.top + 30])
+        app.gone(row)
+        assert notes.in_front
+        keys("cmd+a", "delete")
+
+        # Onto a folder, which pins the card there, and into the text below the row.
+        open_row()
+        folder, phone_folder = app.expect("history.folder"), named("folder", name="Work")
+        phone.mark()
+        desktop("drag", at=app.clip_card("Second").center, to=folder.center)
+        phone.expect("the folder of the card", phone_folder)
+        app.saying("Pinned in %@", "Work")
+        run.screen("bottom-dropped")
+        card = app.clip_card("First").center
+        desktop("drag", at=card, way=[[700, height - 520], [600, height - 100]])
+        written("First")
+        app.gone(row)
+        assert notes.in_front
+
+        # The filters and folders in one line with the keys, and what opens in the row.
+        row = open_row()
+        keys("cmd+right")
+        wait("the filter for texts", lambda: app.expect(name=app.text("Text"), role="Button").selected)
+        keys(*["cmd+right"] * 4)
+        wait("the folder", lambda: app.expect("history.folder").selected)
+        app.clip_card("Kind regards")
+        app.shot("bottom-folder", row)
+        keys("cmd+k")
+        app.typing_in("keywords.field")
+        app.shot("bottom-keywords", row)
+        keys("esc")
+        app.typing_in("history.search")
+        app.press("Pinned")
+        app.click("history.newSnippet")
+        app.expect("snippet.save")
+        run.screen("bottom-snippet")
+        keys("esc")
+        app.typing_in("history.search")
+        keys("space")
+        view = app.window(app.text("View larger"))
+        app.still()
+        run.screen("bottom-large")
+        assert view.top + view.height < app.expect("history.search").top, f"the large view covers the row: {view}"
+        keys("esc")
+        app.gone(view)
+        assert app.shows(row), "the row closed with the large view"
+
+        # The edge.
+        app.press("All")
+        tall, edge = app.clip_card("First").height, [width / 2, app.expect("history.search").top - 18]
+        desktop("drag", at=edge, to=[edge[0], edge[1] - 60])
+        wait("higher cards", lambda: app.clip_card("First").height > tall + 40)
+        edge[1] -= 60
+        desktop("drag", at=edge, to=[edge[0], height - 120])
+        wait("cards of one line", lambda: app.clip_card("First").height < 70)
+        park()
+        app.shot("bottom-small", row)
+        app.press("Larger cards")
+        wait("large cards", lambda: app.clip_card("First").height > tall)
+        # Again with the other choice: the popup is as it was.
+        keys("esc")
+        app.gone(row)
+    app.stop()
+    app.set(look=None, barHeight=None, smallCards=None)
+
+
+def finding(run):
+    """The search of the settings: a setting by another word for it. Its page opens at the row."""
+    app = run.app
+    app.start(show="settings:general")
+    window = app.window(app.text("Nearclip Settings"))
+    app.click("settings.search")
+    desktop("type", text="restore")
+    wait("the setting", lambda: [e.name for e in app.elements() if e.id == "settings.result"] == [f"{app.text('Backup')}, {app.text('Storage and backup')}"])
+    app.shot("settings-found", window)
+    keys("return")
+    app.expect("backup.restore")
+    app.shot("settings-shining", window)
+    app.click("settings.search")
+    desktop("type", text="xyzzy")
+    app.saying("No setting found for “%@”", "xyzzy")
+
+
+def previews(run):
+    """A link that is copied here gets the title and the picture of its page, and the phone gets both. Without the setting no page is opened."""
+    app, phone = run.app, run.phone
+    for is_on, link in ((False, "https://example.com/"), (True, "https://ivlis-studio.github.io/nearclip/")):
+        app.stop()
+        app.set(linkTitles=is_on)
+        app = run.begin()
+        phone.mark()
+        desktop("copy", text=link)
+        clip = phone.expect("the link", is_clip(text=link))["id"]
+        if is_on:
+            title = phone.expect("title", named("title", id=clip), timeout=40)["title"]
+            phone.expect("picture", named("link_picture", id=clip), timeout=40)
+            history = app.history()
+            app.row(title)
+            app.shot("preview", history)
+            keys("space")
+            app.window(app.text("View larger"))
+            app.shot("preview-large", app.still()[0])
+        else:
+            time.sleep(4)
+            assert not any(e.get("ev") in ("title", "link_picture") for e in phone.events[phone.cursor:]), "a page was opened"
+    app.stop()
+    app.set(linkTitles=None)
+
+
 def quitting(run):
     """Quitting makes a deletion final and ends a list, and a sheet does not hold it up. Afterwards everything is as it should be."""
     def quit_from_menu():
@@ -1524,7 +1830,7 @@ def quitting(run):
     app.history()
     for text in PERSON:
         app.row(text)
-    app.start(show="settings:history")
+    app.start(show="settings:keeping")
     # It can be further down than the window shows.
     desktop("act", n=app.expect("backup.create").n, action="AXPress")
     app.expect("backup.password")
@@ -1800,14 +2106,16 @@ def no_crashes(run):
 SAMPLES = {
     "en": {"person": ("Jordan Lee", "+1 415 555 0132", "1 Ferry Building, San Francisco"),
            "notes": ("The address has changed, please use the new one.", "The train is late, please start without me."),
-           "replies": ("Thanks, I’ll get back to you soon.", "Kind regards, Jordan"), "mail": "jordan@example.com", "folders": ("Work", "Family and friends"),
+           "replies": ("Thanks, I’ll get back to you soon.", "Kind regards, Jordan"),
+           "mail": "jordan@example.com", "folders": ("Work", "Family and friends"), "keywords": ("Address", "Newsletter", "Invoices"),
            "link": "https://en.wikipedia.org/wiki/Clipboard_(computing)", "title": "Clipboard (computing) - Wikipedia",
            "long": ("Meeting on Thursday", "", "1. Which rooms are free in March?", "2. Anna sends the offer to the printer.",
                     "3. The new address goes on the invoice, the website and the letterhead.", "", "We meet again next Thursday at ten."),
            "invoice": ("Invoice 2027-118", "Garden chairs, 4 pieces", "Total 348.50 EUR")},
     "ko": {"person": ("홍길동", "010-1234-5678", "서울특별시 중구 세종대로 110"),
            "notes": ("주소가 바뀌었어요. 새 주소로 보내 주세요.", "기차가 늦어요. 먼저 시작해 주세요."),
-           "replies": ("안녕하세요, 곧 연락드릴게요.", "감사합니다. 홍길동 드림"), "mail": "hong@example.com", "folders": ("업무", "가족과 친구"),
+           "replies": ("안녕하세요, 곧 연락드릴게요.", "감사합니다. 홍길동 드림"),
+           "mail": "hong@example.com", "folders": ("업무", "가족과 친구"), "keywords": ("메일", "뉴스레터", "청구서"),
            "link": "https://ko.wikipedia.org/wiki/클립보드", "title": "클립보드 - 위키백과",
            "long": ("목요일 회의", "", "1. 3월에 비어 있는 회의실을 확인하기", "2. 지은 님이 인쇄소에 견적서를 보내기", "3. 청구서와 웹사이트, 편지지에 새 주소를 넣기", "",
                     "다음 회의는 다음 주 목요일 열 시예요."),
@@ -1842,6 +2150,7 @@ def settle_in(run, language):
     send(laptop, cmd="send_text", text=samples["link"], app="Safari")
     link = next(clip["id"] for clip in history_ids(laptop) if clip.get("text") == samples["link"])
     send(laptop, cmd="title", id=link, title=samples["title"])
+    send(laptop, cmd="link_picture", id=link, data=page_picture(samples["title"].split(" - ")[0]))
     for text in reversed(samples["person"]):
         send(phone, cmd="send_text", text=text)
     snippets = {}
@@ -1852,10 +2161,11 @@ def settle_in(run, language):
     work, family = samples["folders"]
     send(phone, cmd="folder", ids=[snippets[text] for text in samples["replies"]], name=work)
     send(phone, cmd="folder", ids=[snippets[samples["mail"]]], name=family)
+    send(phone, cmd="keywords", ids=[snippets[samples["mail"]]], words=samples["keywords"])
 
 
 def look(run, language, dark):
-    """What is new in 1.7, in this language and appearance, for a person to look at afterwards."""
+    """What is new in 1.7 and 1.8, in this language and appearance, for a person to look at afterwards."""
     if language not in run.shown:
         settle_in(run, language)
     app, *devices = run.shown[language]
@@ -1915,6 +2225,11 @@ def look(run, language, dark):
     reply = samples["replies"][0]
     app.row(reply)
     shot("folders", history)
+    app.menu(app.row(samples["mail"]))
+    app.choose(app.text("Edit keywords…"))
+    app.expect("keywords.field")
+    shot("keywords", history)
+    app.click("keywords.done")
     app.click("folder.header")
     shot("folder-closed", history)
     app.click("folder.header")
@@ -2004,15 +2319,49 @@ def look(run, language, dark):
     app.choose(app.text("Paste in order"))
     shot("queue-empty", app.card())
     app.click("queue.close")
-    start("settings:general")
+
+    # The history along the bottom of the screen.
+    app.stop()
+    app.set(look="bar")
+    start("panel-centered")
+    row = app.window(holding="history.scope")
+    app.clip_card(name)
+    shot("bottom", row)
+    run.screen(f"{prefix}-bottom-screen")
+    app.press("Pinned")
+    app.clip_card(samples["mail"])
+    shot("bottom-pinned", row)
+    app.menu(app.clip_card(samples["mail"]))
+    app.choose(app.text("Edit keywords…"))
+    app.expect("keywords.field")
+    shot("bottom-keywords", row)
+    app.click("keywords.done")
+    app.click("history.newSnippet")
+    app.expect("snippet.save")
+    shot("bottom-snippet", row)
+    app.press("Cancel")
+    app.press("Links")
+    app.menu(app.clip_card(samples["title"]))
+    app.choose(app.text("View larger"))
+    view = app.window(app.text("View larger"))
+    run.screen(f"{prefix}-bottom-large-screen")
+    app.click(next(e for e in app.elements() if e.kind == "CloseButton"))
+    app.gone(view)
+    app.press("All")
+    app.press("Smaller cards")
+    app.clip_card(name)
+    shot("bottom-small", row)
+    app.stop()
+    app.set(look=None, smallCards=None)
+    start("settings:devices")
     settings(run, app, prefix)
 
 
 def settings(run, app, prefix):
-    """Every page of the settings from top to bottom, and the sheets with what is new."""
+    """Every page of the settings from top to bottom, what its search finds, and the sheets."""
     window = app.window(app.text("Nearclip Settings"))
     tall = next(e for e in app.elements() if e.depth == 1 and e.role == "Window")
-    desktop("set", n=tall.n, attribute="AXSize", to=[760, desktop("state")["screen"][1] - 110])
+    desktop("set", n=tall.n, attribute="AXSize", to=[900, desktop("state")["screen"][1] - 110])
 
     def sheet(title, opened, *closing):
         """A picture of the sheet that opened, once this control is there. Clicks on the others end it."""
@@ -2022,13 +2371,13 @@ def settings(run, app, prefix):
         for control in closing:
             app.click(control)
         app.gone(front)
-    for n, (page, control) in enumerate((("general", "settings.filesFolder"), ("devices", "devices.check"), ("privacy", "settings.detectSensitive"),
-                                         ("history", "backup.create"), ("about", None))):
-        desktop("set", n=[e for e in app.elements() if e.role == "Row"][n].n, attribute="AXSelected", to=True)
+    for page, control in (("devices", "devices.check"), ("window", "settings.look.bar"), ("exchange", "settings.filesFolder"), ("keeping", "backup.create"),
+                          ("privacy", "settings.detectSensitive"), ("keys", None), ("general", "settings.shareMenu")):
+        app.click("settings.page." + page)
         if control:
             app.expect(control)
         else:
-            app.saying("Open-source licenses…")
+            app.saying("In the history window")
         # The page takes the whole window, so its scroll bar is the last one.
         bars = [e for e in app.elements() if e.role in ("ScrollBar", "ValueIndicator") and e.height > e.width]
         count = math.ceil(bars[-2].height / bars[-1].height - 0.1) if len(bars) > 1 else 1
@@ -2036,7 +2385,7 @@ def settings(run, app, prefix):
             if count > 1:
                 desktop("set", n=bars[-2].n, attribute="AXValue", to=part / (count - 1))
             app.shot(f"{prefix}-settings-{page}{f'-{part + 1}' if part else ''}", window)
-        if page == "general":
+        if page == "window":
             run.screen(f"{prefix}-settings-screen")
         elif page == "devices":
             app.click("devices.ownRule")
@@ -2047,7 +2396,7 @@ def settings(run, app, prefix):
             sheet("rules-device", "policy.done", "policy.done")
             app.click("devices.check")
             sheet("check", "check.ok", "check.done")
-        elif page == "history":
+        elif page == "keeping":
             app.click("backup.create")
             sheet("backup", "backup.password", "backup.cancel")
 
@@ -2095,6 +2444,8 @@ STEPS = {
     "reading": lambda run: reading(run, True), "reading-untrusted": lambda run: reading(run, False),
     "shortcuts": lambda run: shortcuts(run, True), "shortcuts-untrusted": lambda run: shortcuts(run, False),
     "viewing": viewing, "undoing": undoing, "keyboard": keyboard, "icon": icon, "quitting": quitting,
+    "choosing": lambda run: choosing(run, True), "choosing-untrusted": lambda run: choosing(run, False),
+    "keywords": keywords, "korean": korean, "bottom": bottom, "finding": finding, "previews": previews,
     "sharing": sharing, "sharing-alone": sharing_alone, "sharing-often": sharing_often, "services": services,
     "sharing-lost": sharing_lost,
     # While these wait for the clipboard to be cleared, the looks have one of their own.

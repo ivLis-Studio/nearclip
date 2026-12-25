@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run the simulator onboarding/pair/send UI flow against a real localhost peer."""
-import argparse, os, shlex, subprocess, sys, tempfile, threading, time, uuid
+import argparse, base64, os, shlex, subprocess, sys, tempfile, threading, time, uuid
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
@@ -24,8 +24,8 @@ else:
     print('Using headless CoreSimulator; this toolchain has no Simulator.app',flush=True)
 subprocess.run(['xcrun','simctl','bootstatus',args.sim,'-b'],check=True,timeout=600)
 subprocess.run(['xcrun','simctl','install',args.sim,target+'/Build/Products/Debug-iphonesimulator/NearclipShareHarness.app'],check=True)
-# testWhatIsNewIn17: a picture of a QR code, and a backup of a computer that is not in the group.
-qr=os.path.join(tempfile.mkdtemp(),'qr.png')
+# testWhatIsNewIn17: a picture of a QR code, and a backup of a computer that is not in the group. testWhatIsNewIn18: the picture of a page.
+qr=os.path.join(tempfile.mkdtemp(),'qr.png');page_picture=os.path.join(tempfile.mkdtemp(),'page.jpg')
 subprocess.run(['xcrun','swift','-'],input='''
 import AppKit
 import CoreImage
@@ -33,7 +33,14 @@ let filter = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Da
 let code = filter.outputImage!.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
 let sheet = code.composited(over: CIImage(color: .white).cropped(to: code.extent.insetBy(dx: -60, dy: -60)))
 try NSBitmapImageRep(ciImage: sheet).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "%s"))
-'''%qr,text=True,check=True,timeout=120)
+let page = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 336, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: page)
+NSGradient(colors: [.systemOrange, .systemPink, .systemIndigo])!.draw(in: NSRect(x: 0, y: 0, width: 640, height: 336), angle: 90)
+NSColor.systemYellow.setFill()
+NSBezierPath(ovalIn: NSRect(x: 420, y: 60, width: 120, height: 120)).fill()
+"LISBON".draw(at: NSPoint(x: 40, y: 40), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 72), .foregroundColor: NSColor.white])
+try page.representation(using: .jpeg, properties: [.compressionFactor: 0.8])!.write(to: URL(fileURLWithPath: "%s"))
+'''%(qr,page_picture),text=True,check=True,timeout=120)
 backup=os.path.join(tempfile.mkdtemp(),'Old computer.nearclip')
 old=Peer('swift',shlex.quote(str(cli))+' --platform win','Old computer')
 try:
@@ -84,6 +91,20 @@ try:
         wish=asked('testWhatIsNewIn17 file')
         if wish:peer.send(cmd='send_file',path=letter,peer=wish['src'])
     threading.Thread(target=seventeen,daemon=True).start()
+    # testWhatIsNewIn18 asks in the same way.
+    account,trip='110-234-567890','https://example.com/lisbon'
+    def eighteen():
+        if not asked('testWhatIsNewIn18'):return
+        peer.send(cmd='send_text',text=trip)
+        peer.send(cmd='send_text',text=account)
+        while not {account,trip}<=clip_ids.keys():
+            before=len(peer.events);peer.send(cmd='list');time.sleep(.5)
+            for e in peer.events[before:]:
+                if e.get('ev')=='history':clip_ids.update((c['text'],c['id']) for c in e['clips'] if c.get('text'))
+        peer.send(cmd='title',id=clip_ids[trip],title='Three Days in Lisbon')
+        peer.send(cmd='link_picture',id=clip_ids[trip],data=base64.b64encode(Path(page_picture).read_bytes()).decode())
+        peer.send(cmd='keywords',ids=[clip_ids[trip]],words=['Holidays'])
+    threading.Thread(target=eighteen,daemon=True).start()
     # A ticket is good for ten minutes, and a busy runner can need longer until the app is there. The test reads the newest one from this file.
     link_file=Path(tempfile.mkdtemp(dir='/tmp'),'link.txt')
     def paired():return any(e.get('ev')=='paired' for e in list(peer.events))
@@ -113,10 +134,11 @@ try:
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testPhoneFeatures',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testShareFromNativeHost',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn17',
+        '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn18',
         '-parallel-testing-enabled','NO','-maximum-concurrent-test-simulator-destinations','1',
         '-test-timeouts-enabled','YES','-default-test-execution-time-allowance','300','-maximum-test-execution-time-allowance','600',
         'CODE_SIGNING_ALLOWED=YES','CODE_SIGN_IDENTITY=-']
-    subprocess.run(command,env=env,check=True,timeout=1800)
+    subprocess.run(command,env=env,check=True,timeout=2400)
     peer.expect('pairing test clip from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')=='Hello from Nearclip! This is a test clip.',timeout=15)
     peer.expect('text sent from the simulator',lambda e:e.get('ev')=='clip' and e.get('text')==message,timeout=15)
     peer.expect('items copied together',lambda e:e.get('ev')=='clip' and e.get('text')==dinner+'\n'+article,timeout=15)
@@ -130,6 +152,7 @@ try:
     rules=peer.expect('rule from the simulator',lambda e:e.get('ev')=='rules' and any(r.get('device')==peer.id for r in e.get('items',[])),timeout=15)
     assert 'file' not in next(r for r in rules['items'] if r['device']==peer.id)['kinds'],rules
     peer.expect('pinned item of the restored backup',lambda e:e.get('ev')=='clip' and e.get('text')=='From the old computer',timeout=15)
+    peer.expect('keywords from the simulator',lambda e:e.get('ev')=='keywords' and e.get('id')==clip_ids[account] and e.get('words')==['Rent','Landlord','Bank'],timeout=15)
     assert not any(e.get('ev')=='clip' and e.get('text')=='Copied long ago' for e in peer.events), 'a restored item that is not pinned left the phone'
     assert not any(e.get('ev')=='clip' and e.get('text')==history_text for e in peer.events), 'history copy was sent back to the paired device'
     print('PASS simulator UI, persisted per-device controls, URL/text/image share extension and real peer delivery',flush=True)

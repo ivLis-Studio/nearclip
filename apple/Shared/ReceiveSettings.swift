@@ -1,47 +1,76 @@
 import NearclipKit
 import SwiftUI
 
-/// Where received files go and which ones come without asking (DESIGN.md §9.13, §9.14).
-struct ReceiveSettings: View {
+/// "Can’t save to Downloads…"
+struct MissingFolderNote: View {
+    let name: String
+
+    var body: some View {
+        Label {
+            Text("Can’t save to \(name). New files stay in Nearclip until it works again.")
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+        }
+        .font(.callout)
+        .foregroundStyle(Brand.warning)
+        .accessibilityIdentifier("settings.filesFolderMissing")
+    }
+}
+
+struct FilesFolderMenu: View {
     let model: AppModel
 
+    var body: some View {
+        Menu {
+            Button("In Nearclip") { model.filesFolder.remove() }
+            Button("Choose a folder…") { model.settingsDialog = .chooseFolder }
+            #if os(macOS)
+            if model.filesFolder.name != nil {
+                Divider()
+                Button("Open folder", action: open)
+            }
+            #endif
+        } label: {
+            HStack(spacing: 4) {
+                if let name = model.filesFolder.name { Text(verbatim: name) } else { Text("In Nearclip") }
+                #if os(iOS)
+                // Like the pickers below. A Mac draws it itself.
+                Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                #endif
+            }
+        }
+        .fixedSize()
+        .accessibilityIdentifier("settings.filesFolder")
+    }
+
+    #if os(macOS)
+    private func open() {
+        Task { if let folder = await model.filesFolder.open() { NSWorkspace.shared.open(folder) } }
+    }
+    #endif
+}
+
+/// The largest files that are taken without asking, on Wi-Fi or on a connection that costs something.
+struct ReceiveLimitPicker: View {
+    let model: AppModel
+    let isMetered: Bool
     private static let megabyte: Int64 = 1_000_000
 
     var body: some View {
-        Section {
-            folderRow
-                #if os(macOS)
-                .settingsDialogs(model)
-                #endif
-            if model.filesFolder.isMissing, let name = model.filesFolder.name {
-                Label {
-                    Text("Can’t save to \(name). New files stay in Nearclip until it works again.")
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                }
-                .font(.callout)
-                .foregroundStyle(Brand.warning)
-                .accessibilityIdentifier("settings.filesFolderMissing")
-            }
-        }
-        .onAppear { model.filesFolder.tryAgain(model.fileTransfers) }
-        Section {
-            Picker("On Wi-Fi or Ethernet", selection: limit(\.receiveWifi)) {
-                Text("Always ask").tag(0 as Int64)
-                sizes([10, 30, 100, 1000])
-                Text("Any size").tag(-1 as Int64)
-            }
-            .accessibilityIdentifier("settings.receiveWifi")
+        if isMetered {
             Picker(Self.meteredTitle, selection: limit(\.receiveMobile)) {
                 Text("Wait for Wi-Fi").tag(0 as Int64)
                 sizes([10, 30, 100])
                 Text("Same as on Wi-Fi").tag(-1 as Int64)
             }
             .accessibilityIdentifier("settings.receiveMobile")
-        } header: {
-            Text("Receive files without asking")
-        } footer: {
-            Text("Larger files wait until you accept them. Devices on the same network use no mobile data.")
+        } else {
+            Picker("On Wi-Fi or Ethernet", selection: limit(\.receiveWifi)) {
+                Text("Always ask").tag(0 as Int64)
+                sizes([10, 30, 100, 1000])
+                Text("Any size").tag(-1 as Int64)
+            }
+            .accessibilityIdentifier("settings.receiveWifi")
         }
     }
 
@@ -49,40 +78,6 @@ struct ReceiveSettings: View {
     private static let meteredTitle: LocalizedStringKey = "On a hotspot or metered connection"
     #else
     private static let meteredTitle: LocalizedStringKey = "On mobile data"
-    #endif
-
-    private var folderRow: some View {
-        LabeledContent {
-            Menu {
-                Button("In Nearclip") { model.filesFolder.remove() }
-                Button("Choose a folder…") { model.settingsDialog = .chooseFolder }
-                #if os(macOS)
-                if model.filesFolder.name != nil {
-                    Divider()
-                    Button("Open folder", action: open)
-                }
-                #endif
-            } label: {
-                HStack(spacing: 4) {
-                    if let name = model.filesFolder.name { Text(verbatim: name) } else { Text("In Nearclip") }
-                    #if os(iOS)
-                    // Like the pickers below. A Mac draws it itself.
-                    Image(systemName: "chevron.up.chevron.down").font(.footnote)
-                    #endif
-                }
-            }
-            .fixedSize()
-            .accessibilityIdentifier("settings.filesFolder")
-        } label: {
-            Text("Save received files to")
-            Text("Files other devices send are saved there right away.")
-        }
-    }
-
-    #if os(macOS)
-    private func open() {
-        Task { if let folder = await model.filesFolder.open() { NSWorkspace.shared.open(folder) } }
-    }
     #endif
 
     private func sizes(_ megabytes: [Int64]) -> some View {

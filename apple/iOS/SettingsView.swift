@@ -28,19 +28,15 @@ struct SettingsView: View {
                     }
                     Toggle("Copy incoming clips automatically", isOn: $settings.autoApply)
                     Toggle("Sync images", isOn: Binding(get: { settings.syncImages }, set: { model.setSyncImages($0) }))
-                    CopiedFilesToggles(model: model)
+                    CopiedFilesToggle(model: model)
                     LinkAndPhotoToggles(model: model)
                 } header: {
                     Text("Sync")
                 } footer: {
                     Text("iPhone and iPad sync while Nearclip is open. Open the app to catch up.")
                 }
-                ReceiveSettings(model: model)
-                Section {
-                    SensitiveToggle(model: model)
-                    AppLockSettings(model: model)
-                    HideInCaptureToggle(model: model)
-                }
+                ReceiveSections(model: model)
+                PrivacySection(model: model)
                 if model.remoteAvailable { RemoteSection(model: model) }
                 CodeSection()
                 Section {
@@ -72,9 +68,9 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    RetentionPickers(model: model)
-                    ImageSearchToggle(model: model)
-                    LinkTitleAndAppToggles(model: model)
+                    RetentionPicker(model: model, isForImages: false)
+                    RetentionPicker(model: model, isForImages: true)
+                    HistoryToggles(model: model)
                     Button("Clear History…", role: .destructive) { confirmClear = true }
                         .disabled(model.items.isEmpty)
                 } header: {
@@ -82,7 +78,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("Clearing deletes unpinned clips on all of your devices.")
                 }
-                BackupSettings(model: model)
+                BackupSection(model: model)
                 StorageSection(model: model)
                 Section {
                     LabeledContent("Version", value: IOSSystem.appVersion)
