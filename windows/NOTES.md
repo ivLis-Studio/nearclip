@@ -337,9 +337,9 @@ and Segoe UI Variable, shows Mica as a plain color, and recognizes English text 
 - A contrast theme calls `OnDefaultSystemBackdropConfigurationChanged`, whose base method throws. The toast also stayed white.
 - Nothing in the QR window had the focus, so Esc did not close it. Done takes the focus once it is loaded.
 
-Still open, as the runner cannot show it: dragging rows out and dropping things on the history (no drag began there, where
-everything runs as an administrator), Hide in screen sharing in a real call or recording (screenshots leave the windows and
-their menus out), battery saver,
+Still open, as the runner cannot show it: dropping things on the history (no drag began there with 1.6. With the Microsoft Store
+edition of 1.7 one did, see below, so the rights of an administrator are not the reason), Hide in screen sharing in a real call
+or recording (screenshots leave the windows and their menus out), battery saver,
 a PC with a battery, waking from sleep during a timed pause, no network at all, the .ics file in a calendar app (the file is
 right; the runner has no app for it), text recognition in other languages than English, Windows Hello, Mica, 200 % scaling
 (the runner offers up to 175 %, 150 % was seen), Windows 10 and ARM64.
@@ -466,3 +466,35 @@ Verified on the Mac:
   metered connections, the lines of rules, sharing texts, pictures, files and folders to all and to single devices, restoring. The rule editor, the backup dialog and the
   share window in the same way: every step, wrong passwords, closing in the middle, a second dialog, App lock, devices that come and go.
 - Pages of 1 MiB made to be slow for the title parser: 21 ms at most, and four times the size takes four times as long.
+
+## The Microsoft Store edition on a hosted runner (2026-12-25)
+
+`tools/acceptance/windows_store_ci.py` installs what `package-msix.ps1 -TestCertificate` wrote, together with the Windows App Runtime, and works it on the desktop: some steps
+of `windows_ci.py`, and those for what is different in a package, which are the list of all apps, `nearclip:` links, backups with a double click, the startup task, the
+language, files for other apps and the share sheet. On a PC of one's own it would replace the installed Nearclip and its data, so it is for runners only.
+
+- Links and backups go the way that Windows takes them, and arguments for the running app go through `IApplicationActivationManager`.
+- The data of a new package is in `%LOCALAPPDATA%\Packages\<family>\LocalCache\Local\Nearclip`. Where `%LOCALAPPDATA%\Nearclip` is there already, the package uses that.
+  Files of the test are in the home folder of the user, because the temporary folder is below AppData too.
+- `windows/tests/ShareSource` is the other app of a share, which opens the share sheet over its window. It is started with the rights of a normal user, like the apps that
+  people share from. The sheet does not answer UI Automation there: reading it takes half a minute and finds nothing. So the script looks for the Nearclip icon in its picture
+  and clicks on that.
+- When a step fails, the pictures `FAIL-<step>-<seconds before>.jpg` show the last 20 seconds of the screen.
+- The update from 1.6 was tried on the Mac with the C# engines of both versions on the same folder: texts, formats, pictures, pinned items, snippets, devices and received
+  files are the same, a file that waited for a device still arrives, and pinned items of 1.6 go into folders. The settings of 1.6 keep their one retention for text and images.
+
+Seen on Windows Server 2025 (x64), where the package runs with the rights of an administrator like everything else. Two runs, and every step passed in the second:
+
+- The package starts, pairs, restarts with its history and turns its startup task on and off. Links and backups open in it, its firewall rules count, and the texts of all seven
+  languages are there.
+- Nearclip is in the share sheet with its name and icon, for a text, a link, a picture and files. All of it arrives, at one device or at all of them, and the picture and the
+  files are the same. The other app hears that the share is complete, the process that Windows started for it ends, and nothing is left in `TempState\Share`. When Nearclip is
+  off a share starts it, and it stays.
+- A picture dragged out of the history arrives in a folder of File Explorer, so other programs find what the package writes to `%TEMP%` for that.
+- Found there: in the Store edition up to 1.7.0 "Use Windows setting" for the language does nothing after another language was chosen. For a package `PrimaryLanguageOverride` is
+  a setting that Windows keeps, so `Program.ApplyLanguage` has to take it back. It does so since then, and the second run, which had that change, was in English again.
+- In the first run the step `codes` did not find the notice "QR code content copied", although the content was on the clipboard. In the second it did. The reason is not known.
+- The trimmed Release build without a package passed every step of `windows_ci.py` except `locked`, which needs `--debug-lock` of a Debug build.
+
+Still open in the package: the update of an installed 1.6 (only its data was tried), a real sign-in with the startup task on, the rights of a normal user, the share sheet of
+Windows 10, content that only the other app can read, and ARM64, which is built but was not started.
