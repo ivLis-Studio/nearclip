@@ -361,11 +361,11 @@ final class NearclipFlowTests: XCTestCase {
     }
 
     /// Touches something in a dialog of the Files app, which may first have to be shown the files on this phone.
-    /// - Parameter reopen: Opens the dialog again. The one of the simulator sometimes stops answering, and a new one does not.
+    /// - Parameter reopen: Opens the dialog again. The one of the simulator sometimes stays empty or stops answering, and a new one does not.
     private func inFiles(_ element: XCUIElement, picture name: String, until isDone: (() -> Bool)? = nil, reopen: (() -> Void)? = nil) {
         // It opens with the files used last. Each of these leads on once.
         var ways = [app.buttons["Browse"].firstMatch, app.cells.matching(NSPredicate(format: "label CONTAINS 'On My iPhone'")).firstMatch]
-        let end = Date().addingTimeInterval(90)
+        let end = Date().addingTimeInterval(reopen == nil ? 90 : 45)
         var ready = false
         while !ready, Date() < end {
             ready = element.exists && element.isEnabled && element.isHittable
@@ -373,11 +373,12 @@ final class NearclipFlowTests: XCTestCase {
             if !ready { sleep(1) }
         }
         shot(name)
-        if !ready { print("Files hierarchy: \(app.debugDescription)") }
-        XCTAssertTrue(ready, "\(name): the dialog looks different")
-        guard !answers(element, until: isDone ?? { !element.exists }) else { return }
-        guard let reopen else { return XCTFail("\(name): the touch has no effect") }
-        print("The Files dialog does not answer: once more")
+        if ready, answers(element, until: isDone ?? { !element.exists }) { return }
+        guard let reopen else {
+            print("Files hierarchy: \(app.debugDescription)")
+            return XCTFail("\(name): the dialog " + (ready ? "does not answer" : "looks different"))
+        }
+        print("The Files dialog " + (ready ? "does not answer" : "stays empty") + ": once more")
         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
         top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
         reopen()
@@ -521,11 +522,13 @@ final class NearclipFlowTests: XCTestCase {
         }
         shot("100-backup")
         app.buttons["backup.save"].tap()
-        inFiles(app.buttons.matching(NSPredicate(format: "identifier != 'backup.save' AND label IN {'Save', 'Move'}")).firstMatch, picture: "101-save")
+        inFiles(app.buttons.matching(NSPredicate(format: "identifier != 'backup.save' AND label IN {'Save', 'Move'}")).firstMatch, picture: "101-save",
+                reopen: { self.app.buttons["backup.save"].tap() })
         XCTAssertTrue(became("label CONTAINS 'Backup saved'", message))
         tap(app.buttons["backup.done"]) { !message.exists }
         reveal("backup.restore").tap()
-        inFiles(any.matching(NSPredicate(format: "label BEGINSWITH 'Nearclip 20'")).firstMatch, picture: "102-open") { password.exists }
+        inFiles(any.matching(NSPredicate(format: "label BEGINSWITH 'Nearclip 20'")).firstMatch, picture: "102-open", until: { password.exists },
+                reopen: { self.reveal("backup.restore").tap() })
         password.tap()
         password.typeText("correct horse")
         app.buttons["restore.unlock"].tap()
