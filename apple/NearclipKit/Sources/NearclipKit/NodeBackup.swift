@@ -101,7 +101,7 @@ extension NearclipNode {
             return (Set(store.state.tombstones.keys), readsImageText, currentMs())
         }
         var fresh: [StoredClip] = []
-        var pins: [(id: String, folder: String?, keywords: [String]?)] = []
+        var pins: [(id: String, folder: String?, keywords: KeywordItem?)] = []
         var picture: (item: StoredClip, data: Data)?
 
         // Pictures go to the disk one by one. Their items follow at the end, all at once.
@@ -125,7 +125,7 @@ extension NearclipNode {
                 }
                 if let known = ids.contains(sc.id) ? sc.id : contents[sc.contentId] {
                     result.known += 1
-                    if sc.pinned { pins.append((known, sc.folder, sc.keywords)) }
+                    if sc.pinned { pins.append((known, sc.folder, sc.keywordsTs.map { KeywordItem(id: known, words: sc.keywords ?? [], ts: $0) })) }
                     return
                 }
                 // Deleted on some device since the backup was made. Restoring it is the newer wish.
@@ -158,11 +158,12 @@ extension NearclipNode {
             }
             store.add(contentsOf: added)
             if !added.isEmpty { emit(.clipsRestored(added)) }
-            for p in pins where store.clip(p.id)?.pinned == false {
+            for p in pins {
+                // Its keywords, unless it ever had some here (§15.2).
+                if let keywords = p.keywords, let here = store.clip(p.id), here.keywordsTs == nil { applyKeywords([keywords], from: nil) }
+                guard let here = store.clip(p.id), !here.pinned else { continue }
                 // The folder it had, unless it was in another one here.
-                if let name = p.folder, store.clip(p.id)?.folderTs == nil { moveLocally([p.id], name) }
-                // The same for its keywords (§15.2).
-                if let words = p.keywords, store.clip(p.id)?.keywordsTs == nil { keywordsLocally([p.id], words) }
+                if let name = p.folder, here.folderTs == nil { moveLocally([p.id], name) }
                 pinLocally(p.id, true)
             }
             prune()

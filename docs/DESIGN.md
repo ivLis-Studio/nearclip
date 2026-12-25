@@ -744,7 +744,8 @@ its ids. Every new control has an accessibility label, works with the keyboard o
   together is what is looked for, also while the system marks it as unfinished. A click on something else finishes the syllable first, in every field: a button that empties the
   field or saves would otherwise leave it there or out. A row found in an image shows the line with the first word that is in it (8.6).
 * With results in the order of their rank there are no day headers, as before.
-* On a phone the keyboard leaves room for a few rows. While the search is on, the card with the connection, the notes above the history and the button for sending make way for the results.
+* On a phone the keyboard leaves room for a few rows. While the search is on, the card with the connection, the notes above the history and the button for sending make way for the
+  results. The top bar of Android makes way too on a phone on its side.
 
 ### 10.3 Previews of links
 

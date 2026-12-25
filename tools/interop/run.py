@@ -1783,10 +1783,11 @@ def scenario_backup_vectors(impl, cmd, tmp):
 
 def scenario_backup(x_impl, x_cmd, y_impl, y_cmd, tmp):
     """14.7: a backup of X restores on Y. Twice changes nothing, a deleted item comes back under a new id, only pinned items reach Y's
-    other devices, and nothing secret is in it."""
+    other devices, and nothing secret is in it. An item that is pinned there already gets its keywords (15.2)."""
     x = Peer(x_impl, x_cmd, f"{x_impl}-old", state=tempfile.mkdtemp(dir=tmp))
     y = Peer(y_impl, y_cmd, f"{y_impl}-new", state=tempfile.mkdtemp(dir=tmp))
     z = Peer(x_impl, x_cmd, f"{x_impl}-other", state=tempfile.mkdtemp(dir=tmp))
+    has_it = Peer(y_impl, y_cmd, f"{y_impl}-has-it", state=tempfile.mkdtemp(dir=tmp))
     path, password = os.path.join(tmp, f"{uuid.uuid4()}.nearclip"), "비밀번호 1234"
     try:
         texts = {k: f"{k} {tag()}" for k in ("plain", "pinned", "rich")}
@@ -1826,6 +1827,13 @@ def scenario_backup(x_impl, x_cmd, y_impl, y_cmd, tmp):
         assert next(e for e in history_ids(y) if e["kind"] == "image")["sha"] == hashlib.sha256(picture).hexdigest()
         done = query(y, "restore", "restored", path=path, password=password, timeout=30)
         assert (done["added"], done["known"]) == (0, 5), done
+        has_it.send(cmd="send_text", text=texts["pinned"])
+        own = wait_until("its own copy", lambda: history_by_text(has_it).get(texts["pinned"]))["id"]
+        has_it.send(cmd="pin", id=own, pinned=True)
+        wait_until("its own pin", lambda: entry_with(has_it, texts["pinned"], "pinned"))
+        done = query(has_it, "restore", "restored", path=path, password=password, timeout=30)
+        assert (done["added"], done["known"]) == (4, 1), done
+        wait_until("keywords for its own copy", lambda: entry_with(has_it, texts["pinned"], "keywords") == {**history_by_text(has_it)[texts["pinned"]], "id": own, "keywords": ["집"]})
         y.send(cmd="delete", id=ids["plain"])
         wait_until("deleted on Y", lambda: texts["plain"] not in history_by_text(y))
         done = query(y, "restore", "restored", path=path, password=password, timeout=30)
@@ -1842,7 +1850,7 @@ def scenario_backup(x_impl, x_cmd, y_impl, y_cmd, tmp):
         assert (small["clips"], small["images"]) == (4, 0), small
         assert query(x, "backup", "backup", path=os.path.join(tmp, "missing", "x.nearclip"), password=password, timeout=30).get("error")
     finally:
-        x.quit(); y.quit(); z.quit()
+        x.quit(); y.quit(); z.quit(); has_it.quit()
 
 # ---- PROTOCOL.md section 15 (1.8) ----
 

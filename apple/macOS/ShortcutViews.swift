@@ -72,7 +72,7 @@ struct ItemShortcutEditor: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Shortcut for this item")
                     .font(.headline)
-                Text(verbatim: item.clip.clip.text.map { Format.preview($0, maxLines: 1) } ?? String(localized: "Image"))
+                Text(verbatim: item.clip.clip.text.map(Format.line) ?? String(localized: "Image"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

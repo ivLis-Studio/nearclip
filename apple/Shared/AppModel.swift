@@ -403,15 +403,16 @@ final class AppModel {
         // The text comes last, because it can be long. A masked item is found by what it shows.
         let shown = isMasked(item) ? Self.maskedTitle(clip) : clip.text
         let fields = [sourceName(item.clip), clip.app, item.clip.title, item.folder, clip.isImage ? String(localized: "Image") : nil,
-                      settings.searchImages ? item.clip.imageText : nil, shown.flatMap(Self.legibleAddress), shown]
+                      settings.searchImages ? item.clip.imageText : nil, isMasked(item) ? nil : Self.legibleAddress(clip), shown]
         let rank = search.rank(keywords: item.keywords, fields: fields.compactMap { $0 })
         ranks.known[item.id] = .some(rank)
         return rank
     }
 
     /// A link with letters in place of their codes (PROTOCOL.md §15.4); nil when that is no other text.
-    private static func legibleAddress(_ text: String) -> String? {
-        GroupRules.isLink(text) && text.utf8.contains(UInt8(ascii: "%")) ? LinkTitles.legible(text) : nil
+    private static func legibleAddress(_ clip: Clip) -> String? {
+        guard let text = clip.text, text.utf8.count <= 10_000, text.utf8.contains(UInt8(ascii: "%")), ClipContent.of(clip).isLink else { return nil }
+        return LinkTitles.legible(text)
     }
 
     /// The line of an image's recognized text with the first word of a search that is in it (DESIGN.md §8.6).

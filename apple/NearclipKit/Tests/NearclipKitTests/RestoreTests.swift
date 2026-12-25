@@ -143,20 +143,24 @@ final class RestoreTests: PeerTestCase {
         pair(a, b)
         let picture = NCCrypto.random(700)
         let one = try XCTUnwrap(b.node.sendText("one")), two = try XCTUnwrap(b.node.sendText("two")), three = try XCTUnwrap(b.node.sendImage(picture, mime: "image/png"))
+        let four = try XCTUnwrap(b.node.sendText("four"))
         b.node.setFolder([two.id], "Mine")
         b.node.setKeywords([three.id], ["mine"]); b.node.setPinned(false, id: three.id)
+        b.node.setPinned(true, id: four.id)
         let card = try XCTUnwrap(b.node.sendText("4242 4242 4242 4242", detectSensitive: true))
         func pin(_ folder: String?) -> (inout BackupItem) -> Void {
             { $0.pin = PinState(pinned: true, ts: 7); $0.folder = folder.map { FolderState(name: $0, ts: 7) }; $0.keywords = KeywordState(words: ["theirs"], ts: 7) }
         }
-        let url = try backup(of: [text("one", pin("Theirs")), text("two", pin("Theirs")), image(picture, pin(nil)), text("4242 4242 4242 4242", pin(nil)), text("new"), text("new", pin("Twice"))])
-        XCTAssertEqual(try restore(url, on: b), [2, 4, 0], "a sensitive text is gone soon and does not stand in for one that is kept")
-        for (id, folder) in [(one.id, "Theirs"), (two.id, "Mine"), (three.id, nil)] as [(String, String?)] {
+        let url = try backup(of: [text("one", pin("Theirs")), text("two", pin("Theirs")), image(picture, pin(nil)), text("four", pin("Theirs")), text("4242 4242 4242 4242", pin(nil)),
+                                  text("new"), text("new", pin("Twice"))])
+        XCTAssertEqual(try restore(url, on: b), [2, 5, 0], "a sensitive text is gone soon and does not stand in for one that is kept")
+        for (id, folder) in [(one.id, "Theirs"), (two.id, "Mine"), (three.id, nil), (four.id, nil)] as [(String, String?)] {
             b.waitUntil("pinned") { b.clip(id)?.pinned == true }
             XCTAssertEqual(b.clip(id)?.folder, folder)
             a.waitUntil("pinned there too") { a.clip(id).map { $0.pinned && $0.folder == folder } == true }
         }
-        for p in [a, b] { p.waitUntil("keywords") { [one.id, two.id, three.id].map { p.clip($0)?.keywords } == [["theirs"], ["theirs"], ["mine"]] } }
+        for p in [a, b] { p.waitUntil("keywords") { [one.id, two.id, three.id, four.id].map { p.clip($0)?.keywords } == [["theirs"], ["theirs"], ["mine"], ["theirs"]] } }
+        XCTAssertEqual(b.clip(four.id)?.keywordsTs, 7, "a newer change on another device wins")
         let new = b.node.snapshot().history.filter { $0.clip.text == "new" }
         XCTAssertEqual(new.map(\.pinned), [true], "pinned by its second copy in the backup")
         XCTAssertEqual(new.map(\.folder), ["Twice"])

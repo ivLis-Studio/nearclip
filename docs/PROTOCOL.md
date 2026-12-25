@@ -1297,7 +1297,7 @@ state and the folder.
   `"wordsTs"` then. The receiver applies both like an item.
 * Codes and sensitive text have no keywords: such items are ignored. An edited snippet is created with the keywords of the old one.
 * A backup (14.7) has `"keywords":{"words":[…],"ts":…}` in its records of clips. A restored item gets them like its folder. One that is there
-  already gets them when it is pinned by the backup and never had any.
+  already gets them, with their time, when the backup has it pinned and it never had any here, whether or not it was pinned here.
 
 ### 15.3 Pictures of links (`linkpic1`)
 
@@ -1309,7 +1309,7 @@ picture the page offers for previews. Other devices get the result and never ask
   twice like the one of the page (14.4). It may look like a key, because the page gives it to every visitor. The vectors are in `spec/link-titles.json`.
 * The request is one `GET` like the one for the page, with `Accept: image/jpeg,image/png,image/webp,image/gif` and without `Accept-Language`. At most 5
   redirects, each to an address that passes the same check, 8 s in all and 5 MiB. Only status 200 with one of these four types counts, and a picture that
-  is cut off is none. It is not tried again.
+  is cut off is none. It is not tried again for this copy. When the picture could not be loaded, a later copy of the link tries once more.
 * The device decodes it with the decoder of the operating system, at a reduced size and only when its header says at most 50 million pixels and both
   sides have at least 64. What it keeps is a new JPEG on white with at most 640 pixels on the longer side and 80,000 bytes, the first frame of a moving
   picture. Metadata does not come along.

@@ -516,7 +516,8 @@ final class HistoryPanelController {
         case kVK_Escape:
             endKeywords()
         case kVK_Delete where flags.isEmpty && isEmpty:
-            if let last = draft.words.last { draft.remove(last) }
+            // Held down, it only empties the field.
+            if !e.isARepeat, let last = draft.words.last { draft.remove(last) }
         default:
             guard flags == .command, e.commandKey == "k" else { return false }
             endKeywords()

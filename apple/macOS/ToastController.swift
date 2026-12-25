@@ -226,7 +226,7 @@ final class ToastController {
             let w = sc.clip.w ?? 0, h = sc.clip.h ?? 0
             return w > 0 ? String(localized: "Image · \(w)×\(h)") : String(localized: "Image")
         }
-        return Format.preview(sc.clip.text ?? "", maxLines: 1)
+        return Format.line(sc.clip.text ?? "")
     }
 
     private func clicked() {

@@ -37,9 +37,9 @@ extension NearclipNode {
         return ts > current || (ts == current && GroupRules.isGreater(HistorySearch.key(words), than: HistorySearch.key(sc.keywords ?? [])))
     }
 
-    /// Changes from a `keywords` message, a clip message or an inventory.
-    func applyKeywords(_ items: [KeywordItem], from source: PeerSession) {
-        guard source.supportsKeywords else { return }
+    /// Changes from a `keywords` message, a clip message or an inventory, or with no `source` from a backup.
+    func applyKeywords(_ items: [KeywordItem], from source: PeerSession?) {
+        guard source?.supportsKeywords != false else { return }
         var changed: [StoredClip] = []
         for raw in items.prefix(Self.maxKeywordItems) where Wire.isTime(raw.ts) && FileTransfers.validID(raw.id) {
             let id = raw.id.lowercased(), words = HistorySearch.cleanKeywords(raw.words)

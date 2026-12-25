@@ -634,6 +634,9 @@ enum Format {
         return joined.count > 400 ? String(joined.prefix(400)) + "…" : joined
     }
 
+    /// A text in one line, and the address of a link with its letters (DESIGN.md §10.3).
+    static func line(_ text: String) -> String { preview(GroupRules.isLink(text) ? LinkTitles.legible(text) : text, maxLines: 1) }
+
     /// The swatch of a color text: a hex code, `rgb()` or `hsl()` (PROTOCOL.md §13.7).
     static func color(_ text: String) -> Color? {
         TextTools.color(text).map {

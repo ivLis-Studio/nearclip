@@ -348,7 +348,7 @@ struct ClipQRCode: View {
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: Format.preview(text, maxLines: 1))
+            Text(verbatim: Format.line(text))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
