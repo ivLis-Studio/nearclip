@@ -97,7 +97,7 @@
   <data name="Toast_NotNow" xml:space="preserve"><value>以后再说</value></data>
   <data name="Add_QrAccessible" xml:space="preserve"><value>配对二维码</value></data>
   <data name="Add_ScanTitle" xml:space="preserve"><value>扫码添加手机</value></data>
-  <data name="Add_ScanBody" xml:space="preserve"><value>使用手机相机或 Nearclip 应用扫描。</value></data>
+  <data name="Add_ScanBody" xml:space="preserve"><value>用手机相机扫描。如果还没有 Nearclip，会打开获取页面。</value></data>
   <data name="Add_Address" xml:space="preserve"><value>{0} · 端口 {1}</value></data>
   <data name="Add_NewCode" xml:space="preserve"><value>{0} 后刷新二维码</value></data>
   <data name="Add_ReadyToPair" xml:space="preserve"><value>可配对</value></data>
@@ -207,7 +207,7 @@
   <data name="Dev_EmptyBody" xml:space="preserve"><value>添加你的手机或另一台电脑即可开始同步。</value></data>
   <data name="Remove_Ellipsis" xml:space="preserve"><value>移除…</value></data>
   <data name="Remove_Title" xml:space="preserve"><value>要移除“{0}”吗？</value></data>
-  <data name="Remove_Body" xml:space="preserve"><value>它将停止同步，加密密钥也会更换。离线或运行旧版本的设备需要重新配对。</value></data>
+  <data name="Remove_Body" xml:space="preserve"><value>该设备将停止同步，加密密钥也会更换。其他设备即使现在关机，之后也会自动获得新密钥。只有 1.9 之前的版本需要重新配对。</value></data>
   <data name="Remove" xml:space="preserve"><value>移除</value></data>
   <data name="Priv_PasswordManagers" xml:space="preserve"><value>密码管理器</value></data>
   <data name="Priv_Skip" xml:space="preserve"><value>跳过密码和私密内容</value></data>
@@ -220,7 +220,7 @@
   <data name="Hist_7Days" xml:space="preserve"><value>7 天</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30 天</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>永久</value></data>
-  <data name="Hist_KeepBody" xml:space="preserve"><value>已固定的内容会一直保留，直到你取消固定。历史记录最多保留 1,000 条内容。</value></data>
+  <data name="Hist_KeepBody" xml:space="preserve"><value>固定的内容会一直保留到取消固定。历史记录最多保留 10,000 条文本和链接以及 1,000 张图片。</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>剪贴内容</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>管理</value></data>
   <data name="Hist_ClearButton" xml:space="preserve"><value>清除…</value></data>
@@ -297,7 +297,7 @@
   <data name="Files_PolicyPause" xml:space="preserve"><value>已按此设备的同步设置暂停</value></data>
   <data name="Files_PeerPause" xml:space="preserve"><value>已在另一台设备上暂停</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>正在检查连接…</value></data>
-  <data name="Pair_ImportHistory" xml:space="preserve"><value>导入最近的剪贴板历史记录</value></data>
+  <data name="Pair_ImportHistory" xml:space="preserve"><value>同时带来全部历史记录</value></data>
   <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>关闭时，只同步配对后复制的内容。</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>{0} 已接收</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>等待 {0} 接收</value></data>
@@ -455,7 +455,7 @@
   <data name="ZoomIn" xml:space="preserve"><value>放大</value></data>
   <data name="ZoomOut" xml:space="preserve"><value>缩小</value></data>
   <data name="ZoomFit" xml:space="preserve"><value>适合窗口</value></data>
-  <data name="FilterButton" xml:space="preserve"><value>按设备和日期筛选</value></data>
+  <data name="FilterButton" xml:space="preserve"><value>按类型、设备和日期筛选</value></data>
   <data name="FilterDevice" xml:space="preserve"><value>设备</value></data>
   <data name="FilterAllDevices" xml:space="preserve"><value>所有设备</value></data>
   <data name="FilterDate" xml:space="preserve"><value>日期</value></data>
@@ -560,7 +560,7 @@
   <data name="KeywordsInfo" xml:space="preserve"><value>用这些词也能搜索到此项内容，在你的所有设备上都有效。它会被固定，不会随时间删除。</value></data>
   <data name="KeywordsRemove" xml:space="preserve"><value>移除关键词“{0}”</value></data>
   <data name="KeywordsCommas" xml:space="preserve"><value>用逗号分隔</value></data>
-  <data name="SearchHint" xml:space="preserve"><value>搜索内容或关键词</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>搜索（电话、昨天…）</value></data>
   <data name="SettingLinkPreviews" xml:space="preserve"><value>显示链接预览</value></data>
   <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>在此设备上复制链接时，Nearclip 会打开一次网页以获取标题和图片。登录链接等可能只能使用一次的链接不会被打开。</value></data>
   <data name="WindowPage" xml:space="preserve"><value>历史记录窗口</value></data>
@@ -587,4 +587,56 @@
   <data name="ChooseOncePaste" xml:space="preserve"><value>按 {0} 可仅此一次直接粘贴。</value></data>
   <data name="ChooseOnceCopy" xml:space="preserve"><value>按 {0} 可仅此一次只复制。</value></data>
   <data name="KeysFilter" xml:space="preserve"><value>下一个或上一个筛选条件</value></data>
+  <data name="PairImportInfo" xml:space="preserve"><value>关闭时，此设备只接收从现在起复制的内容。</value></data>
+  <data name="HistoryGet" xml:space="preserve"><value>获取之前的历史记录</value></data>
+  <data name="HistoryGetInfo" xml:space="preserve"><value>从其他设备获取添加此设备之前的所有内容。</value></data>
+  <data name="HistoryGetting" xml:space="preserve"><value>正在获取历史记录… {0}/{1}</value></data>
+  <data name="HistoryGot" xml:space="preserve"><value>已获取全部历史记录</value></data>
+  <data name="HistoryGetOffline" xml:space="preserve"><value>请先连接一台其他设备。</value></data>
+  <data name="SortingTitle" xml:space="preserve"><value>自动整理到文件夹</value></data>
+  <data name="SortingInfo" xml:space="preserve"><value>复制的内容符合规则时会自动放入文件夹，并被固定，直到你删除它。</value></data>
+  <data name="SortingNone" xml:space="preserve"><value>还没有规则</value></data>
+  <data name="SortingExample" xml:space="preserve"><value>例如：颜色放入“颜色”，包含 github.com 的链接放入“工作”。</value></data>
+  <data name="SortingNew" xml:space="preserve"><value>新建规则</value></data>
+  <data name="SortingEdit" xml:space="preserve"><value>编辑规则</value></data>
+  <data name="SortingFill" xml:space="preserve"><value>自动放入…</value></data>
+  <data name="SortingWords" xml:space="preserve"><value>包含</value></data>
+  <data name="SortingWordsHint" xml:space="preserve"><value>github.com，收据</value></data>
+  <data name="SortingApps" xml:space="preserve"><value>来源应用</value></data>
+  <data name="SortingDevices" xml:space="preserve"><value>来源设备</value></data>
+  <data name="SortingAny" xml:space="preserve"><value>不限</value></data>
+  <data name="SortingAllFit" xml:space="preserve"><value>只有符合此处所有条件的内容才会放入。</value></data>
+  <data name="SortingNeeds" xml:space="preserve"><value>请选择文件夹和至少一个条件。</value></data>
+  <data name="SortingExisting" xml:space="preserve"><value>同时整理现有内容（{0} 项）</value></data>
+  <data name="SortingDelete" xml:space="preserve"><value>删除规则</value></data>
+  <data name="SortingDeleteInfo" xml:space="preserve"><value>文件夹中的内容会保留。</value></data>
+  <data name="SortingOldDevices" xml:space="preserve"><value>在 {0} 上复制的内容需更新到 Nearclip 1.9 后才会整理。</value></data>
+  <data name="FilterKind" xml:space="preserve"><value>类型</value></data>
+  <data name="FilterAnyKind" xml:space="preserve"><value>所有类型</value></data>
+  <data name="KindPhone" xml:space="preserve"><value>电话号码</value></data>
+  <data name="KindEmail" xml:space="preserve"><value>电子邮箱</value></data>
+  <data name="KindAddress" xml:space="preserve"><value>地址</value></data>
+  <data name="KindAccount" xml:space="preserve"><value>银行账号</value></data>
+  <data name="KindDate" xml:space="preserve"><value>日期</value></data>
+  <data name="KindColor" xml:space="preserve"><value>颜色</value></data>
+  <data name="KeepOpen" xml:space="preserve"><value>保持窗口打开</value></data>
+  <data name="ShowAround" xml:space="preserve"><value>查看前后复制的内容</value></data>
+  <data name="AroundBack" xml:space="preserve"><value>返回搜索结果</value></data>
+  <data name="SplitQueue" xml:space="preserve"><value>拆分后依次粘贴（{0} 项）</value></data>
+  <data name="SplitFirst" xml:space="preserve"><value>列表中只有前 {0} 项。</value></data>
+  <data name="CodeEnter" xml:space="preserve"><value>输入到 {0}</value></data>
+  <data name="CodeEnterHere" xml:space="preserve"><value>直接输入</value></data>
+  <data name="CodeEntered" xml:space="preserve"><value>已输入验证码</value></data>
+  <data name="TakeBack" xml:space="preserve"><value>从所有设备撤回</value></data>
+  <data name="TakenBack" xml:space="preserve"><value>已撤回，剪贴板中的内容也会清除</value></data>
+  <data name="TakenBackOld" xml:space="preserve"><value>已撤回。{0} 的剪贴板中可能仍有该内容。</value></data>
+  <data name="NearbyTitle" xml:space="preserve"><value>通过蓝牙就近连接</value></data>
+  <data name="NearbyInfo" xml:space="preserve"><value>没有共同网络时，可通过蓝牙与附近的设备收发文本、验证码和小图片。请在两台设备上都打开。</value></data>
+  <data name="NearbyWaits" xml:space="preserve"><value>文件和较大的图片会在连接同一网络后发送。</value></data>
+  <data name="NearbyLooking" xml:space="preserve"><value>正在查找你的设备…</value></data>
+  <data name="NearbyOff" xml:space="preserve"><value>蓝牙已关闭。</value></data>
+  <data name="NearbyDenied" xml:space="preserve"><value>未允许 Nearclip 使用蓝牙。</value></data>
+  <data name="NearbyUnsupported" xml:space="preserve"><value>此设备不支持。</value></data>
+  <data name="ConnectedNearby" xml:space="preserve"><value>已连接 · 蓝牙</value></data>
+  <data name="Beta" xml:space="preserve"><value>测试版</value></data>
 </root>

@@ -97,7 +97,7 @@
   <data name="Toast_NotNow" xml:space="preserve"><value>Not now</value></data>
   <data name="Add_QrAccessible" xml:space="preserve"><value>Pairing QR code</value></data>
   <data name="Add_ScanTitle" xml:space="preserve"><value>Scan to add a phone</value></data>
-  <data name="Add_ScanBody" xml:space="preserve"><value>Use your phone's camera or the Nearclip app.</value></data>
+  <data name="Add_ScanBody" xml:space="preserve"><value>Scan it with the phone’s camera. If Nearclip isn’t there yet, the page to get it opens.</value></data>
   <data name="Add_Address" xml:space="preserve"><value>{0} · port {1}</value></data>
   <data name="Add_NewCode" xml:space="preserve"><value>New code in {0}</value></data>
   <data name="Add_ReadyToPair" xml:space="preserve"><value>Ready to pair</value></data>
@@ -207,7 +207,7 @@ Paste there.</value></data>
   <data name="Dev_EmptyBody" xml:space="preserve"><value>Add your phone or another computer to start syncing.</value></data>
   <data name="Remove_Ellipsis" xml:space="preserve"><value>Remove…</value></data>
   <data name="Remove_Title" xml:space="preserve"><value>Remove ‘{0}’?</value></data>
-  <data name="Remove_Body" xml:space="preserve"><value>It will stop syncing. Encryption keys will change. Devices that are offline or running an older version must be paired again.</value></data>
+  <data name="Remove_Body" xml:space="preserve"><value>It stops syncing, and the encryption keys change. Your other devices get the new ones by themselves, even if they are off right now. Only versions before 1.9 have to be paired again.</value></data>
   <data name="Remove" xml:space="preserve"><value>Remove</value></data>
   <data name="Priv_PasswordManagers" xml:space="preserve"><value>Password managers</value></data>
   <data name="Priv_Skip" xml:space="preserve"><value>Skip passwords and private items</value></data>
@@ -220,7 +220,7 @@ Paste there.</value></data>
   <data name="Hist_7Days" xml:space="preserve"><value>7 days</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30 days</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>Forever</value></data>
-  <data name="Hist_KeepBody" xml:space="preserve"><value>Pinned clips are kept until you unpin them. History keeps at most 1,000 clips.</value></data>
+  <data name="Hist_KeepBody" xml:space="preserve"><value>Pinned items stay until you unpin them. The history keeps up to 10,000 texts and links and 1,000 images.</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>Clips</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>Manage</value></data>
   <data name="Hist_ClearButton" xml:space="preserve"><value>Clear…</value></data>
@@ -297,7 +297,7 @@ Paste there.</value></data>
   <data name="Files_PolicyPause" xml:space="preserve"><value>Paused by this device’s sync settings</value></data>
   <data name="Files_PeerPause" xml:space="preserve"><value>Paused on the other device</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>Checking the connection…</value></data>
-  <data name="Pair_ImportHistory" xml:space="preserve"><value>Import recent clipboard history</value></data>
+  <data name="Pair_ImportHistory" xml:space="preserve"><value>Bring the whole history along</value></data>
   <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>Off: only sync items copied after pairing.</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>Received by {0}</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>Waiting for {0}</value></data>
@@ -455,7 +455,7 @@ Paste there.</value></data>
   <data name="ZoomIn" xml:space="preserve"><value>Zoom in</value></data>
   <data name="ZoomOut" xml:space="preserve"><value>Zoom out</value></data>
   <data name="ZoomFit" xml:space="preserve"><value>Fit to window</value></data>
-  <data name="FilterButton" xml:space="preserve"><value>Filter by device and date</value></data>
+  <data name="FilterButton" xml:space="preserve"><value>Filter by kind, device and date</value></data>
   <data name="FilterDevice" xml:space="preserve"><value>Device</value></data>
   <data name="FilterAllDevices" xml:space="preserve"><value>All devices</value></data>
   <data name="FilterDate" xml:space="preserve"><value>Date</value></data>
@@ -560,7 +560,7 @@ Paste there.</value></data>
   <data name="KeywordsInfo" xml:space="preserve"><value>Search finds the item by these words too, on all your devices. It gets pinned so that it isn’t deleted over time.</value></data>
   <data name="KeywordsRemove" xml:space="preserve"><value>Remove keyword {0}</value></data>
   <data name="KeywordsCommas" xml:space="preserve"><value>Separate them with commas</value></data>
-  <data name="SearchHint" xml:space="preserve"><value>Search text or keywords</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>Search (phone, yesterday…)</value></data>
   <data name="SettingLinkPreviews" xml:space="preserve"><value>Show previews of links</value></data>
   <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>When you copy a link on this device, Nearclip opens the page once for its title and picture. Sign-in links and others that may work only once are left alone.</value></data>
   <data name="WindowPage" xml:space="preserve"><value>History window</value></data>
@@ -587,4 +587,56 @@ Paste there.</value></data>
   <data name="ChooseOncePaste" xml:space="preserve"><value>{0} pastes right away, just that once.</value></data>
   <data name="ChooseOnceCopy" xml:space="preserve"><value>{0} only copies, just that once.</value></data>
   <data name="KeysFilter" xml:space="preserve"><value>Next or previous filter</value></data>
+  <data name="PairImportInfo" xml:space="preserve"><value>Without it, this device only gets what you copy from now on.</value></data>
+  <data name="HistoryGet" xml:space="preserve"><value>Get the earlier history</value></data>
+  <data name="HistoryGetInfo" xml:space="preserve"><value>Everything your other devices still have from before this one was added.</value></data>
+  <data name="HistoryGetting" xml:space="preserve"><value>Getting the history… {0} of {1}</value></data>
+  <data name="HistoryGot" xml:space="preserve"><value>The whole history is here</value></data>
+  <data name="HistoryGetOffline" xml:space="preserve"><value>Connect one of your other devices first.</value></data>
+  <data name="SortingTitle" xml:space="preserve"><value>Automatic folders</value></data>
+  <data name="SortingInfo" xml:space="preserve"><value>What you copy goes into a folder by itself when it fits a rule. It gets pinned, so it stays until you delete it.</value></data>
+  <data name="SortingNone" xml:space="preserve"><value>No rules yet</value></data>
+  <data name="SortingExample" xml:space="preserve"><value>For example, colors into “Colors” and links with github.com into “Work”.</value></data>
+  <data name="SortingNew" xml:space="preserve"><value>New rule</value></data>
+  <data name="SortingEdit" xml:space="preserve"><value>Edit rule</value></data>
+  <data name="SortingFill" xml:space="preserve"><value>Fill automatically…</value></data>
+  <data name="SortingWords" xml:space="preserve"><value>Contains</value></data>
+  <data name="SortingWordsHint" xml:space="preserve"><value>github.com, receipt</value></data>
+  <data name="SortingApps" xml:space="preserve"><value>Copied in</value></data>
+  <data name="SortingDevices" xml:space="preserve"><value>Copied on</value></data>
+  <data name="SortingAny" xml:space="preserve"><value>Any</value></data>
+  <data name="SortingAllFit" xml:space="preserve"><value>An item has to fit everything you choose here.</value></data>
+  <data name="SortingNeeds" xml:space="preserve"><value>Choose a folder and at least one condition.</value></data>
+  <data name="SortingExisting" xml:space="preserve"><value>Sort what is already here, too ({0})</value></data>
+  <data name="SortingDelete" xml:space="preserve"><value>Delete rule</value></data>
+  <data name="SortingDeleteInfo" xml:space="preserve"><value>What is in the folder stays there.</value></data>
+  <data name="SortingOldDevices" xml:space="preserve"><value>What you copy on {0} is sorted once it has Nearclip 1.9.</value></data>
+  <data name="FilterKind" xml:space="preserve"><value>Kind</value></data>
+  <data name="FilterAnyKind" xml:space="preserve"><value>All kinds</value></data>
+  <data name="KindPhone" xml:space="preserve"><value>Phone numbers</value></data>
+  <data name="KindEmail" xml:space="preserve"><value>Email addresses</value></data>
+  <data name="KindAddress" xml:space="preserve"><value>Addresses</value></data>
+  <data name="KindAccount" xml:space="preserve"><value>Account numbers</value></data>
+  <data name="KindDate" xml:space="preserve"><value>Dates</value></data>
+  <data name="KindColor" xml:space="preserve"><value>Colors</value></data>
+  <data name="KeepOpen" xml:space="preserve"><value>Keep this window open</value></data>
+  <data name="ShowAround" xml:space="preserve"><value>Show what was copied around it</value></data>
+  <data name="AroundBack" xml:space="preserve"><value>Back to the results</value></data>
+  <data name="SplitQueue" xml:space="preserve"><value>Split and paste in order ({0})</value></data>
+  <data name="SplitFirst" xml:space="preserve"><value>Only the first {0} are in the list.</value></data>
+  <data name="CodeEnter" xml:space="preserve"><value>Enter in {0}</value></data>
+  <data name="CodeEnterHere" xml:space="preserve"><value>Enter it</value></data>
+  <data name="CodeEntered" xml:space="preserve"><value>Code entered</value></data>
+  <data name="TakeBack" xml:space="preserve"><value>Take back from all devices</value></data>
+  <data name="TakenBack" xml:space="preserve"><value>Taken back, from the clipboards too</value></data>
+  <data name="TakenBackOld" xml:space="preserve"><value>Taken back. {0} may still have it on the clipboard.</value></data>
+  <data name="NearbyTitle" xml:space="preserve"><value>Nearby over Bluetooth</value></data>
+  <data name="NearbyInfo" xml:space="preserve"><value>Without a shared network, texts, codes and small images go to devices close by over Bluetooth. Turn it on on both.</value></data>
+  <data name="NearbyWaits" xml:space="preserve"><value>Files and larger images follow once both share a network.</value></data>
+  <data name="NearbyLooking" xml:space="preserve"><value>Looking for your devices…</value></data>
+  <data name="NearbyOff" xml:space="preserve"><value>Bluetooth is off.</value></data>
+  <data name="NearbyDenied" xml:space="preserve"><value>Nearclip isn’t allowed to use Bluetooth.</value></data>
+  <data name="NearbyUnsupported" xml:space="preserve"><value>This device can’t do that.</value></data>
+  <data name="ConnectedNearby" xml:space="preserve"><value>Connected · Bluetooth</value></data>
+  <data name="Beta" xml:space="preserve"><value>Beta</value></data>
 </root>

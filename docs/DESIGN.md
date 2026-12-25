@@ -812,3 +812,81 @@ A window with a side bar and pages of rows on cards. Every page begins with its 
 * The window remembers its size and place. A link from elsewhere in the app opens the page it is about.
 * Windows keeps its settings window and gets the page `window_page` with the look, copying or pasting, card size, previews of links and apps.
 
+## 11. Additions in 1.9
+
+Protocol: PROTOCOL.md section 16. **No new notifications.** All strings, in every language, are in `tools/l10n/strings-1.9.json`; the names in `code` are
+its ids. Every new control has an accessibility label, works with the keyboard on computers and keeps its place when text is larger.
+
+### 11.1 Members that were away (PROTOCOL 16.2)
+
+* Removing a device says `remove_body`. Members that are off and come back by themselves are shown as offline and not as "Reconnect needed". The connection check says
+  `pair_merge_waiting` about them, as after a merge.
+
+### 11.2 A larger history (PROTOCOL section 7)
+
+* `history_limit` stands under the retention settings. The list, the bar, the search and the filters stay as quick with 10,000 items as with a hundred: nothing that goes through the whole
+  history runs on the thread of the interface, and a change of one item does not rebuild the list. The history is stored in pieces, so that a copy writes a few kilobytes and not everything. HTML
+  and RTF are read when they are needed and are not kept in memory.
+
+### 11.3 The whole history (PROTOCOL 16.3)
+
+* Pairing has `pair_import_history` with `pair_import_info` in place of the old switch, off at first.
+* A device that joined without it has a row `history_get` with `history_get_info` above its history until it has been used or closed, and in the History settings until it has been used. Without a
+  connected device it answers `history_get_offline`.
+* While the history of another device comes in, `history_getting` stands there with a thin bar, also in the settings, and `history_got` for 5 s at the end. Nothing of it is announced, copied or shown as new.
+
+### 11.4 Folders that fill themselves (PROTOCOL 16.4)
+
+* The History settings have `sorting_title` with `sorting_info`: the rules, one row each with the folder in bold and under it what the rule asks for ("Links · github.com · Safari"), and `sorting_new`. Without a rule
+  it says `sorting_none` and `sorting_example`. The menu of a folder has `sorting_fill`, which opens a new rule with that folder, or its rule when there is one.
+* The editor has the folder (`folder_label`, the ones there are and `folder_new`), then `filter_kind` with a button per kind (Text, Links, Images, then `kind_phone`, `kind_email`, `kind_address`, `kind_account`,
+  `kind_date`, `kind_color`), `sorting_words` with a field (`sorting_words_hint`, `keywords_commas`), `sorting_apps` with the apps in the history and `sorting_devices` with the devices of the group. Nothing chosen means
+  `sorting_any`. Under them stands `sorting_all_fit`.
+* `sorting_existing` with the number of items is a check box, off at first, shown when there are any. Saving with it on sorts them.
+* Without a folder or a condition, saving is off and `sorting_needs` stands there. `sorting_delete` says `sorting_delete_info` and asks nothing.
+* `sorting_old_devices` names devices of the group from before 1.9.
+
+### 11.5 Kinds and days (PROTOCOL 16.5, 16.7)
+
+* The filter menu (9.4) begins with `filter_kind`: `filter_any_kind`, `kind_phone`, `kind_email`, `kind_address`, `kind_account`, `kind_date`, `kind_color`. A chosen one is a chip like the others.
+* Words in the search can stand for them and for days. `search_hint` says so. Items that only fit by meaning come after the others.
+* What a text is gets worked out in the background and is remembered while the app runs.
+
+### 11.6 Keeping the window open (computers)
+
+* `keep_open` is a button with a pin next to the one for settings, in both looks. While it is on, a click elsewhere and choosing something leave the window where it is. Esc, the shortcut in the window and the
+  button's second press end it. It is off again when the window opens the next time.
+* What is chosen is copied, or pasted into the app that was used last (10.5), and that app has the keys right after it. The shortcut brings them back to the window. The popup can be dragged by its upper
+  edge while it stays open.
+
+### 11.7 Around an item
+
+* While a search or a filter is on, item menus have `show_around`: both end, and the whole history shows with this item in the middle, selected and lit up for a moment. `around_back` stands above the
+  list and brings the search, the filters and the place in the list back. It goes with the next search, or when the window closes.
+
+### 11.8 Split and paste in order (computers, PROTOCOL 16.6)
+
+* The menu of a text with at least two pieces has `split_queue` after `queue_title`. It starts a list (9.1) with them. With more than 50 the first 50 are in it, and the card says `split_first` in place of `queue_next` until the first
+  paste. While a list is on, its pieces are added to it.
+
+### 11.9 Entering a code (computers)
+
+* The card for a verification code has `code_enter` with the name of the app in front, before Copy, where Nearclip may paste (10.5). It types the digits there with the keys of the number pad, 20 ms apart, once
+  all modifier keys are up, and leaves the clipboard alone. The card then says `code_entered` for 1.5 s. Without a name it says `code_enter_here`. The card never takes the focus.
+* The App Store edition of the Mac and a Mac without the permission only have Copy, as before.
+
+### 11.10 One QR code (PROTOCOL 16.9)
+
+* `my_qr_caption` stands with the code. A device that shows a new code because the old one has expired does so as before.
+
+### 11.11 Taking back (PROTOCOL 16.8)
+
+* Item menus have `take_back` under Delete for everything that was copied in the last hour. It acts at once, on every copy of the same content from the last hour, and has no Undo. The notice says `taken_back`, or
+  `taken_back_old` with the names of devices from before 1.9.
+* On phones the notice after sending something has `take_back_short` for 10 s.
+
+### 11.12 Nearby over Bluetooth (PROTOCOL 16.10)
+
+* On the devices page, under Remote connection: `nearby_title` with the mark `beta`, off at first, `nearby_info` and on iPhone and iPad `nearby_open`. Turning it on asks for the permission of the system. Under it stands one line with
+  `nearby_off`, `nearby_denied` (with a button to the settings of the system) or `nearby_unsupported` when one of them applies, or else `nearby_looking` while a member is not connected.
+* A device that is connected this way says `connected_nearby`, and its page `nearby_waits`.
