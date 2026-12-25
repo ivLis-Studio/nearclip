@@ -109,6 +109,8 @@ public final class NearclipNode: @unchecked Sendable {
     private static let clocksApart: Int64 = 2 * 86_400_000
     /// This device sets right what the others know about it at most once in this time.
     private static let correctionPause: Int64 = 60_000
+    /// An identity that took the place of another one counts when it has been the same for so long.
+    private static let doubtTime: Int64 = 30 * 86_400_000
     /// Entries of an inventory that are looked at, several times what a device lists (§6.2, §12.4), and ids in one request. This app
     /// answered no more of them before 1.7. The others ask for everything at once.
     static let maxInventory = 5000
@@ -936,7 +938,7 @@ public final class NearclipNode: @unchecked Sendable {
         for (id, rec) in store.members where id != deviceId && !rec.removed && online[id] == nil {
             if let d = discovered[id], !d.gt.isEmpty, d.gt != groupTag {
                 if !isReachable(d) { out[id] = "mismatch" }
-            } else if missedRotation(rec), handoverKeys(for: id).isEmpty, now - (store.state.rekeyedAt ?? now) >= config.repairGrace {
+            } else if missedRotation(rec), handoverKeys(for: id).isEmpty || isDoubted(id), now - (store.state.rekeyedAt ?? now) >= config.repairGrace {
                 out[id] = "rekey"
             }
         }
@@ -1233,7 +1235,7 @@ public final class NearclipNode: @unchecked Sendable {
         }
         // Removal is decided after both welcomes were merged (PROTOCOL §4.3): a re-added device carries a
         // newer record of itself than a member that was offline when it was re-added.
-        s.sendJSON(welcome(to: s, members: memberList()))
+        s.sendJSON(welcome(to: s, members: told(memberList())))
     }
 
     private func welcome(to s: PeerSession, members: [MemberRecord]) -> WelcomeMsg {
@@ -1263,11 +1265,11 @@ public final class NearclipNode: @unchecked Sendable {
             // Never remember the loopback address of connections that a bridge relays (§10.1), nor one that is gone with the peer-to-peer Wi-Fi.
             eps.insert(Endpoint(h: host, p: p), at: 0)
         }
-        rememberEndpoints(pid, eps)
         if let keys = s.handover {
-            handOver(to: s, peerId: pid, keys: keys, welcome: msg)
+            handOver(to: s, peerId: pid, keys: keys, welcome: msg, endpoints: eps)
             return
         }
+        rememberEndpoints(pid, eps)
         s.supportsFiles = msg.features?.contains("file1") == true
         s.supportsFileWindow = msg.features?.contains("filewindow1") == true
         s.supportsPolicies = msg.features?.contains("policy1") == true
@@ -1479,7 +1481,7 @@ public final class NearclipNode: @unchecked Sendable {
         prunePrevious()
         // It is stored before anybody else hears of it.
         store.saveNow()
-        let news = RekeyMsg(previous: old.tag, groupId: store.state.groupId, key: Base64URL.encode(key), members: memberList())
+        let news = RekeyMsg(previous: old.tag, groupId: store.state.groupId, key: Base64URL.encode(key), members: told(memberList()))
         if !late { for s in online.values where s !== source && s.supportsRekey && isWhoItSays(s) { s.sendJSON(news) } }
         for s in sessions {
             s.retired = true
@@ -1492,7 +1494,30 @@ public final class NearclipNode: @unchecked Sendable {
     /// Whether the peer is the member it says it is, as far as this device can tell: it has shown it, or the key of its identity is not known here.
     private func isWhoItSays(_ s: PeerSession) -> Bool {
         guard let id = s.peerId, let member = store.members[id], !member.removed else { return false }
-        return member.key == nil || s.hasShown(member.key)
+        return member.key == nil || keys(of: id).contains(where: s.hasShown)
+    }
+
+    /// The keys by which a member can show who it is: the one that is known, unless that is in doubt, and the one from when it was paired with this device.
+    private func keys(of id: String) -> [String] { [isDoubted(id) ? nil : store.members[id]?.key, keyWhenPaired(id)].compactMap { $0 } }
+
+    private func isDoubted(_ id: String) -> Bool { store.state.doubted?[id] != nil }
+    private func doubt(_ id: String) { store.state.doubted = (store.state.doubted ?? [:]).merging([id: currentMs()]) { _, new in new } }
+
+    /// Members as the others hear of them: without a key that is in doubt here. They would take it for certain.
+    private func told(_ members: [MemberRecord]) -> [MemberRecord] {
+        members.map { member in
+            var m = member
+            if isDoubted(m.id) { m.key = nil }
+            return m
+        }
+    }
+
+    /// The record with the key that counts: the one that the member has shown here, or else the one that comes. Versions before 1.9 leave it out.
+    private func withKey(_ record: MemberRecord, known: MemberRecord) -> MemberRecord {
+        guard let key = known.key, record.key != key else { return record }
+        var r = record
+        if r.key == nil || store.state.shown?[r.id] != nil { r.key = key } else { doubt(r.id) }
+        return r
     }
 
     /// The peer has another key and gives it to this device. Meanwhile it does not count as connected.
@@ -1503,9 +1528,10 @@ public final class NearclipNode: @unchecked Sendable {
 
     /// Another key for this group, or the one of a group this device moves to (§5.3). It comes from a member of the group with that key, which has shown who it is there.
     private func takeKey(_ m: RekeyMsg, from s: PeerSession) {
-        let late = s.takesKey, isMerge = m.t == "group_merge"
+        let late = s.takesKey, isMerge = m.t == "group_merge", moves = m.groupId != store.state.groupId
+        // When both have left the group of the old key for the same one, it comes as a `group_merge` as well.
         guard let pid = s.peerId, late || (s.handover == nil && online[pid] === s), m.previous == s.handover?.tag ?? groupTag,
-              let key = Base64URL.decode(m.key), key.count == 32, UUID(uuidString: m.groupId) != nil, isMerge != (m.groupId == store.state.groupId),
+              let key = Base64URL.decode(m.key), key.count == 32, UUID(uuidString: m.groupId) != nil, isMerge ? moves || s.handover != nil : !moves,
               m.members.count <= Self.maxMembers else { return }
         var list: [String: MemberRecord] = [:]
         for var r in m.members where Wire.isTime(r.updatedAt) && FileTransfers.validID(r.id) {
@@ -1514,16 +1540,26 @@ public final class NearclipNode: @unchecked Sendable {
         }
         guard [deviceId, pid].allSatisfy({ list[$0]?.removed == false }), list[pid]?.key == nil || s.hasShown(list[pid]?.key) else { return }
         s.takesKey = false
-        if let used = s.handover {
-            takeOtherKey(m.groupId, key, list, from: pid, instead: used)
-        } else if isMerge {
+        if let used = s.handover { return takeOtherKey(m.groupId, key, list, from: pid, instead: used) }
+        if late { forgetKeys(areListed: list[pid]?.key != nil) }
+        if isMerge {
             installMerge(RekeyMsg(t: m.t, previous: m.previous, groupId: m.groupId, key: m.key, members: Array(list.values)), distribute: false)
         } else {
             let before = roster(besides: deviceId)
-            takeMembers(list, from: pid, late: late)
+            takeMembers(list)
             changeKey(to: key, gone: removed(of: before), from: s, late: late)
             settleMembers(before)
         }
+        if late { dialMember(peerId: pid, candidates: dialCandidates(for: pid)) }
+    }
+
+    /// This device was away. Whoever was removed meanwhile can have told and shown it anything about the keys of the others, so only those in the list count that comes now. `areListed`:
+    /// versions before 1.9 leave them out.
+    private func forgetKeys(areListed: Bool) {
+        store.state.shown = nil
+        guard areListed else { return }
+        store.state.doubted = nil
+        for m in roster(besides: deviceId) { store.members[m.id]?.key = nil }
     }
 
     private func removed(of members: [MemberRecord]) -> Set<String> { Set(members.map(\.id).filter { store.members[$0]?.removed == true }) }
@@ -1531,32 +1567,23 @@ public final class NearclipNode: @unchecked Sendable {
     /// The members are the ones in the list that has come with a key. Somebody who was removed can have told this device anything before it heard of that: that a member
     /// has another key, that there is one more, or that it was added again itself. So the list counts, whatever the times in the records say. Only the members that this
     /// very device was paired with stay, with the key they had then.
-    private func takeMembers(_ list: [String: MemberRecord], from giver: String, late: Bool) {
-        // Versions before 1.9 leave the keys out. While everybody is connected, nobody has had time to tell anything.
-        let keepsKeys = !late || list[giver]?.key == nil
-        var next: [String: MemberRecord] = [:]
-        for (id, known) in store.members where list[id] == nil {
-            if known.removed {
-                next[id] = known
-            } else if store.state.paired?[id] != nil {
-                next[id] = known
-                next[id]?.key = keyWhenPaired(id)
-            }
-        }
-        for (id, record) in list {
-            var r = record
-            let known = store.members[id]
-            if id == deviceId {
-                r = ownRecord
-            } else if r.removed, let known {
-                r.updatedAt = max(r.updatedAt, known.removed ? known.updatedAt : timeOfChange(after: known.updatedAt))
-            } else if keepsKeys {
-                r.key = store.state.shown?[id] ?? r.key ?? known?.key
-            }
-            next[id] = r
+    private func takeMembers(_ list: [String: MemberRecord]) {
+        var next = list.mapValues(fromList)
+        next[deviceId] = ownRecord
+        for (id, known) in store.members where next[id] == nil && (known.removed || store.state.paired?[id] != nil) {
+            next[id] = known
+            if !known.removed { next[id]?.key = keyWhenPaired(id) }
         }
         store.members = next
-        if late { store.state.shown = nil }
+    }
+
+    /// A member of a list that came with a key. One that is removed there is removed here, whatever a record says about a later time.
+    private func fromList(_ record: MemberRecord) -> MemberRecord {
+        guard record.id != deviceId, let known = store.members[record.id] else { return record }
+        guard record.removed else { return withKey(record, known: known) }
+        var r = record
+        r.updatedAt = max(r.updatedAt, known.removed ? known.updatedAt : timeOfChange(after: known.updatedAt))
+        return r
     }
 
     /// The key of a member when it was paired with this device; nil when it had none, or was paired with another one.
@@ -1565,17 +1592,28 @@ public final class NearclipNode: @unchecked Sendable {
     /// Remembers whom this very device was paired with, and the keys they had.
     private func notePaired(_ members: [MemberRecord]) {
         store.state.paired = (store.state.paired ?? [:]).merging(members.map { ($0.id.lowercased(), $0.key ?? "") }) { _, new in new }
+        for m in members { store.state.doubted?[m.id.lowercased()] = nil }
         store.saveSoon()
     }
 
     private func forgetKeys(of id: String) {
         store.state.paired?[id] = nil
         store.state.shown?[id] = nil
+        store.state.doubted?[id] = nil
     }
 
-    /// A key that a member has shown itself with the current key of the group is the true one, whatever a record says (§16.2).
+    /// What a member shows on a session with the current key is its key from then on, and no record brings another one. When it takes the place of another one, either the device was set up
+    /// anew, or somebody who still is in the group speaks for it and wants to come back as this device after its own removal. Nobody can tell, so it gets no key of the group by itself until
+    /// it has been the same for a while (§16.2).
     private func keepShown(_ key: String?, of id: String, in s: PeerSession) {
-        guard let key, store.state.shown?[id] != key, s.hasShown(key) else { return }
+        guard let key, let known = store.members[id], s.hasShown(key) else { return }
+        if let before = known.key, before != key {
+            doubt(id)
+        } else if let since = store.state.doubted?[id], abs(currentMs() - since) > Self.doubtTime {
+            store.state.doubted?[id] = nil
+        } else if store.state.shown?[id] == key {
+            return
+        }
         store.state.shown = (store.state.shown ?? [:]).merging([id: key]) { _, new in new }
         store.members[id]?.key = key
         store.saveSoon()
@@ -1600,43 +1638,53 @@ public final class NearclipNode: @unchecked Sendable {
     /// other one had removed, so only those stay who are members on both sides, or were paired with this device. Such a device can also know the key that has just come,
     /// whatever the list says about it, so the key is changed once more.
     private func takeOtherKey(_ group: String, _ key: Data, _ list: [String: MemberRecord], from giver: String, instead used: GroupKeys) {
-        let gone = goneSince(used), before = roster(besides: deviceId)
-        if group != store.state.groupId {
-            installMerge(RekeyMsg(t: "group_merge", previous: groupTag, groupId: group, key: Base64URL.encode(key), members: Array(list.values)), distribute: false)
-            guard store.state.groupId == group, !gone.isEmpty else { return }
-            for m in roster(besides: deviceId) where gone.contains(m.id) { markRemoved(m.id) }
+        let gone = goneSince(used), before = roster(besides: deviceId), moves = group != store.state.groupId
+        // When the others have only moved to another group, nobody was removed here who could have a part in that.
+        let isMove = moves && gone.isEmpty, members = isMove ? list : agreed(with: list, of: giver, gone: gone, moves: moves)
+        forgetKeys(areListed: true)
+        if moves {
+            installMerge(RekeyMsg(t: "group_merge", previous: groupTag, groupId: group, key: Base64URL.encode(key), members: Array(members.values)), distribute: false)
+            guard store.state.groupId == group else { return }
         } else {
-            for m in before {
-                let theirs = list[m.id]
-                if theirs?.removed == true || gone.contains(m.id) {
-                    markRemoved(m.id, after: theirs?.updatedAt)
-                } else if let theirs, theirs.key == m.key {
-                    if theirs.updatedAt > m.updatedAt { store.members[m.id] = theirs }
-                } else if theirs != nil || store.state.paired?[m.id] != nil {
-                    store.members[m.id]?.key = keyWhenPaired(m.id)
-                } else {
-                    store.members[m.id] = nil
-                }
-            }
-            for r in list.values {
-                let known = store.members[r.id]
-                if known == nil, r.removed { store.members[r.id] = r }
-                // It stays out on every device, also where the last one heard that it was added again.
-                if let known, known.removed, !r.removed, r.updatedAt >= known.updatedAt { store.members[r.id]?.updatedAt = timeOfChange(after: r.updatedAt) }
-            }
-            store.state.shown = nil
+            store.members = members
             changeKey(to: key, gone: removed(of: before), late: true)
         }
         // The peer has the key that has just come and none from before.
         followed(giver)
-        changeKey(gone: gone, late: true)
-        settleMembers(before)
+        if !isMove {
+            changeKey(gone: gone, late: true)
+            settleMembers(before)
+        }
+        let last = NCCrypto.groupTag(key)
+        dialMember(peerId: giver, candidates: dialCandidates(for: giver), handover: handoverKeys(for: giver).first { $0.tag == last })
     }
 
-    private func markRemoved(_ id: String, after other: Int64? = nil) {
-        guard let known = store.members[id] else { return }
-        store.members[id]?.removed = true
-        store.members[id]?.updatedAt = timeOfChange(after: max(known.updatedAt, other ?? 0))
+    /// The members that are active here and in the list of the giver, with the key that both know or else the one from when they were paired with this device, and those that were paired with
+    /// it. The others can be made up. Those of another group come back through the devices they were paired with.
+    private func agreed(with list: [String: MemberRecord], of giver: String, gone: Set<String>, moves: Bool) -> [String: MemberRecord] {
+        // Who is only removed there is so here as well.
+        var out = list.filter { $0.value.removed && store.members[$0.key] == nil }
+        out[deviceId] = moves ? list[deviceId] : ownRecord
+        for (id, known) in store.members where id != deviceId {
+            let theirs = list[id], isGone = gone.contains(id), latest = max(known.updatedAt, theirs?.updatedAt ?? 0)
+            var r = known
+            if isGone || known.removed || theirs?.removed == true {
+                // It stays out on every device, also where the last one heard that it was added again. A merge forgets who was removed in the old group before.
+                guard !moves || isGone || theirs?.removed == true else { continue }
+                r.removed = true
+                r.updatedAt = known.removed && theirs?.removed != false ? latest : timeOfChange(after: latest)
+            } else if let theirs {
+                if moves || theirs.updatedAt > known.updatedAt { r = theirs }
+                r.key = id == giver ? theirs.key : theirs.key == known.key && !isDoubted(id) ? known.key : keyWhenPaired(id)
+            } else if !moves, store.state.paired?[id] != nil {
+                r.key = keyWhenPaired(id)
+            } else {
+                // After a merge they come along when they were paired here (installMerge).
+                continue
+            }
+            out[id] = r
+        }
+        return out
     }
 
     /// Remembers what opened a session until now.
@@ -2290,7 +2338,9 @@ public final class NearclipNode: @unchecked Sendable {
                     continue
                 }
                 // Its key by itself, also from a record that is not newer: older versions leave it out when they pass one on (§16.2).
-                let key = store.state.shown?[r.id] ?? MemberRecord.key(known: cur, new: r)
+                var theirs = r
+                theirs.key = MemberRecord.key(known: cur, new: r)
+                let key = withKey(theirs, known: cur).key
                 if r.updatedAt > cur.updatedAt || (r.updatedAt == cur.updatedAt && r.removed && !cur.removed) {
                     r.key = key
                     store.members[r.id] = r
@@ -2315,7 +2365,7 @@ public final class NearclipNode: @unchecked Sendable {
                 if let s = online[r.id] { s.bye("removed") }
             }
             for (pid, s) in online where s !== source && store.members[pid]?.removed != true {
-                s.sendJSON(MembersMsg(members: changed))
+                s.sendJSON(MembersMsg(members: told(changed)))
             }
             emit(.membersChanged(memberList()))
             updateRepair()
@@ -2350,8 +2400,7 @@ public final class NearclipNode: @unchecked Sendable {
         store.state.pendingKeywords = nil
         store.state.rekeyedAt = nil
         store.state.sessionAt = nil
-        store.state.paired = nil
-        store.state.shown = nil
+        (store.state.paired, store.state.shown, store.state.doubted) = (nil, nil, nil)
         groupKey = key
         groupTag = NCCrypto.groupTag(key)
         authKey = NCCrypto.authKey(key)
@@ -2384,9 +2433,10 @@ public final class NearclipNode: @unchecked Sendable {
     // MARK: - Members that have not followed yet (PROTOCOL.md §5.3, §16.2)
 
     /// Members that have not been seen with the current key and get it when they connect.
-    var followers: Set<String> { Set((store.state.previous ?? []).flatMap { old in old.waiting.filter { canFollow($0, from: old) } }) }
+    /// Not one whose key is in doubt: it may not have the one any more by which it could.
+    var followers: Set<String> { Set((store.state.previous ?? []).flatMap { old in old.waiting.filter { canFollow($0, from: old) && !isDoubted($0) } }) }
 
-    private func canFollow(_ id: String, from old: PreviousGroup) -> Bool { old.waiting.contains(id) && (old.needsProof != true || store.members[id]?.key != nil) }
+    private func canFollow(_ id: String, from old: PreviousGroup) -> Bool { old.waiting.contains(id) && (old.needsProof != true || !keys(of: id).isEmpty) }
 
     /// Earlier keys `id` may still use, oldest first.
     func handoverKeys(for id: String) -> [GroupKeys] {
@@ -2399,16 +2449,17 @@ public final class NearclipNode: @unchecked Sendable {
     /// Advertised with this group's tag, or by a member that can still follow: with the tag of an earlier key, or with any when it can show who it is, because it can have changed
     /// the key itself.
     private func isReachable(_ d: Discovered) -> Bool {
-        d.gt == groupTag || handoverKeys(for: d.id).contains { $0.tag == d.gt || store.members[d.id]?.key != nil }
+        d.gt == groupTag || handoverKeys(for: d.id).contains { $0.tag == d.gt || !keys(of: d.id).isEmpty }
     }
 
     /// Gives a member that still uses an earlier key and has shown who it is the current one. It reconnects with that.
-    private func handOver(to s: PeerSession, peerId pid: String, keys: GroupKeys, welcome: WelcomeMsg) {
+    private func handOver(to s: PeerSession, peerId pid: String, keys: GroupKeys, welcome: WelcomeMsg, endpoints: [Endpoint]) {
         // Somebody can have told this device that the member has another key. The one from when they were paired is certain.
-        let isShown = s.hasShown(store.members[pid]?.key) || s.hasShown(keyWhenPaired(pid))
+        let isShown = self.keys(of: pid).contains(where: s.hasShown)
         // Without the right proof nothing it says counts: the real member is still away.
         guard handoverKeys(for: pid).contains(where: { $0.account == keys.account }), let old = store.state.previous?.first(where: { $0.account == keys.account }),
               welcome.gt != groupTag, isShown || (old.needsProof != true && welcome.gt == nil) else { s.bye("shutdown"); return }
+        rememberEndpoints(pid, endpoints)
         let isMerge = old.id != store.state.groupId
         if let theirs = welcome.gt, isMerge == (welcome.moved == true) ? GroupRules.isGreater(theirs, than: groupTag) : !isMerge {
             // Each side has another key by now. The one of the group that somebody has moved to stays, or else the one with the greater tag.
@@ -2434,7 +2485,7 @@ public final class NearclipNode: @unchecked Sendable {
     /// device has moved to does not know it.
     private func members(since used: GroupKeys) -> [MemberRecord] {
         let gone = goneSince(used), now = currentMs()
-        let known = memberList().map { member in
+        let known = told(memberList()).map { member in
             guard gone.contains(member.id), !member.removed else { return member }
             var out = member
             out.removed = true
@@ -2590,13 +2641,10 @@ public final class NearclipNode: @unchecked Sendable {
               m.members.contains(where: { $0.id == deviceId && !$0.removed }) else { return }
         let old = roster(besides: nil)
         let now = currentMs()
-        var next = Dictionary(uniqueKeysWithValues: m.members.map { ($0.id, $0) })
-        let gone = old.map(\.id).filter { next[$0]?.removed == true }, shown = store.state.shown ?? [:]
-        for var r in old {
-            if let there = next[r.id] {
-                // A version before 1.9 does not pass on who the devices are (§16.2).
-                if there.key == nil, gone.isEmpty { next[r.id]?.key = r.key }
-            } else if gone.isEmpty || store.state.paired?[r.id] != nil {
+        var next = Dictionary(uniqueKeysWithValues: m.members.map { ($0.id, fromList($0)) })
+        let gone = old.map(\.id).filter { next[$0]?.removed == true }, state = store.state
+        for var r in old where next[r.id] == nil {
+            if gone.isEmpty || state.paired?[r.id] != nil {
                 // Added to the old group while the approving device was away: they come along, for new copies only. Once somebody was removed, the ones that were not added here
                 // can be made up (§16.2).
                 r.historyToken = newNearclipId()
@@ -2611,13 +2659,17 @@ public final class NearclipNode: @unchecked Sendable {
                     leaving: PreviousGroup(id: store.state.groupId, mergedAt: now, members: old.map(\.id),
                                            waiting: old.map(\.id).filter { $0 != deviceId && next[$0]?.removed == false }, needsProof: gone.isEmpty ? nil : true, gone: gone.isEmpty ? nil : gone))
         store.members = next
-        store.state.shown = shown.filter { next[$0.key]?.removed == false && next[$0.key]?.key == $0.value }
+        // They are who they were in the old group.
+        func stays(_ id: String) -> Bool { next[id]?.removed == false }
+        store.state.paired = state.paired?.filter { stays($0.key) }
+        store.state.shown = state.shown?.filter { stays($0.key) && next[$0.key]?.key == $0.value }
+        store.state.doubted = state.doubted?.filter { stays($0.key) }
         ensureOwnRecord()
         prunePrevious()
         store.saveNow()
         if distribute {
             var news = m
-            news.previous = left
+            (news.previous, news.members) = (left, told(m.members))
             for r in old where r.id != deviceId { if let s = online[r.id], s.supportsMerge, isWhoItSays(s) { s.sendJSON(news) } }
         }
         for s in sessions where s.isMember { s.retired = true; s.bye("rekey") }
@@ -2685,18 +2737,18 @@ public final class NearclipNode: @unchecked Sendable {
         }
         for m in added {
             store.members[m.id] = m
-            store.state.shown?[m.id] = nil
+            if m.id == pid || store.state.shown?[m.id] != m.key { store.state.shown?[m.id] = nil }
         }
-        notePaired(added)
+        notePaired(added.filter { $0.id == pid || !isDoubted($0.id) })
         // Whoever was removed before is a member again.
         for i in (store.state.previous ?? []).indices { store.state.previous![i].gone?.removeAll { id in added.contains { $0.id == id } } }
         let accept = PairAcceptMsg(group: GroupWire(id: store.state.groupId, key: Base64URL.encode(groupKey)),
-                                   device: ownRecord, members: memberList())
+                                   device: ownRecord, members: told(memberList()))
         s.sendJSON(accept, thenClose: true)
         if s.mode == .pairQR && s.offeredGroup == nil { ticket = nil }
         if codeSession === s { codeSession = nil }
         store.saveSoon()
-        for (opid, o) in online where opid != pid { o.sendJSON(MembersMsg(members: added)) }
+        for (opid, o) in online where opid != pid { o.sendJSON(MembersMsg(members: told(added))) }
         emit(.membersChanged(memberList()))
         if s.offeredGroup != nil, let ep = s.dialedEndpoint { store.state.endpoints[pid] = [ep] }
         emit(.paired(groupId: store.state.groupId, peerId: pid, peerName: rec.name, joined: s.offeredGroup != nil))

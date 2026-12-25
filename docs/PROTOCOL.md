@@ -1407,7 +1407,12 @@ knows the old key, so knowing it is not enough to be given the new one: a member
   is the key of another group.
 * **Shown keys.** A key that a member has shown with the right `proof` on a session with the current key of the group is its key, whatever is known, and no record brings
   another one after that. The device keeps this for itself. So whoever says that a member has another key cannot come back as that one where the real one has been seen.
-* **Paired here.** A device also remembers whom it was itself paired with, on either side, and the key that one had then, until it is removed or the device changes its group.
+* **Paired here.** A device also remembers whom it was itself paired with, on either side, and the key that one had then, until it is removed, or the device leaves the group or joins another one
+  by pairing. When the whole group moves to another one (5.3), it stays.
+* **Keys in doubt.** When a shown key, or the one in a record, takes the place of another one, the device was set up anew, or somebody who still is in the group speaks for it to come back as
+  that one after its own removal. Nobody can tell. Until the member shows the same key again on a session with the current key at least 30 days later, or is paired here, the device leaves that
+  key out of the records it sends, because the others would take it for certain, and does not give a new key for it. The one from when the member was paired here still counts. `repair` (12.8) names
+  such a member when it has missed a new key.
 * **Old keys.** A device that installs a new key for its group keeps the tag and the `authKey` of the one before, with `waiting`, the members of the new list without
   itself, and `gone`, the ones that the new list removes. A member leaves `waiting` when it opens a session with the current key, and for good when it is removed. Nobody
   comes back into a `waiting`, whatever a record says.
@@ -1417,14 +1422,17 @@ knows the old key, so knowing it is not enough to be given the new one: a member
   key and members, then `bye`. It is a `group_merge` when this device has moved to another group in the meantime. Its list has everybody who is `gone` from the old key of the session
   on as removed, also those that the group does not know. The limit of 6 handovers in an hour counts what was given, and no session without the right proof.
 * The peer sees `gt` in the `welcome`. It does not count the session as a connection, waits up to 15 s for the message and takes it when it is an active member of the list, the sender
-  is one, too, and has shown the key that it has in the list.
+  is one, too, and has shown the key that it has in the list. A `group_merge` on such a session can also be for the group that the peer is in already, when both have left the one of the
+  old key for it.
 * **Both have a new key**, because each removed a device while the other was away. Then both `welcome`s have `gt`. When exactly one of them has `moved`, that one sends its group, or
   else the one with the greater tag in byte order. The other one takes it as above.
 * **The members that come with a key.** Somebody who was removed can have told a device anything before it heard of that: that a member has another key, that there is one more, or that
-  it was added again itself. So the list that a device gets while it waits for a key replaces its records, whatever the times say. Of the members that the list lacks only those stay
-  that were paired here, with the key they had then. A member that is removed in the list is removed here, with a time after the one known here, also in the list of an ordinary `rekey`.
-  When both had a new key, only those stay who are active in both lists, with the key that both have or else the one from when they were paired here, and those who were paired here.
-  Whoever is `gone` from the old key of the session on is out. Then the key is always **changed once more**, because one of them can know the one that has just come.
+  it was added again itself. So the list that a device gets while it waits for a key replaces its records, whatever the times say, and it forgets what it was shown and what it doubted. Of the
+  members that the list lacks only those stay that were paired here, with the key they had then. A member that is removed in the list is removed here, with a time after the one known here, also
+  in the list of an ordinary `rekey`.
+* When both had a new key, only those stay who are active in both lists, with the key that both have or else the one from when they were paired here, and those who were paired here. Whoever is
+  `gone` from the old key of the session on is out. Members of another group that are not known here come back through the devices they were paired with. Then the key is always **changed once
+  more**, because one of them can know the one that has just come. When nobody is `gone` here and the other one has moved to another group, it is only that move (5.3), and the key stays.
 * A key that comes from a device that was away, or goes to one, is not passed on to the members that are connected at that moment. Their sessions end, and they come back and show who
   they are. In any case a `rekey` or `group_merge` only goes to members that have shown the key that is known of them, or have none.
 * A record that brings a removed member back with a time more than 2 days ahead is refused: the removal gets a later time and goes back to the sender.

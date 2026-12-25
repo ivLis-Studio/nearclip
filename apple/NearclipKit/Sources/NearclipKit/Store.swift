@@ -159,6 +159,8 @@ struct PersistedState: Codable {
     var paired: [String: String]?
     /// The identity keys that members have shown themselves on a session with the current key of the group (§16.2).
     var shown: [String: String]?
+    /// Members whose identity took the place of another one, and when. Until it counts, it is no reason to give one the key.
+    var doubted: [String: Int64]?
     var pendingFolders: [String: PendingFolder]?
     /// What the members of the group get (§14.5).
     var rules: [RuleItem]?

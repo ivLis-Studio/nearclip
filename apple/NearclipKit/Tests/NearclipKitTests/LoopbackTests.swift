@@ -20,10 +20,20 @@ final class Peer {
     }
 
     static func makeNode(_ name: String, _ dir: URL, configure: (inout NearclipNode.Config) -> Void = { _ in }) throws -> NearclipNode {
-        var config = NearclipNode.Config(stateDirectory: dir, deviceName: name, platform: "cli", appVersion: "test", port: 0,
+        var config = NearclipNode.Config(stateDirectory: dir, deviceName: name, platform: "cli", appVersion: "test", port: freePort(),
                                          bonjour: false, secretStore: FileSecretStore(directory: dir.appendingPathComponent("secrets")))
         configure(&config)
         return try NearclipNode(config: config)
+    }
+
+    /// One that nobody uses on 127.0.0.1. A listener for all addresses can get one that another program has there, and connections to 127.0.0.1 would go to that.
+    private static func freePort() -> UInt16 {
+        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(socket) }
+        var address = sockaddr_in(), size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        (address.sin_len, address.sin_family, address.sin_addr.s_addr) = (UInt8(size), sa_family_t(AF_INET), inet_addr("127.0.0.1"))
+        let isFree = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, size) == 0 && getsockname(socket, $0, &size) == 0 } }
+        return isFree ? UInt16(bigEndian: address.sin_port) : 0
     }
 
     private func attach() {
