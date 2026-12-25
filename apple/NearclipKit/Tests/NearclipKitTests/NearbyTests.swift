@@ -146,14 +146,15 @@ final class NearbyTests: PeerTestCase {
         pair(a, b)
         part(a, b)
         let old = try (0..<12).map { try XCTUnwrap(a.node.sendText("\($0) " + String(repeating: "x", count: 15_000))) }
-        radio.pause = 0.001
+        radio.pause = 0.003
         radio.add(a); radio.add(b)
         waitForBridges(a, b)
         a.node.noteNearby(b.node.deviceId)
-        b.waitUntil("the first of them") { old.contains { b.clip($0.id) != nil } }
-        let new = try XCTUnwrap(a.node.sendText("copied meanwhile"))
+        func there() -> Int { old.filter { b.clip($0.id) != nil }.count }
+        b.waitUntil("the first of them") { there() > 0 }
+        let before = there(), new = try XCTUnwrap(a.node.sendText("copied meanwhile"))
         _ = arrived(b, new.id)
-        XCTAssertLessThan(old.filter { b.clip($0.id) != nil }.count, 8, "it waited")
+        XCTAssertLessThan(there() - before, 6, "it waited")
         b.waitUntil("all of them") { old.allSatisfy { b.clip($0.id) != nil } }
     }
 
