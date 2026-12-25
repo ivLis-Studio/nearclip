@@ -1,5 +1,5 @@
 {
-  "_comment": "App Store Connect metadata for Nearclip (one app record, bundle ID studio.ivlis.nearclip, iOS + macOS, universal purchase). Limits: name 30, subtitle 30, promotional text 170, keywords 100 (comma-separated, no trademarks), description 4000. Screenshots: promo/appstore.sh.",
+  "_comment": "App Store Connect metadata for Nearclip (one app record, bundle ID studio.ivlis.nearclip, iOS + macOS, universal purchase). Limits: name 30, subtitle 30, promotional text 170, keywords 100 (comma-separated, no trademarks), description 4000. Pictures: promo/stores.sh.",
   "shared": {
     "name": "Nearclip",
     "primaryCategory": "Productivity",

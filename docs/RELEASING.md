@@ -104,9 +104,6 @@ numbers again, so set the variable to `false` while publishing a release that wa
   NOTARY_KEYCHAIN=<keychain> apple/scripts/build-release.sh`. SIGN_KEYCHAIN matters when a locked keychain in the search
   list holds the same identity. Without NOTARY_PROFILE the zip is signed but not notarized, and macOS asks for
   "Open Anyway" on the first launch.
-* **Microsoft Store listings** — a package that declares new languages turns those listings incomplete. Export listings,
-  run `python3 docs/store/fill-listing-languages.py EXPORT.csv --version X.Y.Z`, then Import listings › Upload .csv. The
-  new languages reuse the English screenshots, art and trailer, and every language gets that version's "What's new".
 * **Sideload source** — the Website workflow rebuilds website/public/altstore.json when a release is published, waiting
   until `releases/latest` names the new release. If the page still shows the previous version, run the workflow by hand.
 

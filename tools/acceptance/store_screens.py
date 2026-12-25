@@ -18,6 +18,9 @@ sys.path.insert(0, str(ROOT))
 from tools.interop.run import Peer, free_port, history_ids, local_uri, pair_qr, query
 
 PLAN = json.loads((ROOT / "promo/screens.json").read_text("utf-8"))
+#: What the plan calls the platform whose app is this device of this group.
+PLATFORMS = {("apple", "mac"): "mac", ("apple", "phone"): "iphone", ("apple", "tablet"): "ipad",
+             ("all", "work"): "windows", ("all", "phone"): "android", ("all", "tablet"): "android-tablet"}
 
 
 def afternoon(now=None):
@@ -41,6 +44,8 @@ class Demo:
         self.texts, self.me = PLAN["texts"][language], me
         self.names, self.devices = dict(self.texts[group]), PLAN["groups"][group]
         self.apps = {**self.texts["apps"], **PLAN["apps"][group]}
+        # In the pictures of some platforms an item is from another device.
+        self.items = [item | item.get("on", {}).get(PLATFORMS[group, me], {}) for item in PLAN["items"]]
         self.name = name or self.names[me]
         self.zone = afternoon()
         # The port stays the same when a peer starts again, so the others find it at once.
@@ -85,19 +90,19 @@ class Demo:
         if self.me not in self.ids:
             self.joined()
         now, filling = time.time(), []
-        for item in PLAN["items"]:
+        for item in self.items:
             fill = {"ts": self.moment(item, now), "src": self.ids[item["from"]]}
             if item.get("kind") == "image":
                 path = ROOT / item["file"]
                 fill |= dict(zip(("path", "mime", "w", "h"), (str(path), "image/jpeg", *size_of(path))))
             else:
                 fill["text"] = self.text(item)
-            if "app" in item:
+            if item.get("app"):
                 fill["app"] = self.apps[item["app"]]
             filling.append(fill)
         ids = query(self.host, "fill", "filled", items=filling)["ids"]
-        self.clips = {item["id"]: clip for item, clip in zip(PLAN["items"], ids)}
-        for item in PLAN["items"]:
+        self.clips = {item["id"]: clip for item, clip in zip(self.items, ids)}
+        for item in self.items:
             if item.get("kind") == "link":
                 self.host.send(cmd="title", id=self.clips[item["id"]], title=self.texts["items"][item["id"]])
                 self.host.send(cmd="link_picture", id=self.clips[item["id"]], data=base64.b64encode((ROOT / item["picture"]).read_bytes()).decode())
@@ -130,7 +135,7 @@ class Demo:
     def second(self):
         """Round 2. A folder that comes with a rule is closed at first, so each gets one before its items go in."""
         folders = {}
-        for item in PLAN["items"]:
+        for item in self.items:
             if "folder" in item:
                 folders.setdefault(item["folder"], []).append(self.clips[item["id"]])
         rules = {"accounts": {"words": [self.texts["items"]["account"].splitlines()[0]]}, "colors": {"kinds": ["color"]}, "contacts": {"kinds": ["phone"]},
@@ -141,7 +146,7 @@ class Demo:
             for clip in clips:
                 self.host.send(cmd="pin", id=clip, pinned=True)
             self.host.send(cmd="folder", ids=clips, name=self.texts["folders"][name])
-        for item in PLAN["items"]:
+        for item in self.items:
             if item.get("keywords"):
                 self.host.send(cmd="keywords", ids=[self.clips[item["id"]]], words=self.texts["keywords"])
         history_ids(self.host)
@@ -153,7 +158,7 @@ class Demo:
             clip = there.get(self.clips[item["id"]])
             return (clip is None or item.get("kind") == "link" and not clip.get("title") or second and "folder" in item and (not clip.get("pinned") or clip.get("folder") != self.texts["folders"][item["folder"]])
                     or second and item.get("keywords") and not clip.get("keywords"))
-        return [item["id"] for item in PLAN["items"] if lacks(item)]
+        return [item["id"] for item in self.items if lacks(item)]
 
     def wait_for(self, peer, second=False, timeout=60):
         """Until this peer has everything."""

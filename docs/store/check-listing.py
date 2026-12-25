@@ -5,7 +5,7 @@
 
 Description up to 10,000 characters with a two-line hook, short description up to 270 (Partner Center's field shows
 less), 3-20 features of up to 200, up to 7 search terms of up to 30 characters and 21 words in all, one caption per
-screenshot (promo/store.sh makes 7) of up to 200, trailer title up to 255, plain text only, and the same set of fields
+screenshot (promo/stores.sh makes 8) of up to 200, trailer title up to 255, plain text only, and the same set of fields
 in every language.
 """
 import json
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 LISTING = Path(__file__).resolve().parent / "microsoft-listing.json"
-SHOTS = 7
+SHOTS = 8
 MARKUP = re.compile(r"<[A-Za-z/!]|\*\*|^#|\]\(", re.M)
 
 

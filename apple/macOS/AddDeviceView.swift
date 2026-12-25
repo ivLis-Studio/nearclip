@@ -43,6 +43,7 @@ struct AddDevicePane: View {
         VStack(spacing: 12) {
             Text("Scan to add a phone")
                 .font(.system(size: 15, weight: .semibold))
+                .multilineTextAlignment(.center)
             ZStack {
                 if let t = model.ticket {
                     QRCodeView(text: t.link, size: compact ? 190 : 210)

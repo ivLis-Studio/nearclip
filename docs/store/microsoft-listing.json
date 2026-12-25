@@ -30,13 +30,14 @@
       "android"
     ],
     "screenshotCaptions": [
-      "One clipboard for Mac, Windows, Android and iPhone",
-      "Copy on your Mac, paste on your Windows PC",
-      "Photos from your iPhone, straight to your PC",
-      "Win+Alt+V: the history of every device, one shortcut away",
-      "Scan a QR code and you are connected",
-      "Even on another network, with Tailscale built in",
-      "End-to-end encrypted: only your devices can read what you copy"
+      "Copy on the Mac. Paste here. It’s there right away. No account, no server.",
+      "Don’t memorize. The code on your phone, typed in with one click.",
+      "Don’t hunt for a cable. Photos go from your phone straight to your PC’s clipboard.",
+      "Don’t try to remember. Type “yesterday phone” and there it is.",
+      "Don’t retype. Cells of a table, pasted one after another.",
+      "Don’t tidy up. Set a rule, and folders fill themselves.",
+      "Just scan this. One code, from the install to the connection.",
+      "Nobody in between can read it. Straight between your devices, end-to-end encrypted."
     ],
     "trailerTitle": "Nearclip: copy here, paste there",
     "copyright": "© 2026 ivLis STUDIO",
@@ -74,13 +75,14 @@
       "갤럭시"
     ],
     "screenshotCaptions": [
-      "Mac, Windows, Android, iPhone을 하나의 클립보드로",
-      "Mac에서 복사하면 Windows PC에 바로",
-      "iPhone 사진도 Windows PC에 그대로",
-      "Win+Alt+V: 모든 기기의 기록을 단축키 하나로",
-      "QR 코드 한 번이면 연결 끝",
-      "Tailscale 내장, 다른 네트워크에서도 그대로",
-      "종단 간 암호화: 복사한 내용은 내 기기만 읽을 수 있어요"
+      "Mac에서 복사, 여기서 붙여넣기. 복사하면 바로 와 있어요. 계정도, 서버도 없이.",
+      "외우지 마세요. 휴대폰에 온 인증번호를 클릭 한 번으로 입력.",
+      "케이블 찾지 마세요. 휴대폰 사진이 컴퓨터 클립보드로 바로.",
+      "기억하지 마세요. ‘어제 전화번호’라고 쓰면 찾아줘요.",
+      "옮겨 적지 마세요. 표의 칸을 나눠서 하나씩 차례로 붙여넣기.",
+      "정리하지 마세요. 규칙을 정하면 저절로 폴더에 들어가요.",
+      "이것만 찍으세요. 설치부터 연결까지 QR 코드 하나로.",
+      "중간에선 아무도 못 봅니다. 내 기기끼리 직접, 종단 간 암호화."
     ],
     "trailerTitle": "Nearclip: 여기서 복사하고, 저기서 붙여넣기",
     "copyright": "© 2026 ivLis STUDIO",
@@ -118,13 +120,14 @@
       "Android"
     ],
     "screenshotCaptions": [
-      "Mac、Windows、Android、iPhoneをひとつのクリップボードに",
-      "Macでコピーして、Windows PCで貼り付け",
-      "iPhoneの写真を、そのままPCへ",
-      "Win+Alt+V：すべてのデバイスの履歴をショートカットひとつで",
-      "QRコードをスキャンするだけで接続完了",
-      "Tailscale内蔵で、別のネットワークからでも",
-      "エンドツーエンドで暗号化：コピーした内容を読めるのは自分のデバイスだけ"
+      "Macでコピーして、ここで貼り付け。コピーすると、もう届いています。アカウントもサーバーも不要です。",
+      "もう暗記しない。スマホに届いた確認コードを、ワンクリックで入力。",
+      "もうケーブルは探さない。スマホの写真が、そのままパソコンのクリップボードへ。",
+      "もう覚えておかない。「昨日 電話番号」と入力すれば、すぐに見つかります。",
+      "もう打ち直さない。表のセルを分けて、ひとつずつ順番に貼り付け。",
+      "もう片づけない。ルールを決めれば、自動でフォルダに入ります。",
+      "カメラをかざすだけ。インストールから接続まで、QRコードひとつで。",
+      "途中では、誰にも読めない。自分のデバイス同士で直接、エンドツーエンドで暗号化。"
     ],
     "trailerTitle": "Nearclip: ここでコピー、あちらで貼り付け",
     "copyright": "© 2026 ivLis STUDIO",
@@ -162,13 +165,14 @@
       "Android"
     ],
     "screenshotCaptions": [
-      "Mac、Windows、Android 和 iPhone 共用一个剪贴板",
-      "在 Mac 上复制，在 Windows 电脑上粘贴",
-      "iPhone 上的照片，直接传到电脑",
-      "Win+Alt+V：一个快捷键，查看所有设备的历史记录",
-      "扫描二维码，即刻连接",
-      "内置 Tailscale，不同网络也能连",
-      "端到端加密：只有你的设备能读取你复制的内容"
+      "Mac 上复制，这里粘贴。复制后马上就到。不用账号，也没有服务器。",
+      "别再背验证码了。手机收到的验证码，点一下就填好。",
+      "别再找数据线了。手机里的照片，直接进入电脑的剪贴板。",
+      "别再费劲想了。输入“昨天 电话”，马上就能找到。",
+      "别再照着抄了。把表格拆成单元格，一个接一个依次粘贴。",
+      "别再动手整理了。定好规则，内容会自动进入文件夹。",
+      "扫一下就好。从安装到连接，只要一个二维码。",
+      "中途谁也看不到。设备之间直接传输，端到端加密。"
     ],
     "trailerTitle": "Nearclip：这边复制，那边粘贴",
     "copyright": "© 2026 ivLis STUDIO",
@@ -206,13 +210,14 @@
       "android"
     ],
     "screenshotCaptions": [
-      "Mac、Windows、Android 和 iPhone 共用一個剪貼簿",
-      "在 Mac 上複製，在 Windows 電腦上貼上",
-      "iPhone 的相片，直接送到你的電腦",
-      "Win+Alt+V：一個快速鍵，叫出所有裝置的記錄",
-      "掃描 QR 碼，馬上完成連線",
-      "內建 Tailscale，在不同網路上也能同步",
-      "端對端加密：只有你的裝置能讀取你複製的內容"
+      "在 Mac 複製，在這裡貼上。複製後馬上就到。不用帳號，也沒有伺服器。",
+      "別再背驗證碼了。手機收到的驗證碼，按一下就填好。",
+      "別再找傳輸線了。手機裡的照片，直接進到電腦的剪貼簿。",
+      "別再努力回想了。輸入「昨天 電話」，馬上就能找到。",
+      "別再照著抄了。把表格拆成儲存格，一個接一個依序貼上。",
+      "別再動手整理了。訂好規則，內容會自動進到檔案夾。",
+      "掃一下就好。從安裝到連線，只要一個 QR 碼。",
+      "途中誰也看不到。裝置之間直接傳送，端對端加密。"
     ],
     "trailerTitle": "Nearclip：這裡複製，那裡貼上",
     "copyright": "© 2026 ivLis STUDIO",
@@ -250,13 +255,14 @@
       "android"
     ],
     "screenshotCaptions": [
-      "Un portapapeles para Mac, Windows, Android y iPhone",
-      "Copia en tu Mac y pega en tu PC con Windows",
-      "Fotos de tu iPhone, directas a tu PC",
-      "Win+Alt+V: el historial de todos tus dispositivos, a un atajo de distancia",
-      "Escanea un código QR y ya estás conectado",
-      "Incluso en otra red, con Tailscale integrado",
-      "Cifrado de extremo a extremo: solo tus dispositivos pueden leer lo que copias"
+      "Copia en tu Mac. Pega aquí. Llega al momento. Sin cuenta y sin servidor.",
+      "No lo memorices. El código que llega al teléfono, escrito con un solo clic.",
+      "No busques el cable. Las fotos del teléfono, directas al portapapeles del PC.",
+      "No hagas memoria. Escribe «ayer teléfono» y aparece.",
+      "No lo reescribas. Las celdas de una tabla, pegadas una tras otra.",
+      "No ordenes nada. Pon una regla y las carpetas se llenan solas.",
+      "Solo escanea esto. De la instalación a la conexión, con un solo código.",
+      "Nadie por el camino puede leerlo. Directo entre tus dispositivos, cifrado de extremo a extremo."
     ],
     "trailerTitle": "Nearclip: copia aquí, pega allí",
     "copyright": "© 2026 ivLis STUDIO",
@@ -294,13 +300,14 @@
       "Android"
     ],
     "screenshotCaptions": [
-      "Eine Zwischenablage für Mac, Windows, Android und iPhone",
-      "Auf dem Mac kopieren, auf dem Windows-PC einfügen",
-      "Fotos vom iPhone direkt auf deinen PC",
-      "Win+Alt+V: der Verlauf aller Geräte, nur ein Tastenkürzel entfernt",
-      "QR-Code scannen und schon verbunden",
-      "Auch in anderen Netzwerken – mit integriertem Tailscale",
-      "Ende-zu-Ende-verschlüsselt: Nur deine Geräte können lesen, was du kopierst"
+      "Am Mac kopieren. Hier einfügen. Sofort da. Ohne Konto, ohne Server.",
+      "Merk dir nichts. Der Code vom Handy, mit einem Klick eingetippt.",
+      "Such kein Kabel. Fotos vom Handy landen direkt in der Zwischenablage des PCs.",
+      "Vergiss ruhig alles. „Telefonnummer gestern“ tippen, und schon ist sie da.",
+      "Tipp nichts ab. Zellen einer Tabelle, der Reihe nach eingefügt.",
+      "Räum nicht auf. Eine Regel genügt, und Ordner füllen sich von selbst.",
+      "Nur das scannen. Vom Installieren bis zum Verbinden: ein einziger Code.",
+      "Unterwegs kann niemand mitlesen. Direkt zwischen deinen Geräten, Ende-zu-Ende-verschlüsselt."
     ],
     "trailerTitle": "Nearclip: hier kopieren, dort einfügen",
     "copyright": "© 2026 ivLis STUDIO",
