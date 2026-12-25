@@ -55,10 +55,12 @@ public sealed partial class KeywordPanel : Panel
         if (_count == 0) return default;
         foreach (var child in Children) child.Measure(new Size(double.PositiveInfinity, availableSize.Height));
         Least = Take(1) + Margin.Left + Margin.Right;
+        // Widths are rounded to whole pixels on their way.
+        var room = availableSize.Width + 0.5;
         var width = Take(Math.Min(_count, Most));
-        while (_shown > 1 && width > availableSize.Width) width = Take(_shown - 1);
+        while (_shown > 1 && width > room) width = Take(_shown - 1);
         // One that is longer than the line ends with "…".
-        if (width > availableSize.Width) Children[0].Measure(new Size(Math.Max(0, Children[0].DesiredSize.Width - (width - availableSize.Width)), availableSize.Height));
+        if (width > room) Children[0].Measure(new Size(Math.Max(0, Children[0].DesiredSize.Width - (width - availableSize.Width)), availableSize.Height));
         return new Size(Math.Min(width, availableSize.Width), Children.Max(child => child.DesiredSize.Height));
     }
 

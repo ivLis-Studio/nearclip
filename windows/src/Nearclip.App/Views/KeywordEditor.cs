@@ -73,7 +73,8 @@ internal sealed class KeywordEditor
         _field.TextWrapping = TextWrapping.NoWrap;
         _field.Width = 240 * growth;
         _field.VerticalAlignment = VerticalAlignment.Center;
-        _chips.VerticalAlignment = VerticalAlignment.Center;
+        // Only as wide as they are, and not as the room for them.
+        (_chips.HorizontalAlignment, _chips.VerticalAlignment) = (HorizontalAlignment.Left, VerticalAlignment.Center);
         // Many long keywords take the place of the explanation.
         (info.MaxLines, info.Width, info.TextAlignment) = (2, 440 * growth, TextAlignment.Right);
         (info.HorizontalAlignment, info.VerticalAlignment) = (HorizontalAlignment.Right, VerticalAlignment.Center);

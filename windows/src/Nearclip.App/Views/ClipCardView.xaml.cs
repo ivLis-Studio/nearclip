@@ -33,6 +33,7 @@ public sealed partial class ClipCardView : UserControl, IClipView
         InitializeComponent();
         SnippetTagText.Text = Loc.S("Snippet_Tag");
         (Marks.Folder, Marks.KeywordPill, Marks.Keywords) = (FolderPill, KeywordPill, Keywords);
+        (Caption.App, Caption.Main) = (AppPart, TimeText);
         _countdown = new CountdownText(this, Countdown);
     }
 
@@ -190,7 +191,9 @@ public sealed partial class ClipCardView : UserControl, IClipView
         var sc = item.Clip;
         SourceGlyph.Glyph = Model.SourceGlyph(sc);
         SourceText.Text = Model.SourceName(sc);
-        TimeText.Text = (sc.Clip.App is { Length: > 0 } app ? app + " · " : "") + (sc.LocalOnly ? Loc.S("TooLarge") : Format.Relative(sc.OrderingTs));
+        AppText.Text = sc.Clip.App ?? "";
+        Show(AppPart, AppText.Text.Length > 0);
+        TimeText.Text = sc.LocalOnly ? Loc.S("TooLarge") : Format.Relative(sc.OrderingTs);
         TimeText.Style = Themed.Style(sc.LocalOnly ? "TextWarning" : "TextSecondary");
         ReceiptLabels.Children.Clear();
         foreach (var (status, isRefused) in ClipWords.Receipts(item))

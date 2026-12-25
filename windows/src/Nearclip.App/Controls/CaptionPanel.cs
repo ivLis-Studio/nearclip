@@ -4,12 +4,16 @@ using Windows.Foundation;
 
 namespace Nearclip.App.Controls;
 
-/// <summary>The line about an item: its device, app and time, a pin or its folder, and its keywords. When that is too long the app is shortened first (DESIGN.md
-/// §9.6). With keywords it goes altogether, then all of them but one do, and after that the ends of the folder's and the device's name (§10.1).</summary>
+/// <summary>The line about an item: its device, app and time, a pin or its folder, and its keywords, or the app and the time on a large card. When that is too long
+/// the app is shortened first (DESIGN.md §9.6). With keywords it goes altogether, then all of them but one do, and after that the ends of the folder's and the
+/// device's name (§10.1).</summary>
 public sealed partial class CaptionPanel : Panel
 {
-    /// <summary>The parts that give way. Everything else gets the room it needs.</summary>
-    public UIElement? Device { get; set; }
+    /// <summary>Widths are rounded to whole pixels on their way.</summary>
+    const double Rounding = 0.5;
+
+    /// <summary>The parts that give way. Everything else gets the room it needs. The main one is the last: the device, or the time where that is not in the line.</summary>
+    public UIElement? Main { get; set; }
     public UIElement? App { get; set; }
     public UIElement? Folder { get; set; }
     public KeywordPanel? Keywords { get; set; }
@@ -19,21 +23,24 @@ public sealed partial class CaptionPanel : Panel
     protected override Size MeasureOverride(Size availableSize)
     {
         foreach (var part in Children) part.Measure(new Size(double.PositiveInfinity, availableSize.Height));
-        if (Children.Sum(WidthOf) is var all && all > availableSize.Width)
+        if (Children.Sum(WidthOf) is var all && all > availableSize.Width + Rounding)
         {
-            var left = availableSize.Width - (all - WidthOf(Device) - WidthOf(App) - WidthOf(Folder) - WidthOf(Keywords));
-            var rest = left - WidthOf(Device) - WidthOf(Folder);
+            var left = availableSize.Width - (all - WidthOf(Main) - WidthOf(App) - WidthOf(Folder) - WidthOf(Keywords));
+            var rest = left - WidthOf(Main) - WidthOf(Folder);
             Limit(App, WidthOf(Keywords) > 0 ? 0 : rest);
             Limit(Keywords, Math.Min(Math.Max(rest, Keywords?.Least ?? 0), left));
             left -= WidthOf(App) + WidthOf(Keywords);
-            Limit(Folder, left - WidthOf(Device));
-            Limit(Device, left - WidthOf(Folder));
+            Limit(Folder, left - WidthOf(Main));
+            Limit(Main, left - WidthOf(Folder));
         }
         return new Size(Children.Sum(WidthOf), Children.Max(part => part.DesiredSize.Height));
 
         void Limit(UIElement? part, double width)
         {
-            if (WidthOf(part) > width) part!.Measure(new Size(Math.Max(0, width), availableSize.Height));
+            if (part is null || WidthOf(part) <= width + Rounding) return;
+            // The name of an app or a folder goes altogether when no more than a letter or two would be left of it.
+            if ((part == App || part == Folder) && width < part.DesiredSize.Height * 2.5) width = 0;
+            part.Measure(new Size(Math.Max(0, width), availableSize.Height));
         }
     }
 

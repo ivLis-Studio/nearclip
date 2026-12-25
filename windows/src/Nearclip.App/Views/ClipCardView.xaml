@@ -24,7 +24,18 @@
             </Border>
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock x:Name="SourceText" FontSize="12.5" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                <TextBlock x:Name="TimeText" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                <c:CaptionPanel x:Name="Caption">
+                    <!--  The name is shortened, and the dot stays between it and the time  -->
+                    <Grid x:Name="AppPart">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="AppText" FontSize="11" MaxLines="1" Style="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Margin="3,0,3,0" FontSize="11" Style="{StaticResource TextSecondary}" Text="·" />
+                    </Grid>
+                    <TextBlock x:Name="TimeText" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                </c:CaptionPanel>
             </StackPanel>
             <Image x:Name="AppIcon" Grid.Column="2" Width="24" Height="24" Margin="0,0,4,0" />
             <v:ClipButtons x:Name="HoverActions" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed" />

@@ -199,8 +199,7 @@ class App:
 
     def searched(self):
         """What the search box says."""
-        window = self.window(holding="Search")
-        return next(e.pattern("Value").CurrentValue for e in desktop.elements(window) if e.kind == "Edit" and e.id == "TextBox")
+        return self.expect("TextBox", kind="Edit").pattern("Value").CurrentValue
 
     def shortcut(self):
         """Opens the history with its shortcut."""
@@ -1054,7 +1053,7 @@ def snippets(run):
         desktop.type_text(" ")
     park()
     run.shot("snippet-filled")
-    box = next(e for e in app.elements() if e.kind == "Edit" and e.name == app.text("NewSnippet"))
+    box = app.expect(name=app.text("NewSnippet"), kind="Edit")
     text = box.pattern("Value").CurrentValue
     assert text == "On {date}, {time} {weekday} {clipboard} ", text
     wait("field for keywords", lambda: app.find(name=app.text("KeywordsTitle"), kind="Edit", anywhere=True)).raw.SetFocus()
@@ -1376,7 +1375,7 @@ def arranging(run):
     card = app.card()
 
     def row(text):
-        return next(e for e in desktop.elements(card) if e.kind == "ListItem" and e.name.endswith(text))
+        return wait(f"row '{text}'", lambda: next((e for e in desktop.elements(card) if e.kind == "ListItem" and e.name.endswith(text)), None))
     desktop.drag(row("Green").center, (row("Blue").center[0], row("Blue").rect[1] + 6), lambda: run.shot("queue-drag", card, margin=12))
     app.listed("> Green", "Blue", "Red", "White")
     app.click(row("Red"))
@@ -2377,7 +2376,9 @@ def along_the_bottom(run):
     phone.send(cmd="snippet", text="Kind regards")
     snippet = phone.expect("snippet", named("snippet"))["id"]
     phone.send(cmd="folder", ids=[snippet], name="Work")
-    for text in ("Third", "Second", "First"):
+    # The name of an app that is too long for a card is shortened, and the time stays.
+    run.receive(phone, "Third", app="Program for Writing Long Letters")
+    for text in ("Second", "First"):
         run.receive(phone, text)
     app.gone()
     with desktop.Paper() as paper:
@@ -2426,7 +2427,7 @@ def along_the_bottom(run):
         run.shot("bottom-pinned", row)
         # Out of the row and let go where nobody takes it: it comes back with the keys.
         above = (left + right) // 2, row.rect[1] - 200
-        desktop.drag(app.row("First").center, ((left + right) // 2, top + 8), lambda: screen("bottom-aside"), by=[above])
+        desktop.drag(app.row("First").center, paper.button, lambda: screen("bottom-aside"), by=[above])
         wait("the row again", is_up)
         desktop.type_text("sec")
         wait("the search", lambda: app.searched() == "sec")
@@ -2445,12 +2446,14 @@ def along_the_bottom(run):
         wait("the filter for texts", lambda: chosen("FilterText"))
         keys(*["ctrl+pagedown"] * 4)
         wait("the folder", lambda: chosen("Folder"))
-        app.row("Kind regards")
+        keys("right")
+        wait("the older one of its two items", lambda: app.row("Kind regards").pattern("SelectionItem").CurrentIsSelected)
         run.shot("bottom-folder", row)
         keys("ctrl+k", pause=0)
         desktop.type_text("greeting")
         keys("enter")
         app.expect(name=app.text("KeywordsRemove", "greeting"), kind="Button")
+        app.expect(name=app.text("KeywordsInfo"), kind="Text")
         run.shot("bottom-keywords", row)
         keys("esc")
         wait("end of the editor", lambda: not app.find("KeywordsDone"))
@@ -2472,8 +2475,9 @@ def along_the_bottom(run):
         view = app.window(app.text("ViewLarge"))
         screen("bottom-large")
         assert view.rect[3] < row.rect[1], f"the large view covers the row: {view}"
+        shown = app.expect("TextView").pattern("Value").CurrentValue
         keys("right")
-        wait("the next item in it", lambda: "Best wishes" not in app.expect("TextView").pattern("Value").CurrentValue)
+        wait("the next item in it", lambda: app.expect("TextView").pattern("Value").CurrentValue not in (shown, ""))
         keys("esc")
         wait("end of the large view", lambda: not view.visible)
         assert row.visible, "the row closed with the large view"
@@ -2490,6 +2494,7 @@ def along_the_bottom(run):
         wait("all folders", lambda: len(folders()) == 9)
         assert folders()[-1].offscreen, f"there is room for {folders()[-1]}"
         desktop.scroll(*app.expect("FilterText").center, -30)
+        time.sleep(0.5)
         app.click(wait("the last folder", lambda: next((e for e in folders()[-1:] if not e.offscreen), None)))
         app.row("Kind regards")
         run.shot("bottom-folders", row)
@@ -2579,8 +2584,11 @@ def tour(run, name, language, theme):
     check_buttons(view, "CopyButton")
     keys("esc")
     wait("end of the large view", lambda: not view.visible)
-    for chip in [e for e in app.elements() if e.kind == "Button" and e.name.startswith(app.text("FilterRemove", "").strip())]:
-        app.click(next(e for e in app.elements() if e.name == chip.name and e.kind == "Button"))
+    # The second one takes the place of the first.
+    for text in ("Pixel 9", app.text("FilterWeek")):
+        chip = app.text("FilterRemove", text)
+        app.click(app.expect(name=chip, kind="Button"))
+        wait(f"end of the filter '{text}'", lambda: not app.find(name=chip, kind="Button"))
 
     app.click("FilterPinned")
     app.click(app.expect(name=app.text("NewSnippet"), kind="Text"))
@@ -2654,11 +2662,17 @@ def tour(run, name, language, theme):
     row = app.history()
     park()
     run.shot(f"{name}-bottom", row)
+    # With large text the list does not have that card yet.
+    desktop.scroll(*center(row), -30)
     app.row(COLOR)
+    park()
     run.shot(f"{name}-bottom-scrolled", row)
     app.click("CardSizeButton")
     park()
     run.shot(f"{name}-bottom-small", row)
+    # The last card can end at the edge of the screen.
+    cut = [e for e in app.elements() if e.id == "CaptionApp" and not e.offscreen and e.size[0] < 30 and e.rect[2] < row.rect[2] - 4]
+    assert not cut, f"nothing can be read of these names: {cut}"
     app.click("CardSizeButton")
     keys("ctrl+k", pause=0)
     desktop.type_text("Anna, " + PLACE[:3] + ", a rather long keyword")

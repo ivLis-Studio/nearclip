@@ -573,7 +573,8 @@ class Notepad:
 
 
 class Paper:
-    """A program that is nothing but a text field, as large as the screen. It takes text that is dragged into it, which not every Notepad does."""
+    """A program that is nothing but a text field, as large as the screen. It takes text that is dragged into it, which not every Notepad does. Over it is a button,
+    which takes nothing."""
 
     PROGRAM = """import ctypes
 from ctypes import wintypes as w
@@ -586,6 +587,7 @@ ctypes.WinDLL("msftedit")
 area = w.RECT()
 user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)
 user32.CreateWindowExW(0, "RICHEDIT50W", None, 0x10CF0004, area.left, area.top, area.right - area.left, area.bottom - area.top, None, None, None, None)
+user32.CreateWindowExW(0x08000008, "BUTTON", "Nothing can be dropped here", 0x90000000, area.right - 320, area.top + 60, 260, 60, None, None, None, None)
 message = w.MSG()
 while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
     user32.TranslateMessage(ctypes.byref(message))
@@ -605,6 +607,12 @@ while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
         self._process.wait(10)
 
     in_front = property(lambda self: in_front().handle == self.window.handle)
+
+    @property
+    def button(self):
+        """Its middle."""
+        _, top, right, _ = work_area()
+        return right - 190, top + 90
 
     def text(self):
         length = user32.SendMessageW(self.window.handle, 14, 0, None)  # WM_GETTEXTLENGTH

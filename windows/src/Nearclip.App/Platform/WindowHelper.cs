@@ -40,6 +40,18 @@ internal static class WindowHelper
         w.AppWindow.SetPresenter(presenter);
         w.AppWindow.IsShownInSwitchers = false;
         SetCorner(w, hasFrame ? Native.DWMWCP_ROUND : Native.DWMWCP_DONOTROUND);
+        if (!hasFrame) RemoveFrame(Hwnd(w));
+    }
+
+    /// <summary>A presenter without a border and a title bar still leaves the frame of a dialog: three pixels at every side, where the desktop shows around a thin
+    /// line.</summary>
+    static void RemoveFrame(IntPtr window)
+    {
+        Native.SetWindowLongPtr(window, Native.GWL_STYLE, new IntPtr(Native.GetWindowLongPtr(window, Native.GWL_STYLE).ToInt64() & ~Native.WS_CAPTION));
+        // Windows only looks at the style again when it is told to.
+        Native.SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+        var none = Native.DWMWA_COLOR_NONE;
+        Native.DwmSetWindowAttribute(window, Native.DWMWA_BORDER_COLOR, ref none, sizeof(int));
     }
 
     static SystemBackdrop? NewBackdrop() => MicaController.IsSupported() ? new MicaBackdrop { Kind = MicaKind.Base }

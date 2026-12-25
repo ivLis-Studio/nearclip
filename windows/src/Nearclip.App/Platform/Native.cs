@@ -45,6 +45,7 @@ internal static partial class Native
     public const int NIN_KEYSELECT = WM_USER + 1;
 
     public const int WS_POPUP = unchecked((int)0x80000000);
+    public const int WS_CAPTION = 0x00C00000;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_NOACTIVATE = 0x08000000;
     public const int WS_EX_TOPMOST = 0x00000008;
@@ -56,7 +57,7 @@ internal static partial class Native
     public const int SW_RESTORE = 9;
 
     public static readonly IntPtr HWND_TOPMOST = new(-1);
-    public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_FRAMECHANGED = 0x0020, SWP_SHOWWINDOW = 0x0040;
 
     public const uint CF_UNICODETEXT = 13, CF_DIB = 8, CF_DIBV5 = 17, CF_HDROP = 15, CF_BITMAP = 2;
     public const uint GMEM_MOVEABLE = 0x0002;
@@ -397,7 +398,7 @@ internal static partial class Native
     public const int DWMWA_NCRENDERING_POLICY = 2, DWMNCRP_ENABLED = 2;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-    public const int DWMWA_BORDER_COLOR = 34;
+    public const int DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
     public const int DWMWCP_DONOTROUND = 1;
     public const int DWMWCP_ROUND = 2;
     public const int DWMWCP_ROUNDSMALL = 3;

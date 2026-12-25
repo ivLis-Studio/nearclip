@@ -31,7 +31,7 @@ public sealed partial class ClipRowView : UserControl, IClipView
     {
         InitializeComponent();
         SnippetTagText.Text = Loc.S("Snippet_Tag");
-        (Caption.Device, Caption.App, Caption.Folder, Caption.Keywords) = (CaptionDevice, CaptionApp, FolderText, Keywords);
+        (Caption.Main, Caption.App, Caption.Folder, Caption.Keywords) = (CaptionDevice, CaptionApp, FolderText, Keywords);
         _countdown = new CountdownText(this, Countdown);
     }
 

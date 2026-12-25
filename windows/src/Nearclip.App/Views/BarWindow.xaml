@@ -55,7 +55,7 @@
                         <RadioButton x:Name="FilterLinks" Checked="Kind_Checked" Content="{m:Str Key=Filter_Links}" GroupName="kinds" Style="{StaticResource PillChoice}" />
                         <RadioButton x:Name="FilterImages" Checked="Kind_Checked" Content="{m:Str Key=Filter_Images}" GroupName="kinds" Style="{StaticResource PillChoice}" />
                         <RadioButton x:Name="FilterPinned" Checked="Kind_Checked" Content="{m:Str Key=Filter_Pinned}" GroupName="kinds" Style="{StaticResource PillChoice}" />
-                        <Border x:Name="FolderDivider" Width="1" Height="18" Margin="6,0,6,0" Background="{ThemeResource FlyoutDividerBrush}" />
+                        <Border x:Name="FolderDivider" Width="1" Height="18" Margin="6,0,6,0" Background="{ThemeResource FlyoutDividerBrush}" Visibility="Collapsed" />
                         <StackPanel x:Name="Folders" Orientation="Horizontal" Spacing="4" />
                     </StackPanel>
                 </ScrollViewer>

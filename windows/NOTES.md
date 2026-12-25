@@ -551,7 +551,7 @@ Decisions / interpretations:
 
 - The window is as large as what shows of the row. Everything around it belongs to the programs there, so no click has to be let through. What is higher than the row has a window of its own: menus and
   the calendar, the dialogs, the large view, and the QR code, which stands in the middle of the screen as before. The window has no frame, which would show at the sides of the screen, but a shadow
-  (`WindowHelper.AddShadow`).
+  (`WindowHelper.AddShadow`). An `OverlappedPresenter` without a border still leaves the frame of a dialog, so `WindowHelper.RemoveFrame` takes `WS_CAPTION` off the window.
 - It stands on the work area of the screen with the mouse. When the program in front covers all of that screen, the row is at the very bottom.
 - The row slides by moving its window once per frame, on a thread in the background: Windows keeps the UI thread busy while something is being dragged, and the row has to step aside just then. It
   comes up from behind the taskbar, once its cards have been drawn. The next way up or down ends the one before (`_way`). All the way down one line of it stays on the screen, so that it still belongs to
@@ -566,6 +566,7 @@ Decisions / interpretations:
   the next time, a shortcut is not. The keywords have the place of the upper line, and the other cards are dimmed.
 - A clip only carries the name of its app (§9.6). `AppIcons` looks for a program of that name among those that something was copied from, those with a window and those in `App Paths`. Without one the card
   has no icon.
+- `CaptionPanel` leaves out the name of an app or a folder when no more than a letter or two would be left of it. App and time of a large card are in one as well, so a long name does not cut off the time.
 - Below a height of 216 the cards become single lines. The edge goes through every height on its way there, so the one from before is put back. The row takes at most three quarters of the screen.
 - An image on its way is the header of the list, so it has no number and cannot be selected. There is no toast for it while the row is open. Other toasts and the card for pasting in order stand above the row.
 - The large view stands above the row, where ← and → go through the items as well. With less than 300 pixels there it stands over the row.
@@ -574,5 +575,13 @@ Decisions / interpretations:
 Verified on the Mac: the type check and the XAML check, unit tests (477), C# interop (40/40), and the model of the app with stand-ins for WinUI and real engines (318 checks). Steps for the runner:
 `along_the_bottom`, the row in every tour, and the locked row with cards of both sizes in `locked`.
 
-Not seen on Windows when this was written: any of the row. What only the desktop can show is the sliding and the shadow, stepping aside for a card and the picture on the pointer, the wheel over the folders, and
-the cards in every language, theme and size of text. The runner has one screen and no touch, so two screens, a taskbar on another edge, fingers, Windows 10 without Mica and ARM64 stay open there, too.
+Seen on the runner in the first run with the row: large and small cards, the editor for keywords, the dialog for a snippet and the locked row, in dark and contrast colors, and large cards with 200 % text in
+German. Found there and changed since: the frame, a line behind the filters without any folder, names of apps cut down to a dot, and an explanation in the line for keywords that never showed, because a
+panel in a ScrollViewer is as wide as the room and not as what is in it.
+
+`along_the_bottom` ended at its first look at the place of the row. So the sliding, stepping aside for a card, the picture on the pointer, the wheel over the folders and dragging the edge have not been seen
+yet. The runner draws no shadow for any window, and it has one screen and no touch, so that and two screens, a taskbar on another edge, fingers, Windows 10 without Mica and ARM64 stay open.
+
+Not explained: within a few minutes 3 of 31 runs of all unit tests on the Mac failed in one test each. Where the reason was seen, a node had not answered the first message of a `ScriptedMember` within 10 s,
+in `ReceiveNow_GoesOnOverMobileData_AlsoAfterARestart` and in `ManyLargePictures_AreNeverInMemoryTogether`, which runs alone. It is neither a port that another program has as well nor a busy processor:
+both were tried.
