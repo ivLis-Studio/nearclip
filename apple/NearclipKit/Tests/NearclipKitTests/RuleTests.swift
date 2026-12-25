@@ -237,7 +237,7 @@ final class RuleTests: PeerTestCase {
         _ = arrived(c, link.id)
         for p in [b, c] { XCTAssertNil(p.clip(text.id)); XCTAssertNil(p.clip(image.id)) }
         XCTAssertEqual(b.count { if case .transfer = $0 { return true }; return false }, 0, "an image that is not kept is not shown either")
-        XCTAssertTrue(b.node.queue.sync { b.node.store.state.tombstones.isEmpty })
+        XCTAssertTrue(b.node.queue.sync { b.node.store.tombstones.isEmpty })
         let now = nowMs()
         b.node.queue.sync {
             XCTAssertFalse(b.node.wants(InvEntry(id: text.id, ts: now, ageMs: 5), now: now), "refused once already")

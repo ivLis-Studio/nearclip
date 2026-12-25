@@ -50,8 +50,10 @@ final class PeerSession: Hashable {
         var seen = Set<String>()
         return (localGroup + otherGroup).filter { seen.insert($0.id).inserted }.map(\.name).joined(separator: ", ")
     }
-    /// Set when the peer still uses a group this device merged out of. The session then only hands over the new group.
+    /// Set when the session uses a key this device had before. It then only hands over the current one (§5.3, §16.2).
     private(set) var handover: GroupKeys?
+    /// Both sides have another key by now, and the peer's is the one that stays: it is on its way.
+    var takesKey = false
     var supportsRekey = false
     /// PROTOCOL.md §12: `clear1`, `receipt2`, `pin1`, `fileclip1`.
     var supportsClear = false
@@ -69,6 +71,13 @@ final class PeerSession: Hashable {
     /// PROTOCOL.md §15: `keyword1`, `linkpic1`.
     var supportsKeywords = false
     var supportsLinkPictures = false
+    /// PROTOCOL.md §16: `days1`, `autofolder1`.
+    var supportsDays = false
+    var supportsAutoFolders = false
+    /// Ages count up to this (§16.3).
+    var maxAge: Int64 { supportsDays ? Wire.maxAgeOfHistory : Wire.maxAge }
+    /// What this device still gets of the peer's earlier history.
+    var catchUp: HistoryCatchUp?
     /// Links whose picture the peer lacks, until there is time for them.
     var unpictured: [String] = []
     /// The peer's battery level, and the last one this device sent it (§13.3).
@@ -104,8 +113,11 @@ final class PeerSession: Hashable {
     var onPairResult: ((Result<PairAcceptMsg, NearclipError>) -> Void)?
     var pendingBlobs: [String: PendingBlob] = [:]
     var skipBlobs = Set<String>()
-    /// Stored clips this session still gets, by id (see `sendLater`).
-    var backlog: [String] = []
+    /// Clips that were requested and have not come. They and the images in `pendingBlobs` are not requested again (§16.3).
+    var requested = Set<String>()
+    /// Stored clips this session still gets, by id (see `sendLater`), and what is said when the ones before it are out (§16.3).
+    enum Outgoing: Hashable { case clip(String), mark(Int) }
+    var backlog: [Outgoing] = []
     var lastSent = Date()
     var lastReceived = Date()
     var closeError: NearclipError?
@@ -115,6 +127,8 @@ final class PeerSession: Hashable {
     private var myHello = Data()
     private var peerHello = Data()
     private var peerEph = Data()
+    /// `TH` of a member session (§4.1).
+    private var transcript = Data()
     private var commitment: Data?
     private var sendCipher: FrameCipher?
     private var recvCipher: FrameCipher?
@@ -131,6 +145,15 @@ final class PeerSession: Hashable {
 
     var isMember: Bool { mode == .member && phase == .established }
     var isPairing: Bool { mode == .pairQR || mode == .pairCode }
+
+    /// Shows the peer that this device has the key of an identity (§16.2).
+    func proof(of identity: EphemeralKey) -> String? { (try? identity.proof(to: peerEph, transcript: transcript)).map(Base64URL.encode) }
+
+    /// Whether a proof from the peer is the one of the identity with this public key.
+    func isProof(_ proof: String?, of key: String?) -> Bool {
+        guard let given = proof.flatMap(Base64URL.decode), let key = key.flatMap(Base64URL.decode), let right = try? eph.proof(to: key, transcript: transcript) else { return false }
+        return given.count == right.count && zip(given, right).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+    }
 
     func start() {
         conn.onReady = { [weak self] in self?.connected() }
@@ -303,6 +326,7 @@ final class PeerSession: Hashable {
         case .member:
             guard obj["gt"] as? String == handover?.tag ?? node.groupTag else { throw NearclipError.remote("group_mismatch") }
             let th = NCCrypto.sha256(myHello + frame)
+            transcript = th
             installKeys(NCCrypto.hkdf(ikm: z, salt: handover?.auth ?? node.authKey, info: Data("nearclip-session".utf8) + th, count: 64))
             phase = .established
             node.sessionEstablished(self)
@@ -373,6 +397,7 @@ final class PeerSession: Hashable {
             ])
             sendPlain(myHello)
             let th = NCCrypto.sha256(frame + myHello)
+            transcript = th
             installKeys(NCCrypto.hkdf(ikm: z, salt: handover?.auth ?? node.authKey, info: Data("nearclip-session".utf8) + th, count: 64))
             phase = .established
             node.sessionEstablished(self)

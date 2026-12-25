@@ -62,11 +62,11 @@ def kinds(text):
     if is_link(text):
         return ["link"]
     out = ["text"]
-    if parse_color(text) is not None:
-        return out + ["color"]
     t = text.strip(" \t\r\n")
     if len(t) > SHORT:
         return out
+    if parse_color(t) is not None:
+        return out + ["color"]
     found = {a["kind"] for a in actions(t, datetime.date(2000, 1, 1))}
     out += [k for k in ("email", "phone", "address", "date") if k in found]
     if is_account(t):

@@ -79,11 +79,23 @@ Section 15 (1.8):
 * **link-pictures** — on A - B - C the picture of a link reaches C, live and after C was away. Only a small JPEG of a link is kept, and
   it is never replaced.
 
+Section 16 (1.9). Before 1.9 a device that was off while another one was removed had to be paired again: **repair** checks that with an older
+CLI, passed as `--impl old=…`. The others take its place between two of the new ones.
+
+* **new-vectors** — every CLI gives the results of `spec/kinds.json`, `spec/meaning.json` and `spec/devices.json`.
+* **away** — a member that was off when another one was removed comes back by itself, whichever side dials. The removed one does not.
+* **both-removed** — two devices each remove another one while they are apart, and find together without pairing. Neither of the removed ones gets in.
+* **whole-history** — a new device gets everything there is, a device that was away what it missed however old it is, and one that joined without the
+  history can get it later.
+* **autofolders** — on A - B - C rules travel through B, the device where something is copied applies them, and the newest change wins.
+* **take-back** — on A - B - C what was taken back is deleted everywhere with its mark, also on a device that was away or had deleted it already.
+
 ```sh
 python3 tools/interop/run.py                 # auto-detects built CLIs
 python3 tools/interop/run.py --only swift,kotlin
 python3 tools/interop/run.py --scenarios remote
 python3 tools/interop/run.py --impl dotnet="dotnet /path/Nearclip.Cli.dll"
+python3 tools/interop/run.py --impl old=/path/to/an/older/cli --only swift,old
 ```
 
 ## Building the peers

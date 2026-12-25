@@ -10,6 +10,8 @@ enum Wire {
     static let maxFormat = 2 * 1_048_576
     /// Clamp for elapsed times on the wire (§6.1, §12.1).
     static let maxAge: Int64 = 30 * 86_400_000
+    /// The same between devices that compare all of their history (§16.3).
+    static let maxAgeOfHistory: Int64 = 3_650 * 86_400_000
     /// The latest time of a change that is taken from another device or a file: the largest whole number that every platform reads
     /// from JSON as it is.
     static let maxTime: Int64 = (1 << 53) - 1
@@ -38,10 +40,12 @@ enum Wire {
     static func isTime(_ ts: Int64) -> Bool { (1...maxTime).contains(ts) }
 }
 
-struct IdTs: Codable, Hashable { var id: String; var ts: Int64 }
+/// A deletion; `back`: the clip was taken back (§16.8).
+struct IdTs: Codable, Hashable { var id: String; var ts: Int64; var back: Bool? = nil }
 struct GroupWire: Codable { var id: String; var key: String }
 
-struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1", "open1", "status1", "imgtext1", "folder1", "title1", "rules1", "keyword1", "linkpic1"] }
+/// `proof`: shows who the sender is; `gt`: the tag of its current key, when this session uses an old one (§16.2).
+struct WelcomeMsg: Codable { var t = "welcome"; var device: MemberRecord; var members: [MemberRecord]?; var addrs: [Endpoint]?; var features: [String]? = ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1", "open1", "status1", "imgtext1", "folder1", "title1", "rules1", "keyword1", "linkpic1", "identity1", "days1", "autofolder1"]; var proof: String? = nil; var gt: String? = nil }
 struct ByeMsg: Codable { var t = "bye"; var reason: String? }
 struct ErrorMsg: Codable { var t = "error"; var code: String?; var msg: String? }
 /// Pin state of a clip (§12.4).
@@ -73,12 +77,19 @@ struct InvEntry: Codable, Hashable {
     var pic: Bool? = nil
 }
 struct ClearRef: Codable, Hashable { var id: String; var ageMs: Int64? }
-struct InvMsg: Codable { var t = "inv"; var clips: [InvEntry]?; var dels: [IdTs]?; var clear: ClearRef? = nil }
+/// `all`: what the sender has in all, for `days1` peers (§16.3).
+struct InvMsg: Codable { var t = "inv"; var clips: [InvEntry]?; var dels: [IdTs]?; var clear: ClearRef? = nil; var all: String? = nil }
+/// Asks for the days of a history, or for what is in some of them, and the answers (§16.3).
+struct WantDaysMsg: Codable { var t = "want_days"; var list: [Int64]? = nil }
+struct DaysMsg: Codable { var t = "days"; var items: [DayDigest]? }
+struct DayMsg: Codable { var t = "day"; var d: Int64; var clips: [InvEntry]?; var last: Bool? = nil }
+/// Everything of the request with this mark was sent (§16.3).
+struct WantedMsg: Codable { var t = "wanted"; var mark: Int }
 /// Clear history on every device (§12.2).
 struct ClearMsg: Codable { var t = "clear"; var id: String; var ageMs: Int64? }
 struct PinItem: Codable, Hashable { var id: String; var pinned: Bool; var ts: Int64 }
 struct PinMsg: Codable { var t = "pin"; var items: [PinItem]? }
-struct WantMsg: Codable { var t = "want"; var ids: [String]? }
+struct WantMsg: Codable { var t = "want"; var ids: [String]?; var mark: Int? = nil }
 struct DelMsg: Codable { var t = "del"; var items: [IdTs]? }
 struct MembersMsg: Codable { var t = "members"; var members: [MemberRecord]? }
 /// A live image is on its way (PROTOCOL.md §6.6); `cancel`: it will not be sent after all.
@@ -108,5 +119,7 @@ struct KeywordMsg: Codable { var t = "keywords"; var items: [KeywordItem]? }
 struct LinkPictureMsg: Codable { var t = "linkpic"; var id: String; var data: String? }
 /// What the devices of the group get (§14.5).
 struct RulesMsg: Encodable { var t = "rules"; var items: [RuleItem] }
+/// Folders that fill themselves (§16.4).
+struct AutoFoldersMsg: Encodable { var t = "autofolders"; var items: [AutoFolderItem] }
 struct SimpleMsg: Codable { var t: String }
 

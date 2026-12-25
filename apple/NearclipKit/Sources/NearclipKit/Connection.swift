@@ -3,15 +3,17 @@ import Network
 
 /// One way to reach a peer during a dial race (PROTOCOL.md §4.5, §10.3).
 struct DialCandidate {
-    /// Where to open the TCP connection: the peer itself, or the tailnet bridge proxy.
+    /// Where to open the TCP connection: the peer itself, or a bridge on this device.
     var endpoint: NWEndpoint
     /// The peer address this candidate stands for (remembered when it wins).
     var address: Endpoint?
-    /// Proxy request line ("NCTN1 <token> <ip>:<port>\n") when dialing through the tailnet bridge.
+    /// The request line for a bridge: "NCTN1 <token> <ip>:<port>\n" for the tailnet, "NCBT1 <token> <member>\n" for Bluetooth.
     var proxyRequest: String?
-    /// Start delay; tailnet candidates start after the LAN ones.
+    /// Start delay; the ones through a bridge start after the LAN ones.
     var delay: TimeInterval
     var route: PeerRoute
+    /// Over the peer-to-peer Wi-Fi of the system.
+    var isPeerToPeer = false
 
     static func direct(_ e: Endpoint, delay: TimeInterval = 0, route: PeerRoute = .lan) -> DialCandidate? {
         guard let p = NWEndpoint.Port(rawValue: UInt16(clamping: e.p)), e.p > 0 else { return nil }
@@ -35,8 +37,10 @@ final class FramedConnection {
     private(set) var isReady = false
     /// The candidate that won the race (client connections).
     private(set) var winner: DialCandidate?
-    /// Set for inbound connections relayed by the tailnet bridge.
-    var viaTailnet = false
+    /// Set for inbound connections that a bridge on this device relays.
+    var relayed: PeerRoute?
+    /// It came or goes over the peer-to-peer Wi-Fi of the system.
+    private(set) var isPeerToPeer = false
     private let candidates: [DialCandidate]
     private var racers: [ObjectIdentifier: NWConnection] = [:]
     private var pendingStarts = 0
@@ -44,10 +48,11 @@ final class FramedConnection {
     /// How often a dial may get a local port that is taken.
     private static let portAttempts = 40
 
-    init(nw: NWConnection, queue: DispatchQueue) {
+    init(nw: NWConnection, queue: DispatchQueue, isPeerToPeer: Bool = false) {
         self.nw = nw
         self.queue = queue
         self.candidates = []
+        self.isPeerToPeer = isPeerToPeer
     }
 
     init(candidates: [DialCandidate], queue: DispatchQueue) {
@@ -56,14 +61,14 @@ final class FramedConnection {
         self.candidates = candidates
     }
 
-    static func parameters() -> NWParameters {
+    static func parameters(peerToPeer: Bool = false) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         tcp.enableKeepalive = true
         tcp.keepaliveIdle = 20
         tcp.connectionTimeout = 6
         let params = NWParameters(tls: nil, tcp: tcp)
-        params.includePeerToPeer = false
+        params.includePeerToPeer = peerToPeer
         return params
     }
 
@@ -73,10 +78,10 @@ final class FramedConnection {
         return Self.describe(host)
     }
 
-    /// Whether the connection runs over the tailnet.
+    /// How the connection runs.
     var route: PeerRoute {
         if let winner { return winner.route }
-        if viaTailnet { return .remote }
+        if let relayed { return relayed }
         if let h = remoteHost, TailnetAddress.contains(h) { return .remote }
         return .lan
     }
@@ -122,7 +127,7 @@ final class FramedConnection {
     private func launch(_ c: DialCandidate, portAttempt: Int = 1) {
         pendingStarts -= 1
         guard !isClosed, winner == nil else { return }
-        let conn = NWConnection(to: c.endpoint, using: Self.parameters())
+        let conn = NWConnection(to: c.endpoint, using: Self.parameters(peerToPeer: c.isPeerToPeer))
         let key = ObjectIdentifier(conn)
         racers[key] = conn
         conn.stateUpdateHandler = { [weak self, weak conn] state in
@@ -156,7 +161,7 @@ final class FramedConnection {
             if let error { self.lose(conn, error.localizedDescription); return }
             let timeout = DispatchWorkItem { [weak self, weak conn] in
                 guard let self, let conn else { return }
-                self.lose(conn, "tailnet dial timed out")
+                self.lose(conn, "\(candidate.route) dial timed out")
             }
             self.queue.asyncAfter(deadline: .now() + 15, execute: timeout)
             conn.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self, weak conn] data, _, _, error in
@@ -166,7 +171,7 @@ final class FramedConnection {
                     self.win(conn, candidate)
                 } else {
                     let code = data?.first.map { Int($0) } ?? -1
-                    self.lose(conn, error?.localizedDescription ?? "tailnet dial failed (\(code))")
+                    self.lose(conn, error?.localizedDescription ?? "\(candidate.route) dial failed (\(code))")
                 }
             }
         })
@@ -179,6 +184,7 @@ final class FramedConnection {
         }
         winner = c
         nw = conn
+        isPeerToPeer = c.isPeerToPeer
         racers[ObjectIdentifier(conn)] = nil
         for other in racers.values { other.stateUpdateHandler = nil; other.cancel() }
         racers = [:]

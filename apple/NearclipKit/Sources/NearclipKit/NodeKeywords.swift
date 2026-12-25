@@ -48,7 +48,7 @@ extension NearclipNode {
                       let updated = store.update(id, { put(&$0, keywords: words, ts: raw.ts) }) else { continue }
                 changed.append(updated)
                 emit(.clipUpdated(updated))
-            } else if store.state.tombstones[id] == nil {
+            } else if store.tombstones[id] == nil {
                 remember(words, ts: raw.ts, for: id)
             }
         }

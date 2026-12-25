@@ -99,7 +99,7 @@ final class HistorySyncTests: PeerTestCase {
         a.node.clearHistory()
         a.wait("cleared here") { if case .clipsDeleted(let ids) = $0, ids.contains(gone.id) { return true }; return nil }
         XCTAssertNotNil(a.clip(kept.id))
-        XCTAssertNotNil(a.node.queue.sync { a.node.store.state.tombstones[gone.id] })
+        XCTAssertNotNil(a.node.queue.sync { a.node.store.tombstones[gone.id] })
         try a.restart()
         XCTAssertNotNil(a.node.queue.sync { a.node.clearMarker }, "the marker survives a restart")
 
@@ -117,7 +117,7 @@ final class HistorySyncTests: PeerTestCase {
         XCTAssertEqual(arrived(a, after.id)?.1, true)
     }
 
-    func testClearMarkerFiltersRequestsAndIsDroppedAfter30DaysOrOnGroupChange() throws {
+    func testClearMarkerFiltersRequestsAndIsDroppedAfterAYearOrOnGroupChange() throws {
         let clock = FakeClock()
         let a = try peer("Alpha", clock: clock)
         a.node.clearHistory()
@@ -131,7 +131,10 @@ final class HistorySyncTests: PeerTestCase {
             XCTAssertFalse(a.node.wants(InvEntry(id: viaTs, ts: now - 60_000), now: now), "without ageMs: min(ts, now)")
             XCTAssertTrue(a.node.wants(InvEntry(id: newer, ts: now - 5_000_000, ageMs: 0), now: now), "elapsed time, not the clock")
         }
-        clock.advance(31 * 86_400_000)
+        clock.advance(364 * 86_400_000)
+        a.node.queue.sync { a.node.prune() }
+        XCTAssertNotNil(a.node.queue.sync { a.node.store.state.clear })
+        clock.advance(2 * 86_400_000)
         a.node.queue.sync { a.node.prune() }
         XCTAssertNil(a.node.queue.sync { a.node.store.state.clear })
         a.node.clearHistory()
@@ -155,7 +158,7 @@ final class HistorySyncTests: PeerTestCase {
         clock.advance(1_000)
         a.node.clearHistory()
         a.waitUntil("cleared on Alpha") { a.clip(note.id) == nil && a.clip(other.id) == nil }
-        XCTAssertEqual(a.node.queue.sync { a.node.store.state.clearTombstones?.contains(note.id) }, true)
+        XCTAssertEqual(a.node.queue.sync { a.node.store.clearTombstones.contains(note.id) }, true)
         a.comeBack(to: b)
         b.waitUntil("Bravo applies the clear") { b.clip(other.id) == nil }
         Thread.sleep(forTimeInterval: 0.5)
@@ -183,7 +186,7 @@ final class HistorySyncTests: PeerTestCase {
                                 from: nil, fromInventory: true)
         }
         XCTAssertEqual(a.clip(pinned.id)?.pinned, true)
-        XCTAssertNil(a.node.queue.sync { a.node.store.state.tombstones[pinned.id] })
+        XCTAssertNil(a.node.queue.sync { a.node.store.tombstones[pinned.id] })
         XCTAssertNil(a.clip(newer.id))
         XCTAssertNil(a.clip(pinnedNewer.id), "a pin newer than the marker is not protected")
         a.node.queue.sync { a.node.applyDeletes([IdTs(id: pinned.id, ts: now)], from: nil) }
@@ -306,7 +309,7 @@ final class HistorySyncTests: PeerTestCase {
         let sent = try XCTUnwrap(a.node.sendText("for Bravo", recipients: [b.node.deviceId], requestReceipt: true))
         a.waitUntil("refused") { a.clip(sent.id)?.refused == "policy" }
         XCTAssertNil(b.clip(sent.id))
-        XCTAssertNil(b.node.queue.sync { b.node.store.state.tombstones[sent.id] }, "the recipient stores nothing")
+        XCTAssertNil(b.node.queue.sync { b.node.store.tombstones[sent.id] }, "the recipient stores nothing")
         try a.restart()
         XCTAssertEqual(a.clip(sent.id)?.refused, "policy")
         a.node.connect(host: "127.0.0.1", port: b.listening)
@@ -344,8 +347,11 @@ final class HistorySyncTests: PeerTestCase {
         let large = try XCTUnwrap(a.node.sendText("Page", html: page, rtf: rtf))
         _ = arrived(b, large.id)
         try b.restart()
-        XCTAssertEqual(b.clip(large.id)?.clip.html, page, "large formats live in a side file")
-        XCTAssertEqual(b.clip(large.id)?.clip.rtfData, rtf)
+        let stored = try XCTUnwrap(b.clip(large.id))
+        XCTAssertTrue(stored.hasFormats)
+        XCTAssertNil(stored.clip.html, "large formats live in a side file")
+        XCTAssertEqual(b.node.complete(stored).html, page)
+        XCTAssertEqual(b.node.complete(stored).rtfData, rtf)
         XCTAssertEqual(b.clip(sent.id)?.clip.html, "<b>Hello</b>")
         let code = try XCTUnwrap(a.node.sendText("123456", otp: true, html: "<b>123456</b>", rtf: rtf))
         XCTAssertNil(code.clip.html)
@@ -449,8 +455,8 @@ final class HistorySyncTests: PeerTestCase {
         a.node.queue.sync { a.node.prune() }
         a.wait("deleted here") { if case .clipsDeleted(let ids) = $0, ids.contains(card.id) { return true }; return nil }
         b.wait("deleted there") { if case .clipsDeleted(let ids) = $0, ids.contains(card.id) { return true }; return nil }
-        XCTAssertNotNil(a.node.queue.sync { a.node.store.state.tombstones[card.id] })
-        XCTAssertNotNil(b.node.queue.sync { b.node.store.state.tombstones[card.id] })
+        XCTAssertNotNil(a.node.queue.sync { a.node.store.tombstones[card.id] })
+        XCTAssertNotNil(b.node.queue.sync { b.node.store.tombstones[card.id] })
         // A device that was away does not catch up on one that expired in the meantime.
         b.goOffline(from: a)
         let token = try XCTUnwrap(a.node.sendText("ghp_" + String(repeating: "a", count: 36), detectSensitive: true))
@@ -559,7 +565,9 @@ final class HistorySyncTests: PeerTestCase {
     func testMembersThatMissedARotationNeedPairingAgain() throws {
         let clock = FakeClock()
         let a = try peer("Alpha", clock: clock, repairGrace: 30_000)
-        let b = try peer("Bravo", clock: clock), c = try peer("Charlie", clock: clock), d = try peer("Delta", clock: clock, repairGrace: 0)
+        // Like a version before 1.9, which cannot show who it is (§16.2).
+        let c = try peer("Charlie", clock: clock) { $0.comparesHistory = false }
+        let b = try peer("Bravo", clock: clock), d = try peer("Delta", clock: clock, repairGrace: 0)
         pair(a, b); pair(a, c); pair(a, d)
         a.mark()
         c.node.stop()

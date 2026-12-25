@@ -717,7 +717,7 @@ Section 14 adds these commands and events:
 | `rule` | `device`, optional `kinds`, `when` | set what a device gets (14.5) |
 | `rules` | | emit `rules` |
 | `local_time` | `weekday`, `minute`, `second` | from now on this device's clock says it is this local time (it keeps running); without fields the real one. `--local-time 1,540,0` does it at the start |
-| `retention` | `text`, `images` | days to keep, 0 for ever (14.1) |
+| `retention` | `text`, `images` | days to keep, 0 for ever (14.1). `--retention 0,0` does it at the start (since 1.9), before anything is dropped |
 | `auto_receive` | `wifi`, `mobile` | bytes taken without asking, 0 for none, `null` for any size (14.6) |
 | `metered` | `on` | treat every session as one over mobile data |
 | `backup` | `path`, `password`, optional `images` (default `true`) | write a backup (14.7), emit `backup` |
@@ -1440,10 +1440,12 @@ clip is `floor(ts / 86,400,000)`, from its time at the origin, which is the same
 * `want_days` without a list is answered with the days, newest first and at most 5,000. The device leaves out the days before its retention begins, and those whose `x` is its own for
   that day or the one it has finished with. Of the others it asks for at most 14 at a time, with at most 1,000 clips together or one day, the newest first.
 * `day` has the entries of an inventory, at most 1,000 in a message and `last` in the last one of the day. They are treated like those of an `inv`, with two differences. An id with a
-  tombstone is answered with a `del`, so that a deletion also reaches a device that was away for longer than tombstones are listed. And a device whose history is full (section 7) does not ask
-  for unpinned clips that are older than all it has of that kind.
+  tombstone is answered with a `del`, so that a deletion also reaches a device that was away for longer than tombstones are listed. That does not go for a clear tombstone (12.2): the clip is
+  still pinned there. And a device whose history is full (section 7) does not ask for unpinned clips that are older than all it has of that kind.
 * What is missing is requested with `want`, with a `mark` of the device's choice in the last one. The peer answers `wanted` with it after the last clip of that message. Only then the
   device asks for the next days. What was finished with is remembered while the app runs.
+* What the device has requested from this session, and an image that is on its way in it, is not requested again, neither for a day nor after another `inv`. When the session ends before all of it has
+  come, the device forgets what it has finished with for this peer.
 * Clips that come this way are not forwarded (6.1). When something new came, the device sends its other `days1` sessions a new `inv` in the end.
 * Between `days1` peers, ages (6.1, 12.1) count up to 3,650 days instead of 30. Tombstones and the clear marker are kept for 365 days. `inv` still lists the tombstones of the last 30
   days, and a marker that is older only goes to `days1` peers, because others would take it for one of 30 days ago.
@@ -1527,10 +1529,11 @@ another way for the bytes of section 3, so everything on it is encrypted as alwa
 
 * After connecting, the client asks for a large MTU where it can, subscribes to the second one and starts with its `hello`. The bytes of the TCP stream of section 3 are cut into values of at most
   `min(MTU - 3, 512)` bytes, of which the first is a counter from 0 that starts again after 255. When the counter jumps, the connection is closed.
+  A value with nothing behind the counter, or an empty one, ends the connection: an advertiser cannot do that itself on every system. The client then disconnects.
 * The apps connect it to the engine like the tailnet (10.1): the bridge for Bluetooth listens on a port of the loopback address. A line `NCBT1 <token> <member id>\n` asks for a connection to a member that
   was found, with the answers of 10.1, and what others open arrives at the engine's own loopback listener.
 * Such a session has the route `nearby`. The dialing policy of 4.5 applies, and its candidates start 2 s after those of a network. When a member has another session, the one over Bluetooth is closed as
-  `duplicate`, whoever opened it (4.4).
+  `duplicate`, whoever opened it (4.4). A member that is only connected this way is still dialed on networks like one that is not connected.
 
 **What goes over it.** Texts and images of at most 200,000 bytes. `inv` lists at most 20 clips and the deletions, both of the last hour, and has no `all`. File transfers, copied files and pictures of links wait
 for a network. What was left out arrives with the next session on one.

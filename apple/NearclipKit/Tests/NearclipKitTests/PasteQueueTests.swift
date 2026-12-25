@@ -249,7 +249,7 @@ final class PasteQueueTests: XCTestCase {
     func testAPasteComesFromKeysOrAClick() {
         XCTAssertTrue(isPaste(signal(command: true, key: 0.02)))
         XCTAssertTrue(isPaste(signal(command: true, key: 0.49)))
-        XCTAssertFalse(isPaste(signal(command: true, key: 0.51)))
+        XCTAssertFalse(isPaste(signal(command: true, key: 1.51)))
         XCTAssertFalse(isPaste(signal(key: 0.02)))
         XCTAssertTrue(isPaste(signal(click: 0.35)))
         XCTAssertFalse(isPaste(signal(click: 1.1)))
@@ -413,6 +413,31 @@ final class PasteQueueTests: XCTestCase {
         p.look(signal(command: true, key: 0.01), at: 13)
         p.requested("text", signal(key: 5, modifier: 5), at: 18)
         XCTAssertEqual(p.outcome, .again)
+    }
+
+    func testABrowserThatHasJustBeenStartedAsksEvenLater() {
+        // It was pressed for this item, and nothing else has happened since.
+        XCTAssertTrue(isPaste(signal(command: true, key: 1.2)))
+        XCTAssertTrue(isPaste(signal(v: false, key: 1.4, up: 1.3, modifier: 1.25)))
+        // It brought the item there, or something else came after it.
+        XCTAssertFalse(isPaste(signal(command: true, key: 1.2), age: 1.1))
+        XCTAssertFalse(isPaste(signal(command: true, key: 1.2, click: 1.3), age: 1.1))
+        /// What a request means 1.2 s after ⌘V was seen.
+        func outcome(_ signal: PasteSignal, before: (inout PastePromise) -> Void = { _ in }, after previous: PastePromise? = nil) -> PastePromise.Outcome {
+            var p = PastePromise(formats: ["text"], at: 10, after: previous)
+            before(&p)
+            p.look(self.signal(command: true, v: true, key: 0.005, modifier: 0.1), at: 12)
+            p.requested("text", signal, at: 13.2)
+            return p.outcome
+        }
+        XCTAssertEqual(outcome(signal(v: false, key: 1.205, up: 1.1, modifier: 1)), .pasted)
+        XCTAssertEqual(outcome(signal(v: false, key: 0.3, up: 0.2, modifier: 1)), .again, "another key")
+        XCTAssertEqual(outcome(signal(v: false, key: 1.205, up: 1.1, modifier: 1.1, click: 1.15)), .again, "a click")
+        // A program that reads every change had asked before the keys, or for the item before this one.
+        XCTAssertEqual(outcome(signal(v: false, key: 1.205, up: 1.1, modifier: 1), before: { $0.requested("html", self.signal(v: false), at: 11.9) }), .again)
+        var read = PastePromise(formats: ["text"], at: 8)
+        read.requested("text", signal(), at: 8.1)
+        XCTAssertEqual(outcome(signal(v: false, key: 1.205, up: 1.1, modifier: 1), after: read), .again)
     }
 
     func testTheNextItemWaitsUntilTheAppIsThrough() {

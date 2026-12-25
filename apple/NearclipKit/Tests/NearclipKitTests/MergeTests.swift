@@ -72,7 +72,7 @@ final class MergeTests: PeerTestCase {
         XCTAssertNil(a.clip(right.id))
     }
 
-    /// The key of the group that was left opens nothing after 30 days, or once somebody who knows it was removed.
+    /// The key of the group that was left opens nothing after 30 days. Once somebody who knows it was removed, the others have to show who they are.
     func testThePreviousGroupIsForgotten() throws {
         let clock = FakeClock()
         for removed in [false, true] {
@@ -85,19 +85,27 @@ final class MergeTests: PeerTestCase {
             XCTAssertEqual(b.node.snapshot().waiting, ids([y, z]))
             if removed {
                 b.node.removeMember(z.node.deviceId)
+                b.waitUntil("removed") { self.previous(b).first?.needsProof == true }
+                XCTAssertEqual(b.node.queue.sync { b.node.handoverKeys(for: z.node.deviceId).count }, 0)
             } else {
                 clock.advance(PreviousGroup.lifetime - 60_000)
                 b.node.queue.sync { b.node.tick() }
                 XCTAssertEqual(previous(b).map(\.id), [old])
                 clock.advance(120_000)
                 b.node.queue.sync { b.node.tick() }
+                XCTAssertEqual(previous(b), [])
+                XCTAssertEqual(b.node.snapshot().waiting, [])
+                XCTAssertNil(key(b, of: old))
             }
-            XCTAssertEqual(previous(b), [])
-            XCTAssertEqual(b.node.snapshot().waiting, [])
+            for p in [z, y] {
+                p.node.setPaused(false)
+                for _ in 0..<3 { p.node.connect(host: "127.0.0.1", port: b.listening); Thread.sleep(forTimeInterval: 0.3) }
+            }
+            XCTAssertEqual(z.node.snapshot().groupId, old, "it needs pairing again")
+            guard removed else { XCTAssertEqual(y.node.snapshot().groupId, old, "it needs pairing again"); continue }
+            XCTAssertEqual(y.node.snapshot().groupId, a.node.snapshot().groupId, "it has shown who it is")
+            b.waitUntil("nobody waits any more") { self.previous(b).allSatisfy { $0.id != old } }
             XCTAssertNil(key(b, of: old))
-            y.node.setPaused(false)
-            for _ in 0..<3 { y.node.connect(host: "127.0.0.1", port: b.listening); Thread.sleep(forTimeInterval: 0.3) }
-            XCTAssertEqual(y.node.snapshot().groupId, old, "it needs pairing again")
         }
     }
 

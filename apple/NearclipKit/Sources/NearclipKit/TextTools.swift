@@ -203,6 +203,27 @@ public enum TextTools {
 
     // MARK: Things to act on
 
+    /// The same text with dots in place of the phone numbers in it.
+    static func withoutPhoneNumbers(_ text: String) -> String {
+        let out = NSMutableString(string: text)
+        for m in matches(phone, text as NSString) { out.replaceCharacters(in: m.range, with: String(repeating: ".", count: m.range.length)) }
+        return out as String
+    }
+
+    /// The day that a text means which is one date and nothing else. Without a year it is the last such day.
+    static func day(in text: String, today: CivilDay) -> CivilDay? {
+        let ns = text as NSString, whole = NSRange(location: 0, length: ns.length)
+        for d in dates {
+            guard let m = d.pattern.firstMatch(in: text, options: .anchored, range: whole), m.range.length == ns.length else { continue }
+            guard let written = group(m, d.month, ns), let month = Int(written) ?? months.firstIndex(of: written.prefix(3).lowercased()).map({ $0 + 1 }),
+                  let day = group(m, d.day, ns).flatMap({ Int($0) }) else { return nil }
+            if let year = group(m, d.year, ns).flatMap({ Int($0) }) { return CivilDay(year, month, day) }
+            // February 29 can be a few years back.
+            return (0...8).lazy.compactMap { CivilDay(today.year - $0, month, day) }.first { $0 <= today }
+        }
+        return nil
+    }
+
     /// A link, an email address, a phone number, a Korean road address or a date ("2026-12-31", "2026-12-31T15:30") in a text.
     public struct Action: Hashable, Sendable {
         public enum Kind: String, Sendable { case url, email, phone, address, date }

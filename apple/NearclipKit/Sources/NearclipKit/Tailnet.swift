@@ -100,4 +100,6 @@ public enum TailnetAddress {
 public enum PeerRoute: String, Sendable, Hashable {
     case lan
     case remote
+    /// Over Bluetooth, for texts, codes and small images only (§16.10).
+    case nearby
 }

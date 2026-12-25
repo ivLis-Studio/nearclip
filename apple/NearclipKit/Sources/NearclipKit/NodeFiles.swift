@@ -323,7 +323,8 @@ extension NearclipNode {
     }
 
     private func filePeer(_ s: PeerSession) -> String? {
-        guard !paused, s.supportsFiles, let peer = s.peerId, online[peer] === s,
+        // Files wait for a network (§16.10).
+        guard !paused, s.supportsFiles, s.route != .nearby, let peer = s.peerId, online[peer] === s,
               store.members[peer]?.removed == false else { return nil }
         return peer
     }
