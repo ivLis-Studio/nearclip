@@ -730,7 +730,8 @@ its ids. Every new control has an accessibility label, works with the keyboard o
   one with the cursor in it (`keywords_hint` on computers, `keywords_new` with an Add button on phones). `keywords_info` stands below.
   * Enter or a comma (`,`, `，` or `、`) adds what was typed. Enter in an empty field, Done or Esc closes the editor, and what is still in the field counts too.
     Backspace in an empty field removes the last keyword. Every change is saved at once, also when the editor is closed in another way.
-  * With 8 keywords the field is disabled and says `keywords_full`.
+  * The field has the cursor from the first moment, so that nothing typed right after the shortcut is lost or reaches a button.
+  * With 8 keywords the field takes no more and says `keywords_full`. On computers it keeps the cursor, so that Backspace and Enter still work.
 * Rows show keywords after the folder or the pin, in the accent color: as many as there is room for, at least one, then "+2". While searching, the ones that were found
   come first and are filled, so it is clear why the item is there. The large view shows all of them. A copy of an item is one row with the others (4.4): it shows the keywords
   of the copy whose were changed last, and a change goes to every copy.
@@ -760,7 +761,7 @@ its ids. Every new control has an accessibility label, works with the keyboard o
 do the same things with the same keys. Each choice is a picture of a small desktop, and `look_try` opens the window.
 
 * **Place.** The whole width of the screen with the mouse, at its lower edge and above the Dock or the taskbar, on every space and over full-screen apps. It slides up in 0.34 s and
-  down in 0.18 s, and fades under Reduce Motion. A click elsewhere, Esc or the shortcut closes it.
+  down in 0.18 s, and fades under Reduce Motion (on Windows it is there at once then, and also where another screen is below). A click elsewhere, Esc or the shortcut closes it.
 * **Upper line:** the search field (with the cursor), the filters, a button per folder with its number of items, then `filter_button`, the state of the connection, card size, and
   settings. The icon for transfers and "Add Device…" are in a menu with the pause choices, as in the popup. What the keys do shows only where there is room left. More folders than
   there is room for can be scrolled, also with the wheel, and the one that is chosen with the keys comes into view. The button for a new snippet stays behind them, then without its
