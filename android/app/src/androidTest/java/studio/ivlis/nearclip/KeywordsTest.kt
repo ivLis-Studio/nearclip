@@ -132,8 +132,12 @@ class KeywordsTest : OnScreen() {
             // Enter closes the editor now and takes nothing away.
             val done = context.getString(R.string.done)
             waitUntil("$done has no focus") { around(find { it.text?.toString() == done }) { it.isClickable }?.isFocused == true }
-            press(KeyEvent.KEYCODE_ENTER)
-            waitUntil("the editor is still open") { row("Full $stamp") != null }
+            // The keyboard app can keep the first one for itself while it is on its way out.
+            waitUntil("the editor is still open") {
+                if (row("Full $stamp") == null) press(KeyEvent.KEYCODE_ENTER)
+                Thread.sleep(500)
+                row("Full $stamp") != null
+            }
             assertEquals(words, now(clip).keywords)
         }
     }
