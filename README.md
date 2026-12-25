@@ -298,7 +298,7 @@ only, no Visual Studio needed).
 | Kotlin engine | `cd android && ./gradlew :core:test` |
 | C# engine | `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj` |
 | Tailnet bridge (Go, against an in-process control server) | `cd tailnet && go test ./...` |
-| **Cross-implementation interop** (Swift × Kotlin × C#, 294 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6 to 1.8) | `python3 tools/interop/run.py` |
+| **Cross-implementation interop** (Swift × Kotlin × C#, 303 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6 to 1.8) | `python3 tools/interop/run.py` |
 | iOS UI flow (onboarding → pair → catch-up → send; remote; licenses) | `xcodebuild test -scheme NearclipiOS …` (see `apple/iOSUITests`) |
 | Windows app on a desktop with mouse and keyboard (pairing, merging, every surface, screenshots; runs on Windows) | `python tools/acceptance/windows_ci.py --shots DIR` |
 | Mac app on a desktop with mouse and keyboard (pasting into TextEdit, Safari and Chrome, every surface, screenshots; for a Mac nobody is using) | `python3 tools/acceptance/mac_ci.py --shots DIR` |
@@ -314,22 +314,24 @@ only, no Visual Studio needed).
 <details>
 <summary><b>What has been verified</b></summary>
 
-- **Engines**: Swift 217 tests, Kotlin 240 tests, C# 477 tests, Go bridge tests: every value in `spec/` (protocol, verification
+- **Engines**: Swift 218 tests, Kotlin 241 tests, C# 478 tests, Go bridge tests: every value in `spec/` (protocol, verification
   codes, links, colors, phone numbers, dates, photo locations, folder names, rules, pages of links, searches, backups) plus real localhost
   pairing/sync scenarios, damaged and hostile data from other devices, and the tailnet dialing/discovery logic. The functions that all
   three engines share were also compared with each other on random input.
-- **Interop**: `tools/interop/run.py` passes **294/294** scenarios across Swift × Kotlin × C# (QR and code pairing in every
+- **Interop**: `tools/interop/run.py` passes **303/303** scenarios across Swift × Kotlin × C# (QR and code pairing in every
   direction, live text in Korean + emoji, multi-chunk images, delete everywhere, catch-up after restart, removal,
   re-adding a removed device, 3-hop mesh forwarding in every permutation, image progress for every ordered pair, and
   remote: every ordered pair pairs on the LAN, comes back with remote connection on, finds the other through the
   tailnet and syncs both ways; a verification code keeps its mark across 3-hop forwarding). New with 1.6: merging two groups
   while a member is away or was removed before, links opened on another device, battery levels, text in images, photos
   without their location and the connection check. New with 1.7: folders, link titles, rules for a device, times of day, limits for
-  files, backups and app names. New with 1.8: keywords, pictures of links and the search. With 1.7 on some of the devices, 1,638 further
-  runs pass, and a device keeps everything it has when it goes to 1.8, back to 1.7 and to 1.8 again.
+  files, backups and app names. New with 1.8: keywords, pictures of links, the search, and copies made a moment before the other device
+  connects. With 1.7 on some of the devices, 1,638 further runs pass, and a device keeps everything it has when it goes to 1.8, back to 1.7
+  and to 1.8 again.
 - **1.8 in the real apps**: the Mac app on macOS 15, 26 and 27 and the Windows app on a hosted Windows desktop, worked with real keys and a
   real mouse. Both looks of the history were tried: choosing and pasting into the app in front, Korean that is still being typed in the
-  search and in keywords, cards dragged to folders and into other apps, and links with the picture of their page. The iPhone app ran in the
+  search and in keywords, cards dragged to folders and into other apps, and links with the picture of their page. They were also opened over
+  an app that has all of the screen, and on two displays beside and below each other, on Windows with a different scaling on each. The iPhone app ran in the
   simulator, the Android app on Android 8, 10, 11, 13, 14 and 16. All screens were looked at in light and dark, on Windows also with large
   text, at 150 % scaling and in contrast themes.
 - **1.7 in the real apps**: the Mac app on macOS 15 and 26 and the Windows app on a hosted Windows desktop, both worked with real keys and
