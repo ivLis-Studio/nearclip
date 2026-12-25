@@ -17,6 +17,8 @@ final class ToastController {
         case files(FileBatch)
         case restored
         case opened(URL, from: String)
+        /// An item was copied with its shortcut, and the user has to paste it.
+        case shortcut
 
         var clip: StoredClip? {
             switch self {
@@ -25,12 +27,20 @@ final class ToastController {
             }
         }
 
+        /// Something from another device, on its way to the clipboard.
+        var isArrival: Bool {
+            switch self {
+            case .copied, .received, .transfer, .failed, .files: return true
+            case .code, .restored, .opened, .shortcut: return false
+            }
+        }
+
         static func == (a: Shown, b: Shown) -> Bool {
             switch (a, b) {
             case (.copied(let x), .copied(let y)), (.received(let x), .received(let y)), (.code(let x), .code(let y)): return x == y
             case (.transfer(let x), .transfer(let y)), (.failed(let x), .failed(let y)): return x == y
             case (.files(let x), .files(let y)): return x.id == y.id
-            case (.restored, .restored): return true
+            case (.restored, .restored), (.shortcut, .shortcut): return true
             case (.opened(let x, let a), .opened(let y, let b)): return x == y && a == b
             default: return false
             }
@@ -50,6 +60,8 @@ final class ToastController {
     /// whatever it showed last.
     private var epoch = 0
     var onClick: (() -> Void)?
+    /// While "Paste in order" is on, what arrives goes to the history only and "Copied from …" would be wrong (DESIGN.md §9.1).
+    var isQuiet: () -> Bool = { false }
 
     init(model: AppModel) { self.model = model }
 
@@ -61,6 +73,9 @@ final class ToastController {
 
     /// A link another device sent was opened (PROTOCOL.md §13.2).
     func opened(_ url: URL, from device: String) { present(.opened(url, from: device), hideAfter: 2.5) }
+
+    /// The answer to a key that was pressed, so it shows with arrival notices off too (DESIGN.md §9.2).
+    func shortcutCopied() { present(.shortcut, hideAfter: 2.5, always: true) }
 
     /// An image that was shown arriving is in history but was not copied (auto-copy off, or an older clip).
     func received(_ sc: StoredClip) { present(.received(sc), hideAfter: 2.5) }
@@ -89,7 +104,7 @@ final class ToastController {
     }
 
     private func present(_ s: Shown, hideAfter: TimeInterval?, always: Bool = false) {
-        guard always || model.settings.showToasts else { return }
+        guard always || model.settings.showToasts && !(s.isArrival && isQuiet()) else { return }
         // A code waiting for an answer is not pushed away by a notice (a newer code replaces it).
         if case .code = shown, panel?.isVisible == true, !always { return }
         shown = s
@@ -176,6 +191,9 @@ final class ToastController {
             return ToastContent(id: "opened", symbol: model.deviceSymbol(from), tint: Brand.iris,
                                 title: String(localized: "Opened a link from \(model.deviceName(from))"),
                                 detail: model.locked ? "" : url.host() ?? "", progress: .none, image: false)
+        case .shortcut:
+            return ToastContent(id: "shortcut", symbol: "checkmark", tint: Brand.online, title: String(localized: "Copied. Press \("⌘V") to paste."),
+                                detail: "", progress: .none, image: false)
         }
     }
 

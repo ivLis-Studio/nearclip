@@ -35,6 +35,13 @@ class MicrosoftNotesTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 microsoft_notes.notes(folder)
 
+    def test_a_version_may_have_its_own_texts(self):
+        with tempfile.TemporaryDirectory() as release:
+            release = Path(release)
+            self.assertEqual(microsoft_notes.folder_of(release), release / "play")
+            (release / "microsoft").mkdir()
+            self.assertEqual(microsoft_notes.folder_of(release), release / "microsoft")
+
     def run_main(self, saved_texts=True):
         state = {"draft": self.draft(), "calls": []}
 

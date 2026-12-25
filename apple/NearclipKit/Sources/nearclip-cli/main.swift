@@ -7,8 +7,30 @@ setvbuf(stdout, nil, _IOLBF, 0)
 func errlog(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
 
 func usage() -> Never {
-    errlog("usage: nearclip-cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]]")
+    errlog("usage: nearclip-cli --state <dir> --name <name> [--port <n>] [--local-time <weekday,minute,second>] [--tailnet <dir> [--tailnet-control <url>]]")
     exit(2)
+}
+
+/// The local time this peer believes in (§14.5): the real one, or one a test sets, running on from there.
+final class LocalClock: @unchecked Sendable {
+    private let lock = NSLock()
+    /// Seconds of the week, from Monday 0:00, at a moment in Unix ms.
+    private var set: (second: Int64, at: Int64)?
+
+    func say(_ time: (weekday: Int, minute: Int, second: Int)?) {
+        lock.lock()
+        set = time.map { (Int64((($0.weekday - 1) * 1440 + $0.minute) * 60 + $0.second), nowMs()) }
+        lock.unlock()
+    }
+
+    /// Weekday and minute of a moment; nil for the real ones.
+    func time(_ ms: Int64) -> (weekday: Int, minute: Int)? {
+        lock.lock(); defer { lock.unlock() }
+        guard let set else { return nil }
+        let week: Int64 = 7 * 86_400_000
+        let now = ((set.second * 1000 + ms - set.at) % week + week) % week
+        return (Int(now / 86_400_000) + 1, Int(now % 86_400_000 / 60_000))
+    }
 }
 
 var stateDir: String?
@@ -19,6 +41,7 @@ var tailnetDir: String?
 var tailnetControl: String?
 var lanDial = true
 var blobPace = 0
+let localClock = LocalClock()
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let a = args.next() {
     switch a {
@@ -30,6 +53,10 @@ while let a = args.next() {
     case "--tailnet-control": tailnetControl = args.next()
     case "--remote-only": lanDial = false  // demos: neither dial nor advertise LAN endpoints (like a phone on LTE)
     case "--pace": blobPace = Int(args.next() ?? "") ?? 0  // demos: send image chunks at this many bytes per second
+    case "--local-time":
+        let time = (args.next() ?? "").split(separator: ",").compactMap { Int($0) }
+        guard time.count == 3 else { usage() }
+        localClock.say((time[0], time[1], time[2]))
     default: usage()
     }
 }
@@ -55,13 +82,22 @@ func emit(_ obj: [String: Any]) {
     if let r = c.rtf { o["rtf"] = r }
     if let s = c.sensitive { o["sensitive"] = s }
     if c.isSnippet { o["snippet"] = true }
+    if let a = c.app { o["app"] = a }
+    if let r = c.replaces { o["replaces"] = r }
     return o
 }
 
 @Sendable func storedJSON(_ sc: StoredClip, live: Bool?) -> [String: Any] {
     var o = clipJSON(sc.clip, live: live)
     if sc.pinned { o["pinned"] = true }
+    if let f = sc.folder { o["folder"] = f }
+    if let t = sc.title { o["title"] = t }
     return o
+}
+
+/// A value of the engine in the form it has in the messages.
+@Sendable func json<T: Encodable>(_ value: T) -> Any {
+    (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(value))) ?? NSNull()
 }
 
 @Sendable func memberJSON(_ m: MemberRecord) -> [String: Any] {
@@ -81,7 +117,7 @@ if let tailnetDir {
 }
 let node: NearclipNode
 do {
-    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.4.1",
+    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.7.0",
                                      port: port, bonjour: false,
                                      secretStore: FileSecretStore(directory: stateURL.appendingPathComponent("secrets")),
                                      tailnet: tailnetOptions)
@@ -89,6 +125,10 @@ do {
     config.blobPace = blobPace
     // Tests see a member that missed a key rotation at once (PROTOCOL.md §12.8).
     config.repairGrace = 0
+    let realTime = config.localTime
+    config.localTime = { localClock.time($0) ?? realTime($0) }
+    // Sessions of tests are local, and `metered` means every one (§9).
+    config.metersLan = true
     node = try NearclipNode(config: config)
 } catch {
     errlog("init failed: \(error)")
@@ -129,8 +169,17 @@ if node.snapshot().deviceName != name { node.rename(name) }
 nonisolated(unsafe) var lastTailnet = ""
 /// How requests to open a link are answered (§13.2). Like the texts below, only used on `out`.
 nonisolated(unsafe) var openAnswer = OpenResult.opened
-/// Texts of images that were reported, to tell a new one from another change of the clip (§13.4).
-nonisolated(unsafe) var imageTexts = Dictionary(node.snapshot().history.compactMap { sc in sc.imageText.map { (sc.id, $0) } }, uniquingKeysWith: { a, _ in a })
+/// Texts of images, folders and titles as they were reported last, to tell which of them changed (§13.4, §14.3, §14.4).
+nonisolated(unsafe) var imageTexts: [String: String] = [:]
+nonisolated(unsafe) var folders: [String: String] = [:]
+nonisolated(unsafe) var titles: [String: String] = [:]
+
+@Sendable func remember(_ sc: StoredClip) {
+    imageTexts[sc.id] = sc.imageText
+    folders[sc.id] = sc.folder
+    titles[sc.id] = sc.title
+}
+node.snapshot().history.forEach(remember)
 
 node.eventQueue = out
 node.onEvent = { ev in
@@ -152,6 +201,7 @@ node.onEvent = { ev in
     case .peerDown(let id):
         emit(["ev": "peer_down", "id": id])
     case .clipAdded(let sc, let live, let apply, let local):
+        remember(sc)
         if !local {
             var o = storedJSON(sc, live: live)
             o["ev"] = "clip"
@@ -188,7 +238,14 @@ node.onEvent = { ev in
         if let battery { emit(["ev": "peer_status", "id": id, "battery": battery.level, "charging": battery.charging]) }
         else { emit(["ev": "peer_status", "id": id, "battery": NSNull()]) }
     case .clipUpdated(let sc):
-        if let text = sc.imageText, imageTexts.updateValue(text, forKey: sc.id) != text { emit(["ev": "image_text", "id": sc.id, "text": text]) }
+        if let text = sc.imageText, text != imageTexts[sc.id] { emit(["ev": "image_text", "id": sc.id, "text": text]) }
+        if sc.folder != folders[sc.id] { emit(["ev": "folder", "id": sc.id, "name": sc.folder ?? ""]) }
+        if let title = sc.title, title != titles[sc.id] { emit(["ev": "title", "id": sc.id, "title": title]) }
+        remember(sc)
+    case .clipsRestored(let clips):
+        clips.forEach(remember)
+    case .rulesChanged:
+        emit(["ev": "rules", "items": json(node.ruleItems())])
     case .log(let s):
         errlog(s)
     default:
@@ -203,6 +260,27 @@ func quit() -> Never {
     Thread.sleep(forTimeInterval: 0.3)
     out.sync {}
     exit(0)
+}
+
+/// Runs a function of §14.2 to §14.6; nil for one that does not exist.
+@Sendable func vector(_ fn: String, _ o: [String: Any]) -> Any? {
+    let text = o["text"] as? String ?? "", rule = (o["rule"] as? [String: Any]).flatMap(GroupRules.cleanRule)
+    switch fn {
+    case "folder_name": return GroupRules.folderName(text)
+    case "is_link": return GroupRules.isLink(text)
+    case "to_read": return LinkTitles.addressToRead(text) ?? NSNull()
+    case "clean_rule": return rule.map(json) ?? NSNull()
+    case "allows":
+        guard let rule, let kind = (o["kind"] as? String).flatMap(RuleKind.init) else { return NSNull() }
+        return GroupRules.allows(rule, kind, weekday: o["weekday"] as? Int ?? 1, minute: o["minute"] as? Int ?? 0, slack: o["slack"] as? Int ?? 0)
+    case "reception":
+        return GroupRules.reception(size: o["size"] as? Int64 ?? 0, metered: o["metered"] as? Bool ?? false,
+                                    wifi: o["wifi"] as? Int64, mobile: o["mobile"] as? Int64).rawValue
+    case "older": return GroupRules.isOlder(o["app"] as? String, than: o["than"] as? String ?? "")
+    case "page_title":
+        return LinkTitles.pageTitle(Data(base64Encoded: o["body"] as? String ?? "") ?? Data(), contentType: o["type"] as? String ?? "")
+    default: return nil
+    }
 }
 
 func handle(_ cmd: String, _ o: [String: Any]) {
@@ -243,7 +321,7 @@ func handle(_ cmd: String, _ o: [String: Any]) {
         // Formats travel with the clip (§12.5); the CLI always runs the sensitive-text detector (§12.6).
         node.sendText(t, otp: (o["otp"] as? Bool) ?? false, recipients: (o["peer"] as? String).map { [$0] },
                       requestReceipt: o["receipt"] as? Bool ?? false, html: o["html"] as? String,
-                      rtf: (o["rtf"] as? String).flatMap(Base64URL.decode), detectSensitive: true)
+                      rtf: (o["rtf"] as? String).flatMap(Base64URL.decode), detectSensitive: true, app: o["app"] as? String)
     case "clear":
         node.clearHistory()
     case "pin":
@@ -254,6 +332,58 @@ func handle(_ cmd: String, _ o: [String: Any]) {
             return
         }
         out.async { emit(["ev": "snippet", "id": sc.id]) }
+    case "edit_snippet":
+        guard let id = o["id"] as? String, let t = o["text"] as? String, let sc = node.replaceSnippet(id, with: t) else {
+            out.async { emit(["ev": "error", "msg": "cannot edit snippet"]) }
+            return
+        }
+        out.async { emit(["ev": "snippet", "id": sc.id]) }
+    case "folder":
+        node.setFolder(o["ids"] as? [String] ?? [], o["name"] as? String ?? "")
+    case "title":
+        if let id = o["id"] as? String, let t = o["title"] as? String { node.setTitle(id, t) }
+    case "rule":
+        guard let device = o["device"] as? String, let rule = GroupRules.cleanRule(o) else {
+            out.async { emit(["ev": "error", "msg": "bad rule"]) }
+            return
+        }
+        node.setRule(rule, for: device)
+    case "rules":
+        let items = json(node.ruleItems())
+        out.async { emit(["ev": "rules", "items": items]) }
+    case "local_time":
+        if let weekday = o["weekday"] as? Int, let minute = o["minute"] as? Int { localClock.say((weekday, minute, o["second"] as? Int ?? 0)) }
+        else { localClock.say(nil) }
+    case "retention":
+        node.setRetention(textDays: o["text"] as? Int ?? 30, imageDays: o["images"] as? Int ?? 30)
+    case "auto_receive":
+        node.setAutoReceive(wifi: o["wifi"] as? Int64, mobile: o["mobile"] as? Int64)
+    case "metered":
+        node.setMetered(o["on"] as? Bool ?? true)
+    case "backup":
+        do {
+            let made = try node.writeBackup(to: URL(fileURLWithPath: o["path"] as? String ?? ""), password: o["password"] as? String ?? "",
+                                            includeImages: o["images"] as? Bool ?? true)
+            out.async { emit(["ev": "backup", "clips": made.clips, "images": made.images]) }
+        } catch {
+            let msg = error.localizedDescription
+            out.async { emit(["ev": "backup", "error": msg]) }
+        }
+    case "restore":
+        do {
+            let backup = try node.readBackup(from: URL(fileURLWithPath: o["path"] as? String ?? ""), password: o["password"] as? String ?? "")
+            let done = try node.restoreBackup(backup)
+            out.async { emit(["ev": "restored", "added": done.added, "known": done.known, "skipped": done.skipped]) }
+        } catch {
+            let msg = (error as? BackupError)?.rawValue ?? error.localizedDescription
+            out.async { emit(["ev": "restored", "error": msg]) }
+        }
+    case "vector":
+        guard let result = vector(o["fn"] as? String ?? "", o) else {
+            out.async { emit(["ev": "error", "msg": "vector needs fn"]) }
+            return
+        }
+        out.async { emit(["ev": "vector", "out": result]) }
     case "copy_files":
         guard let paths = o["paths"] as? [String] else {
             out.async { emit(["ev": "error", "msg": "copy_files needs paths"]) }
@@ -339,7 +469,7 @@ func handle(_ cmd: String, _ o: [String: Any]) {
     case "list_files":
         let files = node.fileTransferList().map { ["id": $0.id, "peer": $0.peer, "size": $0.size, "bytes": $0.bytes,
                                                    "status": $0.status.rawValue, "name": $0.name, "inLibrary": $0.inLibrary,
-                                                   "hidden": $0.hidden ?? false, "wait": $0.waitReason ?? "",
+                                                   "hidden": $0.hidden ?? false, "wait": $0.waitReason.map { $0 as Any } ?? NSNull(),
                                                    "batch": $0.batch ?? ""] as [String: Any] }
         out.async { emit(["ev": "files", "files": files]) }
     case "accept_file":
@@ -377,6 +507,7 @@ func handle(_ cmd: String, _ o: [String: Any]) {
             if sc.delivered == true { entry["delivered"] = true }
             if let r = sc.refused { entry["refused"] = r }
             if let t = sc.imageText { entry["imageText"] = t }
+            if sc.restoredAt != nil { entry["restored"] = true }
             return entry
         }
         out.async { emit(["ev": "history", "clips": clips]) }

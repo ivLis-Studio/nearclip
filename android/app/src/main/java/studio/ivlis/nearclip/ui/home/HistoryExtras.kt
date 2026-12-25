@@ -20,6 +20,7 @@ import android.util.TypedValue
 import android.view.DragAndDropPermissions
 import android.view.View
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -41,7 +43,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
@@ -49,8 +50,11 @@ import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.withTranslation
@@ -58,6 +62,7 @@ import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.TextTools
+import studio.ivlis.nearclip.ui.components.Sym
 import kotlin.math.min
 
 /** The masked title of a sensitive item (DESIGN §7.1); unknown kinds are generic. */
@@ -98,12 +103,15 @@ private val PLACEHOLDERS = listOf(
     R.string.insert_weekday to TextTools.WEEKDAY, R.string.insert_clipboard to TextTools.CLIPBOARD,
 )
 
-/** "New snippet" / "Edit" (DESIGN §7.1, §8.5). */
+/** "New snippet" / "Edit" (DESIGN §7.1, §8.5), and the folder it goes into (§9.5). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SnippetEditor(initial: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+fun SnippetEditor(initial: String?, initialFolder: String, folders: List<String>, onSave: (text: String, folder: String) -> Unit, onDismiss: () -> Unit) {
     // Editing starts with the cursor after the text.
     var value by remember { mutableStateOf(TextFieldValue(initial ?: "", TextRange((initial ?: "").length))) }
+    var folder by remember { mutableStateOf(initialFolder) }
+    var choosing by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
@@ -139,13 +147,33 @@ fun SnippetEditor(initial: String?, onSave: (String) -> Unit, onDismiss: () -> U
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((label, placeholder) in PLACEHOLDERS) AssistChip(onClick = { insert(placeholder) }, label = { Text(stringResource(label)) })
                 }
+                Spacer(Modifier.height(8.dp))
+                val label = stringResource(R.string.folder_label)
+                val name = folder.ifEmpty { stringResource(R.string.folder_none) }
+                Text(label, style = MaterialTheme.typography.labelLarge)
+                Box {
+                    AssistChip(
+                        onClick = { choosing = true },
+                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Sym(if (folder.isEmpty()) R.drawable.ic_folder_off else R.drawable.ic_folder, null, Modifier.size(18.dp)) },
+                        trailingIcon = { Sym(R.drawable.ic_expand_more, null, Modifier.size(18.dp)) },
+                        modifier = Modifier.semantics { contentDescription = "$label, $name" },
+                    )
+                    // A new folder is not among the others before the snippet is saved.
+                    val all = if (folder.isEmpty() || folder in folders) folders else folders + folder
+                    ClipMenu(folderChoices(all, folder, onMove = { folder = it }, onNew = { naming = true }), expanded = choosing, onDismiss = { choosing = false })
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(value.text) }, enabled = value.text.isNotBlank() && value.text != initial) { Text(stringResource(R.string.save)) }
+            TextButton(
+                onClick = { onSave(value.text, folder) },
+                enabled = value.text.isNotBlank() && (value.text != initial || folder != initialFolder),
+            ) { Text(stringResource(R.string.save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
+    if (naming) FolderNameDialog("", onName = { naming = false; folder = it }, onDismiss = { naming = false })
 }
 
 /** What was dropped on the history (DESIGN §7.1): text and images are sent like a copy, files to a chosen device. */

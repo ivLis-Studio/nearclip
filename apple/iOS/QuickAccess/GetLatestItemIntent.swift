@@ -11,16 +11,21 @@ struct GetLatestItemIntent: AppIntent {
     /// History stays behind the device lock, and behind App lock (the feed is locked then).
     static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
 
-    @available(iOS 26.0, *)
+    @available(iOS 26.0, macOS 26.0, *)
     static var supportedModes: IntentModes { .background }
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        #if os(macOS)
+        // The Mac has no widget and no feed for one.
+        return .result(value: try await AppEnvironment.shared.latestText())
+        #else
         guard let feed = WidgetFeed.read() else { throw QuickAccessError.noItems }
         if feed.locked { throw QuickAccessError.locked }
         guard !feed.items.isEmpty else { throw QuickAccessError.noItems }
         guard let item = feed.items.first(where: { !$0.isImage }), let text = item.text else { throw QuickAccessError.noText }
         let full = AppEnvironment.shared.model.history.first { $0.id == item.id }?.clip.text
         return .result(value: full ?? text)
+        #endif
     }
 }

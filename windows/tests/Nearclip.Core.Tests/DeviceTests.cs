@@ -324,6 +324,13 @@ public sealed class DeviceTests : IDisposable
         c.Restart();
         Assert.Equal("Invoice 113\nTotal", Find(c, first.Id)!.ImageText);
         Assert.Equal("", Find(c, second.Id)!.ImageText);
+
+        // Another device may read more languages: a text takes the place of an empty result.
+        Until(() => c.Node.Snapshot().Online.Count > 0, "connected again");
+        Assert.False(b.Node.StoreImageText("", id: second.Id));
+        Assert.True(a.Node.StoreImageText("搭乗券", id: second.Id));
+        Until(() => Find(b, second.Id)?.ImageText == "搭乗券" && Find(c, second.Id)?.ImageText == "搭乗券", "a text instead of nothing");
+        Assert.False(c.Node.StoreImageText("another", id: second.Id));
     }
 
     [Fact]

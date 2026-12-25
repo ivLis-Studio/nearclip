@@ -1,6 +1,6 @@
 Copy text: Tesseract OCR
 
-Tesseract OCR 5.5.1, Tesseract4Android 4.9.0 and the tessdata_fast language data (Korean, English) are licensed under the Apache License 2.0 shown above. Tesseract4Android also contains Leptonica 1.85.0, libjpeg 9f and libpng 1.6.48 under the licenses below.
+Tesseract OCR 5.5.1, Tesseract4Android 4.9.0 and the tessdata_fast language data (English, Korean, Japanese, Simplified and Traditional Chinese, Spanish, German) are licensed under the Apache License 2.0 shown above. Tesseract4Android also contains Leptonica 1.85.0, libjpeg 9f and libpng 1.6.48 under the licenses below.
 
 LEPTONICA
 

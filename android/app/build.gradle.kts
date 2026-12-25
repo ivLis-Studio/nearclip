@@ -13,8 +13,8 @@ android {
         applicationId = "studio.ivlis.nearclip"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.6.0"
+        versionCode = 12
+        versionName = "1.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // CameraX also ships x86 libraries, but the embedded Tailscale JNI supports these three ABIs.
@@ -65,6 +65,10 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    testOptions {
+        unitTests.all { it.useJUnitPlatform() }
+    }
 }
 
 // The native library is built outside Gradle (Go + NDK): fail early with a clear message when it is missing.
@@ -109,6 +113,11 @@ dependencies {
     // App lock (runtime/AppLock.kt) and Copy text on image clips (runtime/Ocr.kt, tessdata in assets/tessdata).
     implementation(libs.androidx.biometric)
     implementation(libs.tesseract4android)
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testRuntimeOnly(libs.junit.platform.launcher)
 
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)

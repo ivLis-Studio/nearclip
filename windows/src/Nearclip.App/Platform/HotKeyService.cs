@@ -1,34 +1,94 @@
+using System.Text.Json.Serialization;
+
 namespace Nearclip.App.Platform;
 
-/// <summary>System-wide shortcut for the history flyout (default Win+Alt+V).</summary>
+/// <summary>A key with its modifiers (MOD_WIN …), as it is kept in the settings.</summary>
+internal readonly record struct HotKey(uint Modifiers, uint Key)
+{
+    [JsonIgnore] public bool IsSet => Key != 0;
+
+    /// <summary>"Win + Alt + V"</summary>
+    public override string ToString() => HotKeyService.Describe(Modifiers, Key);
+
+    /// <summary>"Win+Alt+V", where there is little room.</summary>
+    [JsonIgnore] public string Short => ToString().Replace(" + ", "+");
+}
+
+/// <summary>System-wide shortcuts: the history (default Win+Alt+V), pasting in order (Win+Alt+C, DESIGN.md §9.1) and pinned items
+/// (§9.2), each under a number of its own.</summary>
 internal sealed class HotKeyService : IDisposable
 {
-    const int Id = 0x4E43;
-    readonly MessageWindow _window;
-    bool _registered;
+    public const int History = 0x4E43, Queue = 0x4E44;
+    /// <summary>The first number of the pinned items.</summary>
+    public const int Items = 0x5000;
+    const int Probe = 0x4E45;
 
-    public event Action? Pressed;
-    public bool IsRegistered => _registered;
+    readonly MessageWindow _window;
+    readonly Dictionary<int, HotKey> _registered = [];
+    bool _suspended;
+
+    public event Action<int>? Pressed;
 
     public HotKeyService(MessageWindow window)
     {
         _window = window;
-        _window.HotKey += id => { if (id == Id) Pressed?.Invoke(); };
+        _window.HotKey += id => { if (IsRegistered(id)) Pressed?.Invoke(id); };
     }
 
-    public bool Register(uint modifiers, uint vk)
+    public bool IsRegistered(int id) => _registered.ContainsKey(id);
+
+    public bool Register(int id, HotKey keys)
     {
-        Unregister();
-        _registered = Native.RegisterHotKey(_window.Handle, Id, modifiers | Native.MOD_NOREPEAT, vk);
-        if (!_registered) Log.Write($"hotkey {Describe(modifiers, vk)} is taken");
-        return _registered;
+        Unregister(id);
+        if (!keys.IsSet) return false;
+        if (!_suspended && !Take(id, keys))
+        {
+            Log.Write($"hotkey {keys} is taken");
+            return false;
+        }
+        _registered[id] = keys;
+        return true;
     }
 
-    public void Unregister()
+    bool Take(int id, HotKey keys) => Native.RegisterHotKey(_window.Handle, id, keys.Modifiers | Native.MOD_NOREPEAT, keys.Key);
+
+    public void Unregister(int id)
     {
-        if (_registered) Native.UnregisterHotKey(_window.Handle, Id);
-        _registered = false;
+        if (_registered.Remove(id) && !_suspended) Native.UnregisterHotKey(_window.Handle, id);
     }
+
+    /// <summary>While the user presses the keys of a new shortcut, those in use have to reach the window as well.</summary>
+    public void Suspend()
+    {
+        if (_suspended) return;
+        _suspended = true;
+        foreach (var id in _registered.Keys) Native.UnregisterHotKey(_window.Handle, id);
+    }
+
+    public void Resume()
+    {
+        if (!_suspended) return;
+        _suspended = false;
+        foreach (var (id, keys) in _registered.ToList())
+            if (!Take(id, keys)) _registered.Remove(id);
+    }
+
+    /// <summary>Whether neither Windows nor a program uses these keys.</summary>
+    public bool IsFree(HotKey keys)
+    {
+        if (IsReserved(keys) || !Take(Probe, keys)) return false;
+        Native.UnregisterHotKey(_window.Handle, Probe);
+        return true;
+    }
+
+    /// <summary>Keys that Windows would give away although every program needs them: copying and pasting (Nearclip presses Ctrl+V
+    /// itself), undoing, switching and closing windows.</summary>
+    static bool IsReserved(HotKey keys) => keys.Modifiers switch
+    {
+        Native.MOD_CONTROL => keys.Key is 'A' or 'C' or 'V' or 'X' or 'Y' or 'Z' or Native.VK_INSERT,
+        Native.MOD_ALT => keys.Key is 0x09 or 0x1B or 0x20 or 0x73, // Tab, Esc, Space, F4
+        _ => false,
+    };
 
     public static string Describe(uint modifiers, uint vk)
     {
@@ -51,5 +111,8 @@ internal sealed class HotKeyService : IDisposable
         return n > 0 ? new string(buf, 0, n) : "0x" + vk.ToString("X2");
     }
 
-    public void Dispose() => Unregister();
+    public void Dispose()
+    {
+        foreach (var id in _registered.Keys.ToList()) Unregister(id);
+    }
 }

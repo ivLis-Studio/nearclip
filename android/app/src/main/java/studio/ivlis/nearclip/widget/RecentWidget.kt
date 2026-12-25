@@ -15,6 +15,7 @@ import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.runtime.Nearclip
+import studio.ivlis.nearclip.ui.ClipLook
 import studio.ivlis.nearclip.ui.MainActivity
 import studio.ivlis.nearclip.ui.SendActivity
 import studio.ivlis.nearclip.ui.home.ClipGroups
@@ -90,13 +91,17 @@ class RecentWidget : AppWidgetProvider() {
             runCatching { manager.updateAppWidget(ids, views) }
         }
 
-        private fun title(context: Context, c: Clip): String = when {
-            c.isImage -> {
+        private fun title(context: Context, c: Clip): String {
+            if (c.isImage) {
                 val w = c.w
                 val h = c.h
-                if (w != null && h != null) context.getString(R.string.image_title_size, w, h) else context.getString(R.string.image_title)
+                return if (w != null && h != null) context.getString(R.string.image_title_size, w, h) else context.getString(R.string.image_title)
             }
-            else -> c.text.orEmpty().trim().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString("\n").take(200)
+            val page = c.title
+            val look = if (page != null) ClipLook.of(c) else null
+            // What the page is called, and where it is (DESIGN §9.7).
+            if (look is ClipLook.Link) return page + "\n" + look.address
+            return c.text.orEmpty().trim().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString("\n").take(200)
         }
     }
 }

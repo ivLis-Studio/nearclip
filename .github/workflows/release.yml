@@ -240,7 +240,8 @@ jobs:
         shell: bash
         run: |
           "$RUNNER_TEMP/submit-env/bin/python" tools/release/appstore_submit.py --version "$VERSION" --platform "$PLATFORM" \
-            --notes "docs/releases/$VERSION/app-store" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --app "$APP_STORE_APP_ID"
+            --notes "docs/releases/$VERSION/app-store" --review-notes docs/store/app-store.json \
+            --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --app "$APP_STORE_APP_ID" --replace-waiting
       - name: Sideload IPA (AltStore, SideStore)
         if: ${{ !cancelled() && matrix.platform == 'IOS' }}
         run: apple/scripts/build-ipa.sh "$RUNNER_TEMP/Nearclip-$PLATFORM.xcarchive"

@@ -6,14 +6,15 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Nearclip.App.Model;
+using Nearclip.App.Platform;
 using Nearclip.Core;
 
 namespace Nearclip.App.Views;
 
-/// <summary>One history row (DESIGN.md §4.4): leading glyph / thumbnail / swatch, two-line title, source · time caption,
+/// <summary>One history row (DESIGN.md §4.4): leading glyph / thumbnail / swatch, two-line title, source · app · time caption,
 /// pin indicator, Ctrl+N hint or hover actions. Sensitive text is masked until shown and counts down to its deletion;
-/// snippets carry a tag (DESIGN.md §7.1). An image found by its text shows the line that matches (§8.6), and while items are
-/// being selected every row has a check mark (§8.2).</summary>
+/// snippets carry a tag (DESIGN.md §7.1). An image found by its text shows the line that matches (§8.6), a link the title of its page
+/// (§9.7), and while items are being selected every row shows the number of its turn (§8.2).</summary>
 public sealed partial class ClipRowView : UserControl
 {
     public static readonly DependencyProperty ItemProperty =
@@ -26,7 +27,8 @@ public sealed partial class ClipRowView : UserControl
     ClipItem? _countdownItem;
     long _countdownExpires;
     bool _picking;
-    string _name = "";
+    /// <summary>What it is, for screen readers, and the whole row.</summary>
+    string _title = "", _name = "";
 
     public ClipRowView()
     {
@@ -34,6 +36,18 @@ public sealed partial class ClipRowView : UserControl
         ToolTipService.SetToolTip(DeleteButton, Loc.S("DeleteEverywhere"));
         AutomationProperties.SetName(DeleteButton, Loc.S("DeleteEverywhere"));
         SnippetTagText.Text = Loc.S("Snippet_Tag");
+        // The mark with the number stays round when text is larger.
+        var mark = 20 * WindowHelper.Growth;
+        (PickMark.MinWidth, PickMark.MinHeight, PickFill.CornerRadius) = (mark, mark, new CornerRadius(mark / 2));
+        if (WindowHelper.TextScale > WindowHelper.Growth)
+        {
+            // The window does not grow any more. Beside the tag there would be no room for the name of the device.
+            Grid.SetRow(SnippetTag, 1);
+            Grid.SetColumn(SnippetTag, 0);
+            Grid.SetColumnSpan(SnippetTag, 2);
+            SnippetTag.HorizontalAlignment = HorizontalAlignment.Left;
+            SnippetTag.Margin = new Thickness(0, 2, 0, 0);
+        }
         Unloaded += (_, _) => _countdown?.Stop();
     }
 
@@ -57,6 +71,7 @@ public sealed partial class ClipRowView : UserControl
         while (Title.Inlines.Count > 2) Title.Inlines.RemoveAt(2);
         GlyphTile.Style = Controls.Themed.Style("TileSubtle");
         Glyph.Style = Controls.Themed.Style("IconSecondary");
+        AddressText.Visibility = Visibility.Collapsed;
         Countdown.Visibility = Visibility.Collapsed;
         _countdown?.Stop();
         var masked = Model.IsMasked(item);
@@ -96,12 +111,20 @@ public sealed partial class ClipRowView : UserControl
                 GlyphTile.Style = Controls.Themed.Style("TileIris");
                 Glyph.Style = Controls.Themed.Style("IconIris");
                 var u = item.Link!;
-                TitleMain.Text = u.Host;
                 TitleMain.FontWeight = FontWeights.SemiBold;
                 var path = u.PathAndQuery.Length > 1 ? Uri.UnescapeDataString(u.PathAndQuery) : "";
-                SetText(TitleExtra, path, item.IsSnippet);
                 Title.MaxLines = 1;
                 accessible = u.Host + path;
+                if (item.Title is { } title)
+                {
+                    TitleMain.Text = Loc.KeepAllWords(title);
+                    AddressText.Text = accessible;
+                    AddressText.Visibility = Visibility.Visible;
+                    accessible = title + ", " + accessible;
+                    break;
+                }
+                TitleMain.Text = u.Host;
+                SetText(TitleExtra, path, item.IsSnippet);
                 break;
             }
             case ClipKind.Color:
@@ -137,14 +160,10 @@ public sealed partial class ClipRowView : UserControl
             Countdown.Visibility = Visibility.Visible;
             StartCountdown(item, expires);
         }
-        SourceGlyph.Glyph = Model.SourceGlyph(sc);
-        var source = Model.SourceName(sc);
-        var when = Format.Relative(sc.OrderingTs);
-        Caption.Text = sc.LocalOnly ? source + " · " + Loc.S("TooLarge") : source + " · " + when;
-        Caption.Style = Controls.Themed.Style(sc.LocalOnly ? "TextWarning" : "TextSecondary");
         PinGlyph.Visibility = item.Pinned ? Visibility.Visible : Visibility.Collapsed;
         SnippetTag.Visibility = item.IsSnippet ? Visibility.Visible : Visibility.Collapsed;
-        Shortcut.Text = item.Index is >= 0 and < 9 ? "Ctrl+" + (item.Index + 1) : "";
+        // Keys of its own (DESIGN.md §9.2) work everywhere, so they show in place of the number.
+        Shortcut.Text = AppHost.Current.Shortcuts.For(item)?.Short ?? (item.Index is >= 0 and < 9 ? "Ctrl+" + (item.Index + 1) : "");
         PinButtonGlyph.Glyph = item.Pinned ? "\uE77A" : "\uE718";
         var pinLabel = Loc.S(item.Pinned ? "Unpin" : "Pin");
         ToolTipService.SetToolTip(PinButton, pinLabel);
@@ -156,7 +175,25 @@ public sealed partial class ClipRowView : UserControl
         var revealLabel = Loc.S(masked ? "Show" : "Hide");
         ToolTipService.SetToolTip(RevealButton, revealLabel);
         AutomationProperties.SetName(RevealButton, revealLabel);
-        _name = Loc.F("Row_Accessible", accessible, source, when);
+        _title = accessible;
+        ShowDevices();
+    }
+
+    /// <summary>The device and the app it comes from, how long ago, and what became of it on other devices. Also when a device comes, goes or
+    /// gets another name.</summary>
+    public void ShowDevices()
+    {
+        if (Item is not { } item) return;
+        var sc = item.Clip;
+        SourceGlyph.Glyph = Model.SourceGlyph(sc);
+        var source = Model.SourceName(sc);
+        var app = sc.Clip.App is { Length: > 0 } name ? " · " + name : "";
+        var when = Format.Relative(sc.OrderingTs);
+        CaptionDevice.Text = source;
+        CaptionApp.Text = app;
+        CaptionTime.Text = " · " + (sc.LocalOnly ? Loc.S("TooLarge") : when);
+        CaptionTime.Style = Controls.Themed.Style(sc.LocalOnly ? "TextWarning" : "TextSecondary");
+        _name = Loc.F("Row_Accessible", _title, source + app, when);
         ReceiptLabels.Children.Clear();
         var statuses = new List<string>();
         foreach (var (peer, sent) in item.Receipts)
@@ -171,6 +208,8 @@ public sealed partial class ClipRowView : UserControl
             });
         }
         if (statuses.Count > 0) _name += " · " + string.Join(" · ", statuses);
+        Controls.Themed.FollowRow(Root, [GlyphTile, Glyph, AddressText, Countdown, SourceGlyph, CaptionDevice, CaptionApp, CaptionTime, SnippetTagText, PinGlyph,
+            Shortcut, .. Title.Inlines, .. ReceiptLabels.Children]);
         ShowPick();
     }
 
@@ -196,18 +235,19 @@ public sealed partial class ClipRowView : UserControl
         else if (end < text.Length) AddRest(text[end..]);
     }
 
-    /// <summary>While items are being selected, a check mark takes the place of the shortcut number and the buttons.</summary>
+    /// <summary>While items are being selected, a mark takes the place of the shortcut and the buttons.</summary>
     public void ShowPick()
     {
         if (Item is not { } item) return;
         var flyout = AppHost.Current.Flyout;
         _picking = flyout is { Picking: true };
-        var picked = _picking && flyout!.IsPicked(item);
+        var turn = _picking ? flyout!.PickNumber(item) : 0;
         PickMark.Visibility = _picking && Model.CanSelect(item) ? Visibility.Visible : Visibility.Collapsed;
-        PickGlyph.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        PickFill.Visibility = turn > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PickNumber.Text = turn.ToString();
         if (_picking) HoverActions.Visibility = Visibility.Collapsed;
         Shortcut.Visibility = _picking || HoverActions.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-        AutomationProperties.SetName(this, picked ? "✓ " + _name : _name);
+        AutomationProperties.SetName(this, turn > 0 ? $"✓ {turn}, {_name}" : _name);
     }
 
     void StartCountdown(ClipItem item, long expires)
@@ -230,7 +270,7 @@ public sealed partial class ClipRowView : UserControl
     static (int W, int H)? PixelSize(string id)
     {
         if (s_sizes.TryGetValue(id, out var known)) return known;
-        var size = Platform.ImageCodec.SizeOfFile(Model.Node.BlobPath(id));
+        var size = ImageCodec.SizeOfFile(Model.Node.BlobPath(id));
         if (size is null) return null; // blob not here yet: try again on the next bind
         if (s_sizes.Count > 1000) s_sizes.Clear();
         s_sizes[id] = size;

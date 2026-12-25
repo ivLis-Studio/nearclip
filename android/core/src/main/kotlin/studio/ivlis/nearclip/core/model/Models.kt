@@ -11,11 +11,13 @@ import kotlinx.serialization.json.put
 import studio.ivlis.nearclip.core.crypto.B64u
 import studio.ivlis.nearclip.core.crypto.Crypto
 import studio.ivlis.nearclip.core.crypto.Hex
+import studio.ivlis.nearclip.core.proto.LATEST_TIME
 import studio.ivlis.nearclip.core.proto.bool
 import studio.ivlis.nearclip.core.proto.int
 import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.normalizeId
 import studio.ivlis.nearclip.core.proto.str
+import studio.ivlis.nearclip.core.proto.time
 
 object Platform {
     const val MAC = "mac"
@@ -63,22 +65,26 @@ data class MemberRecord(
     }
 
     companion object {
+        /** [updatedAt] is 0 when it is no time that counts (PROTOCOL §0). */
         fun fromJson(obj: JsonObject?): MemberRecord? {
             if (obj == null) return null
             val id = normalizeId(obj.str("id")) ?: return null
-            val updatedAt = obj.long("updatedAt") ?: return null
+            val updatedAt = obj.time("updatedAt") ?: 0
+            // More than any device calls itself (§1). A record goes to every other device and into its list.
             return MemberRecord(
                 id = id,
-                name = (obj.str("name") ?: "").take(64),
-                platform = obj.str("platform") ?: "",
-                model = obj.str("model"),
-                app = obj.str("app"),
-                addedAt = obj.long("addedAt") ?: updatedAt,
+                name = obj.str("name").orEmpty().cut(256),
+                platform = obj.str("platform").orEmpty().cut(64),
+                model = obj.str("model")?.cut(256),
+                app = obj.str("app")?.cut(64),
+                addedAt = obj.time("addedAt") ?: updatedAt,
                 updatedAt = updatedAt,
                 removed = obj.bool("removed") ?: false,
                 historyToken = normalizeId(obj.str("historyToken")),
             )
         }
+
+        private fun String.cut(most: Int) = if (length <= most) this else take(if (this[most - 1].isHighSurrogate()) most - 1 else most)
 
         /**
          * Last-writer-wins by updatedAt; on a tie prefer the tombstone, otherwise keep the existing record.
@@ -100,8 +106,9 @@ object ClipKind {
 
 /**
  * A clip as stored locally. The wire fields are those of PROTOCOL §6.1; [groupId], [pinned], [receivedAt],
- * [sourceName], [sourcePlatform], [localOnly] and [refused] never leave the device ([pinned] and [pinTs] travel as the
- * pin state of §12.4, [imageText] in messages of its own, §13.4).
+ * [sourceName], [sourcePlatform], [localOnly], [refused], [restoredAt], [renewed] and [keptHere] never leave the device ([pinned]
+ * and [pinTs] travel as the pin state of §12.4, [folder] and [folderTs] as the folder of §14.3, [imageText] and [title] in
+ * messages of their own, §13.4 and §14.4).
  */
 data class Clip(
     val id: String,
@@ -141,15 +148,46 @@ data class Clip(
     val refused: String? = null,
     /** What an image says (PROTOCOL §13.4): null until it was read, "" when it has no usable text. */
     val imageText: String? = null,
+    /** Name of the app it was copied from, when it is known (PROTOCOL §14.1). */
+    val app: String? = null,
+    /** On a snippet: the id of the one this is an edit of (PROTOCOL §14.1). */
+    val replaces: String? = null,
+    /** The folder it is in while it is pinned, "" for none, and the time of its last change, 0 when never changed (PROTOCOL §14.3). */
+    val folder: String = "",
+    val folderTs: Long = 0,
+    /** Title of the page behind a link (PROTOCOL §14.4). */
+    val title: String? = null,
+    /** When it came back from a backup (PROTOCOL §14.7), 0 when it did not. */
+    val restoredAt: Long = 0,
+    /** It got a new id then or later, so no deletion of it can be from before (PROTOCOL §14.7). */
+    val renewed: Boolean = false,
+    /** Restored and not pinned since: it stays on this device (PROTOCOL §14.7). */
+    val keptHere: Boolean = false,
 ) {
-    val orderingTs: Long get() = localOrder ?: minOf(ts, receivedAt.takeIf { it > 0 } ?: ts)
+    /** When it was copied, in this device's clock. Within the times that count, whatever an older version stored. */
+    val orderingTs: Long get() = (localOrder ?: minOf(ts, receivedAt.takeIf { it > 0 } ?: ts)).coerceIn(0, LATEST_TIME)
+    /** What retention and a clear marker go by: a restored item is as old as its return (PROTOCOL §14.7). */
+    val keptSince: Long get() = if (restoredAt > 0) restoredAt else orderingTs
     val isImage: Boolean get() = kind == ClipKind.IMAGE
     val isText: Boolean get() = kind == ClipKind.TEXT
     val isCode: Boolean get() = otp && isText
     val isSensitive: Boolean get() = sensitive != null && isText
+    /** The text is one http(s) address (PROTOCOL §14.4). */
+    val isLink: Boolean get() = isText && GroupRules.isLink(text.orEmpty())
     /** Verification codes and sensitive text cannot be pinned (PROTOCOL §12.4). */
     val pinnable: Boolean get() = !isCode && !isSensitive
+    /** Whether the other devices may hear of it at all. */
+    val shareable: Boolean get() = !localOnly && !keptHere
+    /** What a rule takes it for (PROTOCOL §14.5). */
+    val ruleKind: RuleKind get() = when {
+        isImage -> RuleKind.IMAGE
+        isCode -> RuleKind.CODE
+        isLink -> RuleKind.LINK
+        else -> RuleKind.TEXT
+    }
     fun isAddressedTo(device: String) = recipients == null || device in recipients || src == device
+    /** The user sent it to one device by hand, which no rule keeps from it (PROTOCOL §14.5). */
+    fun isByHandFor(device: String) = receipt && recipients?.singleOrNull() == device
     fun isExpired(now: Long) = isCode && (ts <= now - 180_000 || ts > now + 60_000) ||
         isSensitive && orderingTs <= now - SensitiveText.TTL_MS
 
@@ -161,6 +199,7 @@ data class Clip(
         recipients?.let { put("recipients", JsonArray(it.map(::JsonPrimitive))) }
         historyFor?.let { put("historyFor", JsonArray(it.map(::JsonPrimitive))) }
         if (receipt) put("receipt", true)
+        app?.let { put("app", it) }
         when (kind) {
             ClipKind.TEXT -> {
                 put("text", text ?: "")
@@ -170,7 +209,10 @@ data class Clip(
                     rtf?.let { put("rtf", it) }
                     sensitive?.let { put("sensitive", it) }
                 }
-                if (snippet) put("snippet", true)
+                if (snippet) {
+                    put("snippet", true)
+                    replaces?.let { put("replaces", it) }
+                }
             }
             ClipKind.IMAGE -> {
                 put("mime", mime)
@@ -188,6 +230,8 @@ data class Clip(
         const val MAX_CATCHUP_IMAGE_BYTES = 16L * 1024 * 1024
         /** html (UTF-8) and rtf (decoded) limits (PROTOCOL §12.5). */
         const val MAX_FORMAT_BYTES = 2 * 1024 * 1024
+        /** Members whose history tokens a clip can carry (PROTOCOL §6.2). */
+        private const val MAX_TOKENS = 1000
 
         /** [html] when it fits the limit (PROTOCOL §12.5), else null. */
         fun validHtml(html: String?): String? =
@@ -199,7 +243,10 @@ data class Clip(
             return if (bytes.isEmpty() || bytes.size > MAX_FORMAT_BYTES) null else B64u.encode(bytes)
         }
 
-        private fun validKind(kind: String?): String? = kind?.trim()?.takeIf { it.isNotEmpty() && it.length <= 32 }
+        private fun validKind(kind: String?): String? = kind?.takeIf { it.isNotEmpty() && it.length <= 64 }
+
+        /** [app] as it is stored and sent (PROTOCOL §14.2), or null when it says nothing. */
+        fun validApp(app: String?): String? = app?.let(GroupRules::appName)?.takeIf { it.isNotEmpty() }
 
         /** Parses and validates the "clip" object of a clip message. Returns null for invalid or unknown kinds. */
         fun fromWire(obj: JsonObject?, groupId: String, now: Long): Clip? {
@@ -212,6 +259,7 @@ data class Clip(
                 val array = rawRecipients as? JsonArray ?: return null
                 if (array.size > 256 || array.any { it !is JsonPrimitive || normalizeId(it.content) == null }) return null
             }
+            if ((obj.arr("historyFor")?.size ?: 0) > MAX_TOKENS) return null
             val historyFor = obj.arr("historyFor")?.mapNotNull { normalizeId((it as? JsonPrimitive)?.contentOrNull) }
             val receipt = obj.bool("receipt") == true
             return when (obj.str("kind")) {
@@ -219,11 +267,13 @@ data class Clip(
                     val text = obj.str("text") ?: return null
                     if (text.toByteArray(Charsets.UTF_8).size > MAX_TEXT_BYTES) return null
                     val otp = obj.bool("otp") == true
-                    val snippet = obj.bool("snippet") == true
-                    // Codes never carry formats, and snippets are never sensitive (§12.4, §12.5): a receiver keeps the clip.
+                    val snippet = !otp && obj.bool("snippet") == true
+                    val sensitive = if (otp || snippet) null else validKind(obj.str("sensitive"))
+                    // Codes are nothing else and never carry formats, and snippets are never sensitive (§12.4, §12.5): a receiver keeps the clip.
                     Clip(id, ts, src, ClipKind.TEXT, text = text, groupId = groupId, receivedAt = now, otp = otp, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) }, historyFor = historyFor, receipt = receipt,
                         html = if (otp) null else validHtml(obj.str("html")), rtf = if (otp) null else validRtf(obj.str("rtf")),
-                        sensitive = if (otp || snippet) null else validKind(obj.str("sensitive")), snippet = snippet)
+                        sensitive = sensitive, snippet = snippet, app = if (otp || snippet || sensitive != null) null else validApp(obj.str("app")),
+                        replaces = if (snippet) normalizeId(obj.str("replaces"))?.takeIf { it != id } else null)
                 }
                 ClipKind.IMAGE -> {
                     val mime = obj.str("mime")?.lowercase() ?: return null
@@ -236,6 +286,7 @@ data class Clip(
                         id, ts, src, ClipKind.IMAGE, mime = mime, size = size, sha = sha,
                         w = obj.int("w")?.takeIf { it > 0 }, h = obj.int("h")?.takeIf { it > 0 },
                         groupId = groupId, receivedAt = now, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) }, historyFor = historyFor, receipt = receipt,
+                        app = validApp(obj.str("app")),
                     )
                 }
                 else -> null
@@ -251,10 +302,7 @@ data class Tombstone(val id: String, val ts: Long) {
     }
 
     companion object {
-        fun fromJson(obj: JsonObject): Tombstone? {
-            val id = normalizeId(obj.str("id")) ?: return null
-            return Tombstone(id, obj.long("ts") ?: return null)
-        }
+        fun fromJson(obj: JsonObject): Tombstone? = Tombstone(normalizeId(obj.str("id")) ?: return null, obj.time("ts") ?: return null)
     }
 }
 

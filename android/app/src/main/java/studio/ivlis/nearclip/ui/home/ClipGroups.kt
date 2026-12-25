@@ -44,9 +44,12 @@ class ClipGroups private constructor(val clips: List<Clip>, private val ids: Map
                     continue
                 }
                 ids[i].add(c.id)
-                if (c.pinned && !clips[i].pinned) clips[i] = clips[i].copy(pinned = true)
-                // The same picture says the same (DESIGN §8.6).
-                if (c.imageText != null && clips[i].imageText == null) clips[i] = clips[i].copy(imageText = c.imageText)
+                val row = clips[i]
+                // The row is in the folder that one of its pinned copies was put into last (DESIGN §9.5).
+                if (c.pinned && (!row.pinned || c.folderTs > row.folderTs)) clips[i] = clips[i].copy(pinned = true, folder = c.folder, folderTs = c.folderTs)
+                // The same picture says the same (DESIGN §8.6), and the same link leads to the same page (§9.7).
+                if (c.imageText != null && row.imageText == null) clips[i] = clips[i].copy(imageText = c.imageText)
+                if (c.title != null && row.title == null) clips[i] = clips[i].copy(title = c.title)
             }
             return ClipGroups(
                 clips, clips.indices.associate { clips[it].id to ids[it] },

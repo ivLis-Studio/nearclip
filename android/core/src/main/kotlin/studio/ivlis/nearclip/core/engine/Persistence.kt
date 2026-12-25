@@ -13,6 +13,7 @@ import studio.ivlis.nearclip.core.model.ClipKind
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.MemberRecord
+import studio.ivlis.nearclip.core.model.RuleItem
 import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
 import studio.ivlis.nearclip.core.proto.bool
@@ -22,6 +23,7 @@ import studio.ivlis.nearclip.core.proto.normalizeId
 import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
+import studio.ivlis.nearclip.core.proto.time
 import studio.ivlis.nearclip.core.store.Store
 
 /** The clear marker of PROTOCOL §12.2: clips of [group] ordered at or before [at] (local clock) were cleared. */
@@ -29,6 +31,9 @@ internal data class ClearMarker(val id: String, val at: Long, val group: String)
 
 /** A pin change for a clip that is not stored yet (PROTOCOL §12.4), remembered since [at]. */
 internal data class PendingPin(val pinned: Boolean, val ts: Long, val at: Long)
+
+/** A folder change for a clip that is not stored yet (PROTOCOL §14.3), remembered since [at]. */
+internal data class PendingFolder(val name: String, val ts: Long, val at: Long)
 
 /**
  * A group this device merged out of (PROTOCOL §5.3). Its key is kept for a while, so that members that were away can still
@@ -59,6 +64,9 @@ internal class PersistedState(
     /** Ids of the tombstones made by applying a clear marker (PROTOCOL §12.2); each goes when its tombstone goes. */
     val clearTombstones: HashSet<String> = HashSet(),
     val pendingPins: LinkedHashMap<String, PendingPin> = LinkedHashMap(),
+    val pendingFolders: LinkedHashMap<String, PendingFolder> = LinkedHashMap(),
+    /** What the active members get, by device id (PROTOCOL §14.5). */
+    val rules: LinkedHashMap<String, RuleItem> = LinkedHashMap(),
     /** When this device installed a rotated group key (PROTOCOL §12.8); 0 = never in this group. */
     var rekeyedAt: Long = 0,
     /** When each member's latest session started (or when it became known), for §12.8. */
@@ -107,9 +115,16 @@ internal object Persistence {
         o.obj("pendingPins")?.forEach { (cid, v) ->
             val p = v as? JsonObject ?: return@forEach
             val pinned = p.bool("pinned") ?: return@forEach
-            val ts = p.long("ts") ?: return@forEach
+            val ts = p.time("ts") ?: return@forEach
             normalizeId(cid)?.let { st.pendingPins[it] = PendingPin(pinned, ts, p.long("at") ?: 0) }
         }
+        o.obj("pendingFolders")?.forEach { (cid, v) ->
+            val p = v as? JsonObject ?: return@forEach
+            val name = p.str("name") ?: return@forEach
+            val ts = p.time("ts") ?: return@forEach
+            normalizeId(cid)?.let { st.pendingFolders[it] = PendingFolder(name, ts, p.long("at") ?: 0) }
+        }
+        o.arr("rules")?.objects()?.forEach { RuleItem.fromJson(it)?.let { r -> st.rules[r.device] = r } }
         st.rekeyedAt = o.long("rekeyedAt") ?: 0
         o.obj("lastSession")?.let { m -> m.keys.forEach { pid -> m.long(pid)?.let { st.lastSession[pid] = it } } }
         st.previous = o.arr("previous")?.objects()?.mapNotNull { g ->
@@ -143,6 +158,10 @@ internal object Persistence {
         putJsonObject("pendingPins") {
             st.pendingPins.forEach { (cid, p) -> putJsonObject(cid) { put("pinned", p.pinned); put("ts", p.ts); put("at", p.at) } }
         }
+        putJsonObject("pendingFolders") {
+            st.pendingFolders.forEach { (cid, p) -> putJsonObject(cid) { put("name", p.name); put("ts", p.ts); put("at", p.at) } }
+        }
+        putJsonArray("rules") { st.rules.values.forEach { add(it.toJson()) } }
         put("rekeyedAt", st.rekeyedAt)
         putJsonObject("lastSession") { st.lastSession.forEach { (pid, ts) -> put(pid, ts) } }
         putJsonArray("previous") {
@@ -206,13 +225,22 @@ internal object Persistence {
                     delivered = c.bool("delivered") == true,
                     localOrder = c.long("localOrder"),
                     recipients = c.arr("recipients")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content },
-                    pinTs = c.long("pinTs") ?: 0,
+                    // Versions before 1.7 took any time from other devices, also one that no later change can follow (PROTOCOL §0).
+                    pinTs = c.time("pinTs") ?: 0,
                     html = html,
                     rtf = rtf,
                     sensitive = c.str("sensitive"),
                     snippet = c.bool("snippet") == true,
                     refused = c.str("refused"),
                     imageText = c.str("imageText"),
+                    app = c.str("app"),
+                    replaces = c.str("replaces"),
+                    folder = c.str("folder") ?: "",
+                    folderTs = c.long("folderTs") ?: 0,
+                    title = c.str("title"),
+                    restoredAt = c.long("restoredAt") ?: 0,
+                    renewed = c.bool("renewed") == true,
+                    keptHere = c.bool("keptHere") == true,
                 ).let { clip ->
                     // A pin from before pins synced (1.3) has no pinTs: it counts as the oldest possible pin change, so it is
                     // advertised and a later change on another device still wins (PROTOCOL §12.4). The next save keeps it.
@@ -268,6 +296,13 @@ internal object Persistence {
                     if (c.snippet) put("snippet", true)
                     c.refused?.let { put("refused", it) }
                     c.imageText?.let { put("imageText", it) }
+                    c.app?.let { put("app", it) }
+                    c.replaces?.let { put("replaces", it) }
+                    if (c.folderTs > 0) { put("folder", c.folder); put("folderTs", c.folderTs) }
+                    c.title?.let { put("title", it) }
+                    if (c.restoredAt > 0) put("restoredAt", c.restoredAt)
+                    if (c.renewed) put("renewed", true)
+                    if (c.keptHere) put("keptHere", true)
                 },
             )
         }

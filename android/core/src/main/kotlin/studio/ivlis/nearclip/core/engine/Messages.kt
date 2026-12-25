@@ -14,6 +14,7 @@ import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.MemberRecord
+import studio.ivlis.nearclip.core.model.RuleItem
 import studio.ivlis.nearclip.core.model.Tombstone
 import studio.ivlis.nearclip.core.proto.Wire
 import java.util.Locale
@@ -25,9 +26,9 @@ internal object Msg {
     val PAIR_DECLINE: JsonObject = buildJsonObject { put("t", "pair_decline") }
 
     const val IMAGE_TEXT = "imgtext1"
-    /** welcome.features (PROTOCOL §6.8, §11, §12.1, §13.1). */
+    /** welcome.features (PROTOCOL §6.8, §11, §12.1, §13.1, §14.1). */
     val FEATURES = listOf("policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1",
-        "open1", "status1", IMAGE_TEXT)
+        "open1", "status1", IMAGE_TEXT, "folder1", "title1", "rules1")
 
     fun welcome(device: MemberRecord, members: List<MemberRecord>, addrs: List<Endpoint>, features: List<String>) = buildJsonObject {
         put("t", "welcome")
@@ -42,12 +43,16 @@ internal object Msg {
         putJsonArray("members") { list.forEach { add(it.toJson()) } }
     }
 
-    /** [pin]: the stored pin state for a pin1 peer (PROTOCOL §12.4); [wire] can leave out formats that do not fit a frame. */
-    fun clip(c: Clip, live: Boolean, ageMs: Long? = null, pin: Boolean = false, wire: JsonObject = c.wireJson()) = buildJsonObject {
+    /**
+     * [pin]: the stored pin state for a pin1 peer (PROTOCOL §12.4). [folder]: its folder for a folder1 peer (§14.3). [wire] can
+     * leave out formats that do not fit a frame.
+     */
+    fun clip(c: Clip, live: Boolean, ageMs: Long? = null, pin: Boolean = false, folder: Boolean = false, wire: JsonObject = c.wireJson()) = buildJsonObject {
         put("t", "clip")
         put("live", live)
         ageMs?.let { put("ageMs", it) }
         if (pin && c.pinTs > 0) putJsonObject("pin") { put("pinned", c.pinned); put("ts", c.pinTs) }
+        if (folder && c.folderTs > 0) putJsonObject("folder") { put("name", c.folder); put("ts", c.folderTs) }
         put("clip", wire)
     }
 
@@ -136,6 +141,26 @@ internal object Msg {
     fun imageText(clips: List<Clip>) = buildJsonObject {
         put("t", "imgtext")
         putJsonArray("items") { clips.forEach { c -> add(buildJsonObject { put("id", c.id); put("text", c.imageText) }) } }
+    }
+
+    /** Folder changes (PROTOCOL §14.3). */
+    fun folder(clips: List<Clip>) = buildJsonObject {
+        put("t", "folder")
+        putJsonArray("items") {
+            clips.forEach { c -> add(buildJsonObject { put("id", c.id); put("name", c.folder); put("ts", c.folderTs) }) }
+        }
+    }
+
+    /** Titles of links (PROTOCOL §14.4). */
+    fun title(clips: List<Clip>) = buildJsonObject {
+        put("t", "title")
+        putJsonArray("items") { clips.forEach { c -> add(buildJsonObject { put("id", c.id); put("title", c.title) }) } }
+    }
+
+    /** What the devices of the group get (PROTOCOL §14.5). */
+    fun rules(items: List<RuleItem>) = buildJsonObject {
+        put("t", "rules")
+        putJsonArray("items") { items.forEach { add(it.toJson()) } }
     }
 
     /** [group] and [roster] let the other side see what the sender would lose by joining (PROTOCOL §5.3). */

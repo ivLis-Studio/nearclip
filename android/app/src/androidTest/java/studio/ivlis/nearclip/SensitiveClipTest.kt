@@ -1,7 +1,6 @@
 package studio.ivlis.nearclip
 
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.os.PersistableBundle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -27,7 +26,7 @@ import studio.ivlis.nearclip.ui.MainActivity
 class SensitiveClipTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val clipboard = context.getSystemService(ClipboardManager::class.java)
+    private val clipboard = systemClipboard()
     private val runtime = Nearclip.get(context)
 
     private fun copy(text: String, sensitive: Boolean) {

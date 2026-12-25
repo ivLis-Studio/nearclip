@@ -8,15 +8,23 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import studio.ivlis.nearclip.core.engine.Backup
+import studio.ivlis.nearclip.core.engine.BackupError
+import studio.ivlis.nearclip.core.engine.BackupException
 import studio.ivlis.nearclip.core.engine.EngineConfig
 import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.FileTransfer
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.engine.OpenResult
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.DeviceRule
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.GroupRules
+import studio.ivlis.nearclip.core.model.LinkTitles
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
+import studio.ivlis.nearclip.core.model.RuleItem
+import studio.ivlis.nearclip.core.model.RuleKind
 import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.TextTools
 import studio.ivlis.nearclip.core.pairing.PairingUri
@@ -24,6 +32,7 @@ import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
 import studio.ivlis.nearclip.core.proto.bool
 import studio.ivlis.nearclip.core.proto.int
+import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.FileStore
@@ -32,10 +41,19 @@ import studio.ivlis.nearclip.core.tailnet.TailnetStatus
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileDescriptor
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.PrintStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Base64
 import kotlin.system.exitProcess
 
 /**
@@ -55,7 +73,7 @@ private fun emit(obj: JsonObject) {
 
 private fun log(s: String) = synchronized(err) { err.println(s) }
 
-/** [history]: the extra fields of a history entry (PROTOCOL §9, §12, §13). */
+/** [history]: the extra fields of a history entry (PROTOCOL §9, §12 to §14). */
 private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = false) = buildJsonObject {
     if (ev != null) put("ev", ev)
     put("id", c.id)
@@ -74,9 +92,14 @@ private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = fa
     c.sensitive?.let { put("sensitive", it) }
     if (c.snippet) put("snippet", true)
     if (c.pinned) put("pinned", true)
+    c.app?.let { put("app", it) }
+    c.replaces?.let { put("replaces", it) }
+    if (c.folder.isNotEmpty()) put("folder", c.folder)
+    c.title?.let { put("title", it) }
     if (history) {
         c.refused?.let { put("refused", it) }
         c.imageText?.let { put("imageText", it) }
+        if (c.restoredAt > 0) put("restored", true)
     }
 }
 
@@ -86,7 +109,7 @@ private fun membersJson(list: List<MemberRecord>, repair: Map<String, String>) =
 }
 
 private fun usage(): Nothing {
-    log("usage: cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]]")
+    log("usage: cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]] [--local-time <weekday>,<minute>,<second>]")
     exitProcess(2)
 }
 
@@ -103,6 +126,79 @@ private fun textTool(o: JsonObject): JsonElement {
         }
         else -> throw IllegalArgumentException("unknown text tool $fn")
     }
+}
+
+/** A function of PROTOCOL §14.2 to §14.6 in the form of spec/group-rules.json and spec/link-titles.json. */
+private fun vector(o: JsonObject): JsonElement {
+    fun arg(name: String): String = requireNotNull(o.str(name)) { "vector needs $name" }
+    fun number(name: String): Int = requireNotNull(o.int(name)) { "vector needs $name" }
+    fun rule(): DeviceRule? = GroupRules.cleanRule(requireNotNull(o.obj("rule")) { "vector needs rule" })
+    return when (val fn = o.str("fn")) {
+        "folder_name" -> JsonPrimitive(GroupRules.folderName(arg("text")))
+        "is_link" -> JsonPrimitive(GroupRules.isLink(arg("text")))
+        "to_read" -> LinkTitles.addressToRead(arg("text"))?.let(::JsonPrimitive) ?: JsonNull
+        "clean_rule" -> rule()?.toJson() ?: JsonNull
+        "allows" -> {
+            val kind = RuleKind.entries.first { it.wire == o.str("kind") }
+            JsonPrimitive(GroupRules.allows(requireNotNull(rule()), kind, number("weekday"), number("minute"), o.int("slack") ?: 0))
+        }
+        "reception" -> JsonPrimitive(GroupRules.reception(requireNotNull(o.long("size")), o.bool("metered") == true, o.long("wifi"), o.long("mobile")).wire)
+        "older" -> JsonPrimitive(GroupRules.isOlder(o.str("app"), arg("than")))
+        "page_title" -> JsonPrimitive(LinkTitles.pageTitle(Base64.getDecoder().decode(arg("body")), arg("type")))
+        else -> throw IllegalArgumentException("unknown function $fn")
+    }
+}
+
+/** The clock rules go by (PROTOCOL §9 local_time): the one of this computer, or one that was set to a time of the week and runs on. */
+private object LocalClock {
+    @Volatile private var shift: Long? = null
+
+    fun set(weekday: Int?, minute: Int?, second: Int?) {
+        // The first Monday after the epoch.
+        val monday = 4 * 86_400_000L
+        shift = if (weekday == null || minute == null) null
+            else monday + ((weekday - 1) * 1440L + minute) * 60_000 + (second ?: 0) * 1000L - System.currentTimeMillis()
+    }
+
+    fun at(ts: Long): LocalDateTime = shift.let { by ->
+        if (by == null) LocalDateTime.ofInstant(Instant.ofEpochMilli(ts), ZoneId.systemDefault())
+        else LocalDateTime.ofInstant(Instant.ofEpochMilli(ts + by), ZoneOffset.UTC)
+    }
+}
+
+/** Writes the file next to its final name and moves it when it is complete, as the apps do (DESIGN §9.11). */
+private fun writeBackup(engine: NearclipEngine, path: String, password: String, images: Boolean) = buildJsonObject {
+    put("ev", "backup")
+    val target = File(path).absoluteFile
+    val part = File(target.parentFile, target.name + ".part")
+    try {
+        val made = part.outputStream().buffered().use { engine.writeBackup(it, password, images) }
+        Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        put("clips", made.items)
+        put("images", made.images)
+    } catch (e: IOException) {
+        part.delete()
+        put("error", e.message ?: "cannot write the file")
+    }
+}
+
+private fun restoreBackup(engine: NearclipEngine, path: String, password: String) = buildJsonObject {
+    put("ev", "restored")
+    try {
+        val result = engine.restoreBackup(Backup.read(password) { File(path).inputStream() })
+        put("added", result.added)
+        put("known", result.known)
+        put("skipped", result.skipped)
+    } catch (e: BackupException) {
+        put("error", e.error.wire)
+    } catch (_: FileNotFoundException) {
+        put("error", BackupError.FORMAT.wire)
+    }
+}
+
+private fun rulesJson(rules: List<RuleItem>) = buildJsonObject {
+    put("ev", "rules")
+    put("items", JsonArray(rules.map { it.toJson() }))
 }
 
 private fun tailnetJson(st: TailnetStatus) = buildJsonObject {
@@ -138,6 +234,10 @@ fun main(args: Array<String>) {
             "--port" -> port = args.getOrNull(++i)?.toIntOrNull()?.takeIf { it in 0..65535 } ?: usage()
             "--tailnet" -> tailnetDir = args.getOrNull(++i) ?: usage()
             "--tailnet-control" -> tailnetControl = args.getOrNull(++i) ?: usage()
+            "--local-time" -> {
+                val time = args.getOrNull(++i)?.split(',')?.map { it.toIntOrNull() ?: usage() }?.takeIf { it.size == 3 } ?: usage()
+                LocalClock.set(time[0], time[1], time[2])
+            }
             else -> usage()
         }
         i++
@@ -153,8 +253,8 @@ fun main(args: Array<String>) {
         TailnetOptions(d, controlUrl = tailnetControl, logPath = File(d, "tailnet.log").absolutePath, testMode = tailnetControl != null)
     }
     val engine = try {
-        NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.6.0", port = port,
-            tailnet = tailnet, repairGraceMs = 0))
+        NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.7.0", port = port,
+            tailnet = tailnet, repairGraceMs = 0, localTime = LocalClock::at))
     } catch (e: Exception) {
         log("init failed: ${e}")
         exitProcess(1)
@@ -204,6 +304,9 @@ fun main(args: Array<String>) {
                 put("ev", "peer_status"); put("id", ev.id); put("battery", ev.battery?.level); put("charging", ev.battery?.charging)
             })
             is EngineEvent.ImageTextStored -> emit(buildJsonObject { put("ev", "image_text"); put("id", ev.id); put("text", ev.text) })
+            is EngineEvent.FolderChanged -> emit(buildJsonObject { put("ev", "folder"); put("id", ev.id); put("name", ev.name) })
+            is EngineEvent.TitleStored -> emit(buildJsonObject { put("ev", "title"); put("id", ev.id); put("title", ev.title) })
+            is EngineEvent.RulesChanged -> emit(rulesJson(ev.rules))
             is EngineEvent.TooLarge -> emit(buildJsonObject { put("ev", "error"); put("msg", "too large: ${ev.kind}") })
             is EngineEvent.TailnetChanged -> {
                 val key = "${ev.status.state}|${ev.status.ip}|${ev.status.peers.size}"
@@ -274,7 +377,7 @@ fun main(args: Array<String>) {
                 // The CLI always runs the sensitive-text detector (PROTOCOL §9, §12.6).
                 "send_text" -> o.str("text")?.let {
                     engine.sendText(it, otp = o.bool("otp") == true, recipient = o.str("peer"), requestReceipt = o.bool("receipt") == true,
-                        html = o.str("html"), rtf = o.str("rtf"), detectSensitive = true)
+                        html = o.str("html"), rtf = o.str("rtf"), detectSensitive = true, app = o.str("app"))
                 }
                 "clear" -> engine.clearHistory()
                 "pin" -> {
@@ -283,8 +386,8 @@ fun main(args: Array<String>) {
                     if (id == null || pinned == null) emit(buildJsonObject { put("ev", "error"); put("msg", "pin needs id and pinned") })
                     else engine.setPinned(id, pinned)
                 }
-                "snippet" -> o.str("text")?.let { text ->
-                    val clip = engine.saveSnippet(text).clip
+                "snippet", "edit_snippet" -> o.str("text")?.let { text ->
+                    val clip = (if (cmd == "snippet") engine.saveSnippet(text) else engine.editSnippet(o.str("id").orEmpty(), text)).clip
                     if (clip == null) emit(buildJsonObject { put("ev", "error"); put("msg", "cannot save the snippet") })
                     else emit(buildJsonObject { put("ev", "snippet"); put("id", clip.id) })
                 }
@@ -326,7 +429,7 @@ fun main(args: Array<String>) {
                     val files = engine.snapshot().fileTransfers.map { file -> buildJsonObject {
                         put("id", file.id); put("peer", file.peer); put("name", file.name)
                         put("size", file.size); put("bytes", file.bytes); put("status", file.status)
-                        put("inLibrary", file.inLibrary); put("hidden", file.hidden); put("wait", file.waitReason ?: "")
+                        put("inLibrary", file.inLibrary); put("hidden", file.hidden); put("wait", file.waitReason)
                     } }
                     emit(buildJsonObject { put("ev", "files"); put("files", JsonArray(files)) })
                 }
@@ -375,6 +478,27 @@ fun main(args: Array<String>) {
                     })
                 }
                 "text_tools" -> emit(buildJsonObject { put("ev", "text_tools"); put("out", textTool(o)) })
+                "folder" -> engine.setFolder(o.arr("ids")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(), o.str("name").orEmpty())
+                "title" -> {
+                    val id = o.str("id")
+                    val title = o.str("title")
+                    if (id == null || title == null) emit(buildJsonObject { put("ev", "error"); put("msg", "title needs id and title") })
+                    else engine.setTitle(id, title)
+                }
+                "rule" -> {
+                    val device = o.str("device")
+                    val rule = GroupRules.cleanRule(o)
+                    if (device == null || rule == null) emit(buildJsonObject { put("ev", "error"); put("msg", "rule needs a device and a valid rule") })
+                    else engine.setRule(device, rule)
+                }
+                "rules" -> emit(rulesJson(engine.rules()))
+                "local_time" -> LocalClock.set(o.int("weekday"), o.int("minute"), o.int("second"))
+                "retention" -> engine.setRetention(o.int("text") ?: 0, o.int("images") ?: 0)
+                "auto_receive" -> engine.setAutoReceive(o.long("wifi"), o.long("mobile"))
+                "metered" -> engine.setMetered(o.bool("on") == true, everySession = true)
+                "backup" -> emit(writeBackup(engine, requireNotNull(o.str("path")), requireNotNull(o.str("password")), o.bool("images") ?: true))
+                "restore" -> emit(restoreBackup(engine, requireNotNull(o.str("path")), requireNotNull(o.str("password"))))
+                "vector" -> emit(buildJsonObject { put("ev", "vector"); put("out", vector(o)) })
                 "delete" -> o.str("id")?.let { engine.delete(listOf(it)) }
                 "remove" -> o.str("peer")?.let { engine.removeMember(it) }
                 "rename" -> o.str("name")?.let { engine.rename(it) }

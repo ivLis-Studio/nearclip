@@ -10,6 +10,7 @@ struct DevicesView: View {
     @State private var confirmRemove: MemberRecord?
     @State private var confirmLeave = false
     @State private var syncMember: MemberRecord?
+    @State private var showOwnRule = false
     @State private var checking = false
 
     var body: some View {
@@ -42,6 +43,19 @@ struct DevicesView: View {
                     Text("Your other devices see this name.")
                 }
                 Section {
+                    Button { showOwnRule = true } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("What this device gets").foregroundStyle(Brand.iris)
+                                if let rule = model.me.flatMap(model.ruleSummary) { Text(verbatim: rule).font(.caption).foregroundStyle(Color.secondary) }
+                            }
+                        } icon: {
+                            Image(systemName: "line.3.horizontal.decrease").foregroundStyle(Brand.iris)
+                        }
+                    }
+                    .accessibilityIdentifier("devices.ownRule")
+                }
+                Section {
                     if model.otherMembers.isEmpty {
                         Text("No other devices yet. Add your computer to start syncing.")
                             .foregroundStyle(.secondary)
@@ -56,6 +70,7 @@ struct DevicesView: View {
                                 status(m, online: online, repair: repair)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                RuleSummary(model: model, device: m)
                                 // Missed a key rotation, or uses another key (PROTOCOL.md §12.8).
                                 RepairNote(model: model, member: m) { env.showAddDevice = true }
                             }
@@ -103,6 +118,7 @@ struct DevicesView: View {
                 }
             }
             .sheet(item: $syncMember) { DeviceSyncSettings(model: model, member: $0) }
+            .sheet(isPresented: $showOwnRule) { OwnRuleSettings(model: model) }
             .sheet(isPresented: $checking) {
                 ConnectionCheckView(model: model,
                                     openSettings: { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } },

@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -92,6 +91,7 @@ import studio.ivlis.nearclip.core.engine.IncomingTransfer
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.TextAction
 import studio.ivlis.nearclip.runtime.AppSettings
+import studio.ivlis.nearclip.runtime.Hidden
 import studio.ivlis.nearclip.runtime.ImageTools
 import studio.ivlis.nearclip.runtime.Notifications
 import studio.ivlis.nearclip.runtime.Replaced
@@ -104,6 +104,7 @@ import studio.ivlis.nearclip.ui.components.SectionHeader
 import studio.ivlis.nearclip.ui.components.StatusDot
 import studio.ivlis.nearclip.ui.components.Sym
 import java.io.File
+import java.text.Collator
 
 enum class HistoryFilter(@StringRes val label: Int) {
     All(R.string.filter_all),
@@ -113,10 +114,14 @@ enum class HistoryFilter(@StringRes val label: Int) {
     Pinned(R.string.filter_pinned),
 }
 
-private class HistorySection(val key: String, val title: String, val clips: List<Clip>)
+/** A part of the list. [title]: null for pinned items that need none, [folder]: they are in this folder, which may be [closed]. */
+private class HistorySection(val key: String, val title: String?, val clips: List<Clip>, val folder: String? = null, val closed: Boolean = false)
 
-/** The snippet editor: a new snippet, or the snippet [id] with its [text]. */
-private class SnippetEdit(val id: String?, val text: String?)
+/** The snippet editor: a new snippet, or the row of the snippet to edit. */
+private class SnippetEdit(val row: Clip?)
+
+/** Asks for the name of a folder, now [initial]. */
+private class FolderNaming(val initial: String, val onName: (String) -> Unit)
 
 @Composable
 fun rememberNow(periodMs: Long = 30_000): Long {
@@ -134,7 +139,10 @@ fun rememberNow(periodMs: Long = 30_000): Long {
 fun HomeScreen(
     snapshot: EngineSnapshot,
     settings: AppSettings,
-    pendingDeletes: Set<String>,
+    /** Deleted a moment ago (DESIGN §9.9). */
+    hidden: Hidden,
+    /** By device and date (DESIGN §9.4). */
+    filters: HistoryFilters,
     snackbarHost: SnackbarHostState,
     nameOf: (Clip) -> String,
     platformOf: (Clip) -> String,
@@ -150,15 +158,16 @@ fun HomeScreen(
     onCopy: (Clip) -> Boolean,
     /** Every clip id behind the row, and the new state. */
     onSetPinned: (Set<String>, Boolean) -> Unit,
-    /** Every clip id behind the row. */
-    onDelete: (Set<String>) -> Unit,
+    /** Every clip id behind the rows, and how many rows there are. */
+    onDelete: (Set<String>, Int) -> Unit,
     onShare: (Clip) -> Unit,
     onOpenLink: (String) -> Unit,
     onSaveImage: (Clip) -> Unit,
+    onViewLarge: (Clip) -> Unit,
     incoming: IncomingTransfer? = null,
     incomingName: String = "",
-    /** Save a snippet, or replace the snippet with the given id (PROTOCOL §12.4). */
-    onSaveSnippet: (text: String, editing: String?) -> Unit = { _, _ -> },
+    /** Save a snippet in a folder, or replace the snippet with the given id (PROTOCOL §12.4, §14.3). */
+    onSaveSnippet: (text: String, editing: String?, folder: String) -> Unit = { _, _, _ -> },
     /** "Copy text" on an image: lines copied, 0 without text, null when unreadable. */
     onCopyText: suspend (Clip) -> Int? = { null },
     /** Text, images or files dropped on the history (DESIGN §7.1). */
@@ -174,11 +183,16 @@ fun HomeScreen(
     onOpenOn: (url: String, peer: String) -> Unit = { _, _ -> },
     /** In the order they were selected (DESIGN §8.2). */
     onCopyTogether: (List<Clip>) -> Unit = {},
-    /** Every clip id behind the selected rows; the user has confirmed it. */
-    onDeleteSelected: (Set<String>) -> Unit = {},
     /** What another device's clip replaced on this clipboard (DESIGN §8.3). */
     replaced: Replaced? = null,
     onUndoReplaced: () -> Unit = {},
+    /** What the QR codes in pictures say, by the picture's SHA-256 (DESIGN §9.8). */
+    qrCodes: Map<String, String> = emptyMap(),
+    /** Folders of pinned items (DESIGN §9.5). An empty name takes the clips out of theirs. */
+    onMoveToFolder: (ids: Set<String>, name: String) -> Unit = { _, _ -> },
+    onRenameFolder: (from: String, to: String) -> Unit = { _, _ -> },
+    onDeleteFolder: (String) -> Unit = {},
+    onFoldFolder: (name: String, closed: Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -194,7 +208,7 @@ fun HomeScreen(
     var qr by remember(locked) { mutableStateOf<String?>(null) }
     /** Clip ids in the order they were selected. */
     var selection by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var confirmDelete by remember(locked) { mutableStateOf(false) }
+    var naming by remember(locked) { mutableStateOf<FolderNaming?>(null) }
     var statuses by remember { mutableStateOf(emptyMap<String, String>()) }
     var dropActive by remember { mutableStateOf(false) }
     var dropOver by remember { mutableStateOf(false) }
@@ -219,18 +233,23 @@ fun HomeScreen(
     }
     val readingText = stringResource(R.string.ocr_reading)
     val noText = stringResource(R.string.ocr_no_text)
+    val qrCopied = stringResource(R.string.qr_copied)
     val resources = LocalResources.current
     val appName = stringResource(R.string.app_name)
+
+    /** Says something in the caption of an item for a moment. */
+    suspend fun report(clip: Clip, text: String) {
+        statuses = statuses + (clip.id to text)
+        delay(2_500)
+        if (statuses[clip.id] == text) statuses = statuses - clip.id
+    }
 
     fun copyText(clip: Clip) {
         if (statuses[clip.id] == readingText) return
         statuses = statuses + (clip.id to readingText)
         scope.launch {
             val lines = onCopyText(clip)
-            val result = if (lines == null || lines == 0) noText else resources.getQuantityString(R.plurals.ocr_copied_lines, lines, lines)
-            statuses = statuses + (clip.id to result)
-            delay(2_500)
-            if (statuses[clip.id] == result) statuses = statuses - clip.id
+            report(clip, if (lines == null || lines == 0) noText else resources.getQuantityString(R.plurals.ocr_copied_lines, lines, lines))
         }
     }
 
@@ -251,10 +270,14 @@ fun HomeScreen(
     }
 
     // The same content copied more than once is one row.
-    val groups = remember(snapshot.history, pendingDeletes, snapshot.groupId, snapshot.deviceId) {
-        ClipGroups.of(snapshot.history.filter { it.id !in pendingDeletes }, snapshot.groupId, snapshot.deviceId)
+    val groups = remember(snapshot.history, hidden, snapshot.groupId, snapshot.deviceId) {
+        val shown = snapshot.history.filter { it.id !in hidden.clips }.map { if (it.folder in hidden.folders) it.copy(folder = "") else it }
+        ClipGroups.of(shown, snapshot.groupId, snapshot.deviceId)
     }
-    val visible = remember(groups, snapshot.members, query, filter) {
+    val day = Format.dayKey(now)
+    val source = filters.source
+    val days = filters.days
+    val visible = remember(groups, snapshot.members, query, filter, source, days, day) {
         val q = query.trim()
         groups.clips.filter { c ->
             when (filter) {
@@ -263,24 +286,35 @@ fun HomeScreen(
                 HistoryFilter.Links -> c.isText && ClipLook.of(c) is ClipLook.Link
                 HistoryFilter.Images -> c.isImage
                 HistoryFilter.Pinned -> c.pinned
-            } &&
-                // Masked sensitive text is not searchable (DESIGN §7.1).
-                (q.isEmpty() || !c.isSensitive && c.text?.contains(q, ignoreCase = true) == true ||
-                    c.imageText?.contains(q, ignoreCase = true) == true || nameOf(c).contains(q, ignoreCase = true))
+            } && filters.shows(c, day) && (q.isEmpty() || c.matches(q, nameOf(c)))
         }
     }
-    val day = Format.dayKey(now)
     // Section titles depend on the language: key on the resolved strings / locale so they follow a change.
     val pinnedTitle = stringResource(R.string.section_pinned)
     val locale = LocalConfiguration.current.locales[0]
-    val sections = remember(visible, filter, query, day, pinnedTitle, locale) {
+    val sources = remember(groups, snapshot.members, snapshot.deviceId, locale) {
+        groups.clips.distinctBy { it.src }.map { Source(it.src, nameOf(it), platformOf(it)) }
+            .sortedWith(compareBy<Source> { it.id != snapshot.deviceId }.thenBy(Collator.getInstance(locale)) { it.name })
+    }
+    val calendar = remember(groups) { groups.clips.mapTo(HashSet()) { Format.dayKey(it.orderingTs) } }
+    val folders = remember(groups, locale) { folderNames(groups.clips, locale) }
+    val sections = remember(visible, filter, query, day, pinnedTitle, locale, settings.closedFolders) {
         val out = ArrayList<HistorySection>()
         val pinnedOnTop = filter == HistoryFilter.All && query.isBlank()
-        if (pinnedOnTop) {
+        if (pinnedOnTop || filter == HistoryFilter.Pinned) {
             val pinned = visible.filter { it.pinned }
-            if (pinned.isNotEmpty()) out.add(HistorySection("pinned", pinnedTitle, pinned))
+            // Items without a folder come first (DESIGN §9.5).
+            if (pinned.isNotEmpty()) out.add(HistorySection("pinned", pinnedTitle.takeIf { pinnedOnTop }, pinned.filter { it.folder.isEmpty() }))
+            // A search shows what it finds in closed folders too.
+            for (name in folderNames(pinned, locale)) {
+                out.add(HistorySection("folder-$name", name, pinned.filter { it.folder == name }, folder = name, closed = query.isBlank() && name in settings.closedFolders))
+            }
         }
-        val rest = if (pinnedOnTop) visible.filter { !it.pinned } else visible
+        val rest = when {
+            pinnedOnTop -> visible.filter { !it.pinned }
+            filter == HistoryFilter.Pinned -> emptyList()
+            else -> visible
+        }
         val byDay = LinkedHashMap<java.time.LocalDate, MutableList<Clip>>()
         for (c in rest) byDay.getOrPut(Format.dayKey(c.orderingTs)) { ArrayList() }.add(c)
         for ((d, clips) in byDay) out.add(HistorySection(d.toString(), Format.dayTitle(context, clips.first().orderingTs, now), clips))
@@ -310,7 +344,20 @@ fun HomeScreen(
                     count = chosen.size,
                     canCopy = chosen.any { it.isText },
                     onCopy = { onCopyTogether(chosen); selection = emptyList() },
-                    onDelete = { confirmDelete = true },
+                    folders = {
+                        // Codes and sensitive text stay unpinned (PROTOCOL §12.4), and so without a folder.
+                        val pinnable = chosen.filter { it.pinnable }
+                        fun move(name: String) {
+                            onMoveToFolder(pinnable.flatMap { groups.idsOf(it) }.toSet(), name)
+                            selection = emptyList()
+                        }
+                        if (pinnable.isEmpty()) emptyList()
+                        else folderChoices(folders, pinnable.map { if (it.pinned) it.folder else null }.distinct().singleOrNull(), ::move) { naming = FolderNaming("", ::move) }
+                    },
+                    onDelete = {
+                        onDelete(chosen.flatMap { groups.idsOf(it) }.toSet(), chosen.size)
+                        selection = emptyList()
+                    },
                     onCancel = { selection = emptyList() },
                 ) else TopAppBar(
                     title = {
@@ -333,7 +380,12 @@ fun HomeScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
                 )
-                SearchField(query, { query = it })
+                SearchField(query, { query = it }) {
+                    FilterButton(sources, source, days, calendar, onSource = { filters.source = it }, onDays = { filters.days = it })
+                }
+                if (filters.areOn) {
+                    FilterChips(sources.firstOrNull { it.id == source?.id } ?: source, days, { filters.source = it }, { filters.days = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp))
+                }
                 Spacer(Modifier.height(8.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -398,7 +450,7 @@ fun HomeScreen(
             if (filter == HistoryFilter.Pinned && query.isBlank()) {
                 item("new-snippet") {
                     FilledTonalButton(
-                        onClick = { editor = SnippetEdit(null, null) },
+                        onClick = { editor = SnippetEdit(null) },
                         modifier = Modifier
                             .animateItem()
                             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -412,6 +464,9 @@ fun HomeScreen(
             if (sections.isEmpty()) {
                 item("empty") {
                     when {
+                        filters.areOn -> EmptyState(R.drawable.ic_filter_list, stringResource(R.string.empty_search_title), null) {
+                            FilledTonalButton(onClick = filters::clear) { Text(stringResource(R.string.filter_clear)) }
+                        }
                         query.isNotBlank() -> EmptyState(R.drawable.ic_search, stringResource(R.string.empty_search_title), stringResource(R.string.empty_search_body))
                         filter == HistoryFilter.Pinned -> EmptyState(R.drawable.ic_push_pin, stringResource(R.string.empty_pinned_title), stringResource(R.string.empty_pinned_body))
                         filter != HistoryFilter.All -> EmptyState(R.drawable.ic_history, stringResource(R.string.empty_filter_title), stringResource(R.string.empty_body))
@@ -420,13 +475,21 @@ fun HomeScreen(
                 }
             }
             for (section in sections) {
-                item(key = "h-" + section.key) {
-                    if (section.key == "pinned") {
+                if (section.title != null) item(key = "h-" + section.key) {
+                    if (section.folder != null) {
+                        FolderHeader(
+                            section.title, section.clips.size, section.closed,
+                            onToggle = { onFoldFolder(section.folder, !section.closed) },
+                            onRename = { naming = FolderNaming(section.folder) { onRenameFolder(section.folder, it) } },
+                            onDelete = { onDeleteFolder(section.folder) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    } else if (section.key == "pinned") {
                         // Pinned items and snippets (DESIGN §7.1): "New snippet" next to the section title.
                         Row(Modifier.animateItem().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             SectionHeader(section.title, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Box(Modifier.weight(1f).padding(top = 10.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
-                                TextButton(onClick = { editor = SnippetEdit(null, null) }) {
+                                TextButton(onClick = { editor = SnippetEdit(null) }) {
                                     Sym(R.drawable.ic_add, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(stringResource(R.string.new_snippet))
@@ -437,10 +500,12 @@ fun HomeScreen(
                         SectionHeader(section.title, Modifier.animateItem(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                items(section.clips, key = { it.id }) { clip ->
+                if (!section.closed) items(section.clips, key = { it.id }) { clip ->
                     val isRevealed = clip.id in revealed
                     val maskedLabel = if (clip.isSensitive && !isRevealed) sensitiveTitle(clip) else null
                     val scannable = !clip.isSensitive && !clip.isCode && clip.isText && clip.text.orEmpty().let { it.isNotBlank() && it.length <= MAX_QR_BYTES && it.toByteArray().size <= MAX_QR_BYTES }
+                    val qrCode = clip.sha?.let { qrCodes[it] }?.ifEmpty { null }
+                    fun move(name: String) = onMoveToFolder(groups.idsOf(clip), name)
                     ClipRow(
                         clip = clip,
                         receipts = groups.receiptsOf(clip).mapNotNull { sent ->
@@ -466,6 +531,7 @@ fun HomeScreen(
                         imageFile = if (clip.isImage) blobFile(clip) else null,
                         actions = ItemActions(
                             copy = { onCopy(clip) },
+                            viewLarge = { onViewLarge(clip) },
                             copyPlain = { onCopyPlain(clip) },
                             copyMade = { onCopyMade(clip, it) },
                             perform = { onPerform(it, clip) },
@@ -476,18 +542,22 @@ fun HomeScreen(
                             togglePin = { onSetPinned(groups.idsOf(clip), !clip.pinned) },
                             share = { onShare(filled(clip)) },
                             saveImage = { onSaveImage(clip) },
-                            delete = { onDelete(groups.idsOf(clip)) },
+                            delete = { onDelete(groups.idsOf(clip), 1) },
                             toggleReveal = { revealed = if (isRevealed) revealed - clip.id else revealed + clip.id },
-                            edit = if (clip.snippet && clip.isText) { { editor = SnippetEdit(clip.id, clip.text) } } else null,
+                            edit = if (clip.snippet && clip.isText) { { editor = SnippetEdit(clip) } } else null,
                             copyText = if (clip.isImage) { { copyText(clip) } } else null,
+                            qrCode = qrCode,
+                            copyQrCode = { if (qrCode != null && onCopyMade(clip, qrCode)) scope.launch { report(clip, qrCopied) } },
                             showQr = if (scannable) { { qr = filled(clip).text } } else null,
                             sendToDevice = if (snapshot.otherMembers.isNotEmpty() && !clip.isCode) { { onSendToDevice(clip) } } else null,
+                            folders = if (clip.pinned) folderChoices(folders, clip.folder, ::move) { naming = FolderNaming("", ::move) } else emptyList(),
                             // The keyboard of a search would cover half of the list.
                             select = if (selectable(clip)) { { focus.clearFocus(); selection = listOf(clip.id) } } else null,
                         ),
                         revealed = isRevealed,
                         status = statuses[clip.id],
                         found = if (query.isBlank()) null else clip.imageText?.let { foundLine(it, query.trim()) },
+                        folder = clip.folder.takeIf { it.isNotEmpty() && clip.pinned && query.isNotBlank() && section.folder == null },
                         selecting = selecting,
                         selected = selecting && chosen.any { it.id == clip.id },
                         onSelect = if (selectable(clip)) { { on ->
@@ -506,30 +576,25 @@ fun HomeScreen(
         }
     }
     editor?.let { edit ->
-        if (!locked) SnippetEditor(edit.text, onSave = { text -> editor = null; onSaveSnippet(text, edit.id) }, onDismiss = { editor = null })
-    }
-    qr?.let { text -> if (!locked) QrSheet(text, onDismiss = { qr = null }) }
-    if (confirmDelete && selecting && !locked) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            icon = { Sym(R.drawable.ic_delete, null) },
-            title = { Text(stringResource(R.string.delete_selected_title, chosen.size.toString())) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    onDeleteSelected(chosen.flatMap { groups.idsOf(it) }.toSet())
-                    selection = emptyList()
-                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+        if (!locked) SnippetEditor(
+            edit.row?.text, edit.row?.folder.orEmpty(), folders,
+            onSave = { text, folder ->
+                editor = null
+                // Another folder alone makes no new snippet.
+                if (edit.row != null && edit.row.text == text) onMoveToFolder(groups.idsOf(edit.row), folder) else onSaveSnippet(text, edit.row?.id, folder)
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
+            onDismiss = { editor = null },
         )
     }
+    qr?.let { text -> if (!locked) QrSheet(text, onDismiss = { qr = null }) }
+    naming?.let { FolderNameDialog(it.initial, onName = { name -> naming = null; it.onName(name) }, onDismiss = { naming = null }) }
 }
 
 /** Takes the place of the top bar while items are selected (DESIGN §8.2). With the space under it, it is as high as that one. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SelectionBar(count: Int, canCopy: Boolean, onCopy: () -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
+private fun SelectionBar(count: Int, canCopy: Boolean, onCopy: () -> Unit, folders: @Composable () -> List<MenuEntry>, onDelete: () -> Unit, onCancel: () -> Unit) {
+    var moving by remember { mutableStateOf(false) }
     TopAppBar(
         // TalkBack says the new number after every tap.
         title = { Text(stringResource(R.string.selected_count, count.toString()), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
@@ -537,6 +602,11 @@ private fun SelectionBar(count: Int, canCopy: Boolean, onCopy: () -> Unit, onDel
         actions = {
             // With images only there is nothing to put together.
             IconButton(onClick = onCopy, enabled = canCopy) { Sym(R.drawable.ic_content_copy, stringResource(R.string.copy_together)) }
+            Box {
+                val choices = folders()
+                IconButton(onClick = { moving = true }, enabled = choices.isNotEmpty()) { Sym(R.drawable.ic_drive_file_move, stringResource(R.string.folder_move)) }
+                ClipMenu(choices, expanded = moving, onDismiss = { moving = false })
+            }
             IconButton(onClick = onDelete) { Sym(R.drawable.ic_delete, stringResource(R.string.action_delete)) }
         },
         expandedHeight = TopAppBarDefaults.TopAppBarExpandedHeight - 8.dp,
@@ -570,8 +640,9 @@ private fun DropOverlay(over: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
+/** The search field, with [filter] at its end. */
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
+private fun SearchField(query: String, onChange: (String) -> Unit, filter: @Composable () -> Unit) {
     val focus = LocalFocusManager.current
     val label = stringResource(R.string.search_history)
     Surface(
@@ -606,9 +677,8 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
                 IconButton(onClick = { onChange("") }) {
                     Sym(R.drawable.ic_close, stringResource(R.string.clear_search))
                 }
-            } else {
-                Spacer(Modifier.width(12.dp))
             }
+            filter()
         }
     }
 }

@@ -13,6 +13,10 @@ public sealed class ClipItem
     public List<string> Ids { get; } = [];
     public Dictionary<string, StoredClip> Receipts { get; } = [];
     public bool Pinned { get; set; }
+    /// <summary>The folder of a pinned item (DESIGN.md §9.5); empty: none.</summary>
+    public string Folder { get; set; } = "";
+    /// <summary>The title of the page behind a link (DESIGN.md §9.7).</summary>
+    public string? Title => Kind == ClipKind.Link ? Clip.Title : null;
     /// <summary>Position in the visible list (0-based) for the Ctrl+1…9 hints; -1 when not shown.</summary>
     public int Index { get; set; } = -1;
     /// <summary>The line of an image's text that matches the search (DESIGN.md §8.6).</summary>
@@ -72,10 +76,19 @@ public sealed class ClipItem
     }
 }
 
-/// <summary>A day group of the history list.</summary>
-public sealed class ClipGroup : List<ClipItem>
+/// <summary>The row of a folder among the pinned items (DESIGN.md §9.5). It is a row like the others, so that the arrow keys reach it.</summary>
+public sealed class FolderRow(string name, int count, bool isOpen)
 {
-    public ClipGroup(string title, IEnumerable<ClipItem> items, bool pinned = false) : base(items)
+    public string Name { get; } = name;
+    /// <summary>The items in it that match the search and the filters.</summary>
+    public int Count { get; } = count;
+    public bool IsOpen { get; } = isOpen;
+}
+
+/// <summary>A day group of the history list. The pinned items also have rows for their folders.</summary>
+public sealed class ClipGroup : List<object>
+{
+    public ClipGroup(string title, IEnumerable<object> rows, bool pinned = false) : base(rows)
     {
         Title = title;
         IsPinned = pinned;

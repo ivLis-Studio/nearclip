@@ -109,7 +109,7 @@ public sealed partial class OnboardingWindow : Window
         fwTrailing.Children.Add(_firewallButton);
         Checks.Children.Add(Card(Row("\uEA18", Loc.S("Firewall_Title"), Loc.S("Firewall_Body"), out _firewallDetail, fwTrailing)));
         Checks.Children.Add(Card(Row("\uE765", Loc.S("Gen_Shortcut"), Loc.F("Onb_ShortcutBody", AppHost.Current.HotKeyText), out _)));
-        var login = new ToggleSwitch { IsOn = Startup.IsEnabled, OnContent = "", OffContent = "", MinWidth = 0 };
+        var login = BareSwitch.New(Startup.IsEnabled);
         login.Toggled += (_, _) => Startup.Set(login.IsOn);
         Checks.Children.Add(Card(Row("\uE7E8", Loc.S("Gen_OpenAtLogin"), Loc.S("Gen_OpenAtLoginBody"), out _, login)));
         _ = RefreshFirewall();

@@ -1,5 +1,5 @@
 #requires -Version 5.1
-# Check the packaged PRI, not just the PNG files copied to the package.
+# Check the packaged PRI and manifest, not just the PNG files copied to the package.
 param(
     [Parameter(Mandatory)] [string] $PackagePath,
     [Parameter(Mandatory)] [string] $MakePri,
@@ -33,7 +33,23 @@ try {
             if (-not $zip.GetEntry($entry)) { throw "PRI references missing image: $entry" }
         }
     }
-    Write-Host "Validated PRI identity and all manifest logo candidates: $PackagePath"
+    $manifestPath = Join-Path $work "AppxManifest.xml"
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry("AppxManifest.xml"), $manifestPath)
+    $manifest = New-Object System.Xml.XmlDocument
+    $manifest.Load($manifestPath)
+    foreach ($category in @("windows.startupTask", "windows.protocol", "windows.fileTypeAssociation", "windows.shareTarget")) {
+        if (-not $manifest.SelectSingleNode("//*[local-name()='Extension' and @Category='$category']")) { throw "$category is absent from the packaged manifest" }
+    }
+    # Texts that Windows looks up itself, such as the name of a backup in File Explorer.
+    foreach ($node in @($manifest.SelectNodes("//text()[starts-with(., 'ms-resource:')] | //@*[starts-with(., 'ms-resource:')]"))) {
+        $name = $node.Value.Substring("ms-resource:".Length)
+        $resource = $map.SelectSingleNode("ResourceMapSubtree[@name='Resources']/NamedResource[@name='$name']")
+        if (-not $resource) { throw "The text $name is absent from the packaged PRI" }
+        $count = @($resource.SelectNodes("Candidate")).Count
+        $languages = @($manifest.SelectNodes("//*[local-name()='Resource' and @Language]")).Count
+        if ($count -lt $languages) { throw "The text $name has $count of $languages languages in the packaged PRI" }
+    }
+    Write-Host "Validated PRI identity, all manifest logo candidates, extensions and texts: $PackagePath"
 } finally {
     $zip.Dispose()
     Remove-Item -LiteralPath $work -Recurse -Force

@@ -25,11 +25,13 @@ struct HomeView: View {
     @State private var dropTargeted = false
     /// Files dropped on the history, waiting for the user to pick where they go.
     @State private var droppedFiles: [URL]?
-    /// Items picked for "Copy together" or Delete, in that order; nil while not selecting (DESIGN.md §8.2).
+    /// Items picked for "Copy together", a folder or Delete, in that order; nil while not selecting (DESIGN.md §8.2).
     @State private var picked: [String]?
-    @State private var confirmDelete = false
     @State private var qrText: QRText?
     @State private var event: EventDraft?
+    /// The item in the large view, and the folder that is being named (DESIGN.md §9.3, §9.5).
+    @State private var large: LargeItem?
+    @State private var naming: FolderNaming?
 
     private struct SnippetSheet: Identifiable {
         let id = UUID()
@@ -40,82 +42,91 @@ struct HomeView: View {
         let id: String
     }
 
+    private struct LargeItem: Identifiable {
+        let id: String
+    }
+
     var body: some View {
+        let pickedItems = pickedItems(env.model)
+        NavigationStack(path: $env.path) {
+            sheets(list)
+                .navigationTitle(picked == nil ? Text(verbatim: "Nearclip") : Text("\(String(pickedItems.count)) selected"))
+                .navigationBarTitleDisplayMode(picked == nil ? .automatic : .inline)
+                .toolbar {
+                    if picked != nil { pickToolbar(pickedItems) } else { toolbar }
+                }
+                .safeAreaInset(edge: .bottom) { bottom(pickedItems) }
+        }
+    }
+
+    private var list: some View {
         let model = env.model
         let items = model.items(filter: filter, query: query)
-        let pickedItems = pickedItems(model)
-        NavigationStack(path: $env.path) {
-            List {
-                if model.replaced != nil {
-                    Section {
-                        ReplacedNote(model: model) { env.undoReplaced() }
-                            .font(.subheadline)
-                    }
-                }
+        return List {
+            if model.replaced != nil {
                 Section {
-                    StatusCard(env: env)
-                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                    ReplacedNote(model: model) { env.undoReplaced() }
+                        .font(.subheadline)
                 }
+            }
+            Section {
+                StatusCard(env: env)
+                    .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+            }
+            Section {
+                FilterChips(model: model, filter: $filter)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+            if items.isEmpty {
                 Section {
-                    FilterChips(filter: $filter)
-                        .listRowInsets(EdgeInsets())
+                    emptyHistory
                         .listRowBackground(Color.clear)
                 }
-                ForEach(sections(items), id: \.title) { section in
-                    Section {
-                        ForEach(section.items) { item in
-                            ClipRowView(env: env, item: item, picked: picked.map { $0.contains(item.id) },
-                                        foundText: model.foundInImage(item, query: query), actions: menuActions,
-                                        onTap: { if picked == nil { env.copy(item) } else { togglePick(item) } })
-                        }
-                    } header: {
-                        HStack {
-                            Text(section.title)
-                            if section.title == String(localized: "Pinned") {
-                                Spacer()
-                                newSnippetButton
-                            }
+            }
+            ForEach(sections(items), id: \.title) { section in
+                Section {
+                    ForEach(section.items) { row($0) }
+                    ForEach(section.folders) { folder($0) }
+                } header: {
+                    HStack {
+                        Text(section.title)
+                        if section.title == String(localized: "Pinned") {
+                            Spacer()
+                            newSnippetButton
                         }
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(.compact)
-            // While the bar below changes its height, iOS does not draw the list behind it.
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-            .navigationTitle(picked == nil ? Text(verbatim: "Nearclip") : Text("\(String(pickedItems.count)) selected"))
-            .navigationBarTitleDisplayMode(picked == nil ? .automatic : .inline)
-            .navigationDestination(for: AppRoute.self) { route in
-                switch route {
-                case .devices: DevicesView(env: env, embedded: true)
-                }
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
+        // While the bar below changes its height, iOS does not draw the list behind it.
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .navigationDestination(for: AppRoute.self) { route in
+            switch route {
+            case .devices: DevicesView(env: env, embedded: true)
             }
-            .searchable(text: $query, prompt: Text("Search history"))
-            .refreshable { model.refresh() }
-            .overlay {
-                if items.isEmpty {
-                    EmptyHistory(filtered: !query.isEmpty || filter != .all, hasDevices: !model.otherMembers.isEmpty) {
-                        env.showAddDevice = true
-                    }
-                    .padding(.top, 180)
-                    if filter == .pinned && query.isEmpty {
-                        newSnippetButton
-                            .buttonStyle(.bordered)
-                            .padding(.top, 420)
-                    }
-                }
+        }
+        .searchable(text: $query, prompt: Text("Search history"))
+        .refreshable { model.refresh() }
+        .overlay {
+            if dropTargeted { DropOverlay() }
+        }
+        // Text and images dropped here are sent like a new copy; files go to the devices the user picks.
+        .onDrop(of: [.fileURL, .image, .plainText, .url, .item], isTargeted: $dropTargeted) { providers in
+            Task {
+                guard let dropped = await Dropped.load(providers) else { return }
+                model.send(dropped) { urls in droppedFiles = urls }
             }
-            .overlay {
-                if dropTargeted { DropOverlay() }
-            }
-            // Text and images dropped here are sent like a new copy; files go to the devices the user picks.
-            .onDrop(of: [.fileURL, .image, .plainText, .url, .item], isTargeted: $dropTargeted) { providers in
-                Task {
-                    guard let dropped = await Dropped.load(providers) else { return }
-                    model.send(dropped) { urls in droppedFiles = urls }
-                }
-                return true
-            }
+            return true
+        }
+    }
+
+    /// Everything that opens from the history.
+    private func sheets(_ content: some View) -> some View {
+        let model = env.model
+        return content
             .confirmationDialog(Text("Send to Device"), isPresented: Binding(get: { droppedFiles != nil }, set: { if !$0 { droppedFiles = nil } }),
                                 titleVisibility: .visible, presenting: droppedFiles) { urls in
                 if model.otherMembers.count > 1 {
@@ -132,45 +143,131 @@ struct HomeView: View {
             .sheet(item: $qrText) { QRSheet(text: $0.id) }
             .sheet(item: $event) { EventEditor(event: $0) { event = nil }.ignoresSafeArea() }
             .sheet(isPresented: $showTransfers) { FileTransferView(model: model) }
-            .confirmationDialog(Text("Delete the selected items from all devices? (\(String(pickedItems.count)))"),
-                                isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    model.delete(pickedItems)
-                    picked = nil
+            .fullScreenCover(item: $large) { LargeView(env: env, id: $0.id) }
+            .folderNaming($naming, model: model) { picked = nil }
+    }
+
+    /// The bar at the bottom, and what comes and goes above it.
+    private func bottom(_ pickedItems: [ClipItem]) -> some View {
+        let model = env.model
+        return VStack(spacing: 10) {
+            if let sc = env.codeOffer {
+                CodeOfferBanner(
+                    title: String(localized: "A verification code arrived from \(model.sourceName(sc)). Copy it?"),
+                    code: sc.clip.text ?? "", symbol: model.sourceSymbol(sc),
+                    onCopy: { env.copyOfferedCode() }, onDismiss: { env.dismissCodeOffer() })
+            }
+            if env.toast == nil, let t = model.shownTransfer {
+                TransferOverlay(transfer: t, name: model.deviceName(t.from), symbol: model.deviceSymbol(t.from))
+            }
+            if picked != nil { copyTogetherButton(pickedItems) } else { SendBar(env: env) }
+        }
+        // On top of the history: as part of the bar, it would move the whole screen when it comes and goes.
+        .background(alignment: .top) {
+            VStack(spacing: 8) {
+                DeletionBanner(model: model)
+                ToastOverlay(toast: env.toast) { env.undoReplaced() }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .alignmentGuide(.top) { $0[.bottom] + 10 }
+        }
+        .animation(.spring(duration: 0.35), value: model.shownTransfer?.id)
+        .animation(.spring(duration: 0.35), value: model.pendingDeletion)
+        .animation(.spring(duration: 0.4), value: env.codeOffer?.id)
+        .animation(.snappy, value: picked == nil)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: Rows
+
+    private func row(_ item: ClipItem) -> some View {
+        ClipRowView(env: env, item: item, picked: picked.map { $0.contains(where: item.ids.contains) },
+                    foundText: env.model.foundInImage(item, query: query), actions: menuActions,
+                    onTap: { if picked == nil { env.copy(item) } else { togglePick(item) } })
+    }
+
+    /// A folder with the number of its items. Each device remembers which ones are closed (DESIGN.md §9.5).
+    private func folder(_ folder: PinnedFolder) -> some View {
+        let model = env.model
+        return DisclosureGroup(isExpanded: Binding(get: { model.isOpen(folder.name) }, set: { model.setOpen(folder.name, $0) })) {
+            ForEach(folder.items) { row($0) }
+        } label: {
+            HStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    Image(systemName: "folder.fill").foregroundStyle(Brand.iris).frame(width: 44)
+                    Text(verbatim: folder.name).font(.body.weight(.medium)).lineLimit(2)
+                    Text(verbatim: "\(folder.items.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
                 }
-            }
-            .toolbar {
-                if picked != nil { pickToolbar(pickedItems) } else { toolbar }
-            }
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 10) {
-                    if let sc = env.codeOffer {
-                        CodeOfferBanner(
-                            title: String(localized: "A verification code arrived from \(model.sourceName(sc)). Copy it?"),
-                            code: sc.clip.text ?? "", symbol: model.sourceSymbol(sc),
-                            onCopy: { env.copyOfferedCode() }, onDismiss: { env.dismissCodeOffer() })
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("Folder") + Text(verbatim: ", " + folder.name))
+                .accessibilityValue(Text(verbatim: "\(folder.items.count)"))
+                .accessibilityAction(named: Text("Rename folder…")) { naming = .rename(folder.name) }
+                .accessibilityAction(named: Text("Delete folder")) { model.deleteFolder(folder.name) }
+                .accessibilityIdentifier("folder.header")
+                if picked == nil {
+                    Menu {
+                        folderActions(folder.name)
+                    } label: {
+                        Image(systemName: "ellipsis").foregroundStyle(Color.secondary).frame(width: 36, height: 36).contentShape(Rectangle())
                     }
-                    if env.toast == nil, let t = env.model.shownTransfer {
-                        TransferOverlay(transfer: t, name: env.model.deviceName(t.from), symbol: env.model.deviceSymbol(t.from))
-                    }
-                    if picked != nil { copyTogetherButton(pickedItems) } else { SendBar(env: env) }
+                    // The row is one element, and these are its actions.
+                    .accessibilityHidden(true)
                 }
-                // On top of the history: as part of the bar, it would move the whole screen when it comes and goes.
-                .background(alignment: .top) {
-                    ToastOverlay(toast: env.toast) { env.undoReplaced() }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .alignmentGuide(.top) { $0[.bottom] + 10 }
-                }
-                .animation(.spring(duration: 0.35), value: env.model.shownTransfer?.id)
-                .animation(.spring(duration: 0.4), value: env.codeOffer?.id)
-                .animation(.snappy, value: picked == nil)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6)
             }
+            .frame(minHeight: 36)
+            .contextMenu { folderActions(folder.name) }
         }
     }
 
-    private struct DaySection { var title: String; var items: [ClipItem] }
+    private func folderActions(_ name: String) -> some View {
+        FolderActions(model: env.model, name: name) { naming = .rename(name) }
+    }
+
+    private var emptyHistory: some View {
+        let model = env.model
+        return VStack(spacing: 18) {
+            EmptyHistory(filtered: !query.isEmpty || filter != .all || model.scope.isActive, hasDevices: !model.otherMembers.isEmpty,
+                         clearFilters: model.scope.isActive ? { model.scope = HistoryScope() } : nil) {
+                env.showAddDevice = true
+            }
+            if filter == .pinned && query.isEmpty && !model.scope.isActive {
+                newSnippetButton
+                    .buttonStyle(.bordered)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+    }
+
+    private struct DaySection {
+        var title: String
+        var items: [ClipItem]
+        var folders: [PinnedFolder] = []
+    }
+
+    private func sections(_ items: [ClipItem]) -> [DaySection] {
+        guard !items.isEmpty else { return [] }
+        // A search shows every match, also in folders that are closed.
+        if !query.isEmpty { return [DaySection(title: filter == .pinned ? String(localized: "Pinned") : String(localized: "Results"), items: items)] }
+        var out: [DaySection] = []
+        let pinned = env.model.byFolder(items.filter(\.pinned))
+        if !pinned.loose.isEmpty || !pinned.folders.isEmpty {
+            out.append(DaySection(title: String(localized: "Pinned"), items: pinned.loose, folders: pinned.folders))
+        }
+        var day: DaySection?
+        for item in items where !item.pinned {
+            let title = Format.daySection(item.clip.orderingTs)
+            if day?.title != title {
+                if let day { out.append(day) }
+                day = DaySection(title: title, items: [])
+            }
+            day?.items.append(item)
+        }
+        if let day { out.append(day) }
+        return out
+    }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
@@ -208,10 +305,20 @@ struct HomeView: View {
             Button("Cancel") { picked = nil }.accessibilityIdentifier("pick.cancel")
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
-                .disabled(items.isEmpty)
-                .accessibilityLabel(Text("Delete from All Devices"))
-                .accessibilityIdentifier("pick.delete")
+            FolderMenu(model: env.model, items: items) { naming = .new($0) } moved: { picked = nil }
+                .disabled(!items.contains { $0.clip.clip.isPinnable })
+                .accessibilityIdentifier("pick.folder")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(role: .destructive) {
+                env.model.deleteWithUndo(items)
+                picked = nil
+            } label: {
+                Image(systemName: "trash")
+            }
+            .disabled(items.isEmpty)
+            .accessibilityLabel(Text("Delete from All Devices"))
+            .accessibilityIdentifier("pick.delete")
         }
     }
 
@@ -232,21 +339,23 @@ struct HomeView: View {
     private func togglePick(_ item: ClipItem) {
         guard env.model.canSelect(item) else { return }
         var ids = picked ?? []
-        if let i = ids.firstIndex(of: item.id) { ids.remove(at: i) } else { ids.append(item.id) }
+        if let i = ids.firstIndex(where: item.ids.contains) { ids.remove(at: i) } else { ids.append(item.id) }
         picked = ids
     }
 
     /// The picked items that are still in the history, in the order they were picked.
     private func pickedItems(_ model: AppModel) -> [ClipItem] {
         guard let picked, !picked.isEmpty else { return [] }
-        let items = Dictionary(model.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // By any of its copies: with a filter, a row stands for the newest one that fits.
+        let items = Dictionary(model.items.flatMap { item in item.ids.map { ($0, item) } }, uniquingKeysWith: { a, _ in a })
         return picked.compactMap { items[$0] }.filter(model.canSelect)
     }
 
     private var menuActions: ClipMenuActions {
         ClipMenuActions(copy: { env.copy($0) }, copyOther: { env.copy($0) }, edit: { snippet = SnippetSheet(item: $0) },
                         showQR: { qrText = env.model.qrText($0).map(QRText.init) }, select: { togglePick($0) },
-                        open: { UIApplication.shared.open($0) }, addEvent: { event = $0 })
+                        open: { UIApplication.shared.open($0) }, addEvent: { event = $0 },
+                        viewLarge: { large = LargeItem(id: $0.id) }, newFolder: { naming = .new($0) })
     }
 
     private var newSnippetButton: some View {
@@ -274,23 +383,34 @@ struct HomeView: View {
             }
         }
     }
+}
 
-    private func sections(_ items: [ClipItem]) -> [DaySection] {
-        if filter == .pinned || !query.isEmpty {
-            return items.isEmpty ? [] : [DaySection(title: filter == .pinned ? String(localized: "Pinned") : String(localized: "Results"), items: items)]
-        }
-        var out: [DaySection] = []
-        let pinned = items.filter(\.pinned)
-        if !pinned.isEmpty { out.append(DaySection(title: String(localized: "Pinned"), items: pinned)) }
-        for item in items where !item.pinned {
-            let t = Format.daySection(item.clip.orderingTs)
-            if out.last?.title == t, out.last?.title != String(localized: "Pinned") || pinned.isEmpty {
-                out[out.count - 1].items.append(item)
-            } else {
-                out.append(DaySection(title: t, items: [item]))
+private extension View {
+    /// Asks for the name of a new folder, or for another name of one.
+    func folderNaming(_ naming: Binding<FolderNaming?>, model: AppModel, saved: @escaping () -> Void = {}) -> some View {
+        modifier(FolderNamePrompt(naming: naming, model: model, saved: saved))
+    }
+}
+
+private struct FolderNamePrompt: ViewModifier {
+    @Binding var naming: FolderNaming?
+    let model: AppModel
+    let saved: () -> Void
+    @State private var name = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert(naming?.title ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming) { naming in
+                TextField("Folder name", text: $name).accessibilityIdentifier("folder.name")
+                Button("Save") {
+                    // Not disabled without a name: an alert does not update its buttons on every version of the system.
+                    guard !GroupRules.folderName(name).isEmpty else { return }
+                    naming.save(name, in: model)
+                    saved()
+                }
+                Button("Cancel", role: .cancel) {}
             }
-        }
-        return out
+            .onChange(of: naming) { _, naming in name = naming?.name ?? "" }
     }
 }
 
@@ -349,12 +469,15 @@ struct StatusCard: View {
     }
 }
 
+/// The filters under the search field, by kind and by device and date (DESIGN.md §9.4).
 struct FilterChips: View {
+    let model: AppModel
     @Binding var filter: HistoryFilter
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            row {
+                HistoryScopeButton(model: model)
                 ForEach(HistoryFilter.allCases) { f in
                     let on = filter == f
                     Button {
@@ -365,16 +488,27 @@ struct FilterChips: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .foregroundStyle(on ? Color.white : Color.primary)
-                            .background(Capsule().fill(on ? Brand.iris : Color(.secondarySystemGroupedBackground)))
+                            .background(Capsule().fill(on ? Brand.irisFill : Color(.secondarySystemGroupedBackground)))
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 2)
+            if model.scope.isActive {
+                row { HistoryScopeChips(model: model) }
+                    .font(.subheadline.weight(.medium))
+            }
         }
+        .animation(.snappy(duration: 0.2), value: model.scope)
         .sensoryFeedback(.selection, trigger: filter)
+    }
+
+    private func row(@ViewBuilder _ chips: () -> some View) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8, content: chips)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 2)
+        }
     }
 }
 
@@ -468,6 +602,8 @@ struct SendBar: View {
 struct EmptyHistory: View {
     let filtered: Bool
     let hasDevices: Bool
+    /// Set while the filters by device or date are on (DESIGN.md §9.4).
+    var clearFilters: (() -> Void)?
     let addDevice: () -> Void
 
     var body: some View {
@@ -475,12 +611,20 @@ struct EmptyHistory: View {
             Image(systemName: filtered ? "magnifyingglass" : "doc.on.clipboard")
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
             Text(filtered ? "No matches" : "Nothing here yet")
                 .font(.title3.weight(.semibold))
             Text(filtered ? "Try a different search or filter." : "Copy something on any of your devices.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            if let clearFilters {
+                Button("Clear filters", action: clearFilters)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("history.scope.clear")
+            }
             if !filtered && !hasDevices {
                 Button(action: addDevice) {
                     Label("Add Device", systemImage: "plus")
@@ -493,7 +637,18 @@ struct EmptyHistory: View {
                 .padding(.top, 6)
             }
         }
-        .padding(.horizontal, 40)
+        .padding(.horizontal, 24)
+    }
+}
+
+/// The shape of the notices above the bar at the bottom.
+private struct NoticeCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .background(Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.15), radius: 12, y: 4))
+            .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 
@@ -514,17 +669,47 @@ struct ToastOverlay: View {
                         .buttonStyle(.bordered)
                         .buttonBorderShape(.capsule)
                         .controlSize(.small)
+                        .fixedSize()
                         .accessibilityIdentifier("toast.undo")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .background(Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.15), radius: 12, y: 4))
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .modifier(NoticeCapsule())
             .id(t.id)
             .accessibilityElement(children: t.undo ? .contain : .combine)
             .accessibilityIdentifier("toast")
             .sensoryFeedback(.success, trigger: t.id)
+        }
+    }
+}
+
+/// "Deleted" with Undo, for as long as it can be taken back (DESIGN.md §9.9).
+struct DeletionBanner: View {
+    let model: AppModel
+
+    var body: some View {
+        Group {
+            if let deletion = model.pendingDeletion {
+                HStack(spacing: 10) {
+                    Image(systemName: "trash").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(verbatim: deletion.text).lineLimit(2)
+                    Button("Undo") { withAnimation(.snappy) { model.undoDeletion() } }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .keyboardShortcut("z", modifiers: .command)
+                        .accessibilityIdentifier("deletion.undo")
+                }
+                .font(.subheadline.weight(.semibold))
+                .modifier(NoticeCapsule())
+                .id(deletion.id)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("deletion")
+            }
+        }
+        // Nobody would look for it at the bottom in five seconds without seeing it.
+        .onChange(of: model.pendingDeletion) { _, deletion in
+            if let deletion { AccessibilityNotification.Announcement(deletion.text).post() }
         }
     }
 }
@@ -608,6 +793,8 @@ struct ClipRowView: View {
     let foundText: String?
     let actions: ClipMenuActions
     let onTap: () -> Void
+    /// So much of a name can still be recognized.
+    @ScaledMetric(relativeTo: .caption) private var shortName: CGFloat = 48
 
     var body: some View {
         let model = env.model
@@ -634,19 +821,13 @@ struct ClipRowView: View {
                     } else {
                         title(content, sc)
                     }
-                    HStack(spacing: 4) {
-                        Image(systemName: model.sourceSymbol(sc)).font(.caption2)
-                        Text(verbatim: model.sourceName(sc)).lineLimit(1)
-                        Text(verbatim: "·")
-                        Text(verbatim: Format.relative(sc.orderingTs)).lineLimit(1).layoutPriority(1)
-                        if sc.clip.isSnippet { SnippetTag() }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    source(sc)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     if sc.clip.isSensitive { SensitiveCountdown(clip: sc) }
                     ClipReceiptLabels(item: item, model: model)
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if item.pinned {
                     Image(systemName: "pin.fill")
                         .font(.caption)
@@ -661,7 +842,7 @@ struct ClipRowView: View {
         .accessibilityAddTraits(picked == true ? .isSelected : [])
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
-                model.delete(item)
+                model.deleteWithUndo([item])
             } label: {
                 Label("Delete", systemImage: "trash")
             }
@@ -690,6 +871,43 @@ struct ClipRowView: View {
             ClipPreview(env: env, item: item)
         }
         .accessibilityHint(picked == nil ? Text("Copies to the clipboard") : Text("Select"))
+    }
+
+    /// "MacBook Pro · Safari · 3 min ago". The name of the app is the first to be shortened (DESIGN.md §9.6). Where one line would
+    /// leave nothing of the names, on a narrow screen or with large text, there are more.
+    private func source(_ sc: StoredClip) -> some View {
+        let model = env.model
+        let device = HStack(spacing: 4) {
+            Image(systemName: model.sourceSymbol(sc)).font(.caption2)
+            Text(verbatim: model.sourceName(sc)).lineLimit(1).frame(idealWidth: shortName)
+        }
+        let app = sc.clip.app.map { Text(verbatim: $0).lineLimit(1).frame(idealWidth: shortName) }
+        let time = Text(verbatim: Format.relative(sc.orderingTs)).lineLimit(1)
+        let dot = Text(verbatim: "·").fixedSize().accessibilityHidden(true)
+        let tag = sc.clip.isSnippet ? SnippetTag() : nil
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                device.layoutPriority(1)
+                if let app { dot; app }
+                dot
+                time.layoutPriority(2)
+                tag
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                device
+                HStack(spacing: 4) {
+                    if let app { app; dot }
+                    time.layoutPriority(2)
+                    tag
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                device
+                app
+                time
+                tag
+            }
+        }
     }
 
     @ViewBuilder
@@ -728,10 +946,14 @@ struct ClipRowView: View {
                 .lineLimit(2)
                 .foregroundStyle(.primary)
         case .link(let url):
+            let host = url.host() ?? url.absoluteString, path = url.path().count > 1 ? url.path() : ""
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: url.host() ?? url.absoluteString).font(.body.weight(.semibold)).lineLimit(1)
-                if url.path().count > 1 {
-                    Text(verbatim: url.path()).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                if let title = sc.title {
+                    Text(verbatim: title).font(.body.weight(.semibold)).lineLimit(2)
+                    Text(verbatim: host + path).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text(verbatim: host).font(.body.weight(.semibold)).lineLimit(1)
+                    if !path.isEmpty { Text(verbatim: path).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                 }
             }
         case .color(let hex):

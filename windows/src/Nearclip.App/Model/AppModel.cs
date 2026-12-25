@@ -21,7 +21,7 @@ internal enum ModelChange
 {
     None = 0, History = 1, Members = 2, Online = 4, Nearby = 8, Ticket = 16, Join = 32, Prompt = 64, Notice = 128,
     Settings = 256, Network = 512, Identity = 1024, Remote = 2048, Transfers = 4096, Battery = 8192,
-    /// <summary>Text recognized in images: only search shows it.</summary>
+    /// <summary>Text recognized or a QR code found in an image: only search and the item's own view show it.</summary>
     ImageText = 16384,
     All = 0x7FFF,
 }
@@ -43,8 +43,6 @@ internal sealed partial class AppModel
     public Func<Clip, byte[]?, bool, Task<bool>>? WriteClipboard { get; set; }
     /// <summary>Whether the last write replaced something Nearclip had read or written itself (DESIGN.md §8.3).</summary>
     public Func<bool>? ReplacedKnownContent { get; set; }
-    /// <summary>Writes text recognized here (Copy text) to the clipboard, marked as Nearclip's own.</summary>
-    public Func<string, Task<bool>>? WriteText { get; set; }
     /// <summary>Writes a received copied batch to the clipboard as files (PROTOCOL.md §12.7).</summary>
     public Func<string, IReadOnlyList<string>, bool>? WriteFiles { get; set; }
     /// <summary>A live clip from another device was written to the clipboard.</summary>
@@ -110,7 +108,8 @@ internal sealed partial class AppModel
     /// clipboard (PROTOCOL.md §12.7). Batches are not in history, but they replace the newest clip on clipboards.</summary>
     long _filesAt;
 
-    public AppModel(NearclipNode node, AppSettings settings, DispatcherQueue ui)
+    /// <param name="secrets">Keeps what the QR codes in images say.</param>
+    public AppModel(NearclipNode node, AppSettings settings, DispatcherQueue ui, ISecretStore secrets)
     {
         _node = node;
         _ui = ui;
@@ -126,7 +125,14 @@ internal sealed partial class AppModel
         _pauseTimer = ui.CreateTimer();
         _pauseTimer.IsRepeating = false;
         _pauseTimer.Tick += (_, _) => CheckPause();
+        _undoTimer = ui.CreateTimer();
+        _undoTimer.Interval = TimeSpan.FromSeconds(5);
+        _undoTimer.IsRepeating = false;
+        _undoTimer.Tick += (_, _) => CommitDeletion();
         ImageReader = new ImageTextReader(node);
+        QrCodes = new QrCodeReader(node, secrets);
+        QrCodes.Found += () => _ui.TryEnqueue(() => Raise(ModelChange.ImageText));
+        TitleReader = new LinkTitleReader(LinkTitleReader.NewHandler(), () => Format.AcceptedLanguages);
         var snap = node.Snapshot();
         DeviceId = snap.DeviceId;
         Platform = snap.Platform;
@@ -137,15 +143,17 @@ internal sealed partial class AppModel
 
     public void Start()
     {
-        _node.SetRetention(Settings.RetentionDays);
+        _node.SetRetention(RetentionText, RetentionImages);
         _node.SetSyncImages(Settings.SyncImages);
         _node.SetAutoReceiveCopiedFiles(Settings.ReceiveCopiedFiles);
+        _node.SetAutoReceive(Settings.ReceiveWifi, Settings.ReceiveMetered);
         _node.SetOpensLinks(Settings.OpenLinks);
         _node.SetRemovesPhotoLocation(Settings.RemovePhotoLocation);
         _node.SetReadsImageText(Settings.SearchImages);
         _node.SetPaused(Settings.Paused);
         _node.SetRemoteEnabled(Settings.RemoteEnabled);
         _node.Start();
+        _ = NameFilesFolderAsync();
         // Plaintext copies from earlier runs: clipboard exports older than a day, calendar files, and every drag-out copy
         // (no drop is running before the app is).
         _ = Task.Run(() =>
@@ -153,6 +161,7 @@ internal sealed partial class AppModel
             CleanClipboardFolder();
             DeleteFolder(CalendarFolder());
             DeleteFolder(DragRoot());
+            SharedContent.DeleteOld();
         });
     }
 
@@ -178,6 +187,7 @@ internal sealed partial class AppModel
         Batteries = snap.Batteries.ToDictionary();
         Tailnet = snap.Tailnet;
         Repair = snap.Repair.ToDictionary();
+        Rules = snap.Rules.ToDictionary(r => r.Device, r => r.Rule);
         RebuildItems();
     }
 
@@ -299,12 +309,12 @@ internal sealed partial class AppModel
         return Format.PlatformGlyph(m?.Platform ?? "", m?.Model);
     }
 
-    public List<ClipItem> Filtered(HistoryFilter filter, string query)
+    public List<ClipItem> Filtered(HistoryFilter filter, string query, HistoryScope scope)
     {
         var q = query.Trim();
         return Items.Where(item =>
         {
-            if (!item.Matches(filter)) return false;
+            if (!item.Matches(filter) || !scope.Contains(item.Clip)) return false;
             item.Found = null;
             if (q.Length == 0) return true;
             // The matching line shows in place of the image's size (DESIGN.md §8.6).
@@ -313,10 +323,11 @@ internal sealed partial class AppModel
             if (item.Found is not null) return true;
             // Masked items match by what they show, so searching cannot reveal them.
             var shown = IsMasked(item) ? Format.SensitiveTitle(item.Clip.Clip) : item.Text;
-            if (shown.Contains(q, StringComparison.CurrentCultureIgnoreCase)) return true;
-            if (SourceName(item.Clip).Contains(q, StringComparison.CurrentCultureIgnoreCase)) return true;
-            return item.Kind == ClipKind.Image && Loc.S("Kind_Image").Contains(q, StringComparison.CurrentCultureIgnoreCase);
+            return Says(shown) || Says(SourceName(item.Clip)) || Says(item.Clip.Clip.App) || Says(item.Title) || Says(item.Folder) ||
+                (item.Kind == ClipKind.Image && Says(Loc.Raw("Kind_Image")));
         }).ToList();
+
+        bool Says(string? text) => text?.Contains(q, StringComparison.CurrentCultureIgnoreCase) == true;
     }
 
     void RebuildItems()
@@ -326,6 +337,7 @@ internal sealed partial class AppModel
         if (_keys.Count > History.Count * 2 + 64) _keys.Clear();
         foreach (var sc in History)
         {
+            if (_deleting.Contains(sc.Id)) continue;
             var key = KeyOf(sc) ?? sc.Id;
             var recipient = sc.GroupId == _groupId && sc.Clip.Src == DeviceId && sc.Clip.Receipt == true &&
                 sc.Clip.Recipients is [var target] ? target : null;
@@ -334,9 +346,10 @@ internal sealed partial class AppModel
                 existing.Ids.Add(sc.Id);
                 if (recipient is not null) existing.Receipts.TryAdd(recipient, sc);
                 if (sc.Pinned) existing.Pinned = true;
+                if (existing.Folder.Length == 0) existing.Folder = FolderOf(sc);
                 continue;
             }
-            var item = new ClipItem { Clip = sc, Pinned = sc.Pinned };
+            var item = new ClipItem { Clip = sc, Pinned = sc.Pinned, Folder = FolderOf(sc) };
             item.Ids.Add(sc.Id);
             if (recipient is not null) item.Receipts[recipient] = sc;
             index[key] = item;
@@ -356,7 +369,8 @@ internal sealed partial class AppModel
     /// files this PC sent or put on its clipboard since then replaced it there (PROTOCOL.md §12.7): then it is new again.</summary>
     StoredClip? NewestIf(string key)
     {
-        var newest = History.FirstOrDefault(c => !c.LocalOnly);
+        // One that is about to be deleted does not come back with the same copy: that is a new one.
+        var newest = History.FirstOrDefault(c => !c.StaysHere && !_deleting.Contains(c.Id));
         return newest is not null && Clock.NowMs() - newest.ReceivedAt < 10 * 60_000 && _filesAt <= newest.ReceivedAt && KeyOf(newest) == key ? newest : null;
     }
 
@@ -371,9 +385,9 @@ internal sealed partial class AppModel
             return false;
         }
         var sent = clip.Text is { } text
-            ? _node.SendText(text, recipient: peer, requestReceipt: true, html: clip.Html, rtf: B64u.Decode(clip.Rtf), detectSensitive: Settings.DetectSensitive) :
+            ? _node.SendText(text, recipient: peer, requestReceipt: true, html: clip.Html, rtf: B64u.Decode(clip.Rtf), detectSensitive: Settings.DetectSensitive, app: clip.App) :
             Settings.SyncImages && _node.ReadBlob(clip.Id) is { } data
-                ? _node.SendImage(data, clip.Mime ?? "image/png", clip.W, clip.H, recipient: peer, requestReceipt: true)
+                ? _node.SendImage(data, clip.Mime ?? "image/png", clip.W, clip.H, recipient: peer, requestReceipt: true, app: clip.App)
                 : null;
         Show(Loc.S(sent is null ? "Files_Error" : "Files_Queued"), sent is null ? NoticeTone.Warning : NoticeTone.Info);
         return sent is not null;
@@ -422,12 +436,15 @@ internal sealed partial class AppModel
             if (content is CopiedContent.Image { Announced: { } a }) _node.CancelImage(a);
             return;
         }
-        SetClipboard(Send(content));
+        var id = Send(content);
+        // A list for pasting in order puts its next item in place of the copy.
+        if (!IsCollecting) SetClipboard(id);
     }
 
     /// <summary>Sends a copy to the other devices. Returns the history item that holds it, if one does.</summary>
     string? Send(CopiedContent content)
     {
+        var app = Settings.SourceApps ? content.App : null;
         switch (content)
         {
             case CopiedContent.Text t:
@@ -441,9 +458,9 @@ internal sealed partial class AppModel
                 if (System.Text.Encoding.UTF8.GetByteCount(t.Value) > Wire.MaxText)
                 {
                     Show(Loc.S("TooLarge"), NoticeTone.Warning);
-                    return _node.AddLocalOnly("text", t.Value, null, null)?.Id;
+                    return _node.AddLocalOnly("text", t.Value, null, null, app: app)?.Id;
                 }
-                return Sent(_node.SendText(t.Value, html: t.Html, rtf: t.Rtf, detectSensitive: Settings.DetectSensitive));
+                return Sent(_node.SendText(t.Value, html: t.Html, rtf: t.Rtf, detectSensitive: Settings.DetectSensitive, app: app));
             case CopiedContent.Files f:
                 if (Settings.SendCopiedFiles) _ = SendFilesAsync(f.Paths, f.CopiedAt);
                 return null;
@@ -467,7 +484,7 @@ internal sealed partial class AppModel
                     QueueLargeImage(img);
                     return null;
                 }
-                return Sent(_node.SendImage(img.Data, img.Mime, img.Width, img.Height, img.Announced));
+                return Sent(_node.SendImage(img.Data, img.Mime, img.Width, img.Height, img.Announced, app: app));
             default:
                 return null;
         }
@@ -475,8 +492,10 @@ internal sealed partial class AppModel
 
     string? Sent(StoredClip? sc)
     {
-        if (sc is not null) OnActivity?.Invoke();
-        return sc?.Id;
+        if (sc is null) return null;
+        OnActivity?.Invoke();
+        _ = ReadTitleAsync(sc);
+        return sc.Id;
     }
 
     /// <summary>An image was just copied here and is about to be encoded: lets the other devices show it arriving right
@@ -496,16 +515,20 @@ internal sealed partial class AppModel
         foreach (var id in item.Ids) _node.SetPinned(id, !item.Pinned);
     }
 
-    public void Delete(ClipItem item) => _node.Delete(item.Ids);
+    public void Delete(ClipItem item) => Delete(new[] { item });
 
-    public void ClearHistory() => _node.ClearHistory();
+    public void ClearHistory()
+    {
+        CommitDeletion();
+        _node.ClearHistory();
+    }
 
     // ------------------------------------------------------------------ snippets, sensitive items, Copy text (§7.1)
 
-    public bool SaveSnippet(string text) => _node.SaveSnippet(text) is not null;
+    public bool SaveSnippet(string text, string folder) => _node.SaveSnippet(text, folder) is not null;
 
     /// <summary>Editing a snippet saves a new one and deletes the old one everywhere.</summary>
-    public bool EditSnippet(ClipItem item, string text) => _node.EditSnippet(item.Clip.Id, text) is not null;
+    public bool EditSnippet(ClipItem item, string text, string folder) => _node.EditSnippet(item.Clip.Id, text, folder) is not null;
 
     public bool IsRevealed(ClipItem item) => _revealed.Contains(item.Id);
 
@@ -535,9 +558,7 @@ internal sealed partial class AppModel
             Show(Loc.S("Ocr_None"), NoticeTone.Warning);
             return;
         }
-        if (WriteText is { } write) await write(string.Join("\r\n", lines));
-        _node.NoteClipboardWritten();
-        Show(Loc.F("Ocr_Copied", lines.Count), NoticeTone.Success);
+        if (await CopyHereAsync(string.Join("\r\n", lines))) Show(Loc.F("Ocr_Copied", lines.Count), NoticeTone.Success);
     }
 
     // ------------------------------------------------------------------ drag and drop (§7.1)
@@ -624,17 +645,23 @@ internal sealed partial class AppModel
                 size += new FileInfo(f).Length;
                 if (++count > 100_000 || total + size > Wire.MaxBatchBytes) return null;
             }
-            Directory.CreateDirectory(temp);
-            var name = Path.GetFileName(path.TrimEnd('\\', '/'));
-            if (name.Length == 0) name = "Folder";
-            var zip = Path.Combine(temp, name + ".zip");
-            for (var n = 2; File.Exists(zip); n++) zip = Path.Combine(temp, $"{name} ({n}).zip");
-            System.IO.Compression.ZipFile.CreateFromDirectory(path, zip, System.IO.Compression.CompressionLevel.Fastest, includeBaseDirectory: false);
-            total += new FileInfo(zip).Length;
+            var zip = Zip(path, temp);
+            total += new FileInfo(zip.Path).Length;
             if (total > Wire.MaxBatchBytes) return null;
-            files.Add((zip, name + ".zip"));
+            files.Add(zip);
         }
         return files.Count == 0 ? null : files;
+    }
+
+    /// <summary>A folder as &lt;name&gt;.zip.</summary>
+    static (string Path, string Name) Zip(string folder, string temp)
+    {
+        Directory.CreateDirectory(temp);
+        var name = Path.GetFileName(folder.TrimEnd('\\', '/'));
+        if (name.Length == 0) name = "Folder";
+        var zip = WindowsFileName.FreePath(temp, name + ".zip");
+        System.IO.Compression.ZipFile.CreateFromDirectory(folder, zip, System.IO.Compression.CompressionLevel.Fastest, includeBaseDirectory: false);
+        return (zip, name + ".zip");
     }
 
     public void AcceptBatch(string batch)
@@ -646,7 +673,7 @@ internal sealed partial class AppModel
 
     /// <summary>A folder for files that other apps open: a real one they can read (in the packaged app's TempState, which is
     /// not virtualized; in %TEMP%\Nearclip otherwise).</summary>
-    static string SharedFolder(string name)
+    internal static string SharedFolder(string name)
     {
         if (PackageInfo.IsPackaged)
         {
@@ -688,10 +715,7 @@ internal sealed partial class AppModel
                 var paths = new List<string>();
                 foreach (var file in b.Files)
                 {
-                    var name = LocalFileName(file.Name);
-                    var path = Path.Combine(dir, name);
-                    for (var n = 2; File.Exists(path) || Directory.Exists(path); n++)
-                        path = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+                    var path = WindowsFileName.FreePath(dir, file.Name);
                     // One file that cannot be written does not cost the rest of the batch.
                     try
                     {
@@ -710,21 +734,6 @@ internal sealed partial class AppModel
         });
         if (paths is null || Settings.Paused) return;
         if (WriteFiles?.Invoke(b.Batch, paths) == true) _filesAt = Math.Max(_filesAt, Clock.NowMs());
-    }
-
-    static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    };
-
-    /// <summary>A received file name made safe for a Windows path. Names from a Mac may hold &lt;&gt;:"/\|?*, end in a dot
-    /// or a space, or be a device name such as CON; File.Create throws on those (or, for ':', writes an NTFS stream).</summary>
-    internal static string LocalFileName(string name)
-    {
-        var safe = new string(name.Select(c => c < ' ' || "<>:\"/\\|?*".IndexOf(c) >= 0 ? '_' : c).ToArray()).TrimEnd('.', ' ');
-        if (safe.Length == 0) safe = "File";
-        return ReservedNames.Contains(Path.GetFileNameWithoutExtension(safe).TrimEnd('.', ' ')) ? "_" + safe : safe;
     }
 
     // ------------------------------------------------------------------ drag-out copies (DESIGN.md §7.1)
@@ -766,9 +775,11 @@ internal sealed partial class AppModel
 
     bool _unlocked;
     DateTime _hiddenAt = DateTime.MinValue;
+    /// <summary>The windows that show the history, or an item of it, and that the user is looking at.</summary>
+    readonly HashSet<object> _surfaces = [];
 
-    /// <summary>The history is showing (the flyout is open).</summary>
-    public bool HistoryVisible { get; private set; }
+    /// <summary>The history is showing.</summary>
+    public bool HistoryVisible => _surfaces.Count > 0;
 #if DEBUG
     /// <summary>Test VM hook (--debug-lock): the locked surfaces without Windows Hello.</summary>
     public bool DebugLocked { get; set; }
@@ -789,17 +800,19 @@ internal sealed partial class AppModel
         }
     }
 
-    public void HistoryShown()
+    public void HistoryShown(object surface)
     {
         if (IsLocked) _unlocked = false;
-        HistoryVisible = true;
+        _surfaces.Add(surface);
     }
 
-    public void HistoryHidden()
+    public void HistoryHidden(object surface)
     {
-        HistoryVisible = false;
+        if (!_surfaces.Remove(surface) || HistoryVisible) return;
         _hiddenAt = DateTime.UtcNow;
         if (_revealed.Count > 0) _revealed.Clear();
+        // With "Lock after: Immediately" it is locked now.
+        if (Settings.AppLock) Raise(ModelChange.Settings);
     }
 
     /// <summary>Unlocks with Windows Hello, the prompt owned by <paramref name="hwnd"/>.</summary>
@@ -907,12 +920,15 @@ internal sealed partial class AppModel
 
     // ------------------------------------------------------------------ settings
 
-    public void SetRetention(int days)
+    /// <summary>Days to keep text with links, and images (DESIGN.md §9.10); 0: forever.</summary>
+    public int RetentionText => Settings.RetentionText ?? Settings.RetentionDays;
+    public int RetentionImages => Settings.RetentionImages ?? Settings.RetentionDays;
+
+    public void SetRetention(int textDays, int imageDays)
     {
-        Settings.RetentionDays = days;
-        Settings.Save();
-        _node.SetRetention(days);
-        Raise(ModelChange.Settings);
+        (Settings.RetentionText, Settings.RetentionImages) = (textDays, imageDays);
+        _node.SetRetention(textDays, imageDays);
+        SaveSettings();
     }
 
     public void SetSyncImages(bool on)
@@ -1065,7 +1081,11 @@ internal sealed partial class AppModel
         var i = History.FindIndex(c => c.OrderingTs <= sc.OrderingTs);
         History.Insert(i < 0 ? History.Count : i, sc);
         RebuildItems();
-        if (sc.Clip.IsImage) ImageReader.Wake();
+        if (sc.Clip.IsImage)
+        {
+            ImageReader.Wake();
+            QrCodes.Wake();
+        }
     }
 
     async void QueueLargeImage(CopiedContent.Image image)
@@ -1100,6 +1120,9 @@ internal sealed partial class AppModel
             case NodeEvent.FileTransfersChanged:
                 FileTransfers = _node.FileTransfers();
                 Raise(ModelChange.Transfers);
+                break;
+            case NodeEvent.FileReceived f:
+                await SaveToFolderAsync(f.File);
                 break;
             case NodeEvent.Ready r:
                 Port = r.Port;
@@ -1185,7 +1208,8 @@ internal sealed partial class AppModel
                 OnActivity?.Invoke();
                 var clip = a.Clip.Clip;
                 var copied = false;
-                if (a.Apply && Settings.AutoApply && !Settings.Paused && !(clip.IsImage && !Settings.SyncImages))
+                // While a list for pasting in order is open the clipboard is the list's (DESIGN.md §9.1).
+                if (a.Apply && Settings.AutoApply && !Settings.Paused && !IsCollecting && !(clip.IsImage && !Settings.SyncImages))
                 {
                     var blob = clip.IsImage ? _node.ReadBlob(clip.Id) : null;
                     if (!clip.IsImage || blob is not null)
@@ -1206,9 +1230,18 @@ internal sealed partial class AppModel
             case NodeEvent.ClipsDeleted d:
                 var set = d.Ids.ToHashSet();
                 History.RemoveAll(x => set.Contains(x.Id));
+                _deleting.ExceptWith(set);
                 RebuildItems();
                 if (Replaced is { } replaced && set.Contains(replaced.Earlier)) SetClipboard(_onClipboard);
+                QrCodes.Wake();
                 Raise(ModelChange.History);
+                break;
+            case NodeEvent.FoldersChanged f:
+                _leavingFolder.ExceptWith(f.Clips.Select(c => c.Id));
+                Update(f.Clips);
+                break;
+            case NodeEvent.TitlesStored t:
+                Update(t.Clips);
                 break;
             case NodeEvent.ClipUpdated u:
                 var i = History.FindIndex(x => x.Id == u.Clip.Id);
@@ -1229,12 +1262,21 @@ internal sealed partial class AppModel
                 if (m.Repair is { } repair) Repair = repair.ToDictionary();
                 Raise(ModelChange.Members);
                 break;
+            case NodeEvent.RulesChanged r:
+                Rules = r.Rules.ToDictionary(x => x.Device, x => x.Rule);
+                Raise(ModelChange.Members);
+                break;
+            case NodeEvent.Restored:
+                Refresh();
+                ImageReader.Wake();
+                QrCodes.Wake();
+                break;
             case NodeEvent.BatchCompleted b:
                 FileTransfers = _node.FileTransfers();
                 Raise(ModelChange.Transfers);
                 OnActivity?.Invoke();
                 // A computer pastes it like a clip: when it is the newest copy and auto-copy is on (PROTOCOL.md §12.7).
-                if (b.Apply && Settings.AutoApply && !Settings.Paused) await ApplyBatchAsync(b);
+                if (b.Apply && Settings.AutoApply && !Settings.Paused && !IsCollecting) await ApplyBatchAsync(b);
                 break;
             case NodeEvent.NearbyChanged n:
                 Nearby = n.Nearby.ToList();
@@ -1310,7 +1352,8 @@ internal sealed partial class AppModel
 
     void UpdateShownTransfer()
     {
-        var id = _transferOrder.LastOrDefault(x => _visibleTransfers.Contains(x));
+        // Nothing that arrives is copied while a list for pasting in order is open, so no toast announces it (DESIGN.md §9.1).
+        var id = IsCollecting ? null : _transferOrder.LastOrDefault(x => _visibleTransfers.Contains(x));
         var next = id is not null && _transfers.TryGetValue(id, out var t) ? t : null;
         if (next == ShownTransfer) return;
         ShownTransfer = next;

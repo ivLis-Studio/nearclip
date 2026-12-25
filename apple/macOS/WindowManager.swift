@@ -41,13 +41,15 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 @Observable
 final class SettingsNavigation {
     var page: SettingsPage? = .general
+    /// A backup that was opened in Finder, for the sheet on the History page (DESIGN.md §9.11).
+    var restoring: BackupSource?
 }
 
 @MainActor
 final class WindowManager: NSObject, NSWindowDelegate {
     let model: AppModel
     let monitor: PasteboardMonitor
-    var onShortcutChange: (() -> Void)?
+    let shortcuts: Shortcuts
     let nav = SettingsNavigation()
     private var transfersWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -57,9 +59,10 @@ final class WindowManager: NSObject, NSWindowDelegate {
     /// Settings and Transfers windows on screen: App lock counts them like the panel (DESIGN.md §7.3).
     private var lockedWindows = Set<ObjectIdentifier>()
 
-    init(model: AppModel, monitor: PasteboardMonitor) {
+    init(model: AppModel, monitor: PasteboardMonitor, shortcuts: Shortcuts) {
         self.model = model
         self.monitor = monitor
+        self.shortcuts = shortcuts
         super.init()
         observeChanges { [weak self] in
             guard let self else { return }
@@ -117,6 +120,17 @@ final class WindowManager: NSObject, NSWindowDelegate {
         onboardingWindow?.close()
     }
 
+    /// A backup that was opened in Finder (DESIGN.md §9.11).
+    func showRestore(_ file: URL) {
+        showSettings(.history)
+        // A window that is locked asks by itself and shows the sheet after that. Once is enough.
+        let isAsking = model.locked
+        Task {
+            if !isAsking { guard await model.confirmOwner() else { return } }
+            nav.restoring = BackupSource(url: file)
+        }
+    }
+
     func showPairPrompt(_ prompt: PairPrompt) {
         promptPanel?.orderOut(nil)
         // The panel takes the size of its content, also when unlocking replaces the lock screen: a merge lists more
@@ -171,48 +185,6 @@ final class WindowManager: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let w = notification.object as? NSWindow, lockedWindows.remove(ObjectIdentifier(w)) != nil else { return }
         model.noteHidden()
-    }
-}
-
-struct ShortcutRecorder: View {
-    @Binding var keyCode: Int
-    @Binding var modifiers: Int
-    var onChange: () -> Void
-    @State private var recording = false
-    @State private var monitor: Any?
-
-    var body: some View {
-        Button {
-            recording ? stop() : start()
-        } label: {
-            Text(verbatim: recording ? String(localized: "Type a shortcut…") : ShortcutFormat.string(keyCode: keyCode, modifiers: modifiers))
-                .font(.system(size: 13, weight: .medium, design: .rounded))
-                .frame(minWidth: 120)
-        }
-        .buttonStyle(.bordered)
-        .tint(recording ? Brand.iris : nil)
-        .onDisappear { stop() }
-        .accessibilityLabel(Text("Shortcut"))
-    }
-
-    private func start() {
-        recording = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            if Int(e.keyCode) == 53 { stop(); return nil }
-            let mods = ShortcutFormat.carbonModifiers(from: e.modifierFlags)
-            guard mods & (256 | 4096 | 2048) != 0 else { NSSound.beep(); return nil }
-            keyCode = Int(e.keyCode)
-            modifiers = mods
-            stop()
-            onChange()
-            return nil
-        }
-    }
-
-    private func stop() {
-        recording = false
-        if let m = monitor { NSEvent.removeMonitor(m) }
-        monitor = nil
     }
 }
 

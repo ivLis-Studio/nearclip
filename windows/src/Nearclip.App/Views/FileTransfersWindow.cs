@@ -1,7 +1,7 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using Nearclip.App.Controls;
 using Nearclip.App.Model;
 using Nearclip.App.Platform;
 using Nearclip.Core;
@@ -20,7 +20,7 @@ internal sealed class FileTransfersWindow : Window
     readonly Button _sendLatest = new() { Content = Loc.S("Files_SendLatest") };
     readonly TextBlock _caption = new() { TextWrapping = TextWrapping.Wrap };
     bool _working;
-    (string Id, string Status, string Label, string Peer, bool Library, bool Hidden)[] _displayed = [];
+    (string Id, string Status, string Label, string Peer, bool Library, bool Hidden, string? SavedTo)[] _displayed = [];
     readonly Dictionary<string, (ProgressBar Progress, TextBlock Bytes)> _progress = [];
 
     public FileTransfersWindow(AppModel model)
@@ -87,7 +87,7 @@ internal sealed class FileTransfersWindow : Window
     {
         UpdateActions();
         var rows = _model.FileTransfers.Select(item => (item.Id, item.Status, StatusKey(item),
-            _model.Members.FirstOrDefault(m => m.Id == item.Peer)?.Name ?? Loc.S("Files_Unknown"), item.InLibrary, item.Hidden)).ToArray();
+            _model.Members.FirstOrDefault(m => m.Id == item.Peer)?.Name ?? Loc.S("Files_Unknown"), item.InLibrary, item.Hidden, item.SavedTo)).ToArray();
         if (_displayed.SequenceEqual(rows) && _list.Children.Count > 0)
         {
             foreach (var item in _model.FileTransfers) UpdateProgress(item);
@@ -129,14 +129,17 @@ internal sealed class FileTransfersWindow : Window
                 column.Children.Add(progress);
                 column.Children.Add(bytes);
             }
-            column.Children.Add(new TextBlock { Text = Loc.S(StatusKey(item)) });
+            // One that is in the user's folder says where (DESIGN.md §9.13).
+            column.Children.Add(new TextBlock
+            {
+                Text = item.SavedTo is { } place ? Loc.F("FileSavedTo", _model.FolderName(Path.GetDirectoryName(place) ?? place)) : Loc.S(StatusKey(item)),
+                TextWrapping = TextWrapping.Wrap,
+            });
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            if (item.WaitReason == "wifi") actions.Children.Add(ReceiveNow(item));
             if (item.Status == "offered")
             {
-                actions.Children.Add(Action("Files_Accept", () =>
-                {
-                    if (!_model.Node.AcceptFile(item.Id)) _caption.Text = Loc.S("Files_AcceptError");
-                }));
+                if (item.WaitReason != "wifi") actions.Children.Add(Action("Files_Accept", () => Accept(item)));
                 actions.Children.Add(Action("Files_Decline", () => _model.Node.CancelFile(item.Id)));
             }
             else if (!item.Terminal)
@@ -148,6 +151,7 @@ internal sealed class FileTransfersWindow : Window
                     {
                         if (!_model.Node.RetryFile(item.Id)) _caption.Text = Loc.S("Files_Error");
                     }));
+                if (item.SavedTo is { } file) actions.Children.Add(Action("FileShowExplorer", () => FileExplorer.Show(file)));
                 if (library)
                 {
                     var save = new Button { Content = Loc.S("Files_Save") };
@@ -163,7 +167,7 @@ internal sealed class FileTransfersWindow : Window
             var row = new Border
             {
                 Child = column, Padding = new Thickness(12), CornerRadius = new CornerRadius(8),
-                Background = Application.Current.Resources["CardBackgroundFillColorDefaultBrush"] as Brush,
+                Style = Themed.Style("CardBorder"),
             };
             if (library) AllowDragOut(row, item);
             _list.Children.Add(row);
@@ -182,11 +186,13 @@ internal sealed class FileTransfersWindow : Window
         });
         column.Children.Add(new TextBlock
         {
-            Text = string.Join(", ", files.Select(f => f.Name)), TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = Application.Current.Resources["TextFillColorSecondaryBrush"] as Brush,
+            Text = string.Join(", ", files.OrderBy(f => f.Created).Select(f => f.Name)), TextTrimming = TextTrimming.CharacterEllipsis,
+            Style = Themed.Style("TextSecondary"),
         });
+        var waits = first.WaitReason == "wifi";
+        if (waits) column.Children.Add(new TextBlock { Text = Loc.S("TransferWaitWifi"), TextWrapping = TextWrapping.Wrap });
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var receive = new Button { Content = Loc.S("Batch_Receive"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var receive = new Button { Content = Loc.S(waits ? "ReceiveNow" : "Batch_Receive"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         receive.Click += (_, _) => _model.AcceptBatch(batch);
         actions.Children.Add(receive);
         actions.Children.Add(Action("Batch_Decline", () => _model.DeclineBatch(batch)));
@@ -194,8 +200,20 @@ internal sealed class FileTransfersWindow : Window
         return new Border
         {
             Child = column, Padding = new Thickness(12), CornerRadius = new CornerRadius(8),
-            Background = Application.Current.Resources["CardBackgroundFillColorDefaultBrush"] as Brush,
+            Style = Themed.Style("CardBorder"),
         };
+    }
+
+    /// <summary>For a file that waits for Wi-Fi (DESIGN.md §9.14). A copied batch only helps when all of it is there.</summary>
+    Button ReceiveNow(FileTransfer item) => Action("ReceiveNow", () =>
+    {
+        if (item.Batch is { } batch) _model.AcceptBatch(batch);
+        else Accept(item);
+    });
+
+    void Accept(FileTransfer item)
+    {
+        if (!_model.Node.AcceptFile(item.Id)) _caption.Text = Loc.S("Files_AcceptError");
     }
 
     /// <summary>A received file can be dragged into another app (DESIGN.md §7.1); it is decrypted when dropped.</summary>
@@ -210,8 +228,7 @@ internal sealed class FileTransfersWindow : Window
                 var deferral = request.GetDeferral();
                 try
                 {
-                    var dir = AppModel.DragFolder(item.Id);
-                    var path = Path.Combine(dir, AppModel.LocalFileName(item.Name));
+                    var path = WindowsFileName.PathIn(AppModel.DragFolder(item.Id), item.Name);
                     if (!File.Exists(path))
                         await Task.Run(() =>
                         {
@@ -244,6 +261,7 @@ internal sealed class FileTransfersWindow : Window
     {
         "policy" => "Files_PolicyPause",
         "peer_policy" => "Files_PeerPause",
+        "wifi" => "TransferWaitWifi",
         "stalled" => "Files_Checking",
         _ => TransferStatusKey(item),
     };
@@ -306,8 +324,9 @@ internal sealed class FileTransfersWindow : Window
     {
         try
         {
-            var extension = Path.GetExtension(item.Name);
-            var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(item.Name) };
+            var name = WindowsFileName.Clean(item.Name);
+            var extension = Path.GetExtension(name);
+            var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(name) };
             picker.FileTypeChoices.Add(Loc.Raw("Files_FileType"), [string.IsNullOrEmpty(extension) ? "." : extension]);
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WindowHelper.Hwnd(this));
             var file = await picker.PickSaveFileAsync();

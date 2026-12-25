@@ -29,7 +29,48 @@ final class NearclipFlowTests: XCTestCase {
         if e.waitForExistence(timeout: timeout) { e.tap() }
     }
 
+    /// Touches an element until that had an effect. A slow simulator loses a touch now and then, and a notice of the system, like who
+    /// pasted what, can lie over the place for some seconds.
+    private func tap(_ element: XCUIElement, every seconds: TimeInterval = 6, until isDone: () -> Bool, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 10), "there is nothing to touch", line: line)
+        for _ in 0..<4 {
+            if element.exists, element.isHittable { element.tap() }
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                if isDone() { return }
+                usleep(200_000)
+            }
+        }
+        XCTFail("the touch has no effect", line: line)
+    }
+
+    /// Touches the button that closes what it is in.
+    private func close(_ id: String, line: UInt = #line) {
+        let button = app.buttons[id].firstMatch
+        tap(button, until: { !button.exists }, line: line)
+    }
+
+    private func turn(_ control: XCUIElement, on: Bool, line: UInt = #line) {
+        let wanted = on ? "1" : "0"
+        XCTAssertTrue(control.waitForExistence(timeout: 10), "there is no switch", line: line)
+        for _ in 0..<4 {
+            if control.value as? String == wanted { return }
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            if became("value == '\(wanted)'", control, timeout: 6) { return }
+        }
+        XCTFail("the switch does not move", line: line)
+    }
+
     private func openPairingLink(_ link: String, includeHistory: Bool = false) {
+        open(link)
+        let history = app.switches["pair.importHistory"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10))
+        XCTAssertEqual(history.value as? String, "0")
+        if includeHistory { turn(history, on: true) }
+        close("pair.confirmLink")
+    }
+
+    private func open(_ link: String) {
         app.open(URL(string: link)!)
         let systemAlert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         if systemAlert.waitForExistence(timeout: 2) {
@@ -38,14 +79,6 @@ final class NearclipFlowTests: XCTestCase {
                 break
             }
         }
-        let history = app.switches["pair.importHistory"].firstMatch
-        XCTAssertTrue(history.waitForExistence(timeout: 10))
-        XCTAssertEqual(history.value as? String, "0")
-        if includeHistory {
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            XCTAssertEqual(history.value as? String, "1")
-        }
-        app.buttons["pair.confirmLink"].tap()
     }
 
     func testOnboardingPairSyncAndSend() throws {
@@ -63,35 +96,28 @@ final class NearclipFlowTests: XCTestCase {
         let start = app.buttons["onboarding.next"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         shot("01-welcome")
-        start.tap()
-        XCTAssertTrue(app.staticTexts["onboarding.network.title"].waitForExistence(timeout: 5))
+        tap(start) { app.staticTexts["onboarding.network.title"].exists }
         shot("02-network")
-        start.tap()
+        tap(start) { app.staticTexts["onboarding.codes.title"].exists }
         app.tap() // lets the interruption monitor handle a local-network alert, if any
         XCTAssertTrue(app.staticTexts["onboarding.codes.title"].waitForExistence(timeout: 5))
         shot("03-codes")
-        app.buttons["onboarding.codes.guide"].tap()
-        XCTAssertTrue(app.staticTexts["codes.guide.title"].waitForExistence(timeout: 5))
+        tap(app.buttons["onboarding.codes.guide"]) { app.staticTexts["codes.guide.title"].exists }
         shot("03b-codes-guide")
-        app.buttons["codes.guide.done"].tap()
-        start.tap()
-        XCTAssertTrue(app.buttons["onboarding.later"].waitForExistence(timeout: 5))
+        close("codes.guide.done")
+        tap(start) { app.buttons["onboarding.later"].exists }
         shot("04-add-devices")
-        app.buttons["onboarding.later"].tap()
-        XCTAssertTrue(app.buttons["home.addDevice"].waitForExistence(timeout: 5))
+        tap(app.buttons["onboarding.later"]) { app.buttons["home.addDevice"].exists }
         shot("05-home-empty")
 
         openPairingLink(link, includeHistory: true)
         let connected = app.staticTexts["join.success"]
         XCTAssertTrue(connected.waitForExistence(timeout: 30))
         shot("05-joined")
-        let sample = app.buttons["join.test.send"]
-        XCTAssertTrue(sample.waitForExistence(timeout: 5))
-        sample.tap()
         let sent = app.staticTexts["join.test.status"]
-        XCTAssertTrue(sent.waitForExistence(timeout: 8))
+        tap(app.buttons["join.test.send"]) { sent.exists }
         XCTAssertTrue(sent.label.contains("Test clip sent") || sent.label.contains("테스트 클립을 보냈어요"))
-        app.buttons["join.done"].tap()
+        close("join.done")
         tapIfExists(app.buttons["sheet.done"])
         // Catch-up brings the history of the other devices.
         XCTAssertTrue(app.buttons.matching(identifier: "clip.row").firstMatch.waitForExistence(timeout: 20))
@@ -112,40 +138,30 @@ final class NearclipFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["toast"].waitForExistence(timeout: 8))
         shot("08-sent")
 
-        app.buttons["home.devices"].tap()
-        XCTAssertTrue(app.collectionViews["devices.list"].waitForExistence(timeout: 5))
+        let devices = app.collectionViews["devices.list"]
+        tap(app.buttons["home.devices"]) { devices.exists }
         sleep(1)
         shot("09-devices")
         // Native per-device settings persist when reopened.
-        let peer = app.collectionViews["devices.list"].staticTexts["CI Windows PC"].firstMatch
+        let peer = devices.staticTexts["CI Windows PC"].firstMatch
         if ProcessInfo.processInfo.environment["NC_CI"] == "1" { XCTAssertTrue(peer.waitForExistence(timeout: 5)) }
         if peer.exists {
-            peer.tap()
             let send = app.switches["policy.send"]
-            XCTAssertTrue(send.waitForExistence(timeout: 5))
+            tap(peer) { send.exists }
             XCTAssertEqual(send.value as? String, "1")
-            send.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: send)
-            XCTAssertEqual(XCTWaiter().wait(for: [disabled], timeout: 5), .completed)
+            turn(send, on: false)
             shot("09b-device-policy")
-            app.buttons["policy.done"].tap()
-            let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["policy.done"])
-            XCTAssertEqual(XCTWaiter().wait(for: [dismissed], timeout: 10), .completed)
-            peer.tap()
+            close("policy.done")
+            tap(peer) { send.exists }
             XCTAssertEqual(app.switches["policy.send"].value as? String, "0")
-            let restored = app.switches["policy.send"]
-            restored.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: restored)
-            XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed)
-            app.buttons["policy.done"].tap()
-            let restoredDismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["policy.done"])
-            XCTAssertEqual(XCTWaiter().wait(for: [restoredDismissed], timeout: 10), .completed)
+            turn(send, on: true)
+            close("policy.done")
         }
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["home.settings"].tap()
+        tap(app.buttons["home.settings"]) { app.buttons["sheet.done"].exists }
         sleep(1)
         shot("10-settings")
-        app.buttons["sheet.done"].tap()
+        close("sheet.done")
         app.buttons["home.addDevice"].tap()
         sleep(2)
         shot("11-add-device")
@@ -172,16 +188,30 @@ final class NearclipFlowTests: XCTestCase {
         }
     }
 
-    /// Opens the menu of an item and chooses an entry; `name` keeps a picture of the menu.
-    private func choose(_ title: String, in row: XCUIElement, picture name: String? = nil) {
+    /// Opens the menu of an item. A notice about the step before can lie over the row and would take the touch.
+    private func openMenu(of row: XCUIElement) {
+        if toast.firstMatch.exists { XCTAssertTrue(became("exists == false", toast.firstMatch), "a notice stays") }
         row.press(forDuration: 1.2)
+    }
+
+    /// Opens the menu of an item and chooses an entry; `name` keeps a picture of the menu.
+    private func choose(_ title: String, in row: XCUIElement, picture name: String? = nil, thenWait pause: UInt32 = 1) {
+        openMenu(of: row)
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 5), "no \(title) in the menu")
+        if !entry.waitForExistence(timeout: 8) {
+            openMenu(of: row)
+            XCTAssertTrue(entry.waitForExistence(timeout: 8), "no \(title) in the menu")
+        }
         sleep(1)
         if let name { shot(name) }
         for _ in 0..<3 where !entry.isHittable { app.buttons["Copy"].firstMatch.swipeUp() }
+        // On a slow simulator a menu that is still opening can miss the touch. Then it stays, with the entry in it.
+        let same = app.buttons.matching(identifier: entry.identifier).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         entry.tap()
-        sleep(1)
+        let end = Date().addingTimeInterval(2)
+        while same.exists, Date() < end { usleep(100_000) }
+        if same.exists { same.tap() }
+        sleep(pause)
     }
 
     /// What is new in 1.6 (DESIGN.md §8), on the app that testOnboardingPairSyncAndSend has paired. The peer of
@@ -213,24 +243,26 @@ final class NearclipFlowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Show QR code"].waitForExistence(timeout: 5))
         sleep(1)
         shot("73-qr")
-        app.buttons["sheet.done"].tap()
+        close("sheet.done")
 
         // The system's event editor, filled in.
         choose("Add to calendar", in: date, picture: "74-date-menu")
         let title = app.textFields.matching(NSPredicate(format: "value CONTAINS %@", "Dinner on December 31")).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 10), "the event editor did not open")
+        // It opens empty, and the system fills it in when it gets round to it.
+        XCTAssertTrue(title.waitForExistence(timeout: 180), "the event editor did not open")
         shot("75-event")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         tapIfExists(app.buttons["Discard Changes"], timeout: 3)
 
         // What the computer copies next takes the place of this copy, and Undo brings it back.
-        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        XCTAssertTrue(became("hittable == true", date), "the event editor stays")
         date.tap()
-        link.press(forDuration: 1.2)
+        openMenu(of: link)
         let openOn = app.buttons["Open on…"]
         XCTAssertTrue(openOn.waitForExistence(timeout: 5), "the computer is not offered")
-        openOn.tap()
-        app.buttons["CI Windows PC"].firstMatch.tap()
+        let computer = app.buttons["CI Windows PC"].firstMatch
+        tap(openOn) { computer.exists }
+        tap(computer) { !computer.exists }
         let undo = app.buttons["toast.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 20), "no Undo after a copy from the computer")
         shot("76-undo")
@@ -241,47 +273,257 @@ final class NearclipFlowTests: XCTestCase {
         // A snippet that fills in the date.
         app.buttons["Pinned"].firstMatch.tap()
         sleep(1)
-        app.buttons["history.newSnippet"].firstMatch.tap()
         let editor = app.textViews["snippet.text"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        tap(app.buttons["history.newSnippet"].firstMatch) { editor.exists }
         editor.tap()
         editor.typeText("See you on ")
         app.buttons["snippet.insert.date"].tap()
-        XCTAssertEqual(editor.value as? String, "See you on {date}")
+        XCTAssertTrue(became("value == 'See you on {date}'", editor), editor.value as? String ?? "")
         shot("77-snippet")
-        app.buttons["snippet.save"].tap()
+        close("snippet.save")
         XCTAssertTrue(row("See you on {date}").waitForExistence(timeout: 5))
         app.buttons["All"].firstMatch.tap()
 
         // Battery, and the connection check.
-        app.buttons["home.devices"].tap()
-        XCTAssertTrue(app.collectionViews["devices.list"].waitForExistence(timeout: 5))
+        tap(app.buttons["home.devices"]) { app.collectionViews["devices.list"].exists }
         XCTAssertTrue(app.staticTexts["Charging, 64%"].waitForExistence(timeout: 10) || app.otherElements["Charging, 64%"].exists)
-        app.buttons["devices.check"].tap()
+        tap(app.buttons["devices.check"]) { app.buttons["check.done"].exists }
         XCTAssertTrue(app.staticTexts["CI Windows PC"].waitForExistence(timeout: 15))
         sleep(2)
         shot("78-check")
-        app.buttons["check.done"].tap()
+        close("check.done")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // Settings: a pause of 15 minutes, and back.
-        app.buttons["home.settings"].tap()
         let pause = app.switches["Pause syncing"]
-        XCTAssertTrue(pause.waitForExistence(timeout: 5))
-        pause.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let length = app.buttons["settings.pauseLength"]
-        XCTAssertTrue(length.waitForExistence(timeout: 5))
-        length.tap()
-        app.buttons["For 15 minutes"].tap()
+        tap(app.buttons["home.settings"]) { pause.exists }
+        turn(pause, on: true)
+        let length = app.buttons["settings.pauseLength"], quarter = app.buttons["For 15 minutes"]
+        tap(length) { quarter.exists }
+        tap(quarter) { !quarter.exists }
         let timed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'resumes at'"), object: length)
-        XCTAssertEqual(XCTWaiter().wait(for: [timed], timeout: 5), .completed, length.label)
+        XCTAssertEqual(XCTWaiter().wait(for: [timed], timeout: 10), .completed, length.label)
         shot("79-paused")
-        pause.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        turn(pause, on: false)
         app.swipeUp()
         shot("80-settings")
         app.swipeUp()
         shot("81-settings-history")
-        app.buttons["sheet.done"].tap()
+        close("sheet.done")
+    }
+
+    /// A single look at an element can take several seconds on a busy machine.
+    private func became(_ state: String, _ element: XCUIElement, timeout: TimeInterval = 30) -> Bool {
+        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: state), object: element)], timeout: timeout) == .completed
+    }
+
+    /// Copies a text and sends it with the system's Paste button.
+    private func send(_ text: String) {
+        UIPasteboard.general.string = text
+        app.activate()
+        XCTAssertTrue(app.buttons["send.paste"].waitForExistence(timeout: 5))
+        app.buttons["send.paste"].tap()
+    }
+
+    /// Chooses one of the filters under the search field, which brings the few items of this kind to the top.
+    private func show(_ filter: String) {
+        let chip = app.buttons[filter].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), filter)
+        sleep(1)
+        chip.tap()
+        sleep(1)
+    }
+
+    /// Moves the settings up until this one can be touched, slowly, so that nothing is jumped over.
+    @discardableResult
+    private func reveal(_ setting: String) -> XCUIElement {
+        let element = app.descendants(matching: .any)[setting].firstMatch
+        for _ in 0..<12 {
+            if element.exists && element.isHittable { return element }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTFail("no \(setting) in the settings")
+        return element
+    }
+
+    /// Touches something in a dialog of the Files app, which may first have to be shown the files on this phone.
+    private func inFiles(_ element: XCUIElement, picture name: String, until isDone: (() -> Bool)? = nil) {
+        // It opens with the files used last. Each of these leads on once.
+        var ways = [app.buttons["Browse"].firstMatch, app.cells.matching(NSPredicate(format: "label CONTAINS 'On My iPhone'")).firstMatch]
+        let end = Date().addingTimeInterval(90)
+        var ready = false
+        while !ready, Date() < end {
+            ready = element.exists && element.isEnabled && element.isHittable
+            if !ready, let next = ways.firstIndex(where: { $0.exists && $0.isHittable && !$0.isSelected }) { ways.remove(at: next).tap() }
+            if !ready { sleep(1) }
+        }
+        shot(name)
+        if !ready { print("Files hierarchy: \(app.debugDescription)") }
+        XCTAssertTrue(ready, "\(name): the dialog looks different")
+        tap(element, until: isDone ?? { !element.exists })
+    }
+
+    /// What is new in 1.7 (DESIGN.md §9), on the app that testOnboardingPairSyncAndSend has paired. When it gets the name of this
+    /// test, the peer of tools/acceptance/ios_ci.py sends a text from an app, a link with a title, a picture of a QR code and a
+    /// text to delete, and a file later. NC_BACKUP is a backup of a computer that was never paired.
+    func testWhatIsNewIn17() throws {
+        executionTimeAllowance = 600
+        app.launchArguments = language()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        stopWaitingForAnimations()
+        let any = app.descendants(matching: .any)
+        send("testWhatIsNewIn17")
+        let old = row("Delete this later"), link = row("A Story Worth Reading"), picture = row("Image"), note = row("Goes into a folder")
+        XCTAssertTrue(old.waitForExistence(timeout: 30), "nothing from the peer")
+
+        // A deletion can be taken back for five seconds.
+        let undo = app.buttons["deletion.undo"]
+        choose("Delete from All Devices", in: old, thenWait: 0)
+        XCTAssertTrue(undo.waitForExistence(timeout: 3), "no Undo after a deletion")
+        tap(undo, every: 1.5) { !undo.exists }
+        XCTAssertTrue(old.waitForExistence(timeout: 5), "Undo did not bring it back")
+        choose("Delete from All Devices", in: old)
+        shot("90-deleted")
+        XCTAssertTrue(became("exists == false", undo))
+        XCTAssertFalse(old.exists)
+
+        // The large view: a link under its title, and a picture with a QR code.
+        show("Links")
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "no title")
+        choose("View larger", in: link)
+        let text = app.textViews["large.text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "the large view did not open")
+        XCTAssertEqual(text.value as? String, "A Story Worth Reading\n\nhttps://example.com/story")
+        XCTAssertTrue(became("label == 'Characters: 25 · Lines: 1'", app.staticTexts["large.info"]))
+        shot("91-large-link")
+        close("large.done")
+        show("Images")
+        XCTAssertTrue(picture.waitForExistence(timeout: 5))
+        choose("View larger", in: picture)
+        let large = any["large.picture"].firstMatch
+        XCTAssertTrue(large.waitForExistence(timeout: 10))
+        large.doubleTap()
+        XCTAssertTrue(app.buttons["qr.copy"].waitForExistence(timeout: 40), "the QR code was not found")
+        XCTAssertTrue(app.buttons["qr.open"].label.contains("example.com"), app.buttons["qr.open"].label)
+        shot("92-large-picture")
+        app.buttons["qr.copy"].tap()
+        XCTAssertTrue(became("label CONTAINS 'QR code content copied'", toast.firstMatch))
+        close("large.done")
+
+        // Into a new folder, which pins it. The row names the app it was copied from.
+        show("Text")
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertTrue(note.label.contains("Notes for Windows"), note.label)
+        choose("Select", in: note)
+        let newFolder = app.buttons["New folder…"]
+        tap(app.buttons["pick.folder"]) { newFolder.exists }
+        let name = app.alerts.textFields.firstMatch
+        tap(newFolder) { name.exists }
+        name.typeText("Recipes")
+        let folder = any["folder.header"].firstMatch
+        tap(app.alerts.buttons["Save"]) { folder.exists }
+        XCTAssertEqual(folder.label, "Folder, Recipes")
+        XCTAssertTrue(became("exists == false", app.buttons["pick.cancel"]), "still selecting")
+        shot("93-folder")
+        tap(folder) { !note.exists }
+        tap(folder) { note.exists }
+
+        // Only what was copied on the computer.
+        let own = row("testWhatIsNewIn17")
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        let computer = app.buttons["CI Windows PC"].firstMatch
+        tap(app.buttons["history.scope"].firstMatch) { computer.exists }
+        let chip = app.buttons["history.scope.device"]
+        tap(computer) { chip.exists }
+        XCTAssertTrue(became("exists == false", own), "an item of this phone passes the filter")
+        shot("94-filter")
+        tap(chip) { !chip.exists }
+        show("All")
+
+        // What the computer gets.
+        let peer = app.collectionViews["devices.list"].staticTexts["CI Windows PC"].firstMatch
+        tap(app.buttons["home.devices"]) { peer.exists }
+        let files = app.switches["rule.file"]
+        tap(peer) { files.exists }
+        turn(files, on: false)
+        shot("95-rule")
+        close("policy.done")
+        XCTAssertTrue(became("label == 'Text, Links, Images, Verification codes'", app.staticTexts["device.rule"]))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // A backup of another computer, opened from outside.
+        var url = URLComponents(string: "nearclip://debug-open-backup")!
+        url.queryItems = [URLQueryItem(name: "path", value: try XCTUnwrap(ProcessInfo.processInfo.environment["NC_BACKUP"]))]
+        open(url.string!)
+        let password = app.secureTextFields["restore.password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 10), "the backup did not open")
+        password.tap()
+        password.typeText("not the password")
+        app.buttons["restore.unlock"].tap()
+        XCTAssertTrue(app.staticTexts["restore.wrongPassword"].waitForExistence(timeout: 20))
+        password.tap()
+        password.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "correct horse")
+        app.buttons["restore.unlock"].tap()
+        let summary = any["restore.summary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 20))
+        XCTAssertTrue(summary.label.contains("Items: 2 · Pinned: 1"), summary.label)
+        shot("96-restore")
+        app.buttons["restore.start"].tap()
+        let message = any["backup.message"].firstMatch
+        XCTAssertTrue(became("label CONTAINS 'Restored: 2 · Already here: 0'", message, timeout: 20))
+        close("restore.done")
+        XCTAssertTrue(row("From the old computer").waitForExistence(timeout: 5))
+
+        // The new settings. Received files go to a folder of this phone.
+        tap(app.buttons["home.settings"]) { app.buttons["sheet.done"].exists }
+        let received = reveal("settings.filesFolder")
+        let choice = app.buttons["Choose a folder…"].firstMatch
+        tap(received) { choice.exists }
+        sleep(1)
+        tap(choice) { !choice.exists }
+        inFiles(app.buttons["Open"].firstMatch, picture: "97-choose-folder")
+        XCTAssertTrue(became("label CONTAINS 'iPhone'", received), received.label)
+        shot("98-files")
+        for setting in ["settings.receiveWifi", "settings.receiveMobile", "settings.clearSensitive", "settings.retentionText",
+                        "settings.retentionImages", "settings.linkTitles", "backup.create"] { reveal(setting) }
+        shot("99-settings")
+
+        // A backup of this phone, which goes through the system's dialogs both ways.
+        tap(app.buttons["backup.create"]) { app.secureTextFields["backup.password"].exists }
+        for field in ["backup.password", "backup.repeat"] {
+            app.secureTextFields[field].tap()
+            app.secureTextFields[field].typeText("correct horse")
+        }
+        shot("100-backup")
+        app.buttons["backup.save"].tap()
+        inFiles(app.buttons.matching(NSPredicate(format: "identifier != 'backup.save' AND label IN {'Save', 'Move'}")).firstMatch, picture: "101-save")
+        XCTAssertTrue(became("label CONTAINS 'Backup saved'", message))
+        tap(app.buttons["backup.done"]) { !message.exists }
+        app.buttons["backup.restore"].tap()
+        inFiles(any.matching(NSPredicate(format: "label BEGINSWITH 'Nearclip 20'")).firstMatch, picture: "102-open") { password.exists }
+        password.tap()
+        password.typeText("correct horse")
+        app.buttons["restore.unlock"].tap()
+        XCTAssertTrue(summary.waitForExistence(timeout: 20))
+        shot("103-own-backup")
+        close("backup.cancel")
+        close("sheet.done")
+
+        // What the computer sends now is in the chosen folder and opens from there.
+        send("testWhatIsNewIn17 file")
+        for _ in 0..<4 where !app.navigationBars["Transfers"].exists {
+            // The system says who pasted what, and for some seconds that lies over the button.
+            sleep(6)
+            app.buttons["Transfers"].firstMatch.tap()
+            sleep(2)
+        }
+        let saved = app.buttons["transfer.open"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 30), "the file did not get to the folder")
+        shot("104-saved")
+        tap(saved) { !(saved.exists && saved.isHittable) }
+        sleep(2)
+        shot("105-opened")
     }
 
     /// Exercises the real system share extension, hosted by Safari, against the same paired CLI peer.
@@ -315,6 +557,7 @@ final class NearclipFlowTests: XCTestCase {
 
     /// Exercises URL, plain text and image providers through UIKit's actual extension host.
     func testShareFromNativeHost() throws {
+        executionTimeAllowance = 600
         app.launchArguments = language(); app.launch()
         XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
         let host = XCUIApplication(bundleIdentifier: "studio.ivlis.nearclip.share-harness")
@@ -335,7 +578,8 @@ final class NearclipFlowTests: XCTestCase {
             host.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
                 .allElementsBoundByIndex.first { $0.exists && $0.isHittable }
         }
-        XCTAssertTrue(host.collectionViews["activityCollectionView"].waitForExistence(timeout: 15))
+        // The system's sheet takes its time on a busy machine.
+        XCTAssertTrue(host.collectionViews["activityCollectionView"].waitForExistence(timeout: 60), "no share sheet for " + kind)
         var opened = false
         for _ in 0..<5 {
             if let nearclip = visible("Nearclip") { nearclip.tap(); opened = true; break }

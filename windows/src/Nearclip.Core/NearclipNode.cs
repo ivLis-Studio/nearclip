@@ -26,6 +26,8 @@ public sealed partial class NearclipNode : IDisposable
         public TailnetOptions? Tailnet { get; init; }
         /// <summary>Unix epoch milliseconds; tests pass a fake clock. Session keep-alives always use the real clock.</summary>
         public Func<long>? TimeSource { get; init; }
+        /// <summary>The local time of a moment, for the hours of a rule (PROTOCOL.md §14.5); tests and the CLI pass another one.</summary>
+        public Func<long, DateTime>? LocalTime { get; init; }
         /// <summary>How long after installing a rotated key a member that has not reconnected counts as needing pairing
         /// again (PROTOCOL.md §12.8).</summary>
         public TimeSpan RepairGrace { get; init; } = TimeSpan.FromSeconds(30);
@@ -49,7 +51,9 @@ public sealed partial class NearclipNode : IDisposable
     readonly Dictionary<string, DateTime> _dialing = new();
     readonly Dictionary<string, (DateTime Next, double Delay)> _backoff = new();
     readonly List<DateTime> _codeAttempts = new();
-    readonly HashSet<string> _declinedImages = new();
+    /// <summary>Clips this device did not take because of its settings: images while they are off, and what is over its retention or
+    /// not for it (PROTOCOL.md §14.1, §14.5). They are not asked for again while it runs, unless the settings change.</summary>
+    readonly HashSet<string> _declined = new();
     /// <summary>Live images arriving from other devices (PROTOCOL.md §6.6), by clip id. The same clip can come through
     /// several sessions (forwarding); a transfer ends when one of them delivers it or all of them are gone.</summary>
     readonly Dictionary<string, Transfer> _transfers = new();
@@ -185,8 +189,9 @@ public sealed partial class NearclipNode : IDisposable
     /// carry none (PROTOCOL.md §12.5).</param>
     /// <param name="detectSensitive">The user's "Detect sensitive info" setting: card numbers, keys and tokens are marked
     /// sensitive (§12.6). Never for codes.</param>
+    /// <param name="app">The app it was copied from. Codes and sensitive text go without it (§14.1).</param>
     public StoredClip? SendText(string text, bool otp = false, string? recipient = null, bool requestReceipt = false,
-        string? html = null, byte[]? rtf = null, bool detectSensitive = false) => Q.Invoke(() =>
+        string? html = null, byte[]? rtf = null, bool detectSensitive = false, string? app = null) => Q.Invoke(() =>
     {
         if (string.IsNullOrEmpty(text)) return null;
         if (System.Text.Encoding.UTF8.GetByteCount(text) > Wire.MaxText)
@@ -194,17 +199,22 @@ public sealed partial class NearclipNode : IDisposable
             Emit(new NodeEvent.TooLarge("text"));
             return null;
         }
+        var sensitive = detectSensitive && !otp ? SensitiveText.Detect(text) : null;
         var c = new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Otp: otp ? true : null, Recipients: recipient is null ? null : [recipient],
             Receipt: requestReceipt ? true : null,
             Html: otp ? null : WireJson.ValidHtml(html),
             Rtf: !otp && rtf is { Length: > 0 and <= Wire.MaxFormat } ? B64u.Encode(rtf) : null,
-            Sensitive: detectSensitive && !otp ? SensitiveText.Detect(text) : null);
+            Sensitive: sensitive,
+            App: otp || sensitive is not null ? null : GroupRules.AppName(app));
         return Produce(c, null);
     });
 
     /// <summary>Saves text the user wrote in the app as a snippet (PROTOCOL.md §12.4): pinned, sent to every device as
     /// history rather than to their clipboards, not a clipboard action here, never sensitive.</summary>
-    public StoredClip? SaveSnippet(string text) => Q.Invoke(() =>
+    /// <param name="folder">The folder it is saved in (§14.3), null or empty for none.</param>
+    public StoredClip? SaveSnippet(string text, string? folder = null) => Q.Invoke(() => SaveSnippet(text, GroupRules.FolderName(folder ?? ""), null));
+
+    StoredClip? SaveSnippet(string text, string folder, string? replaces)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         if (System.Text.Encoding.UTF8.GetByteCount(text) > Wire.MaxText)
@@ -212,20 +222,24 @@ public sealed partial class NearclipNode : IDisposable
             Emit(new NodeEvent.TooLarge("text"));
             return null;
         }
-        return Produce(new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Snippet: true), null, live: false);
-    });
+        return Produce(new Clip(Ids.New(), NextLocalTs(), DeviceId, "text", Text: text, Snippet: true, Replaces: replaces), null, live: false, folder);
+    }
 
-    /// <summary>Editing a snippet saves a new one and deletes the old one everywhere (PROTOCOL.md §12.4).</summary>
-    public StoredClip? EditSnippet(string id, string text) => Q.Invoke(() =>
+    /// <summary>Editing a snippet saves a new one that names the old one, and then deletes the old one everywhere (PROTOCOL.md §12.4,
+    /// §14.1).</summary>
+    /// <param name="folder">The folder of the new one. Null: that of the old one.</param>
+    public StoredClip? EditSnippet(string id, string text, string? folder = null) => Q.Invoke(() =>
     {
         if (_store.Get(Ids.Norm(id)) is not { Clip.IsSnippet: true } old) return null;
-        var saved = SaveSnippet(text);
+        var saved = SaveSnippet(text, folder is null ? old.Folder : GroupRules.FolderName(folder), old.Id);
         if (saved is not null) ApplyDeletes([new IdTs(old.Id, Now())], null);
         return saved;
     });
 
     /// <param name="id">From <see cref="AnnounceImage"/> (PROTOCOL.md §6.6), or null.</param>
-    public StoredClip? SendImage(byte[] data, string mime, int? width = null, int? height = null, string? id = null, string? recipient = null, bool requestReceipt = false) => Q.Invoke(() =>
+    /// <param name="app">The app it was copied from (§14.1).</param>
+    public StoredClip? SendImage(byte[] data, string mime, int? width = null, int? height = null, string? id = null, string? recipient = null,
+        bool requestReceipt = false, string? app = null) => Q.Invoke(() =>
     {
         if (_removesPhotoLocation) data = ImageLocation.Remove(data);
         var announcedId = id is null ? null : Ids.Norm(id);
@@ -244,8 +258,14 @@ public sealed partial class NearclipNode : IDisposable
         var cid = announcedId is not null && Guid.TryParseExact(announcedId, "D", out _) && !_store.Has(announcedId)
             && !_store.State.Tombstones.ContainsKey(announcedId) ? announcedId : Ids.New();
         var c = new Clip(cid, NextLocalTs(), DeviceId, "image", Mime: mime, Size: data.Length,
-            Sha: Hex.Encode(SHA256.HashData(data)), W: width, H: height, Recipients: recipient is null ? null : [recipient], Receipt: requestReceipt ? true : null);
-        return Produce(c, data);
+            Sha: Hex.Encode(SHA256.HashData(data)), W: width, H: height, Recipients: recipient is null ? null : [recipient], Receipt: requestReceipt ? true : null,
+            App: GroupRules.AppName(app));
+        var sc = Produce(c, data);
+        // Whoever heard of it and does not get it, because its hours are over by now or a setting changed, must not wait for it (§6.6).
+        if (wasAnnounced)
+            foreach (var s in _online.Values.ToList())
+                if (s.IsMember && (!_syncImages || !CanSend(sc.Clip, s))) s.SendJson(WireJson.IncomingCancel(sc.Id));
+        return sc;
     });
 
     /// <summary>Tells the other devices that an image was just copied here, before it is encoded (PROTOCOL.md §6.6), so
@@ -259,7 +279,7 @@ public sealed partial class NearclipNode : IDisposable
             if (!_running || _paused || !_syncImages) return;
             _announced[id] = DateTime.UtcNow;
             foreach (var s in _online.Values.ToList())
-                if (s.IsMember && (_store.State.Policies.GetValueOrDefault(s.PeerId ?? "") ?? new SyncPolicy()) is { Send: true, Images: true }) s.SendJson(WireJson.Incoming(id));
+                if (s.IsMember && s.PeerId is { } peer && FilePolicy(peer) is { Send: true, Images: true } && RuleAllows(peer, RuleKind.Image, Now())) s.SendJson(WireJson.Incoming(id));
         });
         return id;
     }
@@ -278,11 +298,11 @@ public sealed partial class NearclipNode : IDisposable
     }
 
     /// <summary>Records a clip that stays on this device (too large to sync). Shown in history, never advertised.</summary>
-    public StoredClip? AddLocalOnly(string kind, string? text, byte[]? blob, string? mime, int? width = null, int? height = null) => Q.Invoke(() =>
+    public StoredClip? AddLocalOnly(string kind, string? text, byte[]? blob, string? mime, int? width = null, int? height = null, string? app = null) => Q.Invoke(() =>
     {
         if (_removesPhotoLocation && kind == "image" && blob is not null) blob = ImageLocation.Remove(blob);
         var c = new Clip(Ids.New(), NextLocalTs(), DeviceId, kind, Text: text, Mime: mime, Size: blob?.Length,
-            Sha: blob is null ? null : Hex.Encode(SHA256.HashData(blob)), W: width, H: height);
+            Sha: blob is null ? null : Hex.Encode(SHA256.HashData(blob)), W: width, H: height, App: GroupRules.AppName(app));
         _newestLocalTs = Now();
         _store.State.ClipboardOrder = _newestLocalTs;
         var sc = new StoredClip(c, GroupId, false, Now(), DeviceName, Platform, LocalOnly: true);
@@ -306,15 +326,21 @@ public sealed partial class NearclipNode : IDisposable
         Q.Post(() => ApplyDeletes(list.Select(i => new IdTs(i, Now())).ToList(), null));
     }
 
-    /// <summary><paramref name="days"/> = 0 keeps history forever.</summary>
-    public void SetRetention(int days, int maxItems = 1000) => Q.Post(() =>
+    /// <summary>How many days text with links and images are kept (PROTOCOL.md §14.1), 0 for ever.</summary>
+    public void SetRetention(int textDays, int imageDays, int maxItems = 1000) => Q.Post(() =>
     {
-        _store.RetentionDays = Math.Max(0, days);
+        _store.TextDays = Math.Max(0, textDays);
+        _store.ImageDays = Math.Max(0, imageDays);
         _store.MaxItems = Math.Max(1, maxItems);
+        _declined.Clear();
         Prune();
     });
 
-    public void SetSyncImages(bool on) => Q.Post(() => _syncImages = on);
+    public void SetSyncImages(bool on) => Q.Post(() =>
+    {
+        _syncImages = on;
+        _declined.Clear();
+    });
 
     /// <summary>"Remove location from photos" (default on): images copied here go without GPS metadata (PROTOCOL.md §13.5).</summary>
     public void SetRemovesPhotoLocation(bool on) => Q.Post(() => _removesPhotoLocation = on);
@@ -329,7 +355,7 @@ public sealed partial class NearclipNode : IDisposable
             DeviceName = trimmed;
             _store.State.DeviceName = trimmed;
             var me = OwnRecord with { Name = trimmed };
-            me = me with { UpdatedAt = Math.Max(Now(), OwnRecord.UpdatedAt + 1) };
+            me = me with { UpdatedAt = TimeOfChange(me.UpdatedAt) };
             _store.Members[DeviceId] = me;
             _store.SaveSoon();
             foreach (var s in _online.Values.ToList()) s.SendJson(Members([me]));
@@ -342,7 +368,7 @@ public sealed partial class NearclipNode : IDisposable
     {
         id = Ids.Norm(id);
         if (id == DeviceId || !_store.Members.TryGetValue(id, out var r)) return;
-        r = r with { Removed = true, UpdatedAt = Math.Max(Now(), r.UpdatedAt + 1) };
+        r = r with { Removed = true, UpdatedAt = TimeOfChange(r.UpdatedAt) };
         _store.Members[id] = r;
         PrunePrevious();
         if (_online.TryGetValue(id, out var s)) s.Bye("removed");
@@ -519,12 +545,12 @@ public sealed partial class NearclipNode : IDisposable
     {
         var now = Now();
         var rec = _store.Members.TryGetValue(DeviceId, out var r) ? r : new MemberRecord(DeviceId, DeviceName, Platform, _o.Model, _o.AppVersion, now, now, false);
-        if (rec.Name != DeviceName || rec.Platform != Platform || rec.App != _o.AppVersion || rec.Model != _o.Model || rec.Removed)
+        if (rec.Name != DeviceName || rec.Platform != Platform || rec.App != _o.AppVersion || rec.Model != _o.Model || rec.Removed || !Wire.IsTime(rec.UpdatedAt))
         {
             rec = rec with
             {
                 Name = DeviceName, Platform = Platform, App = _o.AppVersion, Model = _o.Model, Removed = false,
-                UpdatedAt = Math.Max(now, rec.UpdatedAt + 1),
+                UpdatedAt = TimeOfChange(rec.UpdatedAt),
             };
         }
         _store.Members[DeviceId] = rec;
@@ -535,6 +561,10 @@ public sealed partial class NearclipNode : IDisposable
     /// <summary>This device's clock (Unix ms); the fake one in tests.</summary>
     internal long Now() => _o.TimeSource?.Invoke() ?? Clock.NowMs();
 
+    /// <summary>The time of a change made here: now, or right after the last one when that came from a clock that is ahead. It stays within
+    /// what the other devices take.</summary>
+    long TimeOfChange(long last) => Math.Max(Now(), Math.Min(last, Wire.MaxTime - 1) + 1);
+
     List<MemberRecord> MemberList() =>
         _store.Members.Values.OrderBy(m => m.AddedAt).ThenBy(m => m.Id, StringComparer.Ordinal).ToList();
 
@@ -542,7 +572,7 @@ public sealed partial class NearclipNode : IDisposable
         DeviceId, DeviceName, Platform, GroupId, GroupTag, MemberList(), _online.Keys.ToHashSet(),
         new Dictionary<string, long>(_store.State.LastSeen), _store.History.ToList(), NearbyList(), _port, _paused,
         _pairingMode, _o.AddressProvider(), _online.ToDictionary(kv => kv.Key, kv => kv.Value.Route), _remoteEnabled, _tailnet,
-        RepairStates(), new Dictionary<string, BatteryStatus>(_batteries), WaitingMembers());
+        RepairStates(), new Dictionary<string, BatteryStatus>(_batteries), WaitingMembers(), RuleList());
 
     void Emit(NodeEvent e)
     {
@@ -1032,6 +1062,7 @@ public sealed partial class NearclipNode : IDisposable
         }
         if (!RegisterOnline(s)) return;
         _backoff.Remove(pid);
+        SendRules(s);
         SendInventory(s);
         OfferFiles(s);
         SendBattery(s);
@@ -1078,7 +1109,11 @@ public sealed partial class NearclipNode : IDisposable
                 ApplyRekey(o, s);
                 break;
             case "clip":
-                if (Prop(o, "clip") is { } ce && ReadClip(ce) is { } clip) HandleClip(clip, Bool(o, "live") ?? false, Long(o, "ageMs"), ReadPinState(o), s);
+                if (Prop(o, "clip") is { } ce && ReadClip(ce) is { } clip)
+                {
+                    var state = ReadState(o);
+                    HandleClip(clip, Bool(o, "live") ?? false, Long(o, "ageMs"), new ClipState(s.SupportsPins ? state.Pin : null, s.SupportsFolders ? state.Folder : null), s);
+                }
                 break;
             case "clip_receipt":
                 HandleClipReceipt(o, s);
@@ -1122,8 +1157,18 @@ public sealed partial class NearclipNode : IDisposable
             case "imgtext":
                 HandleImageText(o, s);
                 break;
+            case "folder":
+                HandleFolder(o, s);
+                break;
+            case "title":
+                HandleTitle(o, s);
+                break;
+            case "rules":
+                HandleRules(o, s);
+                break;
             case "error":
-                LogMessage($"peer error {Str(o, "code")} {Str(o, "msg")}");
+                // The app writes this to a file.
+                LogMessage("peer error " + GroupRules.OneLine(Str(o, "code") + " " + Str(o, "msg"), 200));
                 break;
         }
     }

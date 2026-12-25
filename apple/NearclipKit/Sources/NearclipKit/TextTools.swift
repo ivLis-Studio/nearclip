@@ -1,10 +1,33 @@
 import Foundation
 
+extension String {
+    /// NFC. Taken apart first, because Foundation leaves a syllable and the final consonant after it (U+AC00 U+11A8) as they are. And in
+    /// pieces, because it takes a time that grows with the square of the length. Nothing combines with an ASCII character after it, so
+    /// a piece starts with one; a text that has none for thousands of characters is cut anywhere. U+11A7 combines with nothing either,
+    /// but Foundation drops it after a syllable.
+    var composed: String {
+        guard utf8.contains(where: { $0 >= 0x80 }) else { return self }
+        var out = "", piece = String.UnicodeScalarView(), length = 0
+        func finish() {
+            out += String(piece).decomposedStringWithCanonicalMapping.precomposedStringWithCanonicalMapping
+            piece = String.UnicodeScalarView()
+            length = 0
+        }
+        for u in unicodeScalars {
+            if length >= 4000 || (length >= 1000 && u.isASCII) || u == "\u{11A7}" { finish() }
+            piece.append(u)
+            length += 1
+        }
+        finish()
+        return out
+    }
+}
+
 /// Clean links, color values, placeholders in snippets and things to act on in a text (PROTOCOL.md §13.7;
 /// spec/text_tools.py is the reference, spec/text-tools.json the cases every app passes).
 public enum TextTools {
     /// The characters Python's \s stands for; ICU's \s leaves some out.
-    private static let space = #"\x09-\x0D\x1C-\x20\x85\xA0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000"#
+    static let space = #"\x09-\x0D\x1C-\x20\x85\xA0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000"#
     private static let ends = CharacterSet(charactersIn: " \t\r\n")
 
     private static func regex(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {

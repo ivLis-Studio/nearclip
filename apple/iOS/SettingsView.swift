@@ -35,6 +35,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("iPhone and iPad sync while Nearclip is open. Open the app to catch up.")
                 }
+                ReceiveSettings(model: model)
                 Section {
                     SensitiveToggle(model: model)
                     AppLockSettings(model: model)
@@ -71,20 +72,17 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    Picker("Keep history for", selection: Binding(get: { settings.retentionDays }, set: { model.setRetention($0) })) {
-                        Text("1 day").tag(1)
-                        Text("7 days").tag(7)
-                        Text("30 days").tag(30)
-                        Text("Forever").tag(0)
-                    }
+                    RetentionPickers(model: model)
+                    ImageSearchToggle(model: model)
+                    LinkTitleAndAppToggles(model: model)
                     Button("Clear History…", role: .destructive) { confirmClear = true }
                         .disabled(model.items.isEmpty)
-                    ImageSearchToggle(model: model)
                 } header: {
                     Text("History")
                 } footer: {
                     Text("Clearing deletes unpinned clips on all of your devices.")
                 }
+                BackupSettings(model: model)
                 StorageSection(model: model)
                 Section {
                     LabeledContent("Version", value: IOSSystem.appVersion)
@@ -111,6 +109,7 @@ struct SettingsView: View {
             .sheet(isPresented: Binding(get: { model.tailnetLoginURL != nil }, set: { if !$0 { model.tailnetLoginURL = nil } })) {
                 if let url = model.tailnetLoginURL { SafariView(url: url).ignoresSafeArea() }
             }
+            .settingsDialogs(model)
         }
     }
 }

@@ -5,7 +5,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>Nearclip.Cli</AssemblyName>
     <RootNamespace>Nearclip.Cli</RootNamespace>
-    <InvariantGlobalization>true</InvariantGlobalization>
     <UseAppHost>true</UseAppHost>
     <TieredPGO>true</TieredPGO>
     <!-- Windows: declares Windows 10 support, which the embedded Tailscale node's version check needs (tailnet option). -->

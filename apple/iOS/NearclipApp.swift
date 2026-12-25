@@ -57,7 +57,7 @@ final class AppEnvironment {
 
     let settings = AppSettings()
     let model: AppModel
-    let clipboard = IOSClipboard()
+    let clipboard: IOSClipboard
     private(set) var started = false
     var showAddDevice = false
     var path: [AppRoute] = []
@@ -72,6 +72,7 @@ final class AppEnvironment {
     @ObservationIgnored private var codeOfferTask: Task<Void, Never>?
     @ObservationIgnored private var lastForwarded: (code: String, at: Date)?
     @ObservationIgnored private var pauseTask: Task<Void, Never>?
+    @ObservationIgnored private var leftAt: Date?
     @ObservationIgnored private var bgTask: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var clipboardLoads = 0
     @ObservationIgnored private var activeCodeSends = 0
@@ -101,13 +102,14 @@ final class AppEnvironment {
         }
         model = AppModel(node: node, settings: settings)
         showOnboarding = !settings.onboardingDone
+        clipboard = IOSClipboard(settings: settings)
         model.clipboard = clipboard
+        // Nothing is left to send once Nearclip has changed the clipboard itself.
+        clipboard.onChange = { [weak self] in self?.pendingClipboard = nil }
         model.onReceive = { [weak self] sc in
             guard let self else { return }
             self.show(Toast(text: String(localized: "Copied from \(self.model.sourceName(sc))"), symbol: "arrow.down.doc.fill",
                             undo: self.model.replaced?.by == sc.id))
-            self.clipboard.markSeen()
-            self.pendingClipboard = nil
         }
         model.onNotice = { [weak self] notice in
             let tint = notice.tone == .warning ? Brand.warning : (notice.tone == .success ? Brand.online : Brand.iris)
@@ -169,8 +171,10 @@ final class AppEnvironment {
     func startEngine() {
         guard !started else { return }
         started = true
-        let exports = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-export", isDirectory: true)
-        try? FileManager.default.removeItem(at: exports)
+        // What an earlier run did not get to tidy up.
+        for name in ["nearclip-export", "nearclip-backup"] {
+            try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true))
+        }
         let inBackground = UIApplication.shared.applicationState == .background
         model.start(pausedForBackground: inBackground)
         exportShareContext()
@@ -187,6 +191,10 @@ final class AppEnvironment {
             setLockVisible(true)
             pauseTask?.cancel()
             endBackgroundTask()
+            clipboard.clearSensitive()
+            // Filters are for what the user is looking for now (DESIGN.md §9.4).
+            if let leftAt, Date().timeIntervalSince(leftAt) >= 600 { model.scope = HistoryScope() }
+            leftAt = nil
             guard started else { return }
             model.checkPause()
             model.node.setPaused(settings.paused)
@@ -197,7 +205,9 @@ final class AppEnvironment {
             model.imageReader.active = true
         case .background:
             setLockVisible(false)
+            leftAt = Date()
             guard started else { return }
+            model.commitDeletion()
             model.imageReader.active = false
             exportShareContext()
             // The share extension can borrow the remote route. Keep it briefly when leaving the UI.
@@ -264,16 +274,25 @@ final class AppEnvironment {
     }
 
     func open(_ url: URL) {
+        if url.isFileURL {
+            openBackup(url)
+            return
+        }
         guard url.scheme?.lowercased() == "nearclip" else { return }
         #if DEBUG
+        func value(_ name: String) -> String? { URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value }
         // Test hook (apple/tools/ios_code.py): runs "Send Verification Code" on a message, as a Shortcuts automation does.
-        if url.host == "debug-send-code",
-           let message = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "message" })?.value {
+        if url.host == "debug-send-code", let message = value("message") {
             Task {
                 var intent = SendCodeIntent()
                 intent.message = message
                 _ = try? await intent.perform()
             }
+            return
+        }
+        // Test hook (iOSUITests): a backup, as Files opens it.
+        if url.host == "debug-open-backup", let path = value("path") {
+            openBackup(URL(fileURLWithPath: path))
             return
         }
         #endif
@@ -288,6 +307,20 @@ final class AppEnvironment {
         }
         showAddDevice = true
         model.reviewPairingLink(url.absoluteString)
+    }
+
+    /// A .nearclip file from Files or another app (DESIGN.md §9.11).
+    private func openBackup(_ url: URL) {
+        Task {
+            // The file arrives before Nearclip is in front. App lock then asks by itself when it is due, and once is enough.
+            var asked = false
+            while UIApplication.shared.applicationState != .active || model.isLockedNow {
+                asked = asked || model.isLockedNow
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            if !asked { guard await model.confirmOwner() else { return } }
+            prompts.restore(model: model, from: url)
+        }
     }
 
     // MARK: Clipboard
@@ -396,7 +429,11 @@ final class AppEnvironment {
                 Task { @MainActor in
                     defer { self.clipboardLoads -= 1 }
                     guard let s, !s.isEmpty else { return }
-                    if let recipient { self.model.sendText(s, to: recipient); return }
+                    if let recipient {
+                        self.model.sendText(s, to: recipient)
+                        self.clearLaterIfSensitive(s)
+                        return
+                    }
                     let (html, rtf) = await Self.formats(provider)
                     self.sendText(s, html: html, rtf: rtf, explicit: true)
                 }
@@ -427,11 +464,17 @@ final class AppEnvironment {
         let key = ContentKey.text(text)
         let again = key == clipboard.lastKey
         clipboard.remember(key)
+        clearLaterIfSensitive(text)
         guard !again, model.localCopy(text: text, html: html, rtf: rtf, requestReceipt: explicit) else {
             if explicit { showAlreadySynced() }
             return
         }
         confirmSent()
+    }
+
+    /// Sensitive text that was copied here leaves the clipboard too, like the one from other devices (PROTOCOL.md §14.8).
+    private func clearLaterIfSensitive(_ text: String) {
+        if settings.detectSensitive, SensitiveText.detect(text) != nil { clipboard.clearLater() }
     }
 
     private func sendImage(_ data: Data, size: CGSize, announced: String?, explicit: Bool, mime: String) {
@@ -471,23 +514,23 @@ final class AppEnvironment {
     /// Runs one of the ways to copy to this clipboard and confirms it.
     func copy(_ run: () -> Void) {
         run()
-        clipboard.markSeen()
-        pendingClipboard = nil
         show(Toast(text: String(localized: "Copied"), symbol: "checkmark.circle.fill", tint: Brand.online))
     }
 
-    /// Copies several texts together; the model says how many (DESIGN.md §8.2).
-    func copyTogether(_ items: [ClipItem]) {
-        model.copyTogether(items)
-        clipboard.markSeen()
-        pendingClipboard = nil
+    /// A part of a text, marked in the large view: a new copy like any other (DESIGN.md §9.3).
+    func copyPart(_ text: String) {
+        copy { [model] in
+            model.copyHere(text)
+            model.localCopy(text: text)
+        }
     }
+
+    /// Copies several texts together; the model says how many (DESIGN.md §8.2).
+    func copyTogether(_ items: [ClipItem]) { model.copyTogether(items) }
 
     /// Undo after "Copied from …" (DESIGN.md §8.3).
     func undoReplaced() {
         guard model.undoReplaced() else { return }
-        clipboard.markSeen()
-        pendingClipboard = nil
         show(Toast(text: String(localized: "Your earlier copy is back"), symbol: "checkmark.circle.fill", tint: Brand.online))
     }
 
@@ -570,12 +613,18 @@ final class AppEnvironment {
 @MainActor
 final class IOSClipboard: ClipboardWriter {
     private let defaults = UserDefaults.standard
+    private let settings: AppSettings
+    /// Nearclip has put something on the pasteboard, or taken it away.
+    var onChange: (() -> Void)?
     /// What the pasteboard holds as far as Nearclip knows (ContentKey: the text, or an image's pixels), the key of that
     /// image's file, and the changeCount at which that was true. iOS does not tell an app in the background about
     /// changes, so a clip is only taken to be there while the changeCount says nothing changed since.
     private(set) var lastKey: String?
     private var lastFileKey: String?
     private var lastKeyChange = -1
+    private var clearing: Task<Void, Never>?
+
+    init(settings: AppSettings) { self.settings = settings }
 
     var isNew: Bool { UIPasteboard.general.changeCount != defaults.integer(forKey: "seenChangeCount") }
 
@@ -615,6 +664,10 @@ final class IOSClipboard: ClipboardWriter {
             if clip.isCode {
                 UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [
                     .expirationDate: Date(timeIntervalSince1970: Double(clip.ts + Clip.codeLifetime) / 1000), .localOnly: true])
+            } else if clip.isSensitive, settings.clearSensitive {
+                // iOS clears it when the time is over, also while Nearclip is asleep (PROTOCOL.md §14.8).
+                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [
+                    .expirationDate: Date(timeIntervalSinceNow: Double(SensitiveText.clipboardLifetime) / 1000)])
             } else if clip.html != nil || clip.rtf != nil {
                 // The plain text with every format it came with (PROTOCOL.md §12.5).
                 var item: [String: Any] = [UTType.utf8PlainText.identifier: text]
@@ -627,7 +680,39 @@ final class IOSClipboard: ClipboardWriter {
             return false
         }
         markSeen()
+        onChange?()
         return true
+    }
+
+    // MARK: Sensitive text that was copied on this device (PROTOCOL.md §14.8)
+
+    /// The pasteboard holds sensitive text of another app. That one cannot be given an end, so Nearclip clears it itself.
+    func clearLater() {
+        defaults.set(UIPasteboard.general.changeCount, forKey: "sensitiveChangeCount")
+        defaults.set(Double(nowMs() + SensitiveText.clipboardLifetime), forKey: "sensitiveUntil")
+        clearSensitive()
+    }
+
+    /// Clears it when its time is over and nothing was copied since. Only an app in front may look, so this is called again
+    /// when Nearclip is opened.
+    func clearSensitive() {
+        clearing?.cancel()
+        let until = defaults.double(forKey: "sensitiveUntil"), left = until - Double(nowMs())
+        guard until > 0, UIApplication.shared.applicationState != .background else { return }
+        let isThere = UIPasteboard.general.changeCount == defaults.integer(forKey: "sensitiveChangeCount")
+        if isThere, settings.clearSensitive, left > 0 {
+            clearing = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(Int64(left) + 1))
+                if !Task.isCancelled { self?.clearSensitive() }
+            }
+            return
+        }
+        defaults.removeObject(forKey: "sensitiveUntil")
+        guard isThere, settings.clearSensitive else { return }
+        UIPasteboard.general.items = []
+        remember(nil)
+        markSeen()
+        onChange?()
     }
 }
 
@@ -655,6 +740,12 @@ final class PromptPresenter {
         top.present(host, animated: true)
         presented = host
         observeDismissal(model)
+    }
+
+    /// A backup that was opened from outside, on top of whatever is on screen.
+    func restore(model: AppModel, from url: URL) {
+        let sheet = RestoreSheet(model: model, source: BackupSource(url: url))
+        Self.topViewController()?.present(UIHostingController(rootView: sheet.tint(Brand.iris)), animated: true)
     }
 
     private func observeDismissal(_ model: AppModel) {

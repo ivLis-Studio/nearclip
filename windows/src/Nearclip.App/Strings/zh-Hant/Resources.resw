@@ -223,7 +223,6 @@
   <data name="Hist_7Days" xml:space="preserve"><value>7 天</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30 天</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>永久</value></data>
-  <data name="Hist_Keep" xml:space="preserve"><value>記錄保留時間</value></data>
   <data name="Hist_KeepBody" xml:space="preserve"><value>釘選的項目會一直保留，直到你取消釘選。記錄最多保留 1,000 個項目。</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>項目</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>管理</value></data>
@@ -349,9 +348,9 @@
   <data name="Unlock" xml:space="preserve"><value>解鎖</value></data>
   <data name="Toast_NewItemFrom" xml:space="preserve"><value>來自 {0} 的新項目</value></data>
   <data name="SendFiles_Title" xml:space="preserve"><value>傳送複製的檔案</value></data>
-  <data name="SendFiles_Body" xml:space="preserve"><value>你在檔案總管中複製的檔案會傳送到你的其他電腦，每次最多 200 MB。超過 30 MB 時，對方會先詢問再接收。</value></data>
+  <data name="SendFiles_Body" xml:space="preserve"><value>在檔案總管中複製的檔案會傳到你的其他電腦，每次最多 200 MB。</value></data>
   <data name="ReceiveFiles_Title" xml:space="preserve"><value>自動接收複製的檔案</value></data>
-  <data name="ReceiveFiles_Body" xml:space="preserve"><value>在其他電腦上複製的檔案會直接傳來，可以馬上貼上（最大 30 MB）。</value></data>
+  <data name="ReceiveFiles_Body" xml:space="preserve"><value>在另一台電腦上複製的檔案會傳到這裡，可直接貼上。</value></data>
   <data name="Batch_Row" xml:space="preserve"><value>在 {1} 上複製的 {0} 個檔案 · {2}</value></data>
   <data name="Batch_Receive" xml:space="preserve"><value>接收</value></data>
   <data name="Batch_Decline" xml:space="preserve"><value>拒絕</value></data>
@@ -433,4 +432,132 @@
   <data name="SettingPhotoLocationInfo" xml:space="preserve"><value>複製的照片會在去除拍攝地點後傳送到其他裝置。檔案保持不變。</value></data>
   <data name="SettingCleanLinks" xml:space="preserve"><value>移除連結中的追蹤資訊</value></data>
   <data name="SettingCleanLinksInfo" xml:space="preserve"><value>在此複製的連結會去除 utm_source、fbclid 等部分後再傳送到其他裝置。</value></data>
+  <data name="QueueTitle" xml:space="preserve"><value>依序貼上</value></data>
+  <data name="QueueEmpty" xml:space="preserve"><value>逐一複製多個項目，每次貼上都會使用下一項。</value></data>
+  <data name="QueueNext" xml:space="preserve"><value>下一項</value></data>
+  <data name="QueueBack" xml:space="preserve"><value>退回一項</value></data>
+  <data name="QueueSkip" xml:space="preserve"><value>略過</value></data>
+  <data name="QueueEnd" xml:space="preserve"><value>結束</value></data>
+  <data name="QueueDone" xml:space="preserve"><value>已全部貼上</value></data>
+  <data name="QueuePaused" xml:space="preserve"><value>剪貼簿上是其他內容。</value></data>
+  <data name="QueueContinue" xml:space="preserve"><value>繼續使用清單</value></data>
+  <data name="QueueNotAdded" xml:space="preserve"><value>只能加入文字和圖片。</value></data>
+  <data name="QueueRemove" xml:space="preserve"><value>從清單中移除</value></data>
+  <data name="QueueReaderHint" xml:space="preserve"><value>另一個 App 也在讀取剪貼簿，Nearclip 無法判斷你是否已貼上。每次貼上後請按「略過」。</value></data>
+  <data name="QueueProgress" xml:space="preserve"><value>已貼上 {0}/{1}</value></data>
+  <data name="QueueShortcut" xml:space="preserve"><value>「依序貼上」快速鍵</value></data>
+  <data name="QueueShortcutInfo" xml:space="preserve"><value>按下後複製多個項目，再像平常一樣貼上。每次貼上都會使用下一項。</value></data>
+  <data name="ShortcutSet" xml:space="preserve"><value>設定快速鍵…</value></data>
+  <data name="ShortcutChange" xml:space="preserve"><value>更改快速鍵…</value></data>
+  <data name="ShortcutRemove" xml:space="preserve"><value>移除快速鍵</value></data>
+  <data name="ShortcutTitle" xml:space="preserve"><value>此項目的快速鍵</value></data>
+  <data name="ShortcutPrompt" xml:space="preserve"><value>請按下按鍵</value></data>
+  <data name="ShortcutInfoPaste" xml:space="preserve"><value>在任何 App 中，將此項目貼到游標所在位置。</value></data>
+  <data name="ShortcutInfoCopy" xml:space="preserve"><value>複製此項目，然後按 {0} 貼上。</value></data>
+  <data name="ShortcutTaken" xml:space="preserve"><value>這組按鍵已被使用。</value></data>
+  <data name="ShortcutModifier" xml:space="preserve"><value>請至少包含 {0} 其中之一。</value></data>
+  <data name="ShortcutCopied" xml:space="preserve"><value>已複製。按 {0} 貼上。</value></data>
+  <data name="ViewLarge" xml:space="preserve"><value>放大檢視</value></data>
+  <data name="ViewTextInfo" xml:space="preserve"><value>{0} 個字元 · {1} 行</value></data>
+  <data name="ZoomIn" xml:space="preserve"><value>放大</value></data>
+  <data name="ZoomOut" xml:space="preserve"><value>縮小</value></data>
+  <data name="ZoomFit" xml:space="preserve"><value>符合視窗大小</value></data>
+  <data name="FilterButton" xml:space="preserve"><value>依裝置和日期篩選</value></data>
+  <data name="FilterDevice" xml:space="preserve"><value>裝置</value></data>
+  <data name="FilterAllDevices" xml:space="preserve"><value>所有裝置</value></data>
+  <data name="FilterDate" xml:space="preserve"><value>日期</value></data>
+  <data name="FilterAnyTime" xml:space="preserve"><value>不限時間</value></data>
+  <data name="FilterWeek" xml:space="preserve"><value>過去 7 天</value></data>
+  <data name="FilterDay" xml:space="preserve"><value>選擇日期…</value></data>
+  <data name="FilterClear" xml:space="preserve"><value>清除篩選</value></data>
+  <data name="FilterRemove" xml:space="preserve"><value>移除篩選：{0}</value></data>
+  <data name="FolderLabel" xml:space="preserve"><value>資料夾</value></data>
+  <data name="FolderMove" xml:space="preserve"><value>移至資料夾</value></data>
+  <data name="FolderNone" xml:space="preserve"><value>無資料夾</value></data>
+  <data name="FolderNew" xml:space="preserve"><value>新增資料夾…</value></data>
+  <data name="FolderName" xml:space="preserve"><value>資料夾名稱</value></data>
+  <data name="FolderRename" xml:space="preserve"><value>重新命名資料夾…</value></data>
+  <data name="FolderDelete" xml:space="preserve"><value>刪除資料夾</value></data>
+  <data name="FolderDeleteInfo" xml:space="preserve"><value>其中的項目會保持釘選。</value></data>
+  <data name="FolderDeleted" xml:space="preserve"><value>已刪除資料夾</value></data>
+  <data name="SettingSourceApp" xml:space="preserve"><value>記錄來源 App</value></data>
+  <data name="SettingSourceAppInfo" xml:space="preserve"><value>在歷史記錄中顯示於裝置旁，你的其他裝置也看得到。</value></data>
+  <data name="SettingLinkTitles" xml:space="preserve"><value>顯示連結標題</value></data>
+  <data name="SettingLinkTitlesInfo" xml:space="preserve"><value>在此裝置上複製連結時，Nearclip 會開啟一次網頁以讀取標題。登入連結等可能只能使用一次的連結不會被開啟。</value></data>
+  <data name="QrCopy" xml:space="preserve"><value>複製 QR 碼內容</value></data>
+  <data name="QrOpen" xml:space="preserve"><value>開啟 QR 碼中的 {0}</value></data>
+  <data name="QrCopied" xml:space="preserve"><value>已複製 QR 碼內容</value></data>
+  <data name="DeletedOne" xml:space="preserve"><value>已刪除</value></data>
+  <data name="DeletedMany" xml:space="preserve"><value>已刪除 {0} 項</value></data>
+  <data name="RetentionText" xml:space="preserve"><value>文字和連結保留時間</value></data>
+  <data name="RetentionImages" xml:space="preserve"><value>圖片保留時間</value></data>
+  <data name="BackupTitle" xml:space="preserve"><value>備份</value></data>
+  <data name="BackupFile" xml:space="preserve"><value>Nearclip 備份</value></data>
+  <data name="BackupInfo" xml:space="preserve"><value>將歷史記錄和釘選項目儲存到一個受密碼保護的檔案中。</value></data>
+  <data name="BackupCreate" xml:space="preserve"><value>備份…</value></data>
+  <data name="BackupRestore" xml:space="preserve"><value>回復…</value></data>
+  <data name="BackupPassword" xml:space="preserve"><value>密碼</value></data>
+  <data name="BackupRepeat" xml:space="preserve"><value>再次輸入密碼</value></data>
+  <data name="BackupPasswordInfo" xml:space="preserve"><value>至少 8 個字元。忘記密碼後，任何人都無法開啟備份。</value></data>
+  <data name="BackupMismatch" xml:space="preserve"><value>兩次輸入的密碼不同。</value></data>
+  <data name="BackupImages" xml:space="preserve"><value>包含圖片（{0}）</value></data>
+  <data name="BackupItems" xml:space="preserve"><value>項目 {0} 個 · 釘選 {1} 個</value></data>
+  <data name="BackupRunning" xml:space="preserve"><value>正在備份…</value></data>
+  <data name="BackupDone" xml:space="preserve"><value>已備份 {0} 個項目</value></data>
+  <data name="BackupFailed" xml:space="preserve"><value>無法儲存備份。</value></data>
+  <data name="RestoreOpen" xml:space="preserve"><value>請輸入此備份的密碼。</value></data>
+  <data name="RestoreWrongPassword" xml:space="preserve"><value>密碼不正確。</value></data>
+  <data name="RestoreSummary" xml:space="preserve"><value>{0} 的備份</value></data>
+  <data name="RestoreInfo" xml:space="preserve"><value>回復的項目只保留在此裝置上，釘選項目也會同步到你的其他裝置。</value></data>
+  <data name="RestoreButton" xml:space="preserve"><value>回復</value></data>
+  <data name="RestoreRunning" xml:space="preserve"><value>正在回復…</value></data>
+  <data name="RestoreDone" xml:space="preserve"><value>已回復 {0} 個 · 已存在 {1} 個</value></data>
+  <data name="RestoreNotBackup" xml:space="preserve"><value>這不是 Nearclip 備份檔案。</value></data>
+  <data name="RestoreNewer" xml:space="preserve"><value>此備份由較新版本的 Nearclip 建立，請先更新 App。</value></data>
+  <data name="RestoreDamaged" xml:space="preserve"><value>檔案已損壞或不完整，未回復任何項目。</value></data>
+  <data name="RulesTitle" xml:space="preserve"><value>{0} 接收的內容</value></data>
+  <data name="RulesTitleThis" xml:space="preserve"><value>此裝置接收的內容</value></data>
+  <data name="RulesInfo" xml:space="preserve"><value>你的所有裝置都會遵守此設定。手動傳送的內容一律會送達。</value></data>
+  <data name="RulesText" xml:space="preserve"><value>文字</value></data>
+  <data name="RulesLinks" xml:space="preserve"><value>連結</value></data>
+  <data name="RulesImages" xml:space="preserve"><value>圖片</value></data>
+  <data name="RulesFiles" xml:space="preserve"><value>複製的檔案</value></data>
+  <data name="RulesCodes" xml:space="preserve"><value>驗證碼</value></data>
+  <data name="RulesTimes" xml:space="preserve"><value>僅在指定時間</value></data>
+  <data name="RulesTimesInfo" xml:space="preserve"><value>其他時間複製的內容不會送達，之後也不會。</value></data>
+  <data name="RulesDays" xml:space="preserve"><value>星期</value></data>
+  <data name="RulesFrom" xml:space="preserve"><value>開始</value></data>
+  <data name="RulesTo" xml:space="preserve"><value>結束</value></data>
+  <data name="RulesNothing" xml:space="preserve"><value>不接收</value></data>
+  <data name="RulesEveryDay" xml:space="preserve"><value>每天</value></data>
+  <data name="RulesWeekdays" xml:space="preserve"><value>平日</value></data>
+  <data name="RulesWeekend" xml:space="preserve"><value>週末</value></data>
+  <data name="RulesOldDevices" xml:space="preserve"><value>請更新 {0}，讓此設定在其上也生效。</value></data>
+  <data name="FilesFolder" xml:space="preserve"><value>收到的檔案儲存到</value></data>
+  <data name="FilesFolderInfo" xml:space="preserve"><value>其他裝置傳來的檔案會立即儲存到那裡。</value></data>
+  <data name="FilesFolderApp" xml:space="preserve"><value>Nearclip 內</value></data>
+  <data name="FilesFolderChoose" xml:space="preserve"><value>選擇資料夾…</value></data>
+  <data name="FilesFolderOpen" xml:space="preserve"><value>開啟資料夾</value></data>
+  <data name="FilesFolderMissing" xml:space="preserve"><value>無法儲存到 {0}。恢復之前，新檔案會保留在 Nearclip 中。</value></data>
+  <data name="FileSavedTo" xml:space="preserve"><value>已儲存到 {0}</value></data>
+  <data name="FileShowExplorer" xml:space="preserve"><value>在檔案總管中顯示</value></data>
+  <data name="ReceiveAuto" xml:space="preserve"><value>不詢問直接接收檔案</value></data>
+  <data name="ReceiveAutoInfo" xml:space="preserve"><value>更大的檔案會等待你接受。同一網路中的裝置之間不使用行動數據。</value></data>
+  <data name="ReceiveWifi" xml:space="preserve"><value>使用 Wi-Fi 或有線網路時</value></data>
+  <data name="ReceiveMetered" xml:space="preserve"><value>使用熱點或計量付費連線時</value></data>
+  <data name="ReceiveUpTo" xml:space="preserve"><value>最大 {0}</value></data>
+  <data name="ReceiveAlwaysAsk" xml:space="preserve"><value>一律詢問</value></data>
+  <data name="ReceiveAny" xml:space="preserve"><value>不限大小</value></data>
+  <data name="ReceiveWait" xml:space="preserve"><value>等待 Wi-Fi</value></data>
+  <data name="ReceiveSame" xml:space="preserve"><value>與 Wi-Fi 相同</value></data>
+  <data name="TransferWaitWifi" xml:space="preserve"><value>正在等待 Wi-Fi</value></data>
+  <data name="ReceiveNow" xml:space="preserve"><value>立即接收</value></data>
+  <data name="ShareTo" xml:space="preserve"><value>傳送到</value></data>
+  <data name="ShareAll" xml:space="preserve"><value>我的所有裝置</value></data>
+  <data name="ShareSent" xml:space="preserve"><value>已傳送</value></data>
+  <data name="SettingClearSensitive" xml:space="preserve"><value>同時從剪貼簿清除</value></data>
+  <data name="SettingClearSensitiveInfo" xml:space="preserve"><value>複製 3 分鐘後清除；如果期間複製了其他內容則保留。</value></data>
+  <data name="FolderOpenA11y" xml:space="preserve"><value>資料夾「{0}」，{1} 項，已展開</value></data>
+  <data name="FolderClosedA11y" xml:space="preserve"><value>資料夾「{0}」，{1} 項，已摺疊</value></data>
+  <data name="ShareSend" xml:space="preserve"><value>傳送</value></data>
 </root>

@@ -311,6 +311,13 @@ class DeviceFeaturesTest : EngineTest() {
         c.restart()
         assertEquals("Invoice 113\nTotal 42,000", c.textOf(first.id), "kept with the history")
         assertEquals("", c.textOf(second.id))
+
+        // Another device may read more languages: a text takes the place of an empty result, and not the other way round.
+        a.engine.storeImageText("搭乗券", second.id)
+        c.until("a text instead of nothing") { b.textOf(second.id) == "搭乗券" && c.textOf(second.id) == "搭乗券" }
+        c.engine.storeImageText("", second.id)
+        c.engine.storeImageText("another", second.id)
+        for (n in listOf(a, b, c)) assertEquals("搭乗券", n.textOf(second.id))
     }
 
     @Test

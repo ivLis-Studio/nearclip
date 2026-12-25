@@ -40,11 +40,10 @@ final class ImageTextTests: PeerTestCase {
         let updated = c.wait("text") { e -> StoredClip? in if case .clipUpdated(let sc) = e, sc.id == first.id { return sc }; return nil }
         XCTAssertEqual(updated?.imageText, "Invoice 2026-113\nTotal 42,000원")
         for p in [a, b, c] { XCTAssertEqual(p.clip(first.id)?.imageText, updated?.imageText, p.name) }
-        // The first result stays on every device, also an empty one.
+        // The first text stays on every device.
         a.node.storeImageText("4242 4242 4242 4242", for: second.id)
         c.waitUntil("nothing usable") { c.clip(second.id)?.imageText == "" }
         c.node.storeImageText("another device read it as well", for: first.id)
-        c.node.storeImageText("another device read it as well", for: second.id)
         send(ImageTextMsg(items: [ImageTextItem(id: first.id, text: "and sent it")]), from: b, to: a)
         try settle(b, a); try settle(c, b)
         for p in [a, b, c] {
@@ -54,6 +53,33 @@ final class ImageTextTests: PeerTestCase {
         try c.restart()
         XCTAssertEqual(c.clip(first.id)?.imageText, updated?.imageText, "kept with the history")
         XCTAssertEqual(c.clip(second.id)?.imageText, "")
+    }
+
+    /// Another device may read more languages, or read better.
+    func testATextTakesThePlaceOfAnEmptyResult() throws {
+        let a = try peer("Mac"), b = try peer("Phone"), c = try peer("Tablet")
+        pair(b, a); pair(b, c)
+        let images = try (0..<3).map { _ in try image(a) }.map(\.id)
+        _ = arrived(c, images[2])
+        for id in images { a.node.storeImageText("", for: id) }
+        c.waitUntil("nothing found") { images.allSatisfy { c.clip($0)?.imageText == "" } }
+        c.node.storeImageText("請求書", for: images[0])
+        for p in [a, b, c] { p.waitUntil("a text") { p.clip(images[0])?.imageText == "請求書" } }
+        // An empty result changes nothing and is not passed on.
+        for p in [a, b, c] { p.mark() }
+        c.node.storeImageText(" ", for: images[0])
+        c.node.storeImageText(" ", for: images[1])
+        try settle(c, b); try settle(b, a)
+        for p in [a, b, c] {
+            XCTAssertEqual(p.count { if case .clipUpdated = $0 { return true }; return false }, 0, p.name)
+            XCTAssertEqual(images.map { p.clip($0)?.imageText }, ["請求書", "", ""], p.name)
+        }
+        // It also reaches a device that was away, whichever of the two has the text.
+        a.goOffline(from: b)
+        a.node.storeImageText("read on the Mac", for: images[1])
+        b.node.storeImageText("read on the phone", for: images[2])
+        a.comeBack(to: b)
+        for p in [a, b, c] { p.waitUntil("both") { images.map { p.clip($0)?.imageText } == ["請求書", "read on the Mac", "read on the phone"] } }
     }
 
     func testResultsCatchUp() throws {

@@ -1,0 +1,16 @@
+• Pegar en orden: copia varias cosas en tu Mac, pega como siempre y entran una tras otra.
+• Atajos para elementos fijados: recupera con una combinación de teclas un texto que usas a menudo (Mac).
+• Ver en grande: copia solo una parte de un texto largo o amplía una imagen.
+• Filtra el historial por dispositivo y fecha.
+• Las carpetas de elementos fijados se ven igual en todos tus dispositivos.
+• Copia lo que dice un código QR de una imagen o abre su enlace.
+• Deshaz una eliminación.
+• Conserva los textos y las imágenes durante tiempos distintos.
+• Haz una copia del historial y de lo fijado en un archivo protegido con contraseña y restáurala en cualquier dispositivo.
+• Elige qué recibe cada dispositivo y cuándo. Lo ajustas una vez y todos tus dispositivos lo respetan.
+• Guarda los archivos recibidos en la carpeta que quieras.
+• Elige hasta qué tamaño llegan los archivos sin preguntar, con Wi-Fi y con datos móviles.
+• Envía desde el menú Compartir, el menú Servicios y Atajos en el Mac.
+• Los números de tarjeta y las claves de API copiados se borran del portapapeles a los 3 minutos.
+• Puedes activar los títulos de los enlaces en Ajustes.
+Actualiza todos tus dispositivos para que las carpetas y las reglas funcionen igual en todas partes.

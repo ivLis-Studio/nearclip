@@ -20,7 +20,16 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var host = new AppHost(DispatcherQueue.GetForCurrentThread(), Program.Settings, Program.DataDirectory);
+        AppHost host;
+        try { host = new AppHost(DispatcherQueue.GetForCurrentThread(), Program.Settings, Program.DataDirectory); }
+        catch (Exception e)
+        {
+            // Another program keeps a file open, or the key cannot be unlocked. Without a window, this process would only be in the way
+            // of the next start.
+            Log.Write("could not start: " + e);
+            Environment.Exit(1);
+            return;
+        }
         host.Start(Program.Args);
     }
 }

@@ -13,8 +13,16 @@ internal sealed class LocalVault
     }
     internal byte[] TransferKey() => HMACSHA256.HashData(_key, "nearclip-transfer-v1"u8);
 
+    /// <summary>A virus scanner or a backup program can have the file open for a moment.</summary>
+    static byte[] ReadAll(string path) {
+        for (var tries = 0; ; tries++) {
+            try { return File.ReadAllBytes(path); }
+            catch (IOException e) when (tries < 20 && e is not (FileNotFoundException or DirectoryNotFoundException)) { Thread.Sleep(50); }
+        }
+    }
+
     public byte[] Read(string path) {
-        var data = File.ReadAllBytes(path);
+        var data = ReadAll(path);
         if (data.AsSpan().StartsWith("NCV1"u8)) {
             if (data.Length < 32) throw new CryptographicException("Truncated history file");
             var plain = new byte[data.Length - 32];

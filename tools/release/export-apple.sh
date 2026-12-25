@@ -65,6 +65,10 @@ if [[ "$PLATFORM" == MAC_OS ]]; then
   # Resources copied with their source mode must also be readable by all users.
   chmod -R a+rX "$app"
   codesign --verify --deep --strict "$app"
+  # App Store Connect takes neither of them without the sandbox, and macOS does not run the share extension without it.
+  for bundle in "$app" "$app/Contents/PlugIns/NearclipShare.appex"; do
+    codesign --display --entitlements - "$bundle" 2>/dev/null | grep com.apple.security.app-sandbox >/dev/null || { echo "$bundle is not sandboxed" >&2; exit 1; }
+  done
 fi
 xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
   -exportPath "$RUNNER_TEMP/export-$PLATFORM" "${auth[@]}" | tail -20

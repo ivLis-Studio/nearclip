@@ -41,13 +41,15 @@ extension NearclipNode {
     /// other `clear1` sessions, the new tombstones to sessions without it.
     private func applyClear(_ marker: ClearMarker, from source: PeerSession?) {
         let now = currentMs()
-        let fresh = store.history.filter { $0.groupId == marker.group && !$0.pinned && $0.orderingTs <= marker.at }
+        // An item that came back from a backup counts from then on: only a later clear includes it (§14.7).
+        let fresh = store.history.filter { $0.groupId == marker.group && !$0.pinned && $0.keptSince <= marker.at }
             .map { IdTs(id: $0.id, ts: now) }
         var cleared = store.state.clearTombstones ?? []
         for it in fresh {
             store.state.tombstones[it.id] = it.ts
             cleared.insert(it.id)
             store.state.pendingPins?[it.id] = nil
+            store.state.pendingFolders?[it.id] = nil
             store.remove(it.id)
         }
         if !fresh.isEmpty { store.state.clearTombstones = cleared }
@@ -73,6 +75,13 @@ extension NearclipNode {
                 changed = true
             }
         }
+        if let pending = store.state.pendingFolders {
+            let kept = pending.filter { $0.value.at >= now - Self.markerLifetime }
+            if kept.count != pending.count {
+                store.state.pendingFolders = kept
+                changed = true
+            }
+        }
         if changed { store.saveSoon() }
     }
 
@@ -80,20 +89,27 @@ extension NearclipNode {
 
     func pinLocally(_ id: String, _ pinned: Bool) {
         guard let sc = store.clip(id), sc.clip.isPinnable, sc.pinned != pinned else { return }
-        let ts = max(currentMs(), (sc.pinTs ?? 0) + 1)
-        guard let updated = store.update(id, { $0.pinned = pinned; $0.pinTs = ts }) else { return }
+        let ts = timeOfChange(after: sc.pinTs)
+        guard let updated = store.update(id, { Self.setPin(&$0, pinned, ts) }) else { return }
         emit(.clipUpdated(updated))
-        sendPin(PinItem(id: id, pinned: pinned, ts: ts), for: updated, except: nil)
+        // A restored item stayed on this device. Now that it is pinned, the others get it as a whole (§14.7).
+        if sc.staysHere == true { sendRestored([id]) } else { sendPin(PinItem(id: id, pinned: pinned, ts: ts), for: updated, except: nil) }
+    }
+
+    private static func setPin(_ sc: inout StoredClip, _ pinned: Bool, _ ts: Int64) {
+        sc.pinned = pinned
+        sc.pinTs = ts
+        if pinned { sc.staysHere = nil }
     }
 
     /// A pin change from a `pin` message, a clip message or an inventory entry: the newer change wins, a pin wins a tie.
     func applyPin(_ raw: PinItem, from source: PeerSession?) {
         let id = raw.id.lowercased()
-        guard UUID(uuidString: id) != nil, raw.ts > 0 else { return }
+        guard UUID(uuidString: id) != nil, Wire.isTime(raw.ts) else { return }
         let item = PinItem(id: id, pinned: raw.pinned, ts: raw.ts)
         if let sc = store.clip(id) {
             guard sc.clip.isPinnable, sc.groupId == store.state.groupId, pinWins(ts: item.ts, pinned: item.pinned, over: sc),
-                  let updated = store.update(id, { $0.pinned = item.pinned; $0.pinTs = item.ts }) else { return }
+                  let updated = store.update(id, { Self.setPin(&$0, item.pinned, item.ts) }) else { return }
             emit(.clipUpdated(updated))
             sendPin(item, for: updated, except: source)
         } else if store.state.tombstones[id] == nil {
@@ -116,8 +132,7 @@ extension NearclipNode {
 
     /// To every `pin1` session that may receive the clip (the rules of §6.1, §6.2 and §11).
     private func sendPin(_ item: PinItem, for sc: StoredClip, except source: PeerSession?) {
-        guard sc.groupId == store.state.groupId else { return }
-        for s in online.values where s !== source && s.isMember && s.supportsPins && canSend(sc.clip, to: s) {
+        for s in online.values where s !== source && s.isMember && s.supportsPins && canSend(sc, to: s) {
             s.sendJSON(PinMsg(items: [item]))
         }
     }

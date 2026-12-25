@@ -3,6 +3,7 @@ package studio.ivlis.nearclip.runtime
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -29,6 +30,8 @@ class AppLock(private val context: Context, private val settings: SettingsStore)
     @Volatile private var authenticating = false
     /** The user dismissed the prompt: it waits for "Unlock" until Nearclip goes to the background again. */
     @Volatile private var declined = false
+    /** elapsedRealtime of the last time the user confirmed. */
+    private var confirmedAt: Long? = null
 
     /** Biometrics or a screen lock is set up, so the lock can be opened again. */
     fun available(): Boolean {
@@ -69,17 +72,33 @@ class AppLock(private val context: Context, private val settings: SettingsStore)
 
     /** Shows the system prompt (biometrics or the device screen lock); without either, the lock simply opens. */
     fun authenticate(activity: FragmentActivity) {
-        if (!_locked.value || authenticating) return
+        if (!_locked.value) return
         if (!available()) {
             _locked.value = false
             return
         }
+        prompt(activity, R.string.app_lock_locked) { _locked.value = false }
+    }
+
+    /**
+     * Before a backup or a restore, which concern all of the history at once (DESIGN §9.11): with App lock on the same prompt, unless
+     * the user has just answered it to get in.
+     */
+    fun confirm(activity: FragmentActivity, onConfirmed: () -> Unit) {
+        val justConfirmed = confirmedAt?.let { SystemClock.elapsedRealtime() - it < JUST_CONFIRMED_MS } == true
+        if (!settings.value.appLock || justConfirmed || !available()) onConfirmed() else prompt(activity, R.string.backup_title, onConfirmed)
+    }
+
+    /** [reason]: what it asks for. */
+    private fun prompt(activity: FragmentActivity, @StringRes reason: Int, onConfirmed: () -> Unit) {
+        if (authenticating) return
         authenticating = true
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 authenticating = false
                 backgroundSince = null
-                _locked.value = false
+                confirmedAt = SystemClock.elapsedRealtime()
+                onConfirmed()
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -92,7 +111,7 @@ class AppLock(private val context: Context, private val settings: SettingsStore)
         }
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(activity.getString(R.string.app_lock_unlock))
-            .setSubtitle(activity.getString(R.string.app_lock_locked))
+            .setSubtitle(activity.getString(reason))
             // With DEVICE_CREDENTIAL there is no negative button; BIOMETRIC_WEAK | DEVICE_CREDENTIAL works on every API level.
             .setAllowedAuthenticators(AUTHENTICATORS)
             .build()
@@ -106,5 +125,6 @@ class AppLock(private val context: Context, private val settings: SettingsStore)
     companion object {
         /** Strong + device credential is not allowed on API 28–29 and credential alone not below 30: weak + credential is. */
         const val AUTHENTICATORS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        private const val JUST_CONFIRMED_MS = 30_000L
     }
 }

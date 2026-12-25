@@ -1,11 +1,10 @@
 import Foundation
-import ImageIO
 import LocalAuthentication
 import NearclipKit
+import Network
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
-import Vision
 
 enum JoinState: Equatable {
     case idle
@@ -104,6 +103,8 @@ final class AppModel {
     private(set) var tailnet: TailnetStatus = .off
     /// Devices that need pairing again (PROTOCOL.md §12.8): id → `rekey` or `mismatch`.
     private(set) var repair: [String: String] = [:]
+    /// What devices get (PROTOCOL.md §14.5): id → rule, for the ones that have one.
+    private(set) var rules: [String: DeviceRule] = [:]
     /// Received files and images in history on this device (§12.9); refreshed by `refreshStorage()`.
     private(set) var storage: StorageUsage?
     /// Sensitive items the user chose to show (DESIGN.md §7.1).
@@ -141,7 +142,18 @@ final class AppModel {
     /// The history item this device's clipboard holds, as far as Nearclip knows.
     @ObservationIgnored private var onClipboard: String?
     @ObservationIgnored private var pauseTask: Task<Void, Never>?
-    @ObservationIgnored private(set) lazy var imageReader = ImageTextReader(model: self)
+    @ObservationIgnored private(set) lazy var imageReader = ImageReader(model: self)
+    @ObservationIgnored private lazy var titleReader = LinkTitleReader(model: self)
+    /// Where received files go (DESIGN.md §9.13).
+    let filesFolder: ReceivedFilesFolder
+    /// What a section of Settings has opened on top of it.
+    var settingsDialog: SettingsDialog?
+    @ObservationIgnored private let network = NWPathMonitor()
+    /// The filters by device and date (DESIGN.md §9.4).
+    var scope = HistoryScope()
+    /// What was deleted a moment ago and can still be taken back (DESIGN.md §9.9). It is hidden everywhere already.
+    private(set) var pendingDeletion: PendingDeletion? { didSet { rebuildItems() } }
+    @ObservationIgnored private var deletionTask: Task<Void, Never>?
     /// Name of a device that just joined through this one (inviter side).
     var justJoined: String?
     @ObservationIgnored private var ticketDemand = 0
@@ -160,6 +172,7 @@ final class AppModel {
     init(node: NearclipNode, settings: AppSettings) {
         self.node = node
         self.settings = settings
+        filesFolder = ReceivedFilesFolder(node: node, settings: settings)
         let snap = node.snapshot()
         deviceId = snap.deviceId
         deviceName = snap.deviceName
@@ -174,7 +187,7 @@ final class AppModel {
     }
 
     func start(pausedForBackground: Bool = false) {
-        node.setRetention(days: settings.retentionDays)
+        node.setRetention(textDays: settings.retentionText, imageDays: settings.retentionImages)
         checkPause()
         node.setPaused(settings.paused || pausedForBackground)
         node.setRemoteEnabled(settings.remoteEnabled)
@@ -183,12 +196,18 @@ final class AppModel {
         node.setOpensLinks(settings.openLinks)
         node.setRemovesPhotoLocation(settings.removePhotoLocation)
         node.setReadsImageText(settings.searchImages)
+        node.setAutoReceive(wifi: settings.receiveWifi, mobile: settings.receiveMobile)
+        // Mobile data and hotspots: files wait for Wi-Fi there (PROTOCOL.md §14.6).
+        network.pathUpdateHandler = { [node] path in node.setMetered(path.isExpensive) }
+        network.start(queue: .global(qos: .utility))
         node.start()
+        filesFolder.update(fileTransfers)
     }
 
     func refresh() {
         apply(node.snapshot())
         fileTransfers = node.fileTransferList()
+        filesFolder.tryAgain(fileTransfers)
     }
 
     func send(_ item: ClipItem, to peer: String) {
@@ -257,8 +276,10 @@ final class AppModel {
 
     private func queueLargeImage(_ image: Data, mime: String, target: String? = nil) {
         let node = node
+        // By hand it goes there whatever the rule of the device says; a copy keeps to it (PROTOCOL.md §14.5).
         let peers = otherMembers.filter {
             (target == nil || $0.id == target) && node.policy(for: $0.id).send && node.policy(for: $0.id).images
+                && (target != nil || node.gets(.image, device: $0.id))
         }.map(\.id)
         let name = mime == "image/jpeg" ? "Nearclip.jpg" : "Nearclip.png"
         Task {
@@ -284,6 +305,7 @@ final class AppModel {
         batteries = snap.batteries
         tailnet = snap.tailnet
         repair = snap.repair
+        rules = snap.rules
     }
 
     // MARK: - Derived
@@ -352,7 +374,7 @@ final class AppModel {
     func items(filter: HistoryFilter, query: String) -> [ClipItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let now = nowMs()
-        return items.filter { item in
+        return (scope.isActive ? rows(in: scope) : items).filter { item in
             let clip = item.clip.clip
             // Expired codes and sensitive text are gone before the engine's next sweep (PROTOCOL.md §11, §12.6).
             guard !item.clip.isExpired(at: now) else { return false }
@@ -367,6 +389,7 @@ final class AppModel {
             // A masked item is found by its device, not by what it hides.
             if !isMasked(item), let t = clip.text, t.lowercased().contains(q) { return true }
             if sourceName(item.clip).lowercased().contains(q) { return true }
+            if [clip.app, item.clip.title, item.folder].contains(where: { $0?.lowercased().contains(q) == true }) { return true }
             if clip.isImage, String(localized: "Image").lowercased().contains(q) { return true }
             return foundInImage(item, query: q) != nil
         }
@@ -380,24 +403,36 @@ final class AppModel {
         return Format.excerpt(text, around: match)
     }
 
-    private func rebuildItems() {
+    private func rebuildItems() { items = rows() }
+
+    /// One row per content: its newest copy, with the ids of all of them. With filters the newest copy that fits, so that the
+    /// row says what was asked for.
+    private func rows(in scope: HistoryScope? = nil) -> [ClipItem] {
         var index: [String: Int] = [:]
         var out: [ClipItem] = []
+        var fits: [Bool] = []
         out.reserveCapacity(history.count)
-        for sc in history {
+        for sc in history where pendingDeletion?.clips.contains(sc.id) != true {
             let receiptPeer = sc.groupId == groupId && sc.clip.receipt == true && sc.clip.src == deviceId
                 ? sc.clip.recipients?.first : nil
-            let key = sc.clip.isImage ? "i:" + (sc.clip.sha ?? sc.id) : "t:" + (sc.clip.text ?? "")
-            if let i = index[key] {
+            let folder = sc.pinned && sc.folder != pendingDeletion?.folder ? sc.folder : nil
+            if let i = index[sc.contentId] {
                 out[i].ids.append(sc.id)
                 if let receiptPeer, out[i].receipts[receiptPeer] == nil { out[i].receipts[receiptPeer] = sc }
                 if sc.pinned { out[i].pinned = true }
+                if out[i].folder == nil { out[i].folder = folder }
+                if !fits[i], scope?.contains(sc) == true {
+                    out[i].clip = sc
+                    fits[i] = true
+                }
                 continue
             }
-            index[key] = out.count
-            out.append(ClipItem(clip: sc, ids: [sc.id], pinned: sc.pinned, receipts: receiptPeer.map { [$0: sc] } ?? [:]))
+            index[sc.contentId] = out.count
+            out.append(ClipItem(clip: sc, ids: [sc.id], pinned: sc.pinned, folder: folder, receipts: receiptPeer.map { [$0: sc] } ?? [:]))
+            fits.append(scope?.contains(sc) ?? true)
         }
-        items = out
+        guard scope != nil else { return out }
+        return zip(out, fits).filter(\.1).map(\.0).sorted { $0.clip.orderingTs > $1.clip.orderingTs }
     }
 
     // MARK: - Clip actions
@@ -434,7 +469,7 @@ final class AppModel {
     /// Something was copied on this device.
     /// Returns false when it was not sent because it is the newest clip already (see `isNewest`).
     @discardableResult
-    func localCopy(text: String, html: String? = nil, rtf: Data? = nil, requestReceipt: Bool = false) -> Bool {
+    func localCopy(text: String, html: String? = nil, rtf: Data? = nil, app: String? = nil, requestReceipt: Bool = false) -> Bool {
         noteClipboard(nil)
         guard !settings.paused else { return true }
         // A cleaned link goes without its formats, which still carry the original (PROTOCOL.md §13.7).
@@ -444,7 +479,7 @@ final class AppModel {
             return false
         }
         if let sc = node.sendText(clean ?? text, requestReceipt: requestReceipt, html: clean == nil ? html : nil, rtf: clean == nil ? rtf : nil,
-                                  detectSensitive: settings.detectSensitive) {
+                                  detectSensitive: settings.detectSensitive, app: app) {
             lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
             noteClipboard(sc.id)
             onActivity?()
@@ -459,7 +494,7 @@ final class AppModel {
     /// `announced`: from `announceImage()`, called before the image was encoded.
     /// Returns false when it was not sent because it is the newest clip already (see `isNewest`).
     @discardableResult
-    func localCopy(image: Data, mime: String, width: Int?, height: Int?, announced: String?, requestReceipt: Bool = false) -> Bool {
+    func localCopy(image: Data, mime: String, width: Int?, height: Int?, announced: String?, app: String? = nil, requestReceipt: Bool = false) -> Bool {
         noteClipboard(nil)
         guard !settings.paused, settings.syncImages else {
             if let announced { node.cancelImage(announced) }
@@ -477,7 +512,7 @@ final class AppModel {
             queueLargeImage(image, mime: mime)
             return true
         }
-        if let sc = node.sendImage(image, mime: mime, width: width, height: height, id: announced, requestReceipt: requestReceipt) {
+        if let sc = node.sendImage(image, mime: mime, width: width, height: height, id: announced, requestReceipt: requestReceipt, app: app) {
             lastAppliedTs = max(lastAppliedTs, sc.orderingTs)
             noteClipboard(sc.id)
             onActivity?()
@@ -486,9 +521,10 @@ final class AppModel {
     }
 
     /// The same content as the newest clip in history, if that one is recent: it is on the other devices already, so
-    /// copying it again here (or another sync app putting it back) is not a new clip (DESIGN.md §4.3).
+    /// copying it again here (or another sync app putting it back) is not a new clip (DESIGN.md §4.3). What came back from a
+    /// backup is only here.
     func isNewest(_ key: String) -> Bool {
-        guard let newest = history.first, nowMs() - newest.receivedAt < 600_000, lastFilesAt < newest.receivedAt else { return false }
+        guard let newest = history.first, newest.restoredAt == nil, nowMs() - newest.receivedAt < 600_000, lastFilesAt < newest.receivedAt else { return false }
         return ContentKey.of(newest.clip) == key
     }
 
@@ -529,7 +565,7 @@ final class AppModel {
     private func considerCatchUp(_ sc: StoredClip) {
         // Snippets are never written to another device's clipboard (PROTOCOL.md §12.4).
         guard let deadline = catchUpDeadline, Date() < deadline, settings.copyLatestOnOpen, !settings.paused, !sc.clip.isCode,
-              !sc.clip.isSnippet, !sc.isExpired(at: nowMs()),
+              !sc.clip.isSnippet, sc.restoredAt == nil, !sc.isExpired(at: nowMs()),
               sc.clip.src != deviceId, sc.orderingTs > lastAppliedTs, nowMs() - sc.orderingTs < 600_000,
               !(sc.clip.isImage && !settings.syncImages) else { return }
         if let c = catchUpCandidate, c.orderingTs >= sc.orderingTs { return }
@@ -600,25 +636,104 @@ final class AppModel {
         noteOwnWrite(sc.id)
     }
 
-    func delete(_ item: ClipItem) { node.delete(ids: item.ids) }
     func clearHistory() { node.clearHistory() }
+
+    // MARK: - Deleting (DESIGN.md §9.9)
+
+    /// How long a deletion can be taken back, in seconds.
+    static let undoTime: TimeInterval = 5
+
+    /// Hides the items at once and deletes them on every device when nobody has taken it back.
+    func deleteWithUndo(_ items: [ClipItem]) {
+        guard !items.isEmpty else { return }
+        begin(PendingDeletion(clips: Set(items.flatMap(\.ids)), count: items.count))
+    }
+
+    /// Its items stay pinned, without a folder.
+    func deleteFolder(_ name: String) { begin(PendingDeletion(folder: name)) }
+
+    private func begin(_ deletion: PendingDeletion) {
+        commitDeletion()
+        pendingDeletion = deletion
+        deletionTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.undoTime))
+            guard !Task.isCancelled else { return }
+            self?.commitDeletion()
+        }
+    }
+
+    func undoDeletion() {
+        deletionTask?.cancel()
+        pendingDeletion = nil
+    }
+
+    /// Carries out the deletion: when its time is over, before another one, and when the app quits or leaves the screen.
+    func commitDeletion() {
+        guard let deletion = pendingDeletion else { return }
+        deletionTask?.cancel()
+        // Gone here before the engine says so, or the rows would come back for a moment.
+        if let folder = deletion.folder {
+            let ids = clips(in: folder)
+            node.setFolder(ids, "")
+            for i in history.indices where history[i].folder == folder { history[i].folder = nil }
+            settings.closedFolders.remove(folder)
+        } else {
+            node.delete(ids: Array(deletion.clips))
+            history.removeAll { deletion.clips.contains($0.id) }
+        }
+        pendingDeletion = nil
+    }
+
+    // MARK: - Folders (PROTOCOL.md §14.3, DESIGN.md §9.5)
+
+    /// The folders with pinned items, sorted by name.
+    var folders: [String] { Set(items.compactMap(\.folder)).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
+    /// Also the ones that are not pinned at the moment: pinned again, they return to it.
+    private func clips(in folder: String) -> [String] { history.filter { $0.folder == folder }.map(\.id) }
+
+    /// Puts items into a folder, or out of theirs with an empty name, and pins what is not pinned yet.
+    func move(_ items: [ClipItem], to name: String) {
+        if pendingDeletion?.folder != nil { commitDeletion() }
+        let name = GroupRules.folderName(name), items = items.filter(\.clip.clip.isPinnable)
+        if !folders.contains(name) { settings.closedFolders.remove(name) }
+        node.setFolder(items.flatMap(\.ids), name)
+        for item in items where !item.pinned { togglePin(item) }
+    }
+
+    func renameFolder(_ old: String, to name: String) {
+        let name = GroupRules.folderName(name)
+        guard !name.isEmpty, name != old else { return }
+        if pendingDeletion?.folder != nil { commitDeletion() }
+        node.setFolder(clips(in: old), name)
+        if settings.closedFolders.remove(old) != nil, !folders.contains(name) { settings.closedFolders.insert(name) }
+    }
+
+    func isOpen(_ folder: String) -> Bool { !settings.closedFolders.contains(folder) }
+
+    func setOpen(_ folder: String, _ open: Bool) {
+        if open { settings.closedFolders.remove(folder) } else { settings.closedFolders.insert(folder) }
+    }
 
     // MARK: - Snippets (PROTOCOL.md §12.4)
 
     @discardableResult
-    func saveSnippet(_ text: String) -> Bool {
+    func saveSnippet(_ text: String, folder: String = "") -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
-        return node.saveSnippet(t) != nil
+        return node.saveSnippet(t, folder: folder) != nil
     }
 
-    /// Editing deletes the snippet and saves a new one.
+    /// Editing saves a new snippet and deletes the old one. `folder`: where it goes, empty for none.
     @discardableResult
-    func editSnippet(_ item: ClipItem, text: String) -> Bool {
+    func editSnippet(_ item: ClipItem, text: String, folder: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, item.clip.clip.isSnippet else { return false }
-        if t == item.clip.clip.text { return true }
-        return node.replaceSnippet(item.clip.id, with: t) != nil
+        if t == item.clip.clip.text {
+            node.setFolder(item.ids, folder)
+            return true
+        }
+        return node.replaceSnippet(item.clip.id, with: t, folder: folder) != nil
     }
 
     // MARK: - Sensitive items (PROTOCOL.md §12.6, DESIGN.md §7.1)
@@ -685,13 +800,21 @@ final class AppModel {
         if shownSurfaces == 0 && hiddenSince == nil { hiddenSince = Date() }
     }
 
+    /// Whether a surface that shows now would be locked.
+    var isLockedNow: Bool { locked || (shownSurfaces == 0 && lockIsDue) }
+
+    private var lockIsDue: Bool {
+        guard settings.appLock, let since = hiddenSince else { return false }
+        return Date().timeIntervalSince(since) >= Double(settings.lockAfter)
+    }
+
     /// A locked surface is about to show: it is locked when App lock is on and the "Lock after" time has passed; then
     /// the system asks for Touch ID, Face ID or the password at once.
     func noteShown() {
         if shownSurfaces == 0 {
             if !settings.appLock {
                 locked = false
-            } else if let since = hiddenSince, Date().timeIntervalSince(since) >= Double(settings.lockAfter) {
+            } else if lockIsDue {
                 locked = true
             }
             hiddenSince = nil
@@ -721,12 +844,21 @@ final class AppModel {
         }
     }
 
+    /// Asks once more before all of the history goes into a file or comes out of one (DESIGN.md §9.11). True without App lock.
+    func confirmOwner() async -> Bool {
+        let context = LAContext()
+        guard settings.appLock, context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return true }
+        let confirmed = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Unlock Nearclip"))) ?? false
+        if confirmed { locked = false }
+        return confirmed
+    }
+
     // MARK: - Copy text (DESIGN.md §7.1)
 
     /// Recognizes the text in an image item on this device; nil when it could not be read.
     func recognizeText(_ item: ClipItem) async -> [String]? {
         guard item.clip.clip.isImage, let data = node.blobData(for: item.clip.id) else { return nil }
-        return await Task.detached(priority: .userInitiated) { TextRecognition.lines(in: data) }.value
+        return await Task.detached(priority: .userInitiated) { Picture.load(data).flatMap(TextRecognition.lines) }.value
     }
 
     /// Writes text to this device's clipboard only, marked as Nearclip's own write so it is not sent.
@@ -938,9 +1070,27 @@ final class AppModel {
         }
     }
 
-    func setRetention(_ days: Int) {
-        settings.retentionDays = days
-        node.setRetention(days: days)
+    /// Days to keep texts with links, and images; 0 for ever (DESIGN.md §9.10).
+    func setRetention(text: Int? = nil, images: Int? = nil) {
+        if let text { settings.retentionText = text }
+        if let images { settings.retentionImages = images }
+        node.setRetention(textDays: settings.retentionText, imageDays: settings.retentionImages)
+    }
+
+    /// The largest files taken without asking, on an ordinary connection and over mobile data (DESIGN.md §9.14).
+    func setReceiveLimits(wifi: Int64?, mobile: Int64?) {
+        settings.receiveWifi = wifi
+        settings.receiveMobile = mobile
+        node.setAutoReceive(wifi: wifi, mobile: mobile)
+    }
+
+    /// What a device gets (PROTOCOL.md §14.5), this one included.
+    func rule(for device: String) -> DeviceRule { rules[device] ?? DeviceRule() }
+
+    func setRule(_ rule: DeviceRule, for device: String) {
+        // Shown at once: the engine answers a moment later.
+        rules[device] = rule.isEmpty ? nil : rule
+        node.setRule(rule, for: device)
     }
 
     /// "Sync images": off also refuses images other devices send (PROTOCOL.md §12.3).
@@ -1234,7 +1384,10 @@ final class AppModel {
             openRequested(request)
         case .clipAdded(let sc, let live, let apply, let local):
             insert(sc)
-            guard !local else { return }
+            guard !local else {
+                titleReader.read(sc)
+                return
+            }
             if sc.clip.isCode {
                 onActivity?()
                 offerCode(sc, live: live)
@@ -1260,6 +1413,7 @@ final class AppModel {
             updateShownTransfer()
         case .fileTransfersChanged:
             fileTransfers = node.fileTransferList()
+            filesFolder.update(fileTransfers)
         case .fileBatch(let batch):
             fileTransfers = node.fileTransferList()
             onActivity?()
@@ -1275,6 +1429,12 @@ final class AppModel {
             if let r = replaced, set.contains(r.earlier) { replaced = nil }
         case .clipUpdated(let sc):
             if let i = history.firstIndex(where: { $0.id == sc.id }) { history[i] = sc }
+        case .clipsRestored(let clips):
+            let known = Set(history.map(\.id))
+            history = (history + clips.filter { !known.contains($0.id) }).sorted { $0.orderingTs > $1.orderingTs }
+            imageReader.update()
+        case .rulesChanged(let changed):
+            rules = changed
         case .membersChanged(let list):
             members = list
         case .nearbyChanged(let list):
@@ -1362,27 +1522,17 @@ struct RecentFeed: Hashable, Sendable {
     var appLock: Bool
 }
 
-/// "Copy text" on an image: recognized on this device with Vision (accurate, automatic language detection).
-enum TextRecognition {
-    /// The lines found in the image, in reading order; nil when the image cannot be read. `maxPixels` scales larger
-    /// images down first.
-    static func lines(in data: Data, maxPixels: Int? = nil) -> [String]? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options = maxPixels.map { [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: $0,
-                                       kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary }
-        guard let image = options.map({ CGImageSourceCreateThumbnailAtIndex(source, 0, $0) }) ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.automaticallyDetectsLanguage = true
-        let supported = (try? request.supportedRecognitionLanguages()) ?? []
-        var languages = ["ko-KR", "en-US"]
-        for language in Locale.preferredLanguages where supported.contains(language) && !languages.contains(language) {
-            languages.append(language)
-        }
-        request.recognitionLanguages = languages
-        do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) } catch { return nil }
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.filter { !$0.isEmpty }
+/// A deletion that can still be taken back (DESIGN.md §9.9): of history items, or of a folder.
+struct PendingDeletion: Identifiable, Equatable {
+    let id = UUID()
+    /// Every copy of the items.
+    var clips: Set<String> = []
+    var count = 0
+    var folder: String?
+
+    var text: String {
+        if folder != nil { return String(localized: "Folder deleted") }
+        return count == 1 ? String(localized: "Deleted") : String(localized: "\(String(count)) deleted")
     }
 }
 

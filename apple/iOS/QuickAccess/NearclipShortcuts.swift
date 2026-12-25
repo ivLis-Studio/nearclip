@@ -1,6 +1,7 @@
 import AppIntents
 
-/// Siri and Spotlight phrases for the Shortcuts actions (DESIGN.md §7.4). Korean phrases are in AppShortcuts.xcstrings.
+/// Siri and Spotlight phrases for the Shortcuts actions (DESIGN.md §7.4, §9.15). Their translations are in AppShortcuts.xcstrings, here
+/// for iOS and in apple/macOS for the Mac, because each has to hold exactly the phrases its app has.
 struct NearclipShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SendClipboardIntent(), phrases: [
@@ -15,9 +16,11 @@ struct NearclipShortcuts: AppShortcutsProvider {
             "Get the latest item from \(.applicationName)",
             "Get latest item from \(.applicationName)",
         ], shortTitle: LocalizedStringResource("Latest Item", table: "QuickAccess"), systemImageName: "doc.on.clipboard")
+        #if os(iOS)
         AppShortcut(intent: SendCodeIntent(), phrases: [
             "Send verification code with \(.applicationName)",
         ], shortTitle: "Send Verification Code", systemImageName: "number")
+        #endif
     }
 
     static let shortcutTileColor = ShortcutTileColor.blue

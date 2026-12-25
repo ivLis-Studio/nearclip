@@ -18,6 +18,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineBreak
 
@@ -75,6 +76,10 @@ private val IrisDarkScheme = darkColorScheme(
 
 /** True when the user turned animations off (Settings › Accessibility › Remove animations). */
 val LocalReduceMotion = staticCompositionLocalOf { false }
+
+/** Whether the user's letters are so large that what usually stands side by side needs a second line. */
+val largeLetters: Boolean
+    @Composable get() = LocalDensity.current.fontScale > 1.3f
 
 /*
  * Line breaking. Korean separates words with spaces, and good Korean typesetting never breaks inside a word

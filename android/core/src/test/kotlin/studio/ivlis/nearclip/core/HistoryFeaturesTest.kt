@@ -34,6 +34,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.text.Normalizer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -272,8 +274,18 @@ class HistoryFeaturesTest : EngineTest() {
         assertFalse(assertNotNull(a.stored(sent.id)).delivered)
         assertNull(b.stored(sent.id), "nothing is stored")
 
-        assertTrue(a.engine.retryClip(sent.id))
-        assertNull(assertNotNull(a.stored(sent.id)).refused, "retrying clears the reason")
+        // The recipient answers only after the reason has been looked at: its events come from the thread that also reads what arrives.
+        val held = CountDownLatch(1)
+        val looked = CountDownLatch(1)
+        b.engine.listener = { held.countDown(); looked.await(); b.events.add(it) }
+        b.engine.rename("Busy recipient")
+        assertTrue(held.await(5, TimeUnit.SECONDS))
+        try {
+            assertTrue(a.engine.retryClip(sent.id))
+            assertNull(assertNotNull(a.stored(sent.id)).refused, "retrying clears the reason")
+        } finally {
+            looked.countDown()
+        }
         a.until("refused again") { a.stored(sent.id)?.refused == "policy" }
 
         b.engine.setPolicy(a.id, SyncPolicy())
@@ -387,6 +399,7 @@ class HistoryFeaturesTest : EngineTest() {
         val photo = File(dir, "Photo.heic").apply { writeBytes(Random(2).nextBytes(50_000)) }
         val second = a.engine.offerCopiedFiles(listOf(photo))
         b.until("waiting batch") { b.engine.snapshot().fileTransfers.any { it.batch == second.batch && it.status == "offered" } }
+        Thread.sleep(5) // of two copies in the same millisecond none is newer
         b.engine.sendText("copied on the PC meanwhile")
         assertEquals(listOf(true), b.engine.acceptBatch(second.batch).map { it.second })
         val late = b.await<EngineEvent.FileBatchReceived>("accepted batch", 30_000) { it is EngineEvent.FileBatchReceived && it.batch == second.batch }
@@ -405,14 +418,6 @@ class HistoryFeaturesTest : EngineTest() {
         assertEquals(300_005L + 50_000L, usage.fileBytes)
         assertEquals(3, b.engine.deleteAllReceivedFiles())
         assertEquals(0, b.engine.storageUsage().files)
-    }
-
-    @Test
-    fun copiedBatchAutomaticRule() {
-        assertTrue(FileTransfers.takesBatch(automatic = true, total = 30_000_000, fits = true))
-        assertFalse(FileTransfers.takesBatch(automatic = true, total = 30_000_001, fits = true))
-        assertFalse(FileTransfers.takesBatch(automatic = false, total = 1, fits = true))
-        assertFalse(FileTransfers.takesBatch(automatic = true, total = 1, fits = false))
     }
 
     /** PROTOCOL §12.7: on a device that asks first, only the newest waiting copy stays, and the older one closes on both ends. */
@@ -447,6 +452,9 @@ class HistoryFeaturesTest : EngineTest() {
         // One function names offers we send, offers we receive and the journal we load.
         assertEquals(composed, FileTransfers.safeName(decomposed))
         assertEquals(composed, FileTransfers.safeName("/Users/me/Desktop/${decomposed}"))
+        // With a mark that turns the direction around, a program looks like a picture.
+        assertEquals("photognp.exe", FileTransfers.safeName("photo\u202Egnp.exe"))
+        assertEquals("x" + "😀".repeat(79), FileTransfers.safeName("x" + "😀".repeat(100)), "no half of a character at the end")
 
         val a = Node("Names Mac")
         val b = Node("Names Phone")

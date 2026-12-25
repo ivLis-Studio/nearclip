@@ -50,7 +50,12 @@ python3 tools/interop/run.py                       # swift × kotlin × dotnet: 
 `app/src/androidTest/…/SensitiveClipTest` runs against the real clipboard and engine: a clip a password
 manager marks `EXTRA_IS_SENSITIVE` is never recorded or sent (send-on-open and "Send clipboard"), an
 ordinary clip right after it is. `TextToolsOnDeviceTest` repeats the text and photo cases of `spec/` on Android's own
-regular expressions, and `OcrTest` reads Korean and English with the bundled models.
+regular expressions, and `OcrTest` reads text in all seven languages with the bundled models.
+`GroupFeaturesOnDeviceTest` repeats the cases of PROTOCOL §14, because a backup from a phone has to open on a computer.
+`ReceivedFilesTest` and `BackupsTest` write into a document provider of their own (`TestFolder`) that can be full, gone or
+choosy (Android 10+).
+`LargeViewTest` puts two fingers on a picture and selects part of a text, `PicturesOnDeviceTest` decodes photos that lie on their
+side and finds QR codes, and `ClipboardSweeperTest` clears the real clipboard, or leaves it alone.
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -98,23 +103,26 @@ core  ─ crypto/      Crypto.kt (P-256 ECDH, X9.63, HKDF-SHA256, AES-256-GCM, S
                      Wire (type bytes, 1 MiB chunk frames)
       ─ model/       Group, MemberRecord (LWW merge), Clip, Tombstone, Endpoint, Platform
                      TextTools, ImageLocation, ImageText (PROTOCOL §13; spec/ has the cases)
+                     GroupRules, LinkTitles (PROTOCOL §14; spec/ has the cases)
       ─ pairing/     PairingUri (nearclip://pair build/parse)
       ─ store/       Store abstraction, FileStore (atomic writes), KeyProtector (group-key wrapping hook)
       ─ engine/      NearclipEngine (single engine thread owns all state), MemberSession (reader/writer threads,
                      streamed blob assembly with incremental SHA-256), OpenRequests, Conn, Messages, Persistence,
-                     Events
+                     Events, FileTransfers, Backup (the file format of §14.7)
       ─ tailnet/     TailnetNative (JNI to libnctailnet), Tailnet (options/status JSON, the bridge's dial proxy)
 cli   ─ Main.kt      §9 adapter around NearclipEngine + FileStore
 app   ─ runtime/     Nearclip (process-wide runtime), SettingsStore, KeystoreKeyProtector (AES-GCM key in the
                      Android Keystore wraps the group key), ClipboardBridge, Discovery (NsdManager +
                      MulticastLock), NetInfo (interfaces + default network for the tailnet node), ImageTools,
-                     Notifications, DeviceInfo, PauseTimer, BatteryMonitor, ImageTextReader, ConnectionCheck
+                     PhotoOrientation, Notifications, DeviceInfo, PauseTimer, BatteryMonitor, ConnectionCheck,
+                     ReceivedFiles, Backups, ImageReader with Ocr and QrCodes, LinkTitleReader with PageReader,
+                     ClipboardSweeper, Removals (what can still be undone)
       ─ service/     SyncService (FGS type connectedDevice), SendClipboardTileService, receivers (notification
                      actions, boot)
       ─ ui/          MainActivity + NavHost (onboarding, history, devices, settings, licenses, scan, my QR),
                      SendActivity (transparent, focus-taking: share target, PROCESS_TEXT, tile/notification sends),
-                     PauseActivity (the notification's "Pause"), home/, devices/, pairing/, settings/, onboarding/,
-                     components/, theme/
+                     PauseActivity (the notification's "Pause"), home/, view/ (one item on the whole screen), devices/,
+                     pairing/, settings/, onboarding/, components/, theme/
 ```
 
 **Engine.** One thread owns groups, members, history, tombstones and sessions; sockets use blocking I/O on
@@ -143,8 +151,25 @@ progress in the notification shade turns into "Copied from …" with the thumbna
 call by itself). In the background Android needs a tap, so a notification offers it for ten minutes. Without the
 notification permission the other device hears that it failed.
 
-**Text in images.** While Nearclip is in front and not in battery saver, a low-priority thread reads up to 30 images per
-visit with the Tesseract models of "Copy text". Results are stored with the history and shared with the other devices.
+**Received files.** They stay in Nearclip or go to a folder from the system's dialog (`runtime/ReceivedFiles.kt`). On the phone's
+storage a file is called `….part` until all of it is on the disk, and the document provider finds a free name. When the folder is gone
+or full, files stay in Nearclip and are tried again with the next file and whenever Nearclip comes to the front. What comes
+without asking depends on the size and on whether Android reports the network as metered (PROTOCOL §14.6).
+
+**Backup.** `runtime/Backups.kt` holds the steps of a backup or a restore, so they go on through a rotation and the system's dialogs.
+The dialog only gives access to the one file, so a backup is written under its final name, and deleted when it stays incomplete.
+Android knows no type for `.nearclip`: Nearclip offers itself for files of unknown type and says when one is no backup.
+
+**Text and QR codes in images.** While Nearclip is in front and not in battery saver, it looks into up to 30 images per visit. A
+low-priority thread reads the text with Tesseract in the languages chosen in Settings. It is stored with the history and shared with
+the other devices. ZXing looks for QR codes, and what they say stays on the phone, encrypted like the history.
+
+**Titles of links.** Off by default. For a link that was copied on this phone, `runtime/PageReader.kt` opens the page once, also from
+the background service, within the limits of PROTOCOL §14.4. The other devices get the title from here.
+
+**Codes and sensitive text on the clipboard.** `runtime/ClipboardSweeper.kt` clears a code when it expires and sensitive text after
+3 minutes, when nothing else was copied since. On Android 10+ Nearclip only sees that with the focus or while instant capture
+listens. Otherwise it clears as soon as one of its windows has the focus. What is due is kept over a restart.
 
 **Security.** The group key is stored wrapped by a non-exportable AES-256-GCM key in the Android Keystore
 (`state.json` contains `"keyProtection":"android-keystore"`). Backups and device transfer exclude app data.

@@ -1,8 +1,10 @@
 package studio.ivlis.nearclip.core.engine
 
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.DeviceRule
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.model.MemberRecord
+import studio.ivlis.nearclip.core.model.RuleItem
 import studio.ivlis.nearclip.core.tailnet.PeerRoute
 import studio.ivlis.nearclip.core.tailnet.TailnetStatus
 
@@ -110,6 +112,12 @@ sealed class EngineEvent {
     data class PeerStatus(val id: String, val battery: Battery?) : EngineEvent()
     /** The recognized text of an image clip was stored, from here or from another device (PROTOCOL §13.4). */
     data class ImageTextStored(val id: String, val text: String) : EngineEvent()
+    /** The folder of a stored clip changed, here or on another device (PROTOCOL §14.3). */
+    data class FolderChanged(val id: String, val name: String) : EngineEvent()
+    /** The title of a link was stored, from here or from another device (PROTOCOL §14.4). */
+    data class TitleStored(val id: String, val title: String) : EngineEvent()
+    /** What the devices of the group get changed, here or on another device (PROTOCOL §14.5): all rules that are kept now. */
+    data class RulesChanged(val rules: List<RuleItem>) : EngineEvent()
     data class MembersChanged(val members: List<MemberRecord>) : EngineEvent()
     data class Left(val reason: String) : EngineEvent()
     data class TooLarge(val kind: String) : EngineEvent()
@@ -153,6 +161,8 @@ data class EngineSnapshot(
     val openPeers: Set<String> = emptySet(),
     /** Battery of the connected members that have one (PROTOCOL §13.3). */
     val batteries: Map<String, Battery> = emptyMap(),
+    /** What the devices of the group get, by device id; without an entry everything (PROTOCOL §14.5). */
+    val rules: Map<String, DeviceRule> = emptyMap(),
 ) {
     val me: MemberRecord? get() = members.firstOrNull { it.id == deviceId }
     val otherMembers: List<MemberRecord> get() = members.filter { it.id != deviceId && !it.removed }

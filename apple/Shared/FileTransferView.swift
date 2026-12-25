@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 #else
+import QuickLook
 import UIKit
 #endif
 
@@ -17,6 +18,9 @@ struct FileTransferView: View {
     @State private var exported: ExportedFile?
     @State private var message: String?
     @State private var confirmingDelete: FileTransfer?
+    #if os(iOS)
+    @State private var preview: URL?
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -79,9 +83,10 @@ struct FileTransferView: View {
         .frame(minWidth: 360, idealWidth: 420, minHeight: 420)
         #else
         .sheet(item: $exported, onDismiss: removeExports) { file in
-            FileExportPicker(url: file.url) { exported = nil }
+            FileExportPicker(url: file.url) { _ in exported = nil }
                 .ignoresSafeArea()
         }
+        .quickLookPreview($preview)
         #endif
     }
 
@@ -101,18 +106,22 @@ struct FileTransferView: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            Text(status(item)).font(.caption).foregroundStyle(.secondary)
+            if let place = item.savedTo {
+                savedLine(item, folder: ReceivedFilesFolder.name(of: URL(fileURLWithPath: place).deletingLastPathComponent()))
+            } else {
+                Text(status(item)).font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 if !item.outgoing && item.status == .offered {
-                    Button("Accept") {
-                        if !model.node.acceptFile(item.id) {
-                            message = String(localized: "Couldn’t accept the file. Check available storage and sync settings.")
-                        }
-                    }
+                    Button(item.waitReason == "wifi" ? "Receive now" : "Accept") { accept(item) }
                     Button("Decline") { model.node.declineOrCancelFile(item.id) }
                 } else if !item.terminal {
+                    if item.waitReason == "wifi" { Button("Receive now") { accept(item) } }
                     Button("Cancel") { model.node.declineOrCancelFile(item.id) }
                 } else {
+                    #if os(macOS)
+                    if item.savedTo != nil { Button("Show in Finder") { show(item) } }
+                    #endif
                     if library {
                         Button("Save as…") { save(item) }.disabled(busy)
                         Button("Delete file", role: .destructive) { confirmingDelete = item }.disabled(busy)
@@ -134,11 +143,50 @@ struct FileTransferView: View {
         .modifier(FileDrag(provider: library ? { dragProvider(item) } : nil))
     }
 
+    private func accept(_ item: FileTransfer) {
+        if !model.node.acceptFile(item.id) { message = String(localized: "Couldn’t accept the file. Check available storage and sync settings.") }
+    }
+
+    /// "Saved to Downloads": the file is in the folder the user chose (DESIGN.md §9.13). A phone opens it from here.
+    @ViewBuilder
+    private func savedLine(_ item: FileTransfer, folder: String) -> some View {
+        #if os(macOS)
+        Text("Saved to \(folder)").font(.caption).foregroundStyle(.secondary)
+        #else
+        Button { show(item) } label: {
+            HStack(spacing: 4) {
+                Text("Saved to \(folder)").multilineTextAlignment(.leading)
+                Image(systemName: "arrow.up.forward").imageScale(.small).accessibilityHidden(true)
+            }
+            .font(.caption)
+        }
+        .buttonStyle(.borderless)
+        .tint(Brand.iris)
+        .accessibilityIdentifier("transfer.open")
+        #endif
+    }
+
+    private func show(_ item: FileTransfer) {
+        Task {
+            guard let url = await model.filesFolder.find(item) else {
+                message = String(localized: "Couldn’t open the file.")
+                return
+            }
+            #if os(macOS)
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            #else
+            preview = url
+            #endif
+        }
+    }
+
     struct OfferedBatch: Identifiable {
         let id: String
         let peer: String
         let count: Int
         let total: Int64
+        /// It comes by itself on another connection (PROTOCOL.md §14.6).
+        let waitsForWifi: Bool
     }
 
     static func offeredBatches(_ items: [FileTransfer]) -> [OfferedBatch] {
@@ -146,7 +194,7 @@ struct FileTransferView: View {
         return Dictionary(grouping: offered, by: { $0.batch! }).compactMap { batch, files in
             guard let first = files.first else { return nil }
             return OfferedBatch(id: batch, peer: first.peer, count: first.batchCount ?? files.count,
-                                total: first.batchTotal ?? files.reduce(0) { $0 + $1.size })
+                                total: first.batchTotal ?? files.reduce(0) { $0 + $1.size }, waitsForWifi: files.allSatisfy { $0.waitReason == "wifi" })
         }.sorted { $0.id < $1.id }
     }
 
@@ -162,8 +210,9 @@ struct FileTransferView: View {
                 Image(systemName: "doc.on.doc")
             }
             .font(.body.weight(.medium))
+            if batch.waitsForWifi { Text("Waiting for Wi-Fi").font(.caption).foregroundStyle(.secondary) }
             HStack {
-                Button("Receive") {
+                Button(batch.waitsForWifi ? "Receive now" : "Receive") {
                     if !model.acceptBatch(batch.id) {
                         message = String(localized: "Couldn’t accept the file. Check available storage and sync settings.")
                     }
@@ -204,6 +253,7 @@ struct FileTransferView: View {
         case "policy": return "Paused by this device’s sync settings"
         case "peer_policy": return "Paused on the other device"
         case "stalled": return "Checking the connection…"
+        case "wifi": return "Waiting for Wi-Fi"
         default: break
         }
         switch item.status {
@@ -280,20 +330,22 @@ struct FileTransferView: View {
 }
 
 #if os(iOS)
-private struct FileExportPicker: UIViewControllerRepresentable {
+/// The system's dialog for where a file goes. `onFinish` tells whether it went anywhere.
+struct FileExportPicker: UIViewControllerRepresentable {
     let url: URL
-    let onFinish: () -> Void
+    var moves = false
+    let onFinish: (Bool) -> Void
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onFinish: () -> Void
-        init(_ onFinish: @escaping () -> Void) { self.onFinish = onFinish }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { onFinish() }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { onFinish() }
+        let onFinish: (Bool) -> Void
+        init(_ onFinish: @escaping (Bool) -> Void) { self.onFinish = onFinish }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { onFinish(!urls.isEmpty) }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { onFinish(false) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(onFinish) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: !moves)
         picker.delegate = context.coordinator
         return picker
     }

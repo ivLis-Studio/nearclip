@@ -52,6 +52,24 @@ Section 13 (1.6):
 * **check** — connected, off, back again, needing pairing again and following a merge.
 * **text-tools** — every CLI gives the results of `spec/text-tools.json`.
 
+Section 14 (1.7):
+
+* **vectors** — every CLI gives the results of `spec/group-rules.json` and `spec/link-titles.json`.
+* **source** — the app a text was copied from arrives as one clean line, but not with codes, sensitive text and snippets, and
+  an edited snippet names the one it replaces and keeps its folder.
+* **folders** — on A - B - C a folder reaches C through B, live and after C was away, the newest change wins, and a clip that
+  is unpinned and pinned again returns to its folder.
+* **titles** — on A - B - C a title reaches C, is one clean line, is never replaced and never sticks to a text that is no link.
+* **rules** — a rule for C reaches every device. C gets only links, live, through B and after it was away, no image is announced
+  to it, what is sent to it by hand arrives, and C still sends everything.
+* **schedule** — what was copied before the hours never reaches C, not even when C comes back during the hours. Snippets do.
+* **reception** — the limits for files on Wi-Fi and mobile data: taken, waiting for Wi-Fi, asking, accepted by hand over mobile
+  data, a copied batch, and a transfer that pauses half way when the Wi-Fi goes.
+* **backup-vectors** — every file of `spec/backup-vectors.json` restores or fails as it should, and old items survive a retention
+  of one day.
+* **backup** — a backup of X restores on Y: twice changes nothing, a deleted item returns under a new id, a wrong password and a
+  folder that does not exist are errors, and only pinned items reach Y's other devices.
+
 ```sh
 python3 tools/interop/run.py                 # auto-detects built CLIs
 python3 tools/interop/run.py --only swift,kotlin

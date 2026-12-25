@@ -16,6 +16,7 @@ import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicLong
@@ -23,31 +24,39 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /** An image transfer being received (PROTOCOL §6.1): chunks are streamed to a temp file and hashed. */
-internal class BlobAssembly(val clip: Clip, val live: Boolean, val file: File) {
-    private val out = BufferedOutputStream(FileOutputStream(file), 256 * 1024)
+internal class BlobAssembly(val clip: Clip, val live: Boolean, private val newFile: () -> File) {
+    /** Both are made for the first chunk: a peer can announce any number of images. */
+    private var target: File? = null
+    private var out: BufferedOutputStream? = null
     private val digest = MessageDigest.getInstance("SHA-256")
+    val file: File get() = checkNotNull(target) { "nothing of this image is here" }
     var next = 0L
         private set
     var received = 0L
         private set
+    /** When the last chunk came. */
+    var updated = 0L
+        private set
     val size: Long = clip.size ?: 0
 
     fun append(data: ByteArray, offset: Int, length: Int) {
+        val out = out ?: BufferedOutputStream(FileOutputStream(newFile().also { target = it }), 256 * 1024).also { this.out = it }
         out.write(data, offset, length)
         digest.update(data, offset, length)
         received += length
         next++
+        updated = System.nanoTime()
     }
 
     /** Closes the file and verifies size and checksum. */
     fun finish(): Boolean {
-        out.close()
+        out?.close()
         return received == size && Hex.encode(digest.digest()) == clip.sha
     }
 
     fun discard() {
-        try { out.close() } catch (_: Exception) {}
-        file.delete()
+        try { out?.close() } catch (_: Exception) {}
+        target?.delete()
     }
 }
 
@@ -75,7 +84,7 @@ internal class MemberSession(
     val handover: Group? = null,
 ) {
     private class Out(val plain: ByteArray, val final: Boolean)
-    private class BlobJob(val clipId: String, val file: File, val size: Long)
+    private class BlobJob(val clipId: String, val size: Long, val file: () -> File, val before: (() -> JsonObject)?)
 
     val sid: Long = counter.incrementAndGet()
     @Volatile var closed = false
@@ -102,6 +111,10 @@ internal class MemberSession(
     var supportsOpen = false
     var supportsStatus = false
     var supportsImageText = false
+    /** PROTOCOL §14.1: folder1, title1, rules1. */
+    var supportsFolders = false
+    var supportsTitles = false
+    var supportsRules = false
     /** The battery level sent last on this session, and when (PROTOCOL §13.3). */
     var batterySent: Battery? = null
     var batterySentAt = 0L
@@ -115,6 +128,8 @@ internal class MemberSession(
     private val wake = lock.newCondition()
     private val control = ArrayDeque<Out>()
     private val blobs = ArrayDeque<BlobJob>()
+    /** The image whose chunks are being written. */
+    private var sending: String? = null
     private var byeQueued = false
     private var started = false
     private var writerThread: Thread? = null
@@ -134,10 +149,18 @@ internal class MemberSession(
 
     fun sendFileChunk(id: String, index: Int, data: ByteArray) = enqueue(Out(Plain.chunk(id, index, data), final = false))
 
-    fun sendBlob(clipId: String, file: File, size: Long) {
+    /**
+     * Queues an image. [message] makes its clip message, which goes out [atOnce] or right before the first chunk, and [file] is asked for
+     * when it is its turn. A new attempt replaces the one that still waits. One that is on its way ends first, and only then the new message
+     * follows: a receiver that is putting it together, and one that has refused it, would take its chunks for those of the new one.
+     */
+    fun sendImage(clipId: String, size: Long, file: () -> File, atOnce: Boolean, message: () -> JsonObject) {
         lock.withLock {
             if (closed || byeQueued) return
-            blobs.addLast(BlobJob(clipId, file, size))
+            blobs.removeAll { it.clipId == clipId }
+            val ahead = atOnce && sending != clipId
+            if (ahead) control.addLast(Out(Plain.json(message()), final = false))
+            blobs.addLast(BlobJob(clipId, size, file, message.takeUnless { ahead }))
             wake.signalAll()
         }
     }
@@ -181,7 +204,7 @@ internal class MemberSession(
     }
 
     private inner class Cursor(val job: BlobJob) {
-        private val input = FileInputStream(job.file)
+        private val input = FileInputStream(job.file())
         private val buffer = ByteArray(Plain.CHUNK_SIZE)
         private var index = 0
         private var sent = 0L
@@ -214,10 +237,11 @@ internal class MemberSession(
                 var item: Out? = null
                 var job: BlobJob? = null
                 lock.withLock {
+                    if (cursor == null) sending = null
                     while (!closed && control.isEmpty() && cursor == null && blobs.isEmpty()) wake.await()
                     if (closed) return
                     item = control.pollFirst()
-                    if (item == null && cursor == null) job = blobs.pollFirst()
+                    if (item == null && cursor == null) job = blobs.pollFirst()?.also { sending = it.clipId }
                 }
                 val out = item
                 val nextJob = job
@@ -227,6 +251,7 @@ internal class MemberSession(
                     if (out.final) return
                 } else if (nextJob != null) {
                     cursor = try { Cursor(nextJob) } catch (e: Exception) { null }
+                    if (cursor != null) nextJob.before?.let { writePlain(Plain.json(it())) }
                 } else if (cur != null) {
                     val more = try { cur.writeNext() } catch (e: EOFException) { false }
                     if (!more) {
@@ -265,11 +290,8 @@ internal class MemberSession(
                         }
                         val expect = engine.onSessionMessage(this, obj) ?: continue
                         when {
-                            assemblies.containsKey(expect.clip.id) -> expect.discard() // the first one keeps going
-                            assemblies.size >= MAX_PARALLEL_BLOBS -> {
-                                expect.discard()
-                                engine.onBlobDropped(this, expect.clip.id, "corrupt")
-                            }
+                            assemblies.containsKey(expect.clip.id) -> Unit // the first one keeps going
+                            assemblies.size >= MAX_ANNOUNCED -> engine.onBlobDropped(this, expect.clip.id, "corrupt")
                             else -> assemblies[expect.clip.id] = expect
                         }
                     }
@@ -292,6 +314,8 @@ internal class MemberSession(
         val index = readU32(p, 37)
         val asm = assemblies[clipId] ?: run { engine.onFileChunk(this, clipId, index, p); return }
         val length = p.size - Plain.CHUNK_HEADER
+        // The rest of an attempt that was refused here (PROTOCOL §12.3). The one that counts starts from the beginning.
+        if (asm.next == 0L && index > 0) return
         if (index != asm.next || asm.received + length > asm.size || length > Plain.CHUNK_SIZE) {
             assemblies.remove(clipId)
             asm.discard()
@@ -299,7 +323,16 @@ internal class MemberSession(
             engine.onBlobDropped(this, clipId, "corrupt")
             return
         }
-        asm.append(p, Plain.CHUNK_HEADER, length)
+        if (asm.next == 0L) makeRoom()
+        try {
+            asm.append(p, Plain.CHUNK_HEADER, length)
+        } catch (e: IOException) {
+            assemblies.remove(clipId)
+            asm.discard()
+            engine.log("cannot receive image: ${e.message}")
+            engine.onBlobDropped(this, clipId, "corrupt")
+            return
+        }
         if (asm.live) engine.onBlobProgress(this, clipId, asm.received)
         if (asm.received == asm.size) {
             assemblies.remove(clipId)
@@ -313,8 +346,20 @@ internal class MemberSession(
         }
     }
 
+    /** For one more image, the one that waits longest for its next chunk is given up. A device sends one image after the other. */
+    private fun makeRoom() {
+        val begun = assemblies.values.filter { it.next > 0 }
+        if (begun.size < MAX_AT_ONCE) return
+        val oldest = begun.minBy { it.updated }
+        assemblies.remove(oldest.clip.id)
+        oldest.discard()
+        engine.onBlobDropped(this, oldest.clip.id, "corrupt")
+    }
+
     companion object {
         private val counter = AtomicLong()
-        private const val MAX_PARALLEL_BLOBS = 16
+        /** Images a peer can have announced with their clips: more than it is asked for at once. */
+        private const val MAX_ANNOUNCED = 1000
+        private const val MAX_AT_ONCE = 8
     }
 }

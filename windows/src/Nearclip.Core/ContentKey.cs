@@ -17,15 +17,7 @@ public static class ContentKey
     public static string NormalizeText(string text)
     {
         var s = text.Contains('\r') ? text.Replace("\r\n", "\n").Replace('\r', '\n') : text;
-        try
-        {
-            if (!s.IsNormalized(NormalizationForm.FormC)) s = s.Normalize(NormalizationForm.FormC);
-        }
-        catch (ArgumentException)
-        {
-            // Ill-formed UTF-16 (a lone surrogate) cannot be normalized: compare it as it is.
-        }
-        return s.TrimEnd(' ', '\t', '\n', '\f', '\v');
+        return Utf8.Compose(s).TrimEnd(' ', '\t', '\n', '\f', '\v');
     }
 
     public static string Text(string text) => "t:" + Hex.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(NormalizeText(text))));

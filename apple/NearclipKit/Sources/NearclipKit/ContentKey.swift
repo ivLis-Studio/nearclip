@@ -30,7 +30,7 @@ public enum ContentKey {
             afterCR = false
             lines.append(u)
         }
-        var scalars = String(lines).precomposedStringWithCanonicalMapping.unicodeScalars
+        var scalars = String(lines).composed.unicodeScalars
         while let last = scalars.last, trailing.contains(last) { scalars.removeLast() }
         return String(scalars)
     }

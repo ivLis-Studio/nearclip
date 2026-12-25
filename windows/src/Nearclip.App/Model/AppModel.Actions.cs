@@ -35,7 +35,7 @@ internal sealed partial class AppModel
 
     void SetClipboard(string? id, ReplacedClip? replaced = null)
     {
-        _onClipboard = id;
+        _onClipboard = IsCollecting ? null : id;
         if (replaced == Replaced) return;
         Replaced = replaced;
         _replacedTimer.Stop();
@@ -69,16 +69,52 @@ internal sealed partial class AppModel
         return false;
     }
 
+    /// <summary>Pasting in order (DESIGN.md §9.1). While a list is open, what is copied in Nearclip goes into it like any other copy.</summary>
+    public PasteInOrder? InOrder { get; set; }
+
+    bool IsCollecting => InOrder?.IsCollecting == true;
+
+    /// <summary>A list for pasting in order takes the clipboard over. Returns the history item that is on it, as far as that is
+    /// known.</summary>
+    public string? HandOverClipboard()
+    {
+        var id = _onClipboard;
+        SetClipboard(null);
+        return id;
+    }
+
+    /// <summary>What was on the clipboard before the list comes back. False when it is gone. Codes and sensitive text, which would have
+    /// been cleared meanwhile, count as gone.</summary>
+    public async Task<bool> PutBackAsync(string? id) =>
+        History.Find(c => c.Id == id) is { } earlier && !_deleting.Contains(earlier.Id) && !earlier.Clip.IsCode &&
+        !(earlier.Clip.IsSensitive && Settings.ClearSensitive) && await PutAsync(earlier, pastList: true);
+
     /// <summary>Writes a clip of the history to this PC's clipboard only, even when the same text is there.</summary>
-    async Task<bool> PutAsync(StoredClip sc)
+    /// <param name="pastList">On the clipboard itself, although a list for pasting in order may be open.</param>
+    public async Task<bool> PutAsync(StoredClip sc, bool pastList = false)
     {
         if (sc.IsExpired(Clock.NowMs())) return false;
         var blob = sc.Clip.IsImage ? _node.ReadBlob(sc.Id) : null;
         if (sc.Clip.IsImage && blob is null) return false;
-        var written = WriteClipboard is { } write && await write(Filled(sc.Clip), blob, true);
+        var written = await WriteAsync(Filled(sc.Clip), blob, pastList);
         _node.NoteClipboardWritten();
         if (written) SetClipboard(sc.Id);
         return written;
+    }
+
+    async Task<bool> WriteAsync(Clip clip, byte[]? blob, bool pastList = false)
+    {
+        if (!pastList && InOrder is { IsCollecting: true } list) return await list.WriteAsync(clip, blob);
+        return WriteClipboard is { } write && await write(clip, blob, true);
+    }
+
+    /// <summary>Text that was found in an image, on this PC's clipboard only and marked as Nearclip's own, so that it is not sent.</summary>
+    async Task<bool> CopyHereAsync(string text)
+    {
+        var sensitive = Settings.DetectSensitive ? SensitiveText.Detect(text) : null;
+        if (!await WriteAsync(new Clip(Ids.New(), Clock.NowMs(), DeviceId, "text", Text: text, Sensitive: sensitive), null)) return false;
+        _node.NoteClipboardWritten();
+        return true;
     }
 
     // ------------------------------------------------------------------ ways to copy
@@ -93,6 +129,9 @@ internal sealed partial class AppModel
 
     /// <summary>Writes a history item to this PC's clipboard.</summary>
     public Task CopyAsync(ClipItem item) => PutAsync(item.Clip);
+
+    /// <summary>The pinned item with this clip, for its shortcut (DESIGN.md §9.2).</summary>
+    public StoredClip? FindPinned(string id) => History.Find(c => c.Id == id && c.Pinned && !_deleting.Contains(id));
 
     /// <summary>"Copy" on a code offer: to this PC's clipboard only.</summary>
     public Task CopyCodeAsync(StoredClip sc) => PutAsync(sc);
@@ -112,10 +151,10 @@ internal sealed partial class AppModel
     public async Task<bool> CopyTogetherAsync(IReadOnlyList<ClipItem> items)
     {
         var clips = items.Where(i => i.Clip.Clip.IsText).Select(i => Filled(i.Clip.Clip)).ToList();
-        if (clips.Count == 0 || WriteClipboard is not { } write) return false;
+        if (clips.Count == 0) return false;
         var text = string.Join("\r\n", clips.Select(c => c.Text));
         var sensitive = clips.Select(c => c.Sensitive).FirstOrDefault(s => s is { Length: > 0 });
-        if (!await write(new Clip(Ids.New(), Clock.NowMs(), DeviceId, "text", Text: text, Sensitive: sensitive), null, true)) return false;
+        if (!await WriteAsync(new Clip(Ids.New(), Clock.NowMs(), DeviceId, "text", Text: text, Sensitive: sensitive), null)) return false;
         _node.NoteClipboardWritten();
         Show(Loc.F("CopiedTogether", clips.Count) + (clips.Count < items.Count ? " · " + Loc.S("ImagesLeftOut") : ""), NoticeTone.Success);
         LocalCopy(new CopiedContent.Text(text, ContentKey.Text(text)));
@@ -124,8 +163,6 @@ internal sealed partial class AppModel
 
     /// <summary>Codes and hidden sensitive text cannot be selected (DESIGN.md §8.2).</summary>
     public bool CanSelect(ClipItem item) => !item.Clip.Clip.IsCode && !IsMasked(item);
-
-    public void Delete(IEnumerable<ClipItem> items) => _node.Delete(items.SelectMany(i => i.Ids).ToList());
 
     /// <summary>The text to show as a QR code: short enough for one, and nothing sensitive.</summary>
     public string? QrText(ClipItem item) =>

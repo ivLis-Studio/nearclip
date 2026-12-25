@@ -22,6 +22,29 @@ internal static class ClipMenu
         return menu;
     }
 
+    /// <summary>The menu of a folder (DESIGN.md §9.5).</summary>
+    public static MenuFlyout For(FolderRow folder)
+    {
+        var delete = Entry(Loc.S("FolderDelete"), "\uE74D", () => Model.RemoveFolder(folder.Name), "Delete");
+        ToolTipService.SetToolTip(delete, Loc.S("FolderDeleteInfo"));
+        return new MenuFlyout { Items = { Entry(Loc.S("FolderRename"), "\uE8AC", () => Host.Flyout?.RenameFolder(folder.Name), "F2"), delete } };
+    }
+
+    /// <summary>Where these items can go: out of their folder, into another one or into a new one.</summary>
+    public static IEnumerable<MenuFlyoutItemBase> Folders(IReadOnlyList<ClipItem> items)
+    {
+        MenuFlyoutItem Choice(string text, string folder)
+        {
+            var choice = new ToggleMenuFlyoutItem { Text = text, IsChecked = items.All(i => i.Pinned && i.Folder == folder) };
+            choice.Click += (_, _) => Model.MoveTo(items, folder);
+            return choice;
+        }
+        yield return Choice(Loc.S("FolderNone"), "");
+        foreach (var folder in Model.Folders) yield return Choice(folder, folder);
+        yield return new MenuFlyoutSeparator();
+        yield return Entry(Loc.S("FolderNew"), "\uE710", () => Host.Flyout?.NewFolder(items));
+    }
+
     static MenuFlyoutItem Entry(string text, string glyph, Action click, string shortcut = "")
     {
         var entry = new MenuFlyoutItem { Text = text, KeyboardAcceleratorTextOverride = shortcut };
@@ -30,7 +53,7 @@ internal static class ClipMenu
         return entry;
     }
 
-    static MenuFlyoutSubItem Submenu(string text, string glyph, IEnumerable<MenuFlyoutItem> entries)
+    static MenuFlyoutSubItem Submenu(string text, string glyph, IEnumerable<MenuFlyoutItemBase> entries)
     {
         var menu = new MenuFlyoutSubItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
         foreach (var entry in entries) menu.Items.Add(entry);
@@ -41,6 +64,7 @@ internal static class ClipMenu
     {
         var clip = item.Clip.Clip;
         yield return Entry(Loc.S("Copy"), "\uE8C8", () => Host.Flyout?.CopyItem(item));
+        yield return Entry(Loc.S("ViewLarge"), "\uE740", () => Host.Flyout?.ViewLarge(item), "Space");
         if (clip.HasFormats)
             yield return Entry(Loc.S("CopyPlain"), "\uE8D2", () => Host.Flyout?.CopyItem(item, () => Model.CopyPlainAsync(item)), "Shift+Enter");
         if (item.Link is not null && TextTools.CleanLink(item.Text) is { } clean)
@@ -51,6 +75,12 @@ internal static class ClipMenu
         if (item.Kind == ClipKind.Image && !item.Clip.LocalOnly)
             // Recognizes the text on this PC and copies it here only (DESIGN.md §7.1).
             yield return Entry(Loc.S("CopyText"), "\uE8D2", () => _ = Model.CopyTextAsync(item));
+        if (Model.QrCodes.ContentOf(item.Clip) is { } code)
+        {
+            yield return Entry(Loc.S("QrCopy"), "\uED14", () => _ = Model.CopyQrCodeAsync(code));
+            if (GroupRules.IsLink(code) && Format.Link(code) is { } page)
+                yield return Entry(Loc.F("QrOpen", page.Host), "\uE8A7", () => Host.OpenUrl(page));
+        }
         if (item.IsSensitive)
         {
             var masked = Model.IsMasked(item);
@@ -78,6 +108,15 @@ internal static class ClipMenu
                 yield return Entry(Loc.F("Clip_RetryTo", Model.DeviceNameOf(peer)), "", () => Model.RetryClip(sent));
         if (item.CanPin || item.Pinned)
             yield return Entry(Loc.S(item.Pinned ? "Unpin" : "Pin"), item.Pinned ? "\uE77A" : "\uE718", () => Model.TogglePin(item), "Ctrl+P");
+        if (item.Pinned)
+        {
+            // Folders and shortcuts are for pinned items (DESIGN.md §9.2, §9.5).
+            yield return Submenu(Loc.S("FolderMove"), "\uE8DE", Folders(new[] { item }));
+            var keys = Host.Shortcuts.For(item);
+            yield return Entry(Loc.S(keys is null ? "ShortcutSet" : "ShortcutChange"), "\uE765", () => Host.Flyout?.SetShortcut(item), keys?.Short ?? "");
+            if (keys is not null)
+                yield return Entry(Loc.S("ShortcutRemove"), "", () => Host.Flyout?.RemoveShortcut(item));
+        }
         if (Model.CanSelect(item))
             yield return Entry(Loc.S("Select"), "\uE762", () => Host.Flyout?.Pick(item));
         yield return new MenuFlyoutSeparator();

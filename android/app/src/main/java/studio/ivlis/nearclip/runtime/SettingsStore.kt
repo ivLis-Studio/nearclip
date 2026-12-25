@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** User settings (DESIGN §4.6). Retention: 1, 7, 30 days or 0 = forever. */
+/** User settings (DESIGN §4.6). Retention: 1, 7, 30 days or 0 = forever, for text with links and for images (§9.10). */
 data class AppSettings(
     val paused: Boolean = false,
     /** When a pause for a while ends by itself (wall clock), 0 for a pause until it is turned off (DESIGN §8.4). */
@@ -17,6 +17,7 @@ data class AppSettings(
     val copyNewestOnOpen: Boolean = true,
     val stayConnected: Boolean = true,
     val retentionDays: Int = 30,
+    val retentionImageDays: Int = 30,
     val onboardingDone: Boolean = false,
     /** Remote connection through the embedded Tailscale node (DESIGN §4.7). */
     val remoteEnabled: Boolean = false,
@@ -43,7 +44,22 @@ data class AppSettings(
     val hideCapture: Boolean = false,
     /** "Search text in images" (DESIGN §8.6, PROTOCOL §13.4). */
     val searchImages: Boolean = true,
+    /** "Show titles of links" (DESIGN §9.7, PROTOCOL §14.4). */
+    val linkTitles: Boolean = false,
+    /** "Languages in images" (DESIGN §9.17), null until the user chooses; see [OcrLanguage.chosen]. */
+    val ocrLanguages: Set<OcrLanguage>? = null,
+    /** "Clear them from the clipboard too" (DESIGN §9.18). Nothing is cleared while sensitive info is not detected. */
+    val clearSensitive: Boolean = true,
+    /** Folders of pinned items that are folded up on this device (DESIGN §9.5). */
+    val closedFolders: Set<String> = emptySet(),
+    /** The largest files taken without asking on Wi-Fi and over mobile data, 0 for none and null for any size (DESIGN §9.14). */
+    val receiveWifi: Long? = 30_000_000,
+    val receiveMobile: Long? = 10_000_000,
+    /** Where received files go, null for Nearclip's own storage (DESIGN §9.13). */
+    val filesFolder: FilesFolder? = null,
 ) {
+    val clearsSensitive: Boolean get() = detectSensitive && clearSensitive
+
     /** A pause for a while is over at its time, and also when the clock was turned back so that it would last longer than chosen. */
     fun pauseIsOver(now: Long): Boolean = paused && pausedUntil > 0 && (now >= pausedUntil || pausedUntil - now > LONGEST_PAUSE_MS)
 
@@ -67,6 +83,8 @@ class SettingsStore(context: Context) {
         copyNewestOnOpen = prefs.getBoolean(COPY_NEWEST, true),
         stayConnected = prefs.getBoolean(STAY_CONNECTED, true),
         retentionDays = prefs.getInt(RETENTION, 30),
+        // Until 1.6 there was one setting for both.
+        retentionImageDays = prefs.getInt(RETENTION_IMAGES, prefs.getInt(RETENTION, 30)),
         onboardingDone = prefs.getBoolean(ONBOARDED, false),
         remoteEnabled = prefs.getBoolean(REMOTE, false),
         instantCapture = prefs.getBoolean(INSTANT_CAPTURE, false),
@@ -81,6 +99,13 @@ class SettingsStore(context: Context) {
         cleanLinks = prefs.getBoolean(CLEAN_LINKS, false),
         hideCapture = prefs.getBoolean(HIDE_CAPTURE, false),
         searchImages = prefs.getBoolean(SEARCH_IMAGES, true),
+        linkTitles = prefs.getBoolean(LINK_TITLES, false),
+        ocrLanguages = prefs.getStringSet(OCR_LANGUAGES, null)?.let(OcrLanguage::ofModels)?.ifEmpty { null },
+        clearSensitive = prefs.getBoolean(CLEAR_SENSITIVE, true),
+        closedFolders = prefs.getStringSet(CLOSED_FOLDERS, null)?.toSet().orEmpty(),
+        receiveWifi = prefs.getLong(RECEIVE_WIFI, 30_000_000).takeIf { it >= 0 },
+        receiveMobile = prefs.getLong(RECEIVE_MOBILE, 10_000_000).takeIf { it >= 0 },
+        filesFolder = prefs.getString(FILES_FOLDER, null)?.let { FilesFolder(it, prefs.getString(FILES_FOLDER_NAME, null).orEmpty(), prefs.getLong(FILES_FOLDER_SINCE, 0)) },
     )
 
     @Synchronized
@@ -95,6 +120,7 @@ class SettingsStore(context: Context) {
             putBoolean(COPY_NEWEST, next.copyNewestOnOpen)
             putBoolean(STAY_CONNECTED, next.stayConnected)
             putInt(RETENTION, next.retentionDays)
+            putInt(RETENTION_IMAGES, next.retentionImageDays)
             putBoolean(ONBOARDED, next.onboardingDone)
             putBoolean(REMOTE, next.remoteEnabled)
             putBoolean(INSTANT_CAPTURE, next.instantCapture)
@@ -109,6 +135,15 @@ class SettingsStore(context: Context) {
             putBoolean(CLEAN_LINKS, next.cleanLinks)
             putBoolean(HIDE_CAPTURE, next.hideCapture)
             putBoolean(SEARCH_IMAGES, next.searchImages)
+            putBoolean(LINK_TITLES, next.linkTitles)
+            putStringSet(OCR_LANGUAGES, next.ocrLanguages?.map { it.model }?.toSet())
+            putBoolean(CLEAR_SENSITIVE, next.clearSensitive)
+            putStringSet(CLOSED_FOLDERS, next.closedFolders)
+            putLong(RECEIVE_WIFI, next.receiveWifi ?: ANY_SIZE)
+            putLong(RECEIVE_MOBILE, next.receiveMobile ?: ANY_SIZE)
+            putString(FILES_FOLDER, next.filesFolder?.uri)
+            putString(FILES_FOLDER_NAME, next.filesFolder?.name)
+            putLong(FILES_FOLDER_SINCE, next.filesFolder?.since ?: 0)
         }
         _state.value = next
     }
@@ -128,7 +163,29 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(CODES_HIDDEN_NOTIFIED, false)
         set(v) = prefs.edit { putBoolean(CODES_HIDDEN_NOTIFIED, v) }
 
+    /** The code or sensitive text ClipboardSweeper still has to clear (PROTOCOL §14.8). */
+    var clipboardSecret: String?
+        get() = prefs.getString(CLIPBOARD_SECRET, null)
+        set(v) = prefs.edit { putString(CLIPBOARD_SECRET, v) }
+
+    /** The languages the images without text were read in (DESIGN §9.17); null when it was before 1.7, which finds more. */
+    var languagesRead: Set<OcrLanguage>?
+        get() = prefs.getStringSet(LANGUAGES_READ, null)?.let(OcrLanguage::ofModels)
+        set(v) = prefs.edit { putStringSet(LANGUAGES_READ, v?.map { it.model }?.toSet()) }
+
+    /** The document ReceivedFiles is writing (DESIGN §9.13): what is left of it is deleted when Nearclip ended before it was complete. */
+    var unfinishedFile: String?
+        get() = prefs.getString(UNFINISHED_FILE, null)
+        set(v) = prefs.edit(commit = true) { putString(UNFINISHED_FILE, v) }
+
+    /** The backup being written (DESIGN §9.11), for the same reason. */
+    var unfinishedBackup: String?
+        get() = prefs.getString(UNFINISHED_BACKUP, null)
+        set(v) = prefs.edit(commit = true) { putString(UNFINISHED_BACKUP, v) }
+
     private companion object {
+        /** Stands for null, which preferences cannot keep. */
+        const val ANY_SIZE = -1L
         const val PAUSED = "paused"
         const val PAUSED_UNTIL = "pausedUntil"
         const val AUTO_APPLY = "autoApply"
@@ -137,6 +194,7 @@ class SettingsStore(context: Context) {
         const val COPY_NEWEST = "copyNewestOnOpen"
         const val STAY_CONNECTED = "stayConnected"
         const val RETENTION = "retentionDays"
+        const val RETENTION_IMAGES = "retentionImageDays"
         const val ONBOARDED = "onboardingDone"
         const val REMOTE = "remoteEnabled"
         const val INSTANT_CAPTURE = "instantCapture"
@@ -152,6 +210,19 @@ class SettingsStore(context: Context) {
         const val CLEAN_LINKS = "cleanLinks"
         const val HIDE_CAPTURE = "hideCapture"
         const val SEARCH_IMAGES = "searchImages"
+        const val LINK_TITLES = "linkTitles"
+        const val OCR_LANGUAGES = "ocrLanguages"
+        const val LANGUAGES_READ = "languagesRead"
+        const val CLEAR_SENSITIVE = "clearSensitive"
+        const val CLOSED_FOLDERS = "closedFolders"
+        const val RECEIVE_WIFI = "receiveWifi"
+        const val RECEIVE_MOBILE = "receiveMobile"
+        const val FILES_FOLDER = "filesFolder"
+        const val FILES_FOLDER_NAME = "filesFolderName"
+        const val FILES_FOLDER_SINCE = "filesFolderSince"
+        const val UNFINISHED_FILE = "unfinishedFile"
+        const val UNFINISHED_BACKUP = "unfinishedBackup"
+        const val CLIPBOARD_SECRET = "clipboardSecret"
         const val CLIPBOARD_STAMP = "clipboardStamp"
         const val APPLIED_TS = "clipboardOrderingTs"
     }

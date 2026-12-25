@@ -325,6 +325,63 @@ final class HistorySyncTests: PeerTestCase {
         XCTAssertNil(code.clip.rtf)
     }
 
+    /// The pieces of an image that was refused are still on their way when the sender tries again.
+    func testWhatIsLeftOfARefusedAttemptDoesNotSpoilTheNextOne() throws {
+        let a = try peer("Mac"), b = try peer("Phone")
+        pair(a, b)
+        let data = NCCrypto.random(2 * Wire.chunkSize + 500)
+        let image = Clip(id: newNearclipId(), ts: nowMs(), src: a.node.deviceId, kind: "image", mime: "image/png", size: data.count, sha: Hex.encode(NCCrypto.sha256(data)),
+                         recipients: [b.node.deviceId], receipt: true)
+        func pieces(_ range: Range<Int>) {
+            a.node.queue.sync {
+                for i in range { a.node.online[b.node.deviceId]?.sendChunk(clipId: image.id, index: UInt32(i), data: data.dropFirst(i * Wire.chunkSize).prefix(Wire.chunkSize)) }
+            }
+        }
+        b.node.setSyncImages(false)
+        b.node.queue.sync {}
+        send(ClipMsg(live: true, clip: image, ageMs: 0), from: a, to: b)
+        pieces(0..<1)
+        try settle(a, b)
+        b.node.setSyncImages(true)
+        b.node.queue.sync {}
+        send(ClipMsg(live: true, clip: image, ageMs: 0), from: a, to: b)
+        pieces(1..<3)
+        pieces(0..<3)
+        _ = arrived(b, image.id, "the image")
+        XCTAssertEqual(b.node.blobData(for: image.id), data)
+    }
+
+    /// An inventory lists up to 700 clips, and one request gets up to 500.
+    func testANewDeviceGetsEverythingThatIsListed() throws {
+        let a = try peer("Mac"), b = try peer("Phone")
+        let snippets = try (0..<450).map { try XCTUnwrap(a.node.saveSnippet("snippet \($0)")).id }, texts = try (0..<200).map { try XCTUnwrap(a.node.sendText("text \($0)")).id }
+        pair(a, b)
+        b.waitUntil("all of them", timeout: 30) { Set(b.node.snapshot().history.map(\.id)) == Set(snippets + texts) }
+        // The other apps ask for all of them in one request.
+        b.node.queue.sync { for id in snippets + texts { b.node.store.remove(id) } }
+        send(WantMsg(ids: snippets + texts), from: b, to: a)
+        b.waitUntil("all of them again", timeout: 30) { Set(b.node.snapshot().history.map(\.id)) == Set(snippets + texts) }
+    }
+
+    /// A device that was away asks for everything at once. The pictures are not all taken into memory for that.
+    func testManyPicturesGoOneAfterAnother() throws {
+        let a = try peer("Mac"), b = try peer("Phone")
+        pair(a, b)
+        b.goOffline(from: a)
+        let size = 1_500_000, ids = try (0..<30).map { _ in try XCTUnwrap(a.node.sendImage(NCCrypto.random(size), mime: "image/png")).id }
+        let text = try XCTUnwrap(a.node.sendText("the newest")).id
+        let most = Received<Int>(), done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            while done.wait(timeout: .now() + 0.002) == .timedOut { most.add(a.node.queue.sync { a.node.online[b.node.deviceId]?.conn.pendingBytes ?? 0 }) }
+        }
+        b.comeBack(to: a)
+        b.waitUntil("all of them", timeout: 60) { (ids + [text]).allSatisfy { b.clip($0) != nil } }
+        done.signal()
+        XCTAssertEqual(ids.filter { b.node.blobData(for: $0) == a.node.blobData(for: $0) }.count, ids.count)
+        XCTAssertLessThan(most.all.max() ?? 0, NearclipNode.maxPendingBytes + size + 100_000)
+        a.waitUntil("nothing left to send") { !a.node.hasPendingTransferWork }
+    }
+
     func testMalformedOrOversizedFieldsAreIgnoredAndTheClipKept() throws {
         let json = #"{"id":"3f2b8c1e-9a4d-4c47-b0d2-6c1f5e8a9b10","ts":1,"src":"3f2b8c1e-9a4d-4c47-b0d2-6c1f5e8a9b11","kind":"text","text":"x","html":["no"],"rtf":5,"sensitive":true,"snippet":"yes"}"#
         var clip = try JSONDecoder().decode(Clip.self, from: Data(json.utf8))

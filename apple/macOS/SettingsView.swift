@@ -30,7 +30,7 @@ struct SettingsView: View {
                 case .general: GeneralSettings(model: model, windows: windows)
                 case .devices: DevicesSettings(model: model, windows: windows)
                 case .privacy: PrivacySettings(model: model)
-                case .history: HistorySettings(model: model)
+                case .history: HistorySettings(model: model, nav: nav)
                 case .about: AboutSettings()
                 }
             }
@@ -71,15 +71,28 @@ private struct GeneralSettings: View {
                 CopiedFilesToggles(model: model)
                 LinkAndPhotoToggles(model: model)
             }
+            ReceiveSettings(model: model)
             if model.remoteAvailable { RemoteSection(model: model) }
             Section("Mac") {
                 Toggle("Open at login", isOn: Binding(get: { opensAtLogin }, set: { on in
                     if MacSystem.setOpensAtLogin(on) { opensAtLogin = on } else { loginError = true }
                 }))
                 LabeledContent("Show history") {
-                    ShortcutRecorder(keyCode: $settings.hotKeyCode, modifiers: $settings.hotKeyModifiers) {
-                        windows.onShortcutChange?()
-                    }
+                    ShortcutRecorder(shortcuts: windows.shortcuts, owner: .history)
+                }
+                LabeledContent {
+                    ShortcutRecorder(shortcuts: windows.shortcuts, owner: .queue, isOptional: true)
+                } label: {
+                    Text("Shortcut for pasting in order")
+                    Text("Press it, copy several things, then paste as usual. Each paste takes the next one.")
+                }
+                // macOS only offers a share extension after the user turned it on (DESIGN.md §9.15).
+                LabeledContent {
+                    Button("Open System Settings") { MacSystem.openShareExtensions() }
+                        .accessibilityIdentifier("settings.shareMenu")
+                } label: {
+                    Text("Share menu")
+                    Text("Turn on Nearclip there once, then you can send from any app.")
                 }
                 Toggle("Show a notification when a clip arrives", isOn: $settings.showToasts)
                 #if !APPSTORE
@@ -219,6 +232,7 @@ struct DeviceRow: View {
                 }
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
+                RuleSummary(model: model, device: member)
             }
             Spacer()
             if !isSelf {
@@ -237,13 +251,22 @@ private struct DevicesSettings: View {
     let windows: WindowManager
     @State private var confirmRemove: MemberRecord?
     @State private var syncMember: MemberRecord?
+    @State private var showsOwnRule = false
     @State private var confirmLeave = false
     @State private var checking = false
 
     var body: some View {
         Form {
             Section("This Mac") {
-                if let me = model.me { DeviceRow(model: model, member: me, isSelf: true) }
+                if let me = model.me {
+                    HStack {
+                        DeviceRow(model: model, member: me, isSelf: true)
+                        Button { showsOwnRule = true } label: { Image(systemName: "slider.horizontal.3") }
+                            .help(Text("What this device gets"))
+                            .accessibilityLabel(Text("What this device gets"))
+                            .accessibilityIdentifier("devices.ownRule")
+                    }
+                }
                 LabeledContent("Address") {
                     Text(verbatim: model.addresses.first.map { "\($0) · \(model.port)" } ?? "—")
                         .textSelection(.enabled)
@@ -332,6 +355,7 @@ private struct DevicesSettings: View {
         }
         .formStyle(.grouped)
         .sheet(item: $syncMember) { DeviceSyncSettings(model: model, member: $0) }
+        .sheet(isPresented: $showsOwnRule) { OwnRuleSettings(model: model) }
         .sheet(isPresented: $checking) {
             ConnectionCheckView(model: model, openSettings: { MacSystem.openPrivacyPane("Privacy_LocalNetwork") },
                                 pairAgain: { windows.showAddDevice() })
@@ -499,17 +523,13 @@ struct AppIconView: View {
 
 private struct HistorySettings: View {
     let model: AppModel
+    @Bindable var nav: SettingsNavigation
     @State private var confirmClear = false
 
     var body: some View {
         Form {
             Section {
-                Picker("Keep history for", selection: Binding(get: { model.settings.retentionDays }, set: { model.setRetention($0) })) {
-                    Text("1 day").tag(1)
-                    Text("7 days").tag(7)
-                    Text("30 days").tag(30)
-                    Text("Forever").tag(0)
-                }
+                RetentionPickers(model: model)
                 LabeledContent("Clips") {
                     Text(verbatim: "\(model.items.count)").foregroundStyle(.secondary)
                 }
@@ -519,8 +539,12 @@ private struct HistorySettings: View {
             } footer: {
                 Text("Pinned clips are kept until you unpin them. History keeps at most 1,000 clips.").foregroundStyle(.secondary)
             }
-            Section { ImageSearchToggle(model: model) }
+            Section {
+                ImageSearchToggle(model: model)
+                LinkTitleAndAppToggles(model: model)
+            }
             StorageSection(model: model)
+            BackupSettings(model: model)
             Section {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -536,6 +560,7 @@ private struct HistorySettings: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(item: $nav.restoring) { RestoreSheet(model: model, source: $0) }
         .alert("Clear history on all devices?", isPresented: $confirmClear) {
             Button("Clear", role: .destructive) { model.clearHistory() }
             Button("Cancel", role: .cancel) {}

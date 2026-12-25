@@ -12,6 +12,7 @@ import android.util.LruCache
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 
 object ImageTools {
@@ -71,12 +72,35 @@ object ImageTools {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
-    /** Pixel size of an image file without decoding it. */
+    /** Pixel size of an image file without decoding it, as it is seen. */
     fun bounds(file: File): Pair<Int, Int>? {
         if (!file.isFile) return null
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, o)
-        return if (o.outWidth > 0 && o.outHeight > 0) o.outWidth to o.outHeight else null
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null
+        return if (PhotoOrientation.swapsSides(orientation(file))) o.outHeight to o.outWidth else o.outWidth to o.outHeight
+    }
+
+    /** How the photo in [file] has to be turned. */
+    fun orientation(file: File): Int = try {
+        val head = ByteArray(PhotoOrientation.HEAD_BYTES)
+        PhotoOrientation.of(head.copyOf(file.inputStream().use { it.read(head) }.coerceAtLeast(0)))
+    } catch (_: IOException) {
+        PhotoOrientation.UPRIGHT
+    }
+
+    /** A picture as it was decoded, turned the way it is seen. */
+    fun upright(bitmap: Bitmap, orientation: Int): Bitmap =
+        if (orientation == PhotoOrientation.UPRIGHT) bitmap
+        else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, PhotoOrientation.matrix(orientation, bitmap.width, bitmap.height), true)
+
+    /** The picture as it is seen, halved until neither side is longer than [maxSide]; null when it cannot be read. */
+    fun decode(file: File, maxSide: Int, config: Bitmap.Config = Bitmap.Config.ARGB_8888): Bitmap? {
+        val (width, height) = bounds(file) ?: return null
+        var sample = 1
+        while (maxOf(width, height) / sample > maxSide) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = config }
+        return BitmapFactory.decodeFile(file.path, options)?.let { upright(it, orientation(file)) }
     }
 
     /** A downsampled bitmap no larger than [maxPx] on its longer side (cached). */
@@ -89,7 +113,7 @@ object ImageTools {
         if (bounds.outWidth <= 0) return null
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
-        val bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        val bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.let { upright(it, orientation(file)) } ?: return null
         cache.put(key, bmp)
         return bmp
     }

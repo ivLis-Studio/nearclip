@@ -9,6 +9,9 @@ internal sealed record ClearMarker(string Id, long At, string GroupId);
 /// <summary>A pin change for a clip that is not stored yet (PROTOCOL.md §12.4); <see cref="At"/> is when it arrived.</summary>
 internal sealed record PendingPin(bool Pinned, long Ts, long At);
 
+/// <summary>The same for a folder (PROTOCOL.md §14.3).</summary>
+internal sealed record PendingFolder(string Name, long Ts, long At);
+
 /// <summary>A group this device merged out of (PROTOCOL.md §5.3). Its key stays in the secret store for a while, so that
 /// members that were away can still be handed the new group.</summary>
 /// <param name="Members">Everyone who knows the key. Once one of them is removed, the key must not open anything.</param>
@@ -40,6 +43,9 @@ internal sealed class NodeStore : IDisposable
         public Dictionary<string, SyncPolicy> Policies { get; set; } = new();
         public ClearMarker? Clear { get; set; }
         public Dictionary<string, PendingPin> PendingPins { get; set; } = new();
+        public Dictionary<string, PendingFolder> PendingFolders { get; set; } = new();
+        /// <summary>What the devices of the group get, by device (PROTOCOL.md §14.5).</summary>
+        public Dictionary<string, RuleItem> Rules { get; set; } = new();
         /// <summary>When this device installed a rotated group key (PROTOCOL.md §12.8); 0: not in this group.</summary>
         public long RekeyedAt { get; set; }
         /// <summary>Per member: when its latest session started (or it joined).</summary>
@@ -65,6 +71,11 @@ internal sealed class NodeStore : IDisposable
         /// <summary>The clip's <c>html</c> / <c>rtf</c> live in <c>blobs/&lt;id&gt;.fmt</c>.</summary>
         public bool FormatFile { get; set; }
         public string? ImageText { get; set; }
+        public string? Folder { get; set; }
+        public long FolderTs { get; set; }
+        public string? Title { get; set; }
+        public long? RestoredAt { get; set; }
+        public bool Renewed { get; set; }
     }
 
     sealed class PersistedHistory
@@ -95,7 +106,9 @@ internal sealed class NodeStore : IDisposable
 
     public PersistedState State { get; }
     public Dictionary<string, MemberRecord> Members { get; set; }
-    public int RetentionDays { get; set; } = 30;
+    /// <summary>How many days text with links and images are kept, 0 for ever (PROTOCOL.md §14.1).</summary>
+    public int TextDays { get; set; } = 30;
+    public int ImageDays { get; set; } = 30;
     public int MaxItems { get; set; } = 1000;
     public IReadOnlyList<StoredClip> History => _history;
     public string BlobDirectory => _blobs;
@@ -118,8 +131,10 @@ internal sealed class NodeStore : IDisposable
         };
         State.DeviceId = Ids.Norm(State.DeviceId);
         Members = new Dictionary<string, MemberRecord>();
-        foreach (var m in State.Members)
+        foreach (var stored in State.Members)
         {
+            // Versions before 1.7 took any time from other devices, also one that no later change can follow.
+            var m = Wire.IsTime(stored.UpdatedAt) ? stored : stored with { UpdatedAt = 0 };
             if (!Members.TryGetValue(m.Id, out var cur) || m.UpdatedAt > cur.UpdatedAt) Members[m.Id] = m;
         }
         var hist = TryRead<PersistedHistory>("history.json");
@@ -136,10 +151,11 @@ internal sealed class NodeStore : IDisposable
                 }
                 clip = pc.FormatFile ? ReadFormats(clip) : clip with { Html = null, Rtf = null };
                 // A pin from before pins synced (1.3, no pinTs) is the oldest possible pin change: it is advertised, and a
-                // later pin or unpin on another device still wins (PROTOCOL.md §12.4). Saved with the next snapshot.
-                var pinTs = pc.Pinned && clip.IsPinnable && pc.PinTs <= 0 ? 1 : pc.PinTs;
+                // later pin or unpin on another device still wins (PROTOCOL.md §12.4). So is one with a time that does not count.
+                // Saved with the next snapshot.
+                var pinTs = Wire.IsTime(pc.PinTs) ? pc.PinTs : pc.Pinned && clip.IsPinnable ? 1 : 0;
                 var sc = new StoredClip(clip, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly, pc.LocalOrder, pc.Delivered,
-                    pinTs, pc.Refused, pc.ImageText);
+                    pinTs, pc.Refused, pc.ImageText, pc.Folder ?? "", pc.FolderTs, pc.Title, pc.RestoredAt, pc.Renewed);
                 if (_byId.TryAdd(sc.Id, sc)) _history.Add(sc);
             }
             _history.Sort((a, b) => b.OrderingTs.CompareTo(a.OrderingTs));
@@ -154,8 +170,8 @@ internal sealed class NodeStore : IDisposable
             if (!File.Exists(path)) return null;
             return JsonSerializer.Deserialize<T>(_vault.Read(path), JsonOptions);
         }
-        catch (System.Security.Cryptography.CryptographicException) { throw; }
-        catch (Exception) { return null; }
+        // A file that cannot be opened now is no reason to start anew: the next snapshot would replace the group and the history.
+        catch (Exception e) when (e is not (IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)) { return null; }
     }
 
     string RawBlobPath(string id) => Path.Combine(_blobs, id + ".bin");
@@ -242,27 +258,40 @@ internal sealed class NodeStore : IDisposable
         return updated;
     }
 
+    /// <summary>Unpinned clips from before this moment are over their retention.</summary>
+    public long KeptFrom(bool image, long now) => (image ? ImageDays : TextDays) is var days and > 0 ? now - days * Wire.DayMs : long.MinValue;
+
     /// <summary>Applies retention and the item cap to unpinned clips and expires tombstones.
     /// Returns the removed ids (local only: no tombstones).</summary>
     public List<string> Prune(long now)
     {
         var drop = new HashSet<string>();
-        if (RetentionDays > 0)
-        {
-            var cutoff = now - RetentionDays * Wire.DayMs;
-            foreach (var c in _history) if (!c.Pinned && c.OrderingTs < cutoff) drop.Add(c.Id);
-        }
-        var unpinned = _history.Where(c => !c.Pinned && !drop.Contains(c.Id)).ToList();
+        var (text, image) = (KeptFrom(image: false, now), KeptFrom(image: true, now));
+        foreach (var c in _history) if (!c.Pinned && c.AgesFrom < (c.Clip.IsImage ? image : text)) drop.Add(c.Id);
+        // Restored clips do not count: they would push newer ones out, or go again at once (PROTOCOL.md §14.7).
+        var unpinned = _history.Where(c => !c.Pinned && c.RestoredAt is null && !drop.Contains(c.Id)).ToList();
         if (MaxItems > 0 && unpinned.Count > MaxItems)
             foreach (var c in unpinned.Skip(MaxItems)) drop.Add(c.Id);
         foreach (var id in drop) Remove(id);
-        var tombCutoff = now - 30 * Wire.DayMs;
-        var expired = State.Tombstones.Where(t => t.Value < tombCutoff).Select(t => t.Key).ToList();
-        foreach (var id in expired) State.Tombstones.Remove(id);
+        var expired = ExpireTombstones(now);
         // Clear tombstones go with their tombstones (PROTOCOL.md §12.2).
         var unmarked = State.ClearTombstones.RemoveWhere(id => !State.Tombstones.ContainsKey(id));
-        if (expired.Count > 0 || unmarked > 0) SaveSoon();
+        if (expired || unmarked > 0) SaveSoon();
         return drop.ToList();
+    }
+
+    /// <summary>Deletions are remembered for 30 days (PROTOCOL.md §6.3), and of very many only the newest: every device lists all it has in
+    /// each inventory. Returns whether any went.</summary>
+    public bool ExpireTombstones(long now)
+    {
+        var all = State.Tombstones;
+        // One from the future, as versions before 1.7 stored them, would never expire.
+        foreach (var id in all.Where(t => t.Value > now).Select(t => t.Key).ToList()) all[id] = now;
+        var gone = all.Where(t => t.Value < now - 30 * Wire.DayMs).Select(t => t.Key).ToList();
+        if (all.Count - gone.Count > Wire.MaxTombstones)
+            gone = all.OrderByDescending(t => t.Value).ThenBy(t => t.Key, StringComparer.Ordinal).Skip(Wire.MaxTombstones).Select(t => t.Key).ToList();
+        foreach (var id in gone) all.Remove(id);
+        return gone.Count > 0;
     }
 
     public void SaveSoon()
@@ -301,7 +330,8 @@ internal sealed class NodeStore : IDisposable
                 Clip = clip, GroupId = c.GroupId, Pinned = c.Pinned, ReceivedAt = c.ReceivedAt, SrcName = c.SrcName,
                 SrcPlatform = c.SrcPlatform, LocalOnly = c.LocalOnly, TextFile = textFile,
                 LocalOrder = c.LocalOrder, Delivered = c.Delivered, PinTs = c.PinTs, Refused = c.Refused, FormatFile = formatFile,
-                ImageText = c.ImageText,
+                ImageText = c.ImageText, Folder = c.Folder.Length > 0 ? c.Folder : null, FolderTs = c.FolderTs, Title = c.Title, RestoredAt = c.RestoredAt,
+                Renewed = c.Renewed,
             });
         }
         var stateBytes = JsonSerializer.SerializeToUtf8Bytes(State, JsonOptions);
