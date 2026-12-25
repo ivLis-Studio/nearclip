@@ -4,7 +4,8 @@
 //   mac_desktop reader     a program that reads the clipboard after every change, as clipboard managers do
 //   mac_desktop share <extension> [text <text> | file <path>...]
 //                          a program that shares this with one share extension, as from its Share menu, and prints how that ended
-//                          (the size of its window is in WINDOW, "560x440")
+//                          (the size of its window is in WINDOW, "560x440"; with LOSES the first window of the extension does not come, because the program is
+//                          "deaf" to it or "busy", and a button in its own window says how that ended, and then shares again)
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
@@ -245,6 +246,8 @@ final class Sharing: NSObject, NSApplicationDelegate, NSSharingServiceDelegate {
     private let window: NSWindow
     private let service: NSSharingService
     private let items: [Any]
+    /// Only with LOSES, and until the first window is given up.
+    private var button: NSButton?, isFirst = true
 
     init(_ arguments: [String]) {
         guard let service = arguments.first.flatMap({ NSSharingService(named: NSSharingService.Name($0)) }) else { Self.end("not there") }
@@ -265,9 +268,21 @@ final class Sharing: NSObject, NSApplicationDelegate, NSSharingServiceDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard service.canPerform(withItems: items) else { Self.end("not for this") }
         window.title = "Another program"
+        if let how = ProcessInfo.processInfo.environment["LOSES"] {
+            guard loseWindow(how) else { Self.end("it cannot lose a window here") }
+            let button = NSButton(title: "sharing", target: self, action: #selector(press))
+            button.frame = NSRect(x: 180, y: 40, width: 200, height: 32)
+            button.setAccessibilityIdentifier("again")
+            window.contentView?.addSubview(button)
+            self.button = button
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         service.perform(withItems: items)
+    }
+
+    @objc private func press() {
+        if isFirst { button?.title = "clicked" } else { service.perform(withItems: items) }
     }
 
     func sharingService(_ service: NSSharingService, sourceWindowForShareItems items: [Any], sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? {
@@ -275,7 +290,30 @@ final class Sharing: NSObject, NSApplicationDelegate, NSSharingServiceDelegate {
     }
 
     func sharingService(_ service: NSSharingService, didShareItems items: [Any]) { Self.end("shared") }
-    func sharingService(_ service: NSSharingService, didFailToShareItems items: [Any], error: Error) { Self.end("not shared: \((error as NSError).code)") }
+
+    func sharingService(_ service: NSSharingService, didFailToShareItems items: [Any], error: Error) {
+        let how = "not shared: \((error as NSError).code)"
+        guard let button, isFirst else { Self.end(how) }
+        isFirst = false
+        button.title = how
+    }
+}
+
+/// Now and then macOS opens the window of an extension, but the program never gets it: ViewBridge says that it is there before it has noted whom to tell. This does
+/// it on purpose, for the first window. A "deaf" program is never told, and a "busy" one has no time for it until the extension has given up.
+func loseWindow(_ how: String) -> Bool {
+    dlopen("/System/Library/PrivateFrameworks/ViewBridge.framework/ViewBridge", RTLD_NOW)
+    let name = NSSelectorFromString("viewDidAdvanceToRunPhase:")
+    guard let method = NSClassFromString("NSRemoteViewControllerAuxiliary").flatMap({ class_getInstanceMethod($0, name) }) else { return false }
+    let original = method_getImplementation(method)
+    let instead: @convention(block) (AnyObject, AnyObject) -> Void = { object, view in
+        method_setImplementation(method, original)
+        guard how == "busy" else { return }
+        pause(8)
+        unsafeBitCast(original, to: (@convention(c) (AnyObject, Selector, AnyObject) -> Void).self)(object, name, view)
+    }
+    method_setImplementation(method, imp_implementationWithBlock(instead))
+    return true
 }
 
 // MARK: Pictures
