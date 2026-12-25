@@ -1929,19 +1929,29 @@ def look(run, language, dark):
     app.press("Cancel")
 
     app.press("All")
-    app.menu(app.expect("history.scope"))
-    shot("filter-menu", app.still()[0])
-    app.choose("Pixel 9")
-    app.expect("history.scope.device")
+
+    def filtered(entry, control, picture=None):
+        """Chooses in the menu of the filters. On macOS 26 an entry that is pressed through Accessibility now and then only closes the menu: the app is not told. With the
+        mouse that never happened."""
+        for is_last in (False, False, True):
+            app.menu(app.expect("history.scope"))
+            if picture:
+                shot(picture, app.still()[0])
+            app.choose(entry)
+            try:
+                return app.expect(control, timeout=5)
+            except AssertionError:
+                if is_last:
+                    raise
+                print(f"  '{entry}' had no effect", flush=True)
+
+    filtered("Pixel 9", "history.scope.device", picture="filter-menu")
     shot("filter-device", history)
-    app.menu(app.expect("history.scope"))
-    app.choose(app.text("Yesterday"))
+    filtered(app.text("Yesterday"), "history.scope.date")
     app.saying("No matches")
     shot("filter-nothing", history)
     app.click("history.scope.clear")
-    app.menu(app.expect("history.scope"))
-    app.choose(app.text("Choose a day…"))
-    app.expect("history.scope.done")
+    filtered(app.text("Choose a day…"), "history.scope.done")
     shot("filter-day", app.still()[0])
     app.click("history.scope.done")
     app.click("history.scope.date")
