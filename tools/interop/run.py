@@ -1442,9 +1442,9 @@ def scenario_check(impls, tmp):
 # ---- PROTOCOL.md section 14 (1.7) ----
 
 def scenario_vectors(impl, cmd, tmp):
-    """14.2 to 14.6: the CLI gives the results of spec/group-rules.json and spec/link-titles.json."""
+    """14.2 to 14.6 and 15.2 to 15.4: the CLI gives the results of spec/group-rules.json, spec/link-titles.json and spec/search.json."""
     x = Peer(impl, cmd, f"{impl}-vectors", state=tempfile.mkdtemp(dir=tmp))
-    rules, titles = vectors("group-rules.json"), vectors("link-titles.json")
+    rules, titles, search = vectors("group-rules.json"), vectors("link-titles.json"), vectors("search.json")
     cases = [("folder_name", {"text": c["in"]}, c["out"]) for c in rules["folderNames"]] + [("is_link", {"text": c["in"]}, c["out"]) for c in rules["links"]] + \
             [("clean_rule", {"rule": c["in"]}, c["out"]) for c in rules["clean"]] + \
             [("allows", {**{k: c[k] for k in ("rule", "kind", "weekday", "minute")}, "slack": slack}, c[out])
@@ -1452,7 +1452,12 @@ def scenario_vectors(impl, cmd, tmp):
             [("reception", {k: c[k] for k in ("size", "metered", "wifi", "mobile")}, c["out"]) for c in rules["reception"]] + \
             [("older", {"app": c["app"], "than": c["than"]}, c["out"]) for c in rules["older"]] + \
             [("to_read", {"text": c["in"]}, c["open"]) for c in titles["links"]] + \
-            [("page_title", {"body": c["body"], "type": c["type"]}, c["title"]) for c in titles["pages"]]
+            [("page_title", {"body": c["body"], "type": c["type"]}, c["title"]) for c in titles["pages"]] + \
+            [("page_picture", {"body": c["body"], "type": c["type"], "page": titles["page"]}, c["picture"]) for c in titles["pages"]] + \
+            [("picture_address", {"text": c["in"], "page": titles["page"]}, c["out"]) for c in titles["pictures"]] + \
+            [("find", {"word": c["word"], "text": c["text"]}, c["out"]) for c in search["find"]] + \
+            [("rank", {k: c[k] for k in ("query", "keywords", "fields")}, c["out"]) for c in search["rank"]] + \
+            [("clean_keywords", {"words": c["in"]}, c["out"]) for c in search["keywords"]]
     try:
         wrong = []
         for fn, args, want in cases:
@@ -1800,7 +1805,9 @@ def scenario_backup(x_impl, x_cmd, y_impl, y_cmd, tmp):
         x.send(cmd="pin", id=ids["pinned"], pinned=True)
         x.send(cmd="folder", ids=[ids["pinned"]], name="주소")
         x.send(cmd="title", id=ids["link"], title="Example")
-        wait_until("folder and title", lambda: entry_with(x, texts["pinned"], "folder") and entry_with(x, texts["link"], "title"))
+        x.send(cmd="keywords", ids=[ids["pinned"]], words=["집"])
+        wait_until("folder, title and keyword", lambda: entry_with(x, texts["pinned"], "folder") and entry_with(x, texts["link"], "title")
+                   and entry_with(x, texts["pinned"], "keywords"))
         made = query(x, "backup", "backup", path=path, password=password, timeout=30)
         assert (made.get("clips"), made.get("images")) == (5, 1), made
         with open(path, "rb") as f: raw = f.read()
@@ -1813,6 +1820,7 @@ def scenario_backup(x_impl, x_cmd, y_impl, y_cmd, tmp):
         assert {held[t]["id"] for t in texts.values()} == set(ids.values()) and len(history_ids(y)) == 5
         assert held[texts["plain"]].get("app") == "Safari" and held[texts["rich"]].get("html") == f"<b>{texts['rich']}</b>"
         assert held[texts["pinned"]].get("folder") == "주소" and held[texts["pinned"]].get("pinned") and held[texts["link"]].get("title") == "Example"
+        assert held[texts["pinned"]].get("keywords") == ["집"], held[texts["pinned"]]
         assert held[texts["plain"]].get("restored") is True
         assert next(e for e in history_ids(y) if e["kind"] == "image")["sha"] == hashlib.sha256(picture).hexdigest()
         done = query(y, "restore", "restored", path=path, password=password, timeout=30)
@@ -1824,7 +1832,7 @@ def scenario_backup(x_impl, x_cmd, y_impl, y_cmd, tmp):
         # Only what is pinned goes to the other devices, and "Clear history" there includes what was restored here.
         pair_qr(y, z)
         wait_until("pinned item on Z", lambda: entry_with(z, texts["pinned"], "pinned"))
-        assert history_by_text(z)[texts["pinned"]].get("folder") == "주소"
+        assert history_by_text(z)[texts["pinned"]].get("folder") == "주소" and history_by_text(z)[texts["pinned"]].get("keywords") == ["집"]
         time.sleep(0.8)
         assert len(history_ids(z)) == 1, f"restored history left Y: {history_ids(z)}"
         z.send(cmd="clear")
@@ -1835,13 +1843,110 @@ def scenario_backup(x_impl, x_cmd, y_impl, y_cmd, tmp):
     finally:
         x.quit(); y.quit(); z.quit()
 
+# ---- PROTOCOL.md section 15 (1.8) ----
+
+def scenario_keywords(impls, tmp):
+    """15.2 on A - B - C, where A and C never connect: keywords travel through B and to a device that was away, pin the item, and the newest
+    change wins. Codes and sensitive text have none, and an edited snippet keeps them."""
+    a, b, c = peers = chain(impls, tmp)
+
+    def words(peer, text): return history_by_text(peer).get(text, {}).get("keywords", [])
+
+    try:
+        text = f"110-000-{tag()}"
+        c.mark()
+        a.send(cmd="send_text", text=text)
+        c.expect("clip", is_clip(text=text))
+        cid = history_by_text(a)[text]["id"]
+        c.mark()
+        a.send(cmd="keywords", ids=[cid], words=["  #계좌 ", "국민\n 은행", "계좌"])
+        ev = c.expect("keywords", lambda e: e.get("ev") == "keywords" and e.get("id") == cid)
+        assert ev["words"] == ["계좌", "국민 은행"], ev
+        wait_until("everywhere, and pinned", lambda: [(words(p, text), bool(entry_with(p, text, "pinned"))) for p in peers] == [(ev["words"], True)] * 3)
+        c.send(cmd="keywords", ids=[cid], words=["Account"])
+        wait_until("changed on A", lambda: words(a, text) == ["Account"])
+        # What cannot be pinned has no keywords.
+        for secret, more in (("4242 4242 4242 4242", {}), (str(random.randint(100000, 999999)), {"otp": True})):
+            c.mark()
+            a.send(cmd="send_text", text=secret, **more)
+            c.expect("clip", is_clip(text=secret))
+            for p in (a, c): p.send(cmd="keywords", ids=[history_by_text(p)[secret]["id"]], words=["secret"])
+            time.sleep(0.4)
+            assert [words(p, secret) for p in peers] == [[]] * 3, "a secret has a keyword"
+        # A device that was away. Unpinning keeps the keywords.
+        go_offline(c, b)
+        a.send(cmd="keywords", ids=[cid], words=["여행", "Trip"])
+        wait_until("changed on B", lambda: words(b, text) == ["여행", "Trip"])
+        a.send(cmd="pin", id=cid, pinned=False)
+        wait_until("unpinned on B", lambda: not history_by_text(b)[text].get("pinned"))
+        late = f"late {tag()}"
+        snippet = query(a, "snippet", "snippet", text=late)["id"]
+        a.send(cmd="keywords", ids=[snippet], words=[str(n) for n in range(9)])
+        wait_until("eight of them on B", lambda: words(b, late) == [str(n) for n in range(8)])
+        c.restart()
+        c.send(cmd="connect", host="127.0.0.1", port=b.port)
+        wait_until("caught up on C", lambda: words(c, text) == ["여행", "Trip"] and not history_by_text(c)[text].get("pinned") and words(c, late) == words(a, late))
+        # An edited snippet keeps them, and taking all of them away does not unpin it.
+        edited = f"edited {tag()}"
+        new = query(a, "edit_snippet", "snippet", id=snippet, text=edited)["id"]
+        wait_until("edited on C", lambda: words(c, edited) == words(a, edited) != [] and late not in history_by_text(c))
+        c.send(cmd="keywords", ids=[new], words=[])
+        wait_until("none on A", lambda: words(a, edited) == [] and history_by_text(a)[edited].get("pinned"))
+        for p in peers: p.quit()
+        a.restart()
+        assert words(a, text) == ["여행", "Trip"] and words(a, edited) == [], "the keywords were not stored"
+    finally:
+        for p in peers: p.quit()
+
+def scenario_link_pictures(impls, tmp):
+    """15.3 on A - B - C: the picture of a link travels through B, also to a device that was away, is a small JPEG of a link, and is never
+    replaced."""
+    a, b, c = peers = chain(impls, tmp)
+
+    def jpeg(size): return b"\xff\xd8\xff\xe0" + os.urandom(size - 4)
+    def picture(peer, text): return history_by_text(peer).get(text, {}).get("linkPicture")
+    def store(peer, text, data): peer.send(cmd="link_picture", id=history_by_text(peer)[text]["id"], data=base64.b64encode(data).decode())
+
+    try:
+        link, other, plain = f"https://example.com/{tag()}", f"https://example.net/{tag()}", f"no link {tag()}"
+        for text in (link, other, plain):
+            c.mark()
+            a.send(cmd="send_text", text=text)
+            c.expect("clip", is_clip(text=text))
+        first = jpeg(60_000)
+        sha = hashlib.sha256(first).hexdigest()
+        store(a, plain, first)
+        for wrong in (b"\x89PNG\r\n\x1a\n" + os.urandom(500), jpeg(100_001), b""): store(a, other, wrong)
+        c.mark()
+        store(a, link, first)
+        ev = c.expect("picture", lambda e: e.get("ev") == "link_picture")
+        assert (ev["id"], ev["sha"]) == (history_by_text(a)[link]["id"], sha), ev
+        assert [picture(p, link) for p in peers] == [sha] * 3
+        for p in (a, c): store(p, link, jpeg(2_000))
+        time.sleep(0.5)
+        assert [picture(p, link) for p in peers] == [sha] * 3, "a picture was replaced"
+        assert [picture(p, text) for p in peers for text in (other, plain)] == [None] * 6, "a picture that should not be there"
+        go_offline(c, b)
+        away, largest = f"https://example.org/{tag()}", jpeg(100_000)
+        a.send(cmd="send_text", text=away)
+        wait_until("link on B", lambda: away in history_by_text(b))
+        store(a, away, largest)
+        wait_until("picture on B", lambda: picture(b, away) == hashlib.sha256(largest).hexdigest())
+        c.restart()
+        c.send(cmd="connect", host="127.0.0.1", port=b.port)
+        wait_until("picture on C", lambda: picture(c, away) == picture(b, away))
+        c.restart()
+        assert picture(c, link) == sha, "the picture was not stored"
+    finally:
+        for p in peers: p.quit()
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--impl", action="append", default=[], help="name=command")
     ap.add_argument("--only", default="")
     ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,code,clip-receipts,transfer,files,file-recovery,merge,merge-away,merge-known,merge-removed,rejoin,add-device,mesh,readd,remote,"
                                                     "clear,clear-pins,pins,refused,rich,sensitive,fileclip,repair,text-tools,open,battery,photo,image-text,check,"
-                                                    "vectors,source,folders,titles,rules,schedule,reception,backup-vectors,backup")
+                                                    "vectors,source,folders,titles,rules,schedule,reception,backup-vectors,backup,keywords,link-pictures")
     ap.add_argument("--keep", action="store_true", help="keep temp state dirs")
     args = ap.parse_args()
     impls = detect()
@@ -1910,6 +2015,8 @@ def main():
         cases.append(("titles        " + " - ".join(p[0] for p in perm), scenario_titles, (list(perm), tmp)))
         cases.append(("rules         " + " - ".join(p[0] for p in perm), scenario_rules, (list(perm), tmp)))
         cases.append(("schedule      " + " - ".join(p[0] for p in perm), scenario_schedule, (list(perm), tmp)))
+        cases.append(("keywords      " + " - ".join(p[0] for p in perm), scenario_keywords, (list(perm), tmp)))
+        cases.append(("link pictures " + " - ".join(p[0] for p in perm), scenario_link_pictures, (list(perm), tmp)))
     if args.scenarios:
         wanted = {"merge": scenario_merge, "merge-away": scenario_merge_away, "merge-known": scenario_merge_known,
                   "merge-removed": scenario_merge_removed, "rejoin": scenario_rejoin, "add-device": scenario_add_device, "pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
@@ -1919,7 +2026,8 @@ def main():
                   "fileclip": scenario_fileclip, "repair": scenario_repair, "text-tools": scenario_text_tools, "open": scenario_open,
                   "battery": scenario_battery, "photo": scenario_photo, "image-text": scenario_image_text, "check": scenario_check,
                   "vectors": scenario_vectors, "source": scenario_source, "folders": scenario_folders, "titles": scenario_titles, "rules": scenario_rules,
-                  "schedule": scenario_schedule, "reception": scenario_reception, "backup-vectors": scenario_backup_vectors, "backup": scenario_backup}
+                  "schedule": scenario_schedule, "reception": scenario_reception, "backup-vectors": scenario_backup_vectors, "backup": scenario_backup,
+                  "keywords": scenario_keywords, "link-pictures": scenario_link_pictures}
         keep = {wanted[s] for s in args.scenarios.split(",") if s in wanted}
         cases = [c for c in cases if c[1] in keep]
     failed = 0

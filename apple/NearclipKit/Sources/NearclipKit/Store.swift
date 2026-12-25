@@ -102,6 +102,13 @@ struct PendingFolder: Codable, Equatable {
     var at: Int64
 }
 
+/// The same for keywords (§15.2).
+struct PendingKeywords: Codable, Equatable {
+    var words: [String]
+    var ts: Int64
+    var at: Int64
+}
+
 /// A group this device merged out of (PROTOCOL.md §5.3). Its key stays in the secret store for a while, so that members
 /// that were away can still be handed the new group.
 struct PreviousGroup: Codable, Equatable {
@@ -141,6 +148,7 @@ struct PersistedState: Codable {
     var pendingFolders: [String: PendingFolder]?
     /// What the members of the group get (§14.5).
     var rules: [RuleItem]?
+    var pendingKeywords: [String: PendingKeywords]?
 }
 
 private struct PersistedHistory: Codable { var clips: [StoredClip] }
@@ -181,9 +189,10 @@ final class NodeStore {
             let u = directory.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: u.path) { _ = try vault.read(u) }
         }
+        // A link does without a picture that cannot be read.
         let side = ((try? FileManager.default.contentsOfDirectory(at: blobs, includingPropertiesForKeys: nil)) ?? [])
-            .filter { ["bin", "txt", "fmt"].contains($0.pathExtension) }
-        for u in side { _ = try vault.read(u) }
+            .filter { ["bin", "txt", "fmt", "pic"].contains($0.pathExtension) }
+        for u in side where u.pathExtension != "pic" { _ = try vault.read(u) }
         if let d = try? vault.read(directory.appendingPathComponent("state.json")),
            let s = try? dec.decode(PersistedState.self, from: d) {
             state = s
@@ -222,7 +231,10 @@ final class NodeStore {
     func blobURL(_ id: String) -> URL { blobs.appendingPathComponent(id + ".bin") }
     func textURL(_ id: String) -> URL { blobs.appendingPathComponent(id + ".txt") }
     func formatURL(_ id: String) -> URL { blobs.appendingPathComponent(id + ".fmt") }
+    private func linkPictureURL(_ id: String) -> URL { blobs.appendingPathComponent(id + ".pic") }
     func blobData(_ id: String) -> Data? { try? vault.read(blobURL(id)) }
+    func linkPicture(_ id: String) -> Data? { try? vault.read(linkPictureURL(id)) }
+    func storeLinkPicture(_ jpeg: Data, for id: String) -> Bool { (try? vault.write(jpeg, to: linkPictureURL(id))) != nil }
     func previewURL(_ id: String) -> URL {
         cacheLock.lock(); defer { cacheLock.unlock() }
         let url = cache.appendingPathComponent(id + ".bin")
@@ -275,6 +287,7 @@ final class NodeStore {
         try? FileManager.default.removeItem(at: blobURL(id))
         try? FileManager.default.removeItem(at: textURL(id))
         try? FileManager.default.removeItem(at: formatURL(id))
+        try? FileManager.default.removeItem(at: linkPictureURL(id))
         cacheLock.lock()
         try? FileManager.default.removeItem(at: cache.appendingPathComponent(id + ".bin"))
         cacheLock.unlock()
@@ -303,6 +316,7 @@ final class NodeStore {
         c.renewed = true
         let blob = c.clip.isImage ? blobData(id) : nil
         guard !c.clip.isImage || blob != nil, add(c, blob: blob) else { return nil }
+        if let picture = linkPicture(id) { _ = storeLinkPicture(picture, for: c.id) }
         remove(id)
         return c
     }

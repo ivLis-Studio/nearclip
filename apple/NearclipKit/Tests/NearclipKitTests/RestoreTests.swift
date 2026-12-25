@@ -68,6 +68,7 @@ final class RestoreTests: PeerTestCase {
         let snippet = try XCTUnwrap(a.node.saveSnippet("snippet", folder: "Replies"))
         _ = a.node.sendText("482915", otp: true); _ = a.node.sendText("4242 4242 4242 4242", detectSensitive: true)
         a.node.setTitle(link.id, "One"); a.node.storeImageText("in the image", for: image.id); a.node.storeQRCode("in the code", for: image.id)
+        a.node.setKeywords([snippet.id], ["thanks"]); a.node.setLinkPicture(link.id, Data([0xFF, 0xD8, 0xFF, 0xE0]))
         a.node.setPinned(true, id: image.id)
         clock.advance(3 * day)
         let url = newFile()
@@ -93,10 +94,13 @@ final class RestoreTests: PeerTestCase {
             XCTAssertEqual(now.clip, clip)
             XCTAssertEqual(now.orderingTs, was.orderingTs); XCTAssertEqual(now.pinned, was.pinned); XCTAssertEqual(now.pinTs, was.pinTs)
             XCTAssertEqual(now.folder, was.folder); XCTAssertEqual(now.folderTs, was.folderTs); XCTAssertEqual(now.title, was.title)
+            XCTAssertEqual(now.keywords, was.keywords); XCTAssertEqual(now.keywordsTs, was.keywordsTs)
             XCTAssertEqual(now.imageText, was.imageText); XCTAssertEqual(now.srcName, "Mac"); XCTAssertEqual(now.groupId, b.node.snapshot().groupId)
             XCTAssertNotNil(now.restoredAt)
         }
         XCTAssertEqual(b.node.blobData(for: image.id), picture)
+        XCTAssertEqual(b.clip(snippet.id)?.keywords, ["thanks"])
+        XCTAssertNil(b.clip(link.id)?.linkPicture, "a backup has no pictures of links")
         XCTAssertNil(b.clip(image.id)?.qrText, "looked for again on this device")
         XCTAssertEqual(try restore(url, on: b), [0, 4, 0])
         XCTAssertEqual(try restore(backup(a, images: false), on: b), [0, 3, 0])
@@ -140,9 +144,10 @@ final class RestoreTests: PeerTestCase {
         let picture = NCCrypto.random(700)
         let one = try XCTUnwrap(b.node.sendText("one")), two = try XCTUnwrap(b.node.sendText("two")), three = try XCTUnwrap(b.node.sendImage(picture, mime: "image/png"))
         b.node.setFolder([two.id], "Mine")
+        b.node.setKeywords([three.id], ["mine"]); b.node.setPinned(false, id: three.id)
         let card = try XCTUnwrap(b.node.sendText("4242 4242 4242 4242", detectSensitive: true))
         func pin(_ folder: String?) -> (inout BackupItem) -> Void {
-            { $0.pin = PinState(pinned: true, ts: 7); $0.folder = folder.map { FolderState(name: $0, ts: 7) } }
+            { $0.pin = PinState(pinned: true, ts: 7); $0.folder = folder.map { FolderState(name: $0, ts: 7) }; $0.keywords = KeywordState(words: ["theirs"], ts: 7) }
         }
         let url = try backup(of: [text("one", pin("Theirs")), text("two", pin("Theirs")), image(picture, pin(nil)), text("4242 4242 4242 4242", pin(nil)), text("new"), text("new", pin("Twice"))])
         XCTAssertEqual(try restore(url, on: b), [2, 4, 0], "a sensitive text is gone soon and does not stand in for one that is kept")
@@ -151,6 +156,7 @@ final class RestoreTests: PeerTestCase {
             XCTAssertEqual(b.clip(id)?.folder, folder)
             a.waitUntil("pinned there too") { a.clip(id).map { $0.pinned && $0.folder == folder } == true }
         }
+        for p in [a, b] { p.waitUntil("keywords") { [one.id, two.id, three.id].map { p.clip($0)?.keywords } == [["theirs"], ["theirs"], ["mine"]] } }
         let new = b.node.snapshot().history.filter { $0.clip.text == "new" }
         XCTAssertEqual(new.map(\.pinned), [true], "pinned by its second copy in the backup")
         XCTAssertEqual(new.map(\.folder), ["Twice"])
@@ -224,15 +230,21 @@ final class RestoreTests: PeerTestCase {
         pair(a, b)
         pair(a, c)
         let snippet = try XCTUnwrap(a.node.saveSnippet("Baker Street")), image = try XCTUnwrap(a.node.sendImage(NCCrypto.random(900), mime: "image/png"))
-        for p in [b, c] { p.waitUntil("both") { p.clip(snippet.id) != nil && p.clip(image.id) != nil } }
+        let link = try XCTUnwrap(a.node.sendText("https://example.com"))
+        for p in [b, c] { p.waitUntil("all") { p.clip(snippet.id) != nil && p.clip(image.id) != nil && p.clip(link.id) != nil } }
         let url = try backup(a), before = clock.now, pixels = a.node.blobData(for: image.id)
-        for p in [b, c] { p.node.queue.sync { for id in [snippet.id, image.id] { p.node.store.remove(id) } } }
+        for p in [b, c] { p.node.queue.sync { for id in [snippet.id, image.id, link.id] { p.node.store.remove(id) } } }
         clock.advance(1_000)
-        XCTAssertEqual(try restore(url, on: b), [2, 0, 0])
-        send(DelMsg(items: [IdTs(id: snippet.id, ts: before), IdTs(id: image.id, ts: before)]), from: c, to: a)
-        b.waitUntil("new ids") { b.clip(snippet.id) == nil && b.clip(image.id) == nil }
+        XCTAssertEqual(try restore(url, on: b), [3, 0, 0])
+        let preview = Data([0xFF, 0xD8, 0xFF, 0xE0, 7])
+        b.node.setLinkPicture(link.id, preview)
+        send(DelMsg(items: [snippet.id, image.id, link.id].map { IdTs(id: $0, ts: before) }), from: c, to: a)
+        b.waitUntil("new ids") { b.clip(snippet.id) == nil && b.clip(image.id) == nil && b.clip(link.id) == nil }
         let back = b.node.snapshot().history
-        let text = try XCTUnwrap(back.first(where: \.clip.isText)), picture = try XCTUnwrap(back.first(where: \.clip.isImage))
+        let text = try XCTUnwrap(back.first(where: \.clip.isSnippet)), picture = try XCTUnwrap(back.first(where: \.clip.isImage))
+        let page = try XCTUnwrap(back.first(where: \.clip.isLink))
+        XCTAssertEqual(b.node.linkPicture(for: page.id), preview)
+        b.node.delete(ids: [page.id])
         XCTAssertTrue(text.pinned && text.clip.isSnippet && (text.pinTs ?? 0) > before && text.staysHere != true)
         XCTAssertEqual(picture.staysHere, true)
         XCTAssertEqual(b.node.blobData(for: picture.id), pixels)
@@ -262,9 +274,12 @@ final class RestoreTests: PeerTestCase {
                 $0.clip.ts = .min
                 $0.clip.recipients = [newNearclipId()]; $0.clip.receipt = true; $0.clip.historyFor = ["x"]; $0.clip.app = " A\u{202E}pp\n"
                 $0.pin = PinState(pinned: true, ts: Wire.maxTime); $0.folder = FolderState(name: " a\tb ", ts: Wire.maxTime); $0.title = " A\n title "; $0.imageText = "x"
+                $0.keywords = KeywordState(words: ["#k\n", "K", ""], ts: Wire.maxTime)
                 $0.srcName = String(repeating: "n", count: 500); $0.srcPlatform = "mac"
             },
-            text("negative", at: .min) { $0.pin = PinState(pinned: true, ts: .min); $0.folder = FolderState(name: "x", ts: .min); $0.title = "no link" },
+            text("negative", at: .min) {
+                $0.pin = PinState(pinned: true, ts: .min); $0.folder = FolderState(name: "x", ts: .min); $0.title = "no link"; $0.keywords = KeywordState(words: ["x"], ts: .min)
+            },
             text("too late") { $0.pin = PinState(pinned: true, ts: .max); $0.folder = FolderState(name: "x", ts: .max) },
             image(NCCrypto.random(50)) { $0.clip.w = -5; $0.clip.h = 3; $0.imageText = "Card\n4242 4242 4242 4242"; $0.clip.text = "a picture has none" },
         ])
@@ -272,9 +287,10 @@ final class RestoreTests: PeerTestCase {
         let link = try XCTUnwrap(b.node.snapshot().history.first { $0.clip.text == "https://example.com" })
         XCTAssertNil(link.clip.recipients); XCTAssertNil(link.clip.receipt); XCTAssertEqual(link.clip.app, "App"); XCTAssertEqual(link.title, "A title")
         XCTAssertEqual(link.folder, "a b"); XCTAssertNil(link.imageText); XCTAssertEqual(link.srcName?.count, 64)
-        for ts in [link.orderingTs, link.pinTs ?? 0, link.folderTs ?? 0] { XCTAssertTrue((now...nowMs()).contains(ts), "not later than now") }
+        XCTAssertEqual(link.keywords, ["k"])
+        for ts in [link.orderingTs, link.pinTs ?? 0, link.folderTs ?? 0, link.keywordsTs ?? 0] { XCTAssertTrue((now...nowMs()).contains(ts), "not later than now") }
         let negative = try XCTUnwrap(b.node.snapshot().history.first { $0.clip.text == "negative" })
-        XCTAssertEqual(negative.orderingTs, 1); XCTAssertEqual(negative.pinTs, 1); XCTAssertNil(negative.folder); XCTAssertNil(negative.title)
+        XCTAssertEqual(negative.orderingTs, 1); XCTAssertEqual(negative.pinTs, 1); XCTAssertNil(negative.folder); XCTAssertNil(negative.title); XCTAssertNil(negative.keywords)
         let late = try XCTUnwrap(b.node.snapshot().history.first { $0.clip.text == "too late" })
         XCTAssertTrue(late.pinned); XCTAssertEqual(late.pinTs, 1); XCTAssertNil(late.folder)
         let picture = try XCTUnwrap(b.node.snapshot().history.first(where: \.clip.isImage))

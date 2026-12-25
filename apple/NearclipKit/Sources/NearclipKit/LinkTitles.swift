@@ -1,7 +1,7 @@
 import Foundation
 
-/// Which copied links a device opens by itself to read the title of the page, and the title in what it got (PROTOCOL.md
-/// §14.4; spec/link_titles.py is the reference, spec/link-titles.json the cases every app passes).
+/// Which copied links a device opens by itself, and the title and the picture that the page has for previews (PROTOCOL.md §14.4 and
+/// §15.3; spec/link_titles.py is the reference, spec/link-titles.json the cases every app passes).
 public enum LinkTitles {
     private typealias Scalars = [Unicode.Scalar]
 
@@ -88,10 +88,10 @@ public enum LinkTitles {
         return said.isEmpty || said == address || said == address.prefix(while: { !"/?#:".contains($0) }) ? nil : title
     }
 
-    // MARK: The title of a page
+    // MARK: Pages
 
     /// How much of a page is read.
-    public static let maxPage = 1_048_576
+    public static let maxPage = 2_097_152
 
     private enum Charset {
         case utf8, utf16le, utf16be
@@ -260,8 +260,27 @@ public enum LinkTitles {
         return (name, attributes, min(j + 1, n))
     }
 
-    /// The title of an HTML page: og:title, else twitter:title, else <title>. Empty when it has none.
-    public static func pageTitle(_ page: Data, contentType: String) -> String {
+    /// What an HTML page says about itself.
+    public struct Page: Sendable {
+        fileprivate static let titles = ["og:title", "twitter:title", "title"]
+        fileprivate static let pictures = ["og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"]
+        /// The first value of each of these names, as it is written there.
+        fileprivate var said: [String: String] = [:]
+
+        /// og:title, else twitter:title, else <title>. Empty when it has none.
+        public var title: String { Self.titles.lazy.map { GroupRules.oneLine(unescape(said[$0] ?? ""), 200) }.first { !$0.isEmpty } ?? "" }
+
+        /// The address of its picture, og:image or else twitter:image; nil when it has none that can be asked for. `address`: where the page
+        /// came from after all redirects.
+        public func picture(from address: String) -> String? {
+            Self.pictures.lazy.compactMap { said[$0].flatMap { pictureAddress(unescape($0), on: address) } }.first
+        }
+
+        /// Nothing better can follow, so the rest of the page need not be read.
+        public var isComplete: Bool { said["og:title"] != nil && Self.pictures.contains { said[$0] != nil } }
+    }
+
+    public static func page(_ page: Data, contentType: String) -> Page {
         let t = decode(page.prefix(maxPage), contentType)
         func tagStart(from i: Int) -> Int? { t[i...].firstIndex(of: "<") }
         var found: [String: String] = [:]
@@ -278,7 +297,7 @@ public enum LinkTitles {
                 continue
             }
             var i = tag.end
-            if tag.name == "body", !found.isEmpty {
+            if tag.name == "body", Page.titles.contains(where: { found[$0] != nil }) {
                 break
             } else if tag.name == "title" {
                 let end = titlesEnd ? find("</title", in: t, from: i) : nil
@@ -291,10 +310,39 @@ public enum LinkTitles {
             } else if tag.name == "meta" {
                 let named = [tag.attributes["property"], tag.attributes["name"]].lazy.compactMap { $0 }.first { !$0.isEmpty } ?? ""
                 let key = named.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n\u{0C}")).lowercased()
-                if key == "og:title" || key == "twitter:title", found[key] == nil, let content = tag.attributes["content"], !content.isEmpty { found[key] = content }
+                if (key != "title" && Page.titles.contains(key)) || Page.pictures.contains(key), found[key] == nil, let content = tag.attributes["content"], !content.isEmpty {
+                    found[key] = content
+                }
             }
             next = tagStart(from: i)
         }
-        return ["og:title", "twitter:title", "title"].lazy.map { GroupRules.oneLine(unescape(found[$0] ?? ""), 200) }.first { !$0.isEmpty } ?? ""
+        return Page(said: found)
+    }
+
+    // MARK: The picture of a page
+
+    private static let ownAddress = regex("\\Ahttps://([^/?#]+)([^?#]*)", .caseInsensitive)
+    private static let withScheme = regex("\\A([A-Za-z][A-Za-z0-9+.-]*):(.*)\\z")
+    private static let withHost = regex("\\A//([^/?]+)")
+
+    /// The address a device asks for a picture that a page names, completed with the address of the page; nil when it does not ask. Like the
+    /// page it has to be https on a public name, but it may look like a key: every visitor gets it. http becomes https.
+    public static func pictureAddress(_ value: String, on page: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n\u{0C}"))
+        var rest = String(String.UnicodeScalarView(trimmed.unicodeScalars.prefix { $0 != "#" }))
+        guard let first = rest.unicodeScalars.first, first != "?", !rest.unicodeScalars.contains(where: { $0 == "\\" || $0.value <= 0x20 || $0.value == 0x7F }),
+              let own = firstMatch(ownAddress, page), let host = own[1], let path = own[2] else { return nil }
+        if let parts = firstMatch(withScheme, rest) {
+            guard ["http", "https"].contains(parts[1]?.lowercased()) else { return nil }
+            rest = parts[2] ?? ""
+        } else if first != "/" {
+            rest = "//" + host + (path.lastIndex(of: "/").map { String(path[...$0]) } ?? "/") + rest
+        } else if !rest.utf8.starts(with: "//".utf8) {
+            rest = "//" + host + rest
+        }
+        let address = "https:" + rest
+        guard address.utf8.count <= 4096, let authority = firstMatch(withHost, rest)?[1], isPublic(authority),
+              let asked = URLComponents(string: address)?.encodedHost, isPublic(asked) else { return nil }
+        return address
     }
 }

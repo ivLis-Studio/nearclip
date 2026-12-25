@@ -107,6 +107,26 @@
    "out": "long word"
   },
   {
+   "word": "k",
+   "text": "\u212a",
+   "out": "K"
+  },
+  {
+   "word": "e",
+   "text": "e\u0301e",
+   "out": "e"
+  },
+  {
+   "word": "cafe",
+   "text": "cafe\u0301",
+   "out": null
+  },
+  {
+   "word": "\u2192",
+   "text": "a \u2192 b",
+   "out": "\u2192"
+  },
+  {
    "word": "\uacc4\uc88c",
    "text": "\uad6d\ubbfc\uc740\ud589 \uacc4\uc88c\ubc88\ud638 000000-00-000000",
    "out": "\uacc4\uc88c"
@@ -370,6 +390,11 @@
    "word": "\u3142\u3145",
    "text": "\ube44\uc0c1\uad6c",
    "out": "\ube44\uc0c1"
+  },
+  {
+   "word": "\u3133",
+   "text": "\u3131\u3145",
+   "out": "\u3131\u3145"
   },
   {
    "word": "\u3140",

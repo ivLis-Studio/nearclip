@@ -180,6 +180,11 @@ public struct StoredClip: Codable, Hashable, Identifiable, Sendable {
     public var folderTs: Int64?
     /// The title of the page behind a link (§14.4).
     public var title: String?
+    /// Words the search finds it by (§15.2); nil for none. `keywordsTs`: the time of the last change, nil when never changed.
+    public var keywords: [String]?
+    public var keywordsTs: Int64?
+    /// Whether the picture of the page behind a link is stored here (§15.3). false: the page has none; nil: not known.
+    public var linkPicture: Bool?
     /// When it came back from a backup, in this device's clock (§14.7).
     public var restoredAt: Int64?
     /// Restored without a pin and never pinned since: it stays on this device (§14.7).

@@ -50,6 +50,7 @@ extension NearclipNode {
             cleared.insert(it.id)
             store.state.pendingPins?[it.id] = nil
             store.state.pendingFolders?[it.id] = nil
+            store.state.pendingKeywords?[it.id] = nil
             store.remove(it.id)
         }
         if !fresh.isEmpty { store.state.clearTombstones = cleared }
@@ -79,6 +80,13 @@ extension NearclipNode {
             let kept = pending.filter { $0.value.at >= now - Self.markerLifetime }
             if kept.count != pending.count {
                 store.state.pendingFolders = kept
+                changed = true
+            }
+        }
+        if let pending = store.state.pendingKeywords {
+            let kept = pending.filter { $0.value.at >= now - Self.markerLifetime }
+            if kept.count != pending.count {
+                store.state.pendingKeywords = kept
                 changed = true
             }
         }

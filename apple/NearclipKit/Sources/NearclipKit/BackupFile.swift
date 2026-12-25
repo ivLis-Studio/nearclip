@@ -31,6 +31,7 @@ struct BackupItem: Codable {
     var at: Int64?
     var pin: PinState?
     var folder: FolderState?
+    var keywords: KeywordState?
     var title: String?
     var imageText: String?
     var srcName: String?

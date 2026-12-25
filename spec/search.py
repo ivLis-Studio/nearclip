@@ -156,7 +156,7 @@ FIND = [
     # Everything but Korean: the same letters, whatever their size and width.
     ("near", "Nearclip"), ("CLIP", "Nearclip"), ("clop", "Nearclip"), ("ｎｅａｒ", "Nearclip"), ("near", "ＮＥＡＲ clip"), ("ü", "ÜBER"), ("uber", "Über"), ("é", "Cafe\u0301"),
     ("cafe\u0301", "CAFÉ"), ("σ", "ΟΔΟΣ"), ("メモ", "旅行のメモ"), ("め", "メモ"), ("は", "ば"), ("剪贴", "剪贴板"), ("1234", "010-1234-5678"), ("c++", "C++ and C#"), ("#4c", "#4C5BF5"),
-    ("😀", "ok 😀!"), ("", "text"), ("text", ""), ("long word", "a long word"),
+    ("😀", "ok 😀!"), ("", "text"), ("text", ""), ("long word", "a long word"), ("k", "\u212a"), ("e", "e\u0301e"), ("cafe", "cafe\u0301"), ("→", "a → b"),
     # A finished word.
     ("계좌", ACCOUNT), ("좌번", ACCOUNT), ("은헹", ACCOUNT), ("계좌", "\u1100\u1168\u110c\u116a"), ("은행 계", ACCOUNT),
     # On the way to it: every state of the field while 계좌 is typed.
@@ -168,7 +168,7 @@ FIND = [
     ("가번", "강번"), ("고", "과자"), ("고", "괴물"), ("구", "권리"), ("그", "긔"), ("과", "괘"), ("거", "게"), ("가", "까"), ("가", "각"), ("각", "가"), ("간", "가"), ("간", "가마"),
     # First consonants, alone, with syllables, and as the letters keyboards make of two of them.
     ("ㄱㅈ", ACCOUNT), ("ㄱㅈㅂㅎ", ACCOUNT), ("계ㅈㅂ", ACCOUNT), ("ㄱ좌", ACCOUNT), ("ㄱㅁㅇㅎ", ACCOUNT), ("ㅈㄱ", ACCOUNT), ("ㄳ", "감사합니다"), ("ㄳ", "그럼 ㄳ!"), ("ㄱㅅ", "감사합니다"), ("ㅄ", "비상구"),
-    ("ㅂㅅ", "비상구"), ("ㅀ", "라하"), ("ㅎㄳ", "해감사"), ("ㄲ", "가까이"), ("ㄱ", "까치"), ("ㅋㅋ", "ㅋㅋㅋ"), ("ㅇ", "강"), ("ㄴ", "간"), ("ㅏ", "가"), ("ㅏ", "ㅏ다"), ("ㅠ", "ㅠㅠ"),
+    ("ㅂㅅ", "비상구"), ("ㄳ", "ㄱㅅ"), ("ㅀ", "라하"), ("ㅎㄳ", "해감사"), ("ㄲ", "가까이"), ("ㄱ", "까치"), ("ㅋㅋ", "ㅋㅋㅋ"), ("ㅇ", "강"), ("ㄴ", "간"), ("ㅏ", "가"), ("ㅏ", "ㅏ다"), ("ㅠ", "ㅠㅠ"),
     ("회의ㅅ", "회의실 B, 3층"), ("3ㅊ", "회의실 B, 3층"), ("b,", "회의실 B, 3층"), ("nearㅋㄹ", "Near클립"), ("ㄱㄴ", "가\n나"),
     # The first place where it is.
     ("가", "나각가"), ("ㄱㄱ", "가나가가"),
