@@ -61,6 +61,13 @@ final class NearclipFlowTests: XCTestCase {
         XCTFail("the switch does not move", line: line)
     }
 
+    /// The link of the peer. A link is only good for ten minutes, so there can be a file with the newest one.
+    private func pairLink() throws -> String {
+        let env = ProcessInfo.processInfo.environment
+        if let file = env["NC_PAIR_LINK_FILE"] { return try String(contentsOfFile: file, encoding: .utf8) }
+        return try XCTUnwrap(env["NC_PAIR_LINK"], "set TEST_RUNNER_NC_PAIR_LINK")
+    }
+
     private func openPairingLink(_ link: String, includeHistory: Bool = false) {
         open(link)
         let history = app.switches["pair.importHistory"].firstMatch
@@ -82,7 +89,6 @@ final class NearclipFlowTests: XCTestCase {
     }
 
     func testOnboardingPairSyncAndSend() throws {
-        let link = try XCTUnwrap(ProcessInfo.processInfo.environment["NC_PAIR_LINK"], "set TEST_RUNNER_NC_PAIR_LINK")
         let text = ProcessInfo.processInfo.environment["NC_SEND_TEXT"] ?? "Hello from the iPhone simulator"
         addUIInterruptionMonitor(withDescription: "system alerts") { alert in
             for label in ["Allow", "허용", "OK", "확인", "Open", "열기"] where alert.buttons[label].exists {
@@ -110,7 +116,7 @@ final class NearclipFlowTests: XCTestCase {
         tap(app.buttons["onboarding.later"]) { app.buttons["home.addDevice"].exists }
         shot("05-home-empty")
 
-        openPairingLink(link, includeHistory: true)
+        openPairingLink(try pairLink(), includeHistory: true)
         let connected = app.staticTexts["join.success"]
         XCTAssertTrue(connected.waitForExistence(timeout: 30))
         shot("05-joined")
