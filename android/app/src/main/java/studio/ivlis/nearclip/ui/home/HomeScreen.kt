@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -198,6 +200,10 @@ fun HomeScreen(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    // The search field lets go of the focus when the keyboard goes away. Otherwise older versions of Android bring the keyboard back
+    // whenever a menu or a dialog closes.
+    val keyboard = WindowInsets.isImeVisible
+    LaunchedEffect(keyboard) { if (!keyboard) focus.clearFocus() }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(HistoryFilter.All) }
     val listState = rememberLazyListState()

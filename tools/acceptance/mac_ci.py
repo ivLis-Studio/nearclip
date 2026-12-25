@@ -53,6 +53,20 @@ def answer_system():
             return True
 
 
+def settle_network():
+    """The system asks once whether this script may look for devices in the network. A packet for all devices makes it ask now, and not while a step needs the keys."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        try:
+            sender.sendto(b"\0", ("224.0.0.251", 5353))
+        except OSError as error:
+            print(f"  the network before the question: {error}", flush=True)
+    for _ in range(40):
+        if answer_system():
+            return time.sleep(1)
+        time.sleep(0.2)
+    print("  the system does not ask about the network", flush=True)
+
+
 def named(name, **fields):
     """An event of a peer."""
     return lambda e: e.get("ev") == name and all(e.get(key) == value for key, value in fields.items())
@@ -374,8 +388,10 @@ tell();
             subprocess.run(["open", "-F", "-a", "Safari", address], check=True, timeout=60)
         else:
             profile = tempfile.mkdtemp(prefix="nearclip-browser-")
+            # It would look for devices to cast to, and the system asks about that.
             subprocess.Popen([f"/Applications/{self.browser}.app/Contents/MacOS/{self.browser}", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
-                              "--disable-search-engine-choice-screen", f"--user-data-dir={profile}", address], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                              "--disable-search-engine-choice-screen", "--disable-features=MediaRouter", f"--user-data-dir={profile}", address],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait(f"page in {self.browser}", lambda: self.state, 60)
         self.pid = wait(self.browser, lambda: next(iter(running(self.bundle)), None))
         self.focus()
@@ -425,21 +441,32 @@ tell();
 class Share:
     """Another program that shares something, and the window of Nearclip for it. That one is an extension, which the system runs in a process of its own."""
     EXTENSION = "studio.ivlis.nearclip.share"
-    # How often the system opened no window for it.
+    # How often the system lost its window.
     missed = 0
 
-    def __init__(self, *what, window="560x440"):
-        self.command, self.window = [desktop.program, "share", self.EXTENSION, *map(str, what)], window
+    def __init__(self, *what, window="560x440", loses=None):
+        """`loses`: how the program misses the first window, see mac_desktop.swift."""
+        self.command, self.window, self.loses = [desktop.program, "share", self.EXTENSION, *map(str, what)], window, loses
+
+    def start(self):
+        environment = os.environ | {"WINDOW": self.window} | ({"LOSES": self.loses} if self.loses else {})
+        self.others = self.extensions()
+        self.process = subprocess.Popen(self.command, env=environment, stdout=subprocess.PIPE, encoding="utf-8")
 
     def __enter__(self):
+        if self.loses:
+            self.start()
+            return self
         for is_last in (False, True):
-            self.process = subprocess.Popen(self.command, env=os.environ | {"WINDOW": self.window}, stdout=subprocess.PIPE, encoding="utf-8")
+            self.start()
             try:
                 self.expect("share.cancel", 10)
                 break
             except AssertionError as error:
-                # The extension runs, but the system opens no window for it.
+                # The extension runs, but the system has lost its window, as in the step sharing-lost.
                 Share.missed += 1
+                told = self.process.stdout.read().strip() if self.process.poll() is not None else "nothing"
+                print(f"  no window of the extension. The program is told: {told}", flush=True)
                 self.print_log()
                 self.__exit__(error if is_last else None)
                 if is_last:
@@ -449,6 +476,8 @@ class Share:
     def __exit__(self, error, *_):
         if error:
             print("  the program and the extension show:", *self.elements(), sep="\n    ", flush=True)
+            if self.process.poll() is not None and not self.process.stdout.closed:
+                print("  the program has ended:", self.process.stdout.read().strip(), flush=True)
             Program.witness()
         self.process.kill()
 
@@ -456,12 +485,14 @@ class Share:
         """What the system noted about the program and the extension."""
         about = f'process IN {{"NearclipShare", "mac_desktop"}} OR eventMessage CONTAINS "{self.EXTENSION}"'
         lines = subprocess.run(["log", "show", "--last", "20s", "--style", "compact", "--predicate", about], capture_output=True, text=True, timeout=90).stdout.splitlines()
-        print("  no window of the extension. The system says:", *(line[:300] for line in lines[-80:]), sep="\n    ", flush=True)
+        print("  The system says:", *(line[:300] for line in lines[-80:]), sep="\n    ", flush=True)
+
+    def extensions(self):
+        return [int(pid) for pid in subprocess.run(["pgrep", "-x", "NearclipShare"], capture_output=True, text=True, timeout=20).stdout.split()]
 
     def elements(self):
         """What both of them show: the window of the extension can be listed under either."""
-        extension = subprocess.run(["pgrep", "-x", "NearclipShare"], capture_output=True, text=True, timeout=20).stdout.split()
-        return [e for pid in (self.process.pid, *map(int, extension)) for e in desktop.elements(pid)]
+        return [e for pid in (self.process.pid, *self.extensions()) for e in desktop.elements(pid)]
 
     def expect(self, id, timeout=20):
         return wait(f"control {id} of the extension", lambda: next((e for e in self.elements() if e.id == id), None), timeout)
@@ -506,6 +537,24 @@ class Share:
     def ended(self, how):
         said = self.process.communicate(timeout=20)[0].strip()
         assert said == how, f"the program says: {said}"
+
+    def hears(self):
+        """What a program without the window is told when the extension has given up, or None."""
+        extension, started = wait("extension", lambda: next((pid for pid in self.extensions() if pid not in self.others), None), 20), time.monotonic()
+        if self.loses == "deaf":
+            time.sleep(2)
+            click(self.expect("again").center)
+            time.sleep(0.5)
+            print(f"  a click on the program now: '{self.expect('again').name}'", flush=True)
+        wait("end of the extension", lambda: extension not in self.extensions())
+        ended = time.monotonic() - started
+        try:
+            told = wait("program that is told", lambda: next((e.name for e in desktop.elements(self.process.pid) if e.id == "again" and e.name.startswith("not")), None))
+        except AssertionError:
+            told = None
+            self.print_log()
+        print(f"  the extension ended after {ended:.1f} s, and the program is told: {told}", flush=True)
+        return told
 
 
 # ---------------------------------------------------------------------- the app
@@ -1179,8 +1228,11 @@ def interrupted(run):
         keys("cmd+v", "return")
         app.listed("✓ " + apple, "✓ " + banana, "> " + cherry, damson, "Elder")
 
-        # The card is ahead of the clipboard.
-        wait("the next item on the clipboard", lambda: app.requests()[-1][1] == "Nearclip offers item 3")
+        # The card is ahead of the clipboard. The app of a release writes no log.
+        if app.requests():
+            wait("the next item on the clipboard", lambda: app.requests()[-1][1] == "Nearclip offers item 3")
+        else:
+            time.sleep(1)
         change = desktop("clipboard")["change"]
         phone.send(cmd="send_text", text="From the phone meanwhile")
         time.sleep(1.5)
@@ -1598,7 +1650,7 @@ def sharing_alone(run):
 
 
 def sharing_often(run):
-    """The window of the extension opens every time, and with the right size."""
+    """The window of the extension opens with the right size every time. When the system loses one, as it does with less than 1 in 100, the next one comes."""
     run.begin()
     Share.missed, times = 0, 8
     for n in range(times):
@@ -1606,7 +1658,36 @@ def sharing_often(run):
             share.ready()
             keys("esc")
             share.ended("not shared: 3072")
-    assert not Share.missed, f"{Share.missed} of {times} did not open"
+    print(f"  the system lost {Share.missed} of {times + Share.missed} windows", flush=True)
+
+
+def sharing_lost(run):
+    """Now and then macOS loses the window of the extension and leaves the window of the program locked; loseWindow in mac_desktop.swift does so on purpose. The
+    extension ends itself then, and the program is told and can share again. So does one that was too busy to open the window. A window that is open stays.
+    Some programs are not told: macOS can take the broken connection away before they hear that it broke. Nobody can help these, so the next one tries."""
+    run.begin()
+    for how in ("deaf", "busy"):
+        text = f"Shared again by a {how} program"
+        for peer in run.peers:
+            peer.mark()
+        for is_last in (False, False, True):
+            with Share("text", text, loses=how) as share:
+                if not share.hears():
+                    assert not is_last, "three programs in a row were not told"
+                    continue
+                run.screen(f"share-lost-{how}")
+                click(share.expect("again").center)
+                started = time.monotonic()
+                share.ready()
+                print(f"  the next window came after {time.monotonic() - started:.1f} s", flush=True)
+                # Longer than the extension waits for a window.
+                time.sleep(6)
+                share.shot(run, f"share-after-{how}")
+                keys("return")
+                share.ended("shared")
+            break
+        for peer in run.peers:
+            peer.expect("the text", is_clip(text=text))
 
 
 def services(run):
@@ -1848,19 +1929,29 @@ def look(run, language, dark):
     app.press("Cancel")
 
     app.press("All")
-    app.menu(app.expect("history.scope"))
-    shot("filter-menu", app.still()[0])
-    app.choose("Pixel 9")
-    app.expect("history.scope.device")
+
+    def filtered(entry, control, picture=None):
+        """Chooses in the menu of the filters. On macOS 26 an entry that is pressed through Accessibility now and then only closes the menu: the app is not told. With the
+        mouse that never happened."""
+        for is_last in (False, False, True):
+            app.menu(app.expect("history.scope"))
+            if picture:
+                shot(picture, app.still()[0])
+            app.choose(entry)
+            try:
+                return app.expect(control, timeout=5)
+            except AssertionError:
+                if is_last:
+                    raise
+                print(f"  '{entry}' had no effect", flush=True)
+
+    filtered("Pixel 9", "history.scope.device", picture="filter-menu")
     shot("filter-device", history)
-    app.menu(app.expect("history.scope"))
-    app.choose(app.text("Yesterday"))
+    filtered(app.text("Yesterday"), "history.scope.date")
     app.saying("No matches")
     shot("filter-nothing", history)
     app.click("history.scope.clear")
-    app.menu(app.expect("history.scope"))
-    app.choose(app.text("Choose a day…"))
-    app.expect("history.scope.done")
+    filtered(app.text("Choose a day…"), "history.scope.done")
     shot("filter-day", app.still()[0])
     app.click("history.scope.done")
     app.click("history.scope.date")
@@ -2005,6 +2096,7 @@ STEPS = {
     "shortcuts": lambda run: shortcuts(run, True), "shortcuts-untrusted": lambda run: shortcuts(run, False),
     "viewing": viewing, "undoing": undoing, "keyboard": keyboard, "icon": icon, "quitting": quitting,
     "sharing": sharing, "sharing-alone": sharing_alone, "sharing-often": sharing_often, "services": services,
+    "sharing-lost": sharing_lost,
     # While these wait for the clipboard to be cleared, the looks have one of their own.
     "lasting-code-card": lambda run: lasting(run, "code", "card"),
     "looks-en-light": lambda run: look(run, "en", False), "looks-en-dark": lambda run: look(run, "en", True),
@@ -2034,6 +2126,12 @@ def main():
     app, cli = build(folder, args.app, args.cli)
     desktop.start(folder / "mac_desktop")
     signal.signal(signal.SIGALRM, too_late)
+    if ON_RUNNER:
+        try:
+            settle_network()
+        except Exception:
+            # The steps answer the question too.
+            traceback.print_exc()
 
     run = Run(app, cli, args.shots)
     run.started = time.time()

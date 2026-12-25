@@ -84,11 +84,28 @@ try:
         wish=asked('testWhatIsNewIn17 file')
         if wish:peer.send(cmd='send_file',path=letter,peer=wish['src'])
     threading.Thread(target=seventeen,daemon=True).start()
-    peer.send(cmd='ticket');link=local_uri(peer.expect('ticket',lambda e:e.get('ev')=='ticket')['uri'])
+    # A ticket is good for ten minutes, and a busy runner can need longer until the app is there. The test reads the newest one from this file.
+    link_file=Path(tempfile.mkdtemp(dir='/tmp'),'link.txt')
+    def paired():return any(e.get('ev')=='paired' for e in list(peer.events))
+    def ticket():
+        before=len(peer.events);peer.send(cmd='ticket');deadline=time.time()+20
+        while time.time()<deadline:
+            made=next((e for e in list(peer.events)[before:] if e.get('ev')=='ticket'),None)
+            if made:
+                fresh=link_file.with_suffix('.new');fresh.write_text(local_uri(made['uri']));fresh.replace(link_file);return
+            time.sleep(.1)
+        raise AssertionError('no ticket')
+    def tickets():
+        while True:
+            for _ in range(240):
+                if paired() or peer.proc.poll() is not None:return
+                time.sleep(1)
+            ticket()
+    ticket();threading.Thread(target=tickets,daemon=True).start()
     message='Nearclip simulator send validation'
     share_url='https://nearclip.invalid/share-acceptance/'+str(uuid.uuid4())
     share_text='Text from the native share-sheet host '+str(uuid.uuid4())
-    env=dict(os.environ,TEST_RUNNER_NC_PAIR_LINK=link,TEST_RUNNER_NC_SEND_TEXT=message,TEST_RUNNER_NC_LANG='en',TEST_RUNNER_NC_SHARE_URL=share_url,TEST_RUNNER_NC_SHARE_TEXT=share_text,TEST_RUNNER_NC_BACKUP=backup,TEST_RUNNER_NC_CI='1')
+    env=dict(os.environ,TEST_RUNNER_NC_PAIR_LINK_FILE=str(link_file),TEST_RUNNER_NC_SEND_TEXT=message,TEST_RUNNER_NC_LANG='en',TEST_RUNNER_NC_SHARE_URL=share_url,TEST_RUNNER_NC_SHARE_TEXT=share_text,TEST_RUNNER_NC_BACKUP=backup,TEST_RUNNER_NC_CI='1')
     target=os.environ.get('RUNNER_TEMP',tempfile.gettempdir())+'/ios-tests'
     command=['xcodebuild','test-without-building','-project',str(ROOT/'apple/Nearclip.xcodeproj'),'-scheme','NearclipiOS',
         '-configuration','Debug','-destination','platform=iOS Simulator,id='+args.sim,'-derivedDataPath',target,

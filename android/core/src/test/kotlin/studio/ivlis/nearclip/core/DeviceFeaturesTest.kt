@@ -289,6 +289,8 @@ class DeviceFeaturesTest : EngineTest() {
         pairQr(b, a)
         pairQr(b, c)
         val first = a.image(1)
+        // Every device orders by its own clock, so what was copied within the same few milliseconds can swap places on the way.
+        Thread.sleep(50)
         val second = a.image(2)
         c.until("images") { c.stored(first.id) != null && c.stored(second.id) != null }
         assertEquals(listOf(second.id, first.id), c.engine.imagesWithoutText(30).map { it.id }, "newest first")

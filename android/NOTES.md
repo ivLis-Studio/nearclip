@@ -289,4 +289,24 @@ welcome + member LWW merge before deciding on bye removed.
   Files app, App lock before both, a folder for received files that was away for a while, and a rule that keeps a link from a device.
 - Not verified: clearing the clipboard while instant capture listens (needs Shizuku), TalkBack by ear, Android 8 to 15, a real phone.
 
+## Nearclip 1.7.0: the release build (2026-12-25)
+
+- `tools/acceptance/android_release.py` installs the signed APK of the release before, sets it up and pairs it with a CLI peer. Then it
+  installs the new APK over it and uses everything once, with adb and uiautomator alone, because R8 renamed what an instrumented test
+  would look for. A crash or an "isn't responding" fails the step it happened in. It removes Nearclip first, so it only runs on an
+  emulator. release-check.yml runs it on API 34 and 29.
+- `tools/acceptance/android_apk.py` looks into the APK without a device, in ten seconds: classes of the manifest, native methods, what
+  proguard keeps, services, classes loaded by name, 16 KB pages, language models and notices.
+- 1.7.0 passed both over the real 1.6.0, on Android 10 and 14. The bundle for Google Play has the same classes.dex, libraries and assets
+  as the APK, and the split APKs that bundletool makes out of it work too.
+- An update while Nearclip waits in the background: R8 gives the classes of a saved screen other names in every build. Android drops the
+  old state, so the history opens with "All". Nothing crashes on Android 10, 14 and 16.
+- One fault, which 1.6 has as well: the search field kept the focus when Back closed the keyboard, and Android 10 and 14 brought the
+  keyboard back over the history when a dialog closed. On Android 14 a menu was enough, so after a deletion the keyboard covered "Undo".
+  HomeScreen now lets go of the focus together with the keyboard. Android 16 does not bring the keyboard back.
+- For the script: uiautomator does not show the keyboard, and a swipe over it types words into the search field. Its file must not be on
+  /sdcard while the system's file dialog is open, or the dialog never rests. An app that is installed again right after it was removed
+  loses its first screen. `logcat -c` leaves the events alone unless they are named.
+- Not verified: instant capture with Shizuku in the release build, keyboards other than Gboard, a real phone.
+
 

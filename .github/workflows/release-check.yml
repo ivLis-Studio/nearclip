@@ -1,0 +1,122 @@
+name: Release check
+# The apps of a release as people get them (docs/RELEASING.md). validate.yml works builds for development. Only here are the APK after R8, installed over
+# the version before, the Mac app of the download, and the package for the Microsoft Store with its share sheet.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The run of release.yml that made the files
+        required: true
+      before:
+        description: The release that the APK is installed over
+        required: true
+        default: v1.7.0
+permissions:
+  contents: read
+  actions: read # the files of the other run
+jobs:
+  android:
+    # Android 10 is the last one with the old dialogs for files and folders, 14 the first with the limits of today.
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 29]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: '21'
+      - name: Fetch both APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.run }}
+          BEFORE: ${{ inputs.before }}
+        run: |
+          gh run download "$RELEASE_RUN" -n android -D apk/new
+          gh release download "$BEFORE" -p Nearclip-Android.apk -D apk/old
+      - run: android/gradlew -p android --no-daemon :cli:installDist
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 -u tools/acceptance/android_release.py --old apk/old/Nearclip-Android.apk --new apk/new/dist/Nearclip-Android.apk --mapping apk/new/android/app/build/outputs/mapping/release/mapping.txt --results android-results
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Android-release-${{ matrix.api }}
+          path: android-results
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # For the peers. validate.yml keeps it.
+      - uses: actions/cache/restore@v4
+        with:
+          path: apple/NearclipKit/Binaries/NCTailnet.xcframework
+          key: apple-bridge-${{ runner.arch }}-${{ hashFiles('tailnet/go.mod', 'tailnet/go.sum', 'tailnet/capi/**', 'tailnet/bridge/**', 'tailnet/include/**', 'tailnet/build.sh') }}
+          fail-on-cache-miss: true
+      - name: Fetch the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.run }}
+        run: |
+          gh run download "$RELEASE_RUN" -n apple-MAC_OS -D "$RUNNER_TEMP/released"
+          ditto -x -k "$(find "$RUNNER_TEMP/released" -name 'Nearclip-macOS.zip')" "$RUNNER_TEMP/app"
+      - run: python3 -u tools/acceptance/mac_ci.py --app "$RUNNER_TEMP/app/Nearclip.app" --shots "$RUNNER_TEMP/mac-shots"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Mac-screenshots-${{ matrix.os }}
+          path: ${{ runner.temp }}/mac-shots
+  windows-store:
+    # Trimmed, installed as a package, and with what only a package has: the share sheet, links and backups that Windows opens, the startup task and the
+    # rules of the firewall. The Store signs its own package, so this one is built again and signed with a certificate of the runner.
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: ./.github/actions/windows-tailnet
+      - run: python -m pip install --disable-pip-version-check comtypes==1.5.1 pillow==13.0.0
+      - name: Keep the runner's notice about its paging file away, which would take the focus
+        shell: pwsh
+        run: |
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SystemPropertiesPerformance.exe"
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key Debugger systray.exe
+          Stop-Process -Name SystemPropertiesPerformance -Force -ErrorAction SilentlyContinue
+      - name: Build the package as for the Store, signed with a certificate of this runner
+        shell: pwsh
+        run: |
+          [xml]$manifest = Get-Content windows/packaging/Package.appxmanifest -Raw
+          $version = ([version]$manifest.Package.Identity.Version).ToString(3)
+          & windows/scripts/package-msix.ps1 -Version $version -TestCertificate -OutDir "$env:RUNNER_TEMP/store"
+      - name: Install the package and work it on the desktop
+        shell: pwsh
+        env:
+          PYTHONUTF8: 1
+        run: python tools/acceptance/windows_store_ci.py --packages "$env:RUNNER_TEMP/store" --shots "$env:RUNNER_TEMP/store-shots"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Windows-store-screenshots
+          path: ${{ runner.temp }}/store-shots

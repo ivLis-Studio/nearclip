@@ -18,6 +18,16 @@ windows/packaging/Package.appxmanifest (`1.4.0.0`). Write the notes:
 | docs/releases/<version>/microsoft/whatsnew-<locale> | Microsoft Store "What's new" (≤ 1,500 characters each), same locale names. Without this folder the Google Play texts are used |
 | docs/releases/<version>/app-store/<locale>.txt | App Store "What's New" for iOS and macOS. No other companies' platforms in there (guideline 2.3.10) |
 
+## Before it goes to the stores
+
+Google Play and the Microsoft Store can publish an update within the hour, so look at the real files first:
+
+1. Actions › Release › Run workflow with `stores` = `none`. This builds everything and drafts the GitHub release.
+2. Actions › Release check › Run workflow with the number of that run and the release before. It installs the APK over that release and works it on two
+   emulators, works the Mac app of the download on two versions of macOS, and installs the package for the Microsoft Store and works it with its share
+   sheet. validate.yml works builds for development and sees none of that.
+3. When both are fine, run Release again with the stores, `selected_only` and `submit`.
+
 ## One-time setup: repository secrets
 
 Set them with `gh secret set NAME --repo ivLis-Studio/nearclip` (paste the value when asked, or pipe a file into it).

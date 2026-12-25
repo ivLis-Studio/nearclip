@@ -9,6 +9,7 @@ final class ShareViewController: NSViewController {
     private var size = CGSize.zero, asked = CGSize.zero
     /// While the window opens or changes.
     private var moving: DispatchWorkItem?
+    private var isOpen = false
 
     override func loadView() {
         view = NSHostingView(rootView: ShareView(sharing: sharing).onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] in
@@ -21,6 +22,19 @@ final class ShareViewController: NSViewController {
         resize()
         // The next change waits until the window is open, or for as long as that takes at most.
         wait(3)
+        quitIfLost()
+    }
+
+    /// Now and then macOS loses a window while it opens it. The other program then waits for ever with its own window locked, and hears nothing from here but the
+    /// end of this process. After that it can share again. macOS itself gives an extension that does not start the same 5 seconds.
+    private func quitIfLost() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, !isOpen else { return }
+            // The process serves all windows of that program, and somebody may be using another one.
+            if NSApp.windows.contains(where: \.isVisible) { return quitIfLost() }
+            sharing.cancel()
+            exit(0)
+        }
     }
 
     /// The system makes the window as large as the controller says and puts it in the middle, but leaves the view as large as it is.
@@ -46,6 +60,7 @@ final class ShareViewController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        isOpen = true
         wait()
     }
 

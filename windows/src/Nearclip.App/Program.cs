@@ -90,9 +90,14 @@ public static class Program
 
     internal static void ApplyLanguage(string language)
     {
-        if (string.IsNullOrEmpty(language)) return;
         try
         {
+            if (string.IsNullOrEmpty(language))
+            {
+                // Windows remembers what was chosen for a package, so it has to hear that its own language counts again.
+                if (PackageInfo.IsPackaged) Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = "";
+                return;
+            }
             Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = language;
             var culture = new CultureInfo(language);
             CultureInfo.DefaultThreadCurrentUICulture = culture;
