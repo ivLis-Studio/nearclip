@@ -37,6 +37,7 @@ var stateDir: String?
 var name = "Nearclip CLI"
 var port: UInt16 = 0
 var platform = "cli"
+var model: String?
 var tailnetDir: String?
 var tailnetControl: String?
 var lanDial = true
@@ -51,6 +52,7 @@ while let a = args.next() {
     case "--name": name = args.next() ?? name
     case "--port": port = UInt16(args.next() ?? "") ?? 0
     case "--platform": platform = args.next() ?? platform  // demos only: impersonate mac/win/android/ios
+    case "--model": model = args.next()  // demos only: "iPad", "iMac"
     case "--tailnet": tailnetDir = args.next()
     case "--tailnet-control": tailnetControl = args.next()
     case "--remote-only": lanDial = false  // demos: neither dial nor advertise LAN endpoints (like a phone on LTE)
@@ -136,6 +138,7 @@ do {
                                      secretStore: FileSecretStore(directory: stateURL.appendingPathComponent("secrets")),
                                      tailnet: tailnetOptions, liveRetry: liveRetry * 1000)
     config.lanDial = lanDial
+    config.model = model
     config.blobPace = blobPace
     config.retention = retention
     // Tests see a member that missed a key rotation at once (PROTOCOL.md §12.8).

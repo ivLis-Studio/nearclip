@@ -313,8 +313,8 @@ public final class NearclipNode: @unchecked Sendable {
     /// device's rule. `order`: when it was copied, in this device's clock.
     func canSend(_ c: Clip, order: Int64, to s: PeerSession) -> Bool {
         guard let id = s.peerId, !c.isExpired(at: currentMs()) else { return false }
-        // Over Bluetooth it would take minutes. It follows on the next network (§16.10).
-        if s.route == .nearby, (c.isImage ? c.size ?? 0 : c.text?.utf8.count ?? 0) > Self.nearbyLimit { return false }
+        // Over Bluetooth much of it would take minutes, so only what has just been copied and is small. The rest follows on the next network (§16.10).
+        if s.route == .nearby, (c.isImage ? c.size ?? 0 : c.text?.utf8.count ?? 0) > Self.nearbyLimit || order < currentMs() - Self.nearbyAge { return false }
         if c.recipients != nil, !c.isAddressed(to: id) || !s.supportsPolicies { return false }
         if let token = store.members[id]?.historyToken, c.historyFor?.contains(token) != true { return false }
         return (store.state.policies?[id] ?? SyncPolicy()).permits(c, sending: true) && obeysRule(of: id, c, order: order)
@@ -1733,7 +1733,8 @@ public final class NearclipNode: @unchecked Sendable {
             if let stored { sendImageTexts([stored], to: s) }
         } else {
             // Its HTML and RTF are in a file.
-            let c = stored.map { $0.clip == c ? store.complete($0) : c } ?? c
+            var c = stored.map { $0.clip == c ? store.complete($0) : c } ?? c
+            if s.route == .nearby, [c.text, c.html, c.rtf].reduce(0, { $0 + ($1?.utf8.count ?? 0) }) > Self.nearbyLimit { (c.html, c.rtf) = (nil, nil) }
             s.sendJSON(ClipMsg(live: live, clip: c, ageMs: age, pin: pin, folder: folder, keywords: keywords))
             if let stored {
                 sendTitles([stored], to: s)

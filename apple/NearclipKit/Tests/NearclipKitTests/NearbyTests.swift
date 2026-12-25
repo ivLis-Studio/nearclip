@@ -88,6 +88,10 @@ final class NearbyTests: PeerTestCase {
         _ = arrived(b, old.id)
         let text = try XCTUnwrap(b.node.sendText(String(repeating: "가나다 ", count: 4_000)))
         XCTAssertEqual(arrived(a, text.id)?.0.clip.text, text.clip.text)
+        // The formats stay behind when they are large.
+        let html = "<b>" + String(repeating: "x", count: 250_000) + "</b>", plain = try XCTUnwrap(a.node.sendText("in bold", html: html)), short = try XCTUnwrap(a.node.sendText("short", html: "<b>short</b>"))
+        XCTAssertNil(arrived(b, plain.id)?.0.clip.html)
+        XCTAssertEqual(arrived(b, short.id)?.0.clip.html, "<b>short</b>")
         let small = try XCTUnwrap(a.node.sendImage(NCCrypto.random(120_000), mime: "image/png")), large = try XCTUnwrap(a.node.sendImage(NCCrypto.random(300_000), mime: "image/png"))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-nearby-\(UUID().uuidString).bin")
         try NCCrypto.random(1_000).write(to: file)
@@ -104,6 +108,28 @@ final class NearbyTests: PeerTestCase {
         b.waitUntil("the file") { b.node.fileTransferList().first { $0.id == sent }?.inLibrary == true }
         a.waitUntil("nobody keeps the connection open") { radio.links.allSatisfy { $0.other == nil } }
         XCTAssertEqual(b.count { if case .peerDown = $0 { return true }; return false }, 0, "it was there all the time")
+    }
+
+    /// A device in the middle that gets a long history does not hand it on over Bluetooth.
+    func testOnlyWhatIsNewIsPassedOn() throws {
+        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), c = try peer("PC", platform: "test"), radio = Radio()
+        pair(a, b); pair(a, c)
+        for (p, q) in [(b, a), (c, a), (c, b)] { p.waitUntil("known") { p.node.snapshot().members.contains { $0.id == q.node.deviceId && !$0.removed } } }
+        c.node.setPaused(true)
+        part(a, b)
+        radio.add(a); radio.add(b)
+        waitForBridges(a, b)
+        a.node.noteNearby(b.node.deviceId)
+        a.waitUntil("connected") { self.route(a, b) == .nearby }
+        c.node.fill(40, days: 3)
+        let recent = try XCTUnwrap(c.node.sendText("copied just now"))
+        c.node.setPaused(false)
+        c.node.connect(host: "127.0.0.1", port: a.listening)
+        a.waitUntil("everything") { a.node.snapshot().history.count >= 41 }
+        b.waitUntil("the new one") { b.clip(recent.id) != nil }
+        try settle(a, b)
+        let old = b.node.snapshot().history.filter { $0.clip.text?.hasPrefix("filled") == true && $0.orderingTs < nowMs() - NearclipNode.nearbyAge - 60_000 }
+        XCTAssertEqual(old.map(\.clip.text), [])
     }
 
     func testALostValueEndsTheConnection() throws {

@@ -611,7 +611,7 @@ Every implementation ships a headless peer that `tools/interop/run.py` drives:
       [--tailnet <dir> [--tailnet-control <url>]]  # remote connection (section 10) with its own state dir
 ```
 
-The Swift CLI also takes demo flags: `--platform <mac|win|android|ios>` (look like that device),
+The Swift CLI also takes demo flags: `--platform <mac|win|android|ios>` and `--model <name>` (look like that device, the others take these two as well),
 `--remote-only` (neither dial nor advertise LAN endpoints, like a phone on mobile data) and `--pace <bytes/s>`
 (send image chunks at that rate, like a slow network, so the receiving side's progress can be seen).
 
@@ -1549,7 +1549,8 @@ another way for the bytes of section 3, so everything on it is encrypted as alwa
 * Such a session has the route `nearby`. The dialing policy of 4.5 applies, and its candidates start 2 s after those of a network. When a member has another session, the one over Bluetooth is closed as
   `duplicate`, whoever opened it (4.4). A member that is only connected this way is still dialed on networks like one that is not connected.
 
-**What goes over it.** Texts and images of at most 200,000 bytes. `inv` lists at most 20 clips and the deletions, both of the last hour, and has no `all`. File transfers, copied files and pictures of links wait
+**What goes over it.** Texts and images of at most 200,000 bytes that were copied in the last hour, also when they are passed on from another device. HTML and RTF only when the text and they stay within that size
+together. `inv` lists at most 20 clips and the deletions, both of the last hour, and has no `all`. File transfers, copied files and pictures of links wait
 for a network. What was left out arrives with the next session on one.
 
 **Between Apple devices** the listener, the browser and the connections also use the peer-to-peer Wi-Fi of the system (`includePeerToPeer`) for 60 s after an Apple member was found over Bluetooth, and

@@ -44,7 +44,7 @@ class Demo:
         self.name = name or self.names[me]
         self.zone = afternoon()
         # The port stays the same when a peer starts again, so the others find it at once.
-        self.peers = {role: Peer(impl, f"{command} --platform {device['platform']}", self.names[role], port=free_port())
+        self.peers = {role: Peer(impl, f"{command} --platform {device['platform']}" + (f" --model '{device['model']}'" if "model" in device else ""), self.names[role], port=free_port())
                       for role, device in self.devices.items() if role != me}
         self.host, *others = self.peers.values()
         for peer in others:
