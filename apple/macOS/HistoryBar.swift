@@ -159,6 +159,8 @@ private struct UpperLine: View {
                 filtersAndFolders
                 newSnippet
             }
+            // Without this, names of folders end in "…" on some screens although there is room for them.
+            .fixedSize()
             HStack(spacing: 4) {
                 ScrollViewReader { line in
                     ScrollView(.horizontal) { HStack(spacing: 4) { filtersAndFolders }.background(RowScroller.Probe(scroller: state.folderLine)) }
@@ -225,10 +227,12 @@ private struct UpperLine: View {
                     KeyHints(model: model, isLong: true)
                     SyncStatus(model: model)
                 }
+                .fixedSize()
                 HStack(spacing: 14) {
                     KeyHints(model: model, isLong: false)
                     SyncStatus(model: model)
                 }
+                .fixedSize()
                 SyncStatus(model: model).fixedSize()
             }
         }
