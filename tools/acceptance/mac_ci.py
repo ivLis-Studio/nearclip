@@ -1725,8 +1725,13 @@ def along_the_bottom(run):
         desktop("type", text="!")
         written("SecondThird!")
 
-        # Above the row its window is still there, but nothing of it shows.
+        # A click between the controls stays in the row. Above it its window is still there, but nothing of it shows.
         row = open_row()
+        time.sleep(0.6)
+        search = app.expect("history.search")
+        click([12, search.top + search.height / 2])
+        time.sleep(0.6)
+        assert app.shows(row), "a click on an empty place of the row went to the program behind it"
         click([600, row.top + 30])
         app.gone(row)
         assert notes.in_front

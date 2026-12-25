@@ -94,7 +94,8 @@ private struct BarSurface: View {
     var body: some View {
         Group {
             if #available(macOS 26.0, *) {
-                Color.clear.glassEffect(.regular, in: shape)
+                // On macOS 26 a click on glass and nothing else goes to the app behind it. Something in the window, however faint, keeps it here.
+                shape.fill(Color.black.opacity(0.01)).overlay { Color.clear.glassEffect(.regular, in: shape) }
             } else {
                 Vibrancy().clipShape(shape).overlay(shape.strokeBorder(Color.primary.opacity(0.12)))
             }
