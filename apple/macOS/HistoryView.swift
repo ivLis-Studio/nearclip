@@ -498,12 +498,7 @@ struct ClipRow: View {
             Text(verbatim: model.sourceName(sc))
                 .lineLimit(1)
                 .layoutPriority(2)
-            // The first to be shortened when the line is too long (DESIGN.md §9.6).
-            if app, let app = sc.clip.app {
-                Text(verbatim: "·").fixedSize()
-                Text(verbatim: app)
-                    .lineLimit(1)
-            }
+            if app, let app = sc.clip.app { AppName(name: app, dot: .leading) }
             Text(verbatim: "·").fixedSize()
             Text(verbatim: Format.relative(sc.orderingTs))
                 .lineLimit(1)

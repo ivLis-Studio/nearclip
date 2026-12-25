@@ -185,7 +185,12 @@ private struct LargeCard<Ending: View>: View {
                 .overlay(Image(systemName: model.sourceSymbol(sc)).font(.system(size: 13, weight: .medium)).foregroundStyle(Brand.iris))
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: model.sourceName(sc)).font(.system(size: 12.5, weight: .semibold))
-                Text(verbatim: [sc.clip.app, Format.relative(sc.orderingTs)].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    if let app = sc.clip.app { AppName(name: app, dot: .trailing) }
+                    Text(verbatim: Format.relative(sc.orderingTs)).layoutPriority(1)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             if let buttons {

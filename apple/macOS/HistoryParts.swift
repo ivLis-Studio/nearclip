@@ -91,6 +91,30 @@ struct MoreMenu: View {
     }
 }
 
+/// The app an item comes from, in the line with its device and its time. It is the first to be shortened, and goes altogether when no more than a letter
+/// or two of it could be read (DESIGN.md §9.6).
+struct AppName: View {
+    let name: String
+    /// Where the dot between it and the rest of the line stands.
+    let dot: HorizontalEdge
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            parts.fixedSize()
+            parts.frame(minWidth: 44, idealWidth: 44, maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(width: 0, height: 0)
+        }
+    }
+
+    private var parts: some View {
+        HStack(spacing: 4) {
+            if dot == .leading { Text(verbatim: "·").fixedSize() }
+            Text(verbatim: name).lineLimit(1)
+            if dot == .trailing { Text(verbatim: "·").fixedSize() }
+        }
+    }
+}
+
 /// "Connected to 2 devices" with a dot that says the same.
 struct SyncStatus: View {
     let model: AppModel
