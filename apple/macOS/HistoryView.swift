@@ -516,7 +516,7 @@ struct ClipRow: View {
                 .lineLimit(1)
                 .layoutPriority(2)
             if app, let app = sc.clip.app { AppName(name: app, dot: .leading) }
-            Text(verbatim: "·").fixedSize()
+            Text(verbatim: "·").fixedSize().accessibilityHidden(true)
             Text(verbatim: Format.relative(sc.orderingTs))
                 .lineLimit(1)
                 .layoutPriority(3)

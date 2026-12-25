@@ -902,10 +902,12 @@ struct ClipRowView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if namesFolder, let folder = item.folder {
-                        Label { Text(verbatim: folder).lineLimit(1) } icon: { Image(systemName: "folder.fill") }
-                            .labelStyle(.titleAndIcon)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Brand.iris)
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder.fill").font(.caption2).accessibilityHidden(true)
+                            Text(verbatim: folder).lineLimit(1)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Brand.iris)
                     }
                     if !item.keywords.isEmpty { keywords }
                     if sc.clip.isSensitive { SensitiveCountdown(clip: sc) }

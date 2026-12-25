@@ -96,11 +96,12 @@ final class AppEnvironment {
         let env = ProcessInfo.processInfo.environment
         let tailnet = TailnetOptions(directory: dir.appendingPathComponent("tailnet", isDirectory: true),
                                      controlURL: env["NC_TAILNET_CONTROL"], testMode: env["NC_TAILNET_CONTROL"] != nil)
+        let retention = (settings.retentionText, settings.retentionImages)
         func makeNode(_ store: SecretStore) throws -> NearclipNode {
             try NearclipNode(config: .init(stateDirectory: dir, deviceName: IOSSystem.defaultName, platform: "ios",
                                            model: IOSSystem.model, appVersion: IOSSystem.appVersion, port: 45821,
                                            bonjour: true, secretStore: store, tailnet: tailnet, liveRetry: 60_000,
-                                           retention: (settings.retentionText, settings.retentionImages)))
+                                           retention: retention))
         }
         let node: NearclipNode
         if let n = try? makeNode(KeychainSecretStore()) {

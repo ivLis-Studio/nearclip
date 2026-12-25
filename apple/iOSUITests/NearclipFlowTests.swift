@@ -146,7 +146,7 @@ final class NearclipFlowTests: XCTestCase {
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         shot("07-pending-clipboard")
         paste.tap()
-        XCTAssertTrue(app.staticTexts["toast"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["toast.takeBack"].waitForExistence(timeout: 8))
         shot("08-sent")
 
         let devices = app.collectionViews["devices.list"]
@@ -448,8 +448,10 @@ final class NearclipFlowTests: XCTestCase {
         XCTAssertEqual(folder.label, "Folder, Recipes")
         XCTAssertTrue(became("exists == false", app.buttons["pick.cancel"]), "still selecting")
         shot("93-folder")
-        tap(folder) { !note.exists }
-        tap(folder) { note.exists }
+        // While it is closed, its item stands at its time, with the name of the folder.
+        tap(folder) { note.exists && note.label.contains("Recipes") }
+        shot("93-closed-folder")
+        tap(folder) { note.exists && !note.label.contains("Recipes") }
 
         // Only what was copied on the computer.
         let own = row("testWhatIsNewIn17")
@@ -610,8 +612,139 @@ final class NearclipFlowTests: XCTestCase {
         shot("114-search")
         search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "holi")
         XCTAssertTrue(link.waitForExistence(timeout: 10), "the keyword of the other device finds nothing")
-        XCTAssertFalse(account.exists)
+        XCTAssertTrue(became("exists == false", account), "the search finds too much")
         shot("115-search-link")
+    }
+
+    /// What is new in 1.9 (DESIGN.md §11), on the app that testOnboardingPairSyncAndSend has paired. When it gets the name of this test, the peer of
+    /// tools/acceptance/ios_ci.py sends twelve numbered texts, a phone number and a link.
+    func testWhatIsNewIn19() throws {
+        executionTimeAllowance = 600
+        app.launchArguments = language()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        stopWaitingForAnimations()
+        // What was just sent can be taken back, here and on the computer.
+        send("Sent by mistake")
+        let mistake = row("Sent by mistake"), takeBack = app.buttons["toast.takeBack"].firstMatch
+        XCTAssertTrue(takeBack.waitForExistence(timeout: 15), "the notice does not offer it")
+        XCTAssertTrue(mistake.exists)
+        shot("120-take-back")
+        tap(takeBack) { !mistake.exists }
+        shot("121-taken-back")
+
+        send("testWhatIsNewIn19")
+        let number = row("415-555-0199"), link = row("github.com"), last = row("Stop 12 of the tour")
+
+        // Words that mean a kind.
+        let search = app.searchFields.firstMatch
+        for _ in 0..<3 where !(search.exists && search.isHittable) { app.swipeDown() }
+        tap(search) { hasCursor(search) }
+        search.typeText("phone number")
+        XCTAssertTrue(number.waitForExistence(timeout: 30), "nothing from the peer")
+        XCTAssertTrue(became("exists == false", last), "the search finds too much")
+        shot("122-search-kind")
+
+        // What was copied around an item that was found, and back.
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "Stop 6 of")
+        let sixth = row("Stop 6 of the tour"), fifth = row("Stop 5 of the tour"), seventh = row("Stop 7 of the tour")
+        XCTAssertTrue(sixth.waitForExistence(timeout: 10))
+        XCTAssertTrue(became("exists == false", fifth), "the search finds too much")
+        choose("Show what was copied around it", in: sixth)
+        let back = app.buttons["history.back"].firstMatch
+        XCTAssertTrue(fifth.waitForExistence(timeout: 10) && seventh.exists && sixth.isHittable, "the rest of the history does not show")
+        sleep(2)
+        shot("123-around")
+        for _ in 0..<6 where !(back.exists && back.isHittable) { app.swipeDown() }
+        shot("124-around-top")
+        tap(back) { !fifth.exists }
+        XCTAssertTrue(sixth.waitForExistence(timeout: 5), "the results have not come back")
+        let cancel = app.buttons["Cancel"].firstMatch, cross = app.buttons["Close"].firstMatch
+        tap(cancel.exists ? cancel : cross) { app.buttons["home.settings"].exists && app.buttons["home.settings"].isHittable }
+
+        // A rule for a folder, also for what is there already. The folder is closed, and the link stands at its time.
+        tap(app.buttons["home.settings"]) { app.buttons["sheet.done"].exists }
+        reveal("nearby.toggle")
+        shot("125-nearby")
+        reveal("sorting.new").tap()
+        let save = app.buttons["sorting.save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "the editor did not open")
+        XCTAssertFalse(save.isEnabled)
+        let name = app.textFields["sorting.folderName"].firstMatch
+        if !name.waitForExistence(timeout: 2) {
+            app.buttons["sorting.folder"].firstMatch.tap()
+            let new = app.buttons["New folder…"].firstMatch
+            XCTAssertTrue(new.waitForExistence(timeout: 5))
+            new.tap()
+        }
+        tap(name) { hasCursor(name) }
+        name.typeText("Code\n")
+        app.buttons.matching(NSPredicate(format: "label == 'Links'")).allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        let words = app.textFields["sorting.words"].firstMatch
+        tap(words) { hasCursor(words) }
+        words.typeText("github.com\n")
+        XCTAssertTrue(became("isEnabled == true", save), "it cannot be saved")
+        shot("126-rule")
+        turn(reveal("sorting.existing"), on: true)
+        shot("127-rule-existing")
+        save.tap()
+        XCTAssertTrue(app.buttons["sorting.rule"].firstMatch.waitForExistence(timeout: 10), "the rule is not in the list")
+        shot("128-rules")
+        close("sheet.done")
+        for _ in 0..<3 { app.swipeDown() }
+        XCTAssertTrue(app.descendants(matching: .any)["folder.header"].firstMatch.waitForExistence(timeout: 10), "no folder")
+        shot("129-folder")
+        for _ in 0..<4 where !(link.exists && link.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(became("label CONTAINS 'Code'", link), link.label)
+        shot("130-in-closed-folder")
+    }
+
+    /// A history of some months (DESIGN.md §11.2): nine thousand items come from the peer when the app connects, and the history still opens, finds and scrolls at once.
+    func testWithALongHistory() throws {
+        executionTimeAllowance = 600
+        app.launchArguments = language()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        stopWaitingForAnimations()
+        send("testWithALongHistory")
+        let search = app.searchFields.firstMatch
+        func find(_ text: String) {
+            for _ in 0..<3 where !(search.exists && search.isHittable) { app.swipeDown() }
+            tap(search) { hasCursor(search) }
+            search.typeText(text)
+        }
+        func timed(_ what: String, _ most: TimeInterval, _ isDone: () -> Bool, line: UInt = #line) {
+            let start = Date(), end = start.addingTimeInterval(60)
+            while !isDone(), Date() < end { usleep(50_000) }
+            let took = Date().timeIntervalSince(start)
+            print(String(format: "  %@: %.2f s", what, took))
+            XCTAssertLessThan(took, most, what, line: line)
+        }
+        find("nine thousand")
+        XCTAssertTrue(row("There are nine thousand").waitForExistence(timeout: 60), "nothing from the peer")
+        app.terminate()
+        app.launch()
+        stopWaitingForAnimations()
+        XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 20))
+        let oldest = row("filled 8999 of 9000")
+        find("filled 8999")
+        timed("the oldest item is there", 60) { oldest.exists }
+        shot("140-long-search")
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "4321")
+        let middle = row("filled 4321 of 9000")
+        timed("another one is found", 8) { middle.exists && !oldest.exists }
+        app.terminate()
+        app.launch()
+        stopWaitingForAnimations()
+        let newest = row("filled 0 of 9000")
+        timed("the history opens", 15) { app.buttons["home.devices"].exists }
+        for _ in 0..<12 where !newest.exists { app.swipeUp() }
+        XCTAssertTrue(newest.exists, "the items are not in the list")
+        for _ in 0..<8 { app.swipeUp(velocity: .fast) }
+        let numbers = app.buttons.matching(identifier: "clip.row").allElementsBoundByIndex.compactMap { Int($0.label.dropFirst(7).prefix { $0.isNumber }) }
+        print("  scrolled to", numbers)
+        XCTAssertGreaterThan(numbers.max() ?? 0, 60, "the list does not go on")
+        shot("141-long-list")
     }
 
     /// Exercises the real system share extension, hosted by Safari, against the same paired CLI peer.

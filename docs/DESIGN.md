@@ -870,6 +870,7 @@ its ids. Every new control has an accessibility label, works with the keyboard o
 
 * The menu of a text with at least two pieces has `split_queue` after `queue_title`. It starts a list (9.1) with them. With more than 50 the first 50 are in it, and the card says `split_first` in place of `queue_next` until the first
   paste. While a list is on, its pieces are added to it.
+* While the row of cards is open on its screen, the card of the list stands above it. It comes down again when the row goes.
 
 ### 11.9 Entering a code (computers)
 

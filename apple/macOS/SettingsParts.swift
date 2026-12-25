@@ -63,7 +63,8 @@ extension View {
 
 /// The line below a row. The last one of a block is cut off.
 struct RowLine: View {
-    var body: some View { Divider().padding(.leading, 16).opacity(0.55) }
+    /// The stack makes it lie flat: a divider in the label of a button would stand upright.
+    var body: some View { VStack(spacing: 0) { Divider() }.padding(.leading, 16).opacity(0.55) }
 }
 
 /// Rows on one card.

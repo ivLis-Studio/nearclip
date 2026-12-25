@@ -108,7 +108,7 @@ final class HistoryPanelController {
             guard let self, self.state.isUp, !self.isDone, !self.model.unlocking else { return }
             self.panel.makeKey()
         }
-        large.area = { [weak self] in self.flatMap { $0.state.isUp && $0.state.isBar ? $0.areaAboveBar : nil } }
+        large.area = { [weak self] in self?.areaAboveBar }
         if settings.look == .bar { _ = bar }
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated { self?.lostKeys(note.object as? NSWindow) }
@@ -307,8 +307,9 @@ final class HistoryPanelController {
         bar.panel.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: min(HistoryBar.room, frame.height)), display: true)
     }
 
-    private var areaAboveBar: NSRect? {
-        guard let area = bar.panel.screen?.visibleFrame else { return nil }
+    /// Nothing while the row of cards is not open.
+    var areaAboveBar: NSRect? {
+        guard state.isUp, state.isBar, let area = bar.panel.screen?.visibleFrame else { return nil }
         let top = bar.panel.frame.minY + HistoryBar.height(settings) + 12
         return NSRect(x: area.minX, y: top, width: area.width, height: max(area.maxY - top, 300))
     }

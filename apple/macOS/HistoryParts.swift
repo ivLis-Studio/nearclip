@@ -151,9 +151,9 @@ struct AppName: View {
 
     private var parts: some View {
         HStack(spacing: 4) {
-            if dot == .leading { Text(verbatim: "·").fixedSize() }
+            if dot == .leading { Text(verbatim: "·").fixedSize().accessibilityHidden(true) }
             Text(verbatim: name).lineLimit(1)
-            if dot == .trailing { Text(verbatim: "·").fixedSize() }
+            if dot == .trailing { Text(verbatim: "·").fixedSize().accessibilityHidden(true) }
         }
     }
 }

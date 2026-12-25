@@ -225,7 +225,10 @@ struct AutoFolderEditor: View {
         let used = model.historyApps
         appChoices = (draft.rule.apps ?? []).filter { !used.contains($0) } + used.prefix(16)
         // The first folder needs a name right away.
-        if folder.isEmpty && model.folders.isEmpty { newFolder = "" }
+        if folder.isEmpty && model.folders.isEmpty {
+            newFolder = ""
+            DispatchQueue.main.async { isNaming = true }
+        }
     }
 
     /// As it would be saved now.
@@ -318,7 +321,7 @@ struct AutoFolderEditor: View {
                     Divider()
                     Button("New folder…", systemImage: "folder.badge.plus") {
                         newFolder = ""
-                        isNaming = true
+                        DispatchQueue.main.async { isNaming = true }
                     }
                 } label: {
                     if folder.isEmpty { Text("No folder") } else { Text(verbatim: folder).lineLimit(1) }
