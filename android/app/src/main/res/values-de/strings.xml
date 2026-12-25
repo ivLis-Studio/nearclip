@@ -343,8 +343,8 @@
         <item quantity="other">%d verbunden</item>
     </plurals>
     <plurals name="sent_to_devices">
-        <item quantity="one">In Warteschlange für %d Gerät</item>
-        <item quantity="other">In Warteschlange für %d Geräte</item>
+        <item quantity="one">An %d Gerät gesendet</item>
+        <item quantity="other">An %d Geräte gesendet</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="one">vor %d Min.</item>
@@ -404,7 +404,6 @@
     <string name="transfer_peer_paused">Auf dem anderen Gerät pausiert</string>
     <string name="transfer_checking">Verbindung wird geprüft…</string>
     <string name="pair_import_history">Den ganzen Verlauf mitnehmen</string>
-    <string name="pair_import_history_body">Aus: Nur Einträge synchronisieren, die nach dem Koppeln kopiert wurden.</string>
     <string name="clip_received_by">Von %1$s empfangen</string>
     <string name="clip_waiting_for">Wartet auf %1$s</string>
     <string name="clip_receipt_unavailable">Zustellstatus für %1$s nicht verfügbar</string>

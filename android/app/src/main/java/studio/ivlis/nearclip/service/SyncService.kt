@@ -23,7 +23,7 @@ class SyncService : Service() {
     private var runtime: Nearclip? = null
     private var job: Job? = null
 
-    private data class Key(val paused: Boolean, val pausedUntil: Long, val members: List<String>, val online: List<String>, val shizukuStopped: Boolean)
+    private data class Key(val paused: Boolean, val pausedUntil: Long, val members: List<String>, val online: List<String>, val shizukuStopped: Boolean, val justSent: String?)
 
     @SuppressLint("MissingPermission")
     override fun onCreate() {
@@ -41,13 +41,13 @@ class SyncService : Service() {
         runtime = rt
         rt.onServiceStarted()
         job = rt.scope.launch {
-            combine(rt.engine.state, rt.settings.state, rt.capture.status) { snap, st, cap ->
+            combine(rt.engine.state, rt.settings.state, rt.capture.status, rt.justSent) { snap, st, cap, sent ->
                 Key(
                     st.paused, st.pausedUntil, snap.otherMembers.map { it.id + it.name }, snap.otherMembers.filter { it.id in snap.online }.map { it.name },
-                    Notifications.shizukuStopped(st, cap),
+                    Notifications.shizukuStopped(st, cap), sent,
                 )
             }.distinctUntilChanged().collect {
-                val n = Notifications.sync(this@SyncService, rt.engine.state.value, rt.settings.value, rt.capture.status.value)
+                val n = Notifications.sync(this@SyncService, rt.engine.state.value, rt.settings.value, rt.capture.status.value, it.justSent)
                 try { NotificationManagerCompat.from(this@SyncService).notify(Notifications.ID_SYNC, n) } catch (_: SecurityException) {}
             }
         }

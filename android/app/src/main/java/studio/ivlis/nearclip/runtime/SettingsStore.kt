@@ -52,6 +52,8 @@ data class AppSettings(
     val clearSensitive: Boolean = true,
     /** Folders of pinned items that are folded up on this device (DESIGN §9.5). */
     val closedFolders: Set<String> = emptySet(),
+    /** The user does not want to be asked about the earlier history of the others above the list any more (DESIGN §11.3). */
+    val historyOfferClosed: Boolean = false,
     /** The largest files taken without asking on Wi-Fi and over mobile data, 0 for none and null for any size (DESIGN §9.14). */
     val receiveWifi: Long? = 30_000_000,
     val receiveMobile: Long? = 10_000_000,
@@ -103,6 +105,7 @@ class SettingsStore(context: Context) {
         ocrLanguages = prefs.getStringSet(OCR_LANGUAGES, null)?.let(OcrLanguage::ofModels)?.ifEmpty { null },
         clearSensitive = prefs.getBoolean(CLEAR_SENSITIVE, true),
         closedFolders = prefs.getStringSet(CLOSED_FOLDERS, null)?.toSet().orEmpty(),
+        historyOfferClosed = prefs.getBoolean(HISTORY_OFFER_CLOSED, false),
         receiveWifi = prefs.getLong(RECEIVE_WIFI, 30_000_000).takeIf { it >= 0 },
         receiveMobile = prefs.getLong(RECEIVE_MOBILE, 10_000_000).takeIf { it >= 0 },
         filesFolder = prefs.getString(FILES_FOLDER, null)?.let { FilesFolder(it, prefs.getString(FILES_FOLDER_NAME, null).orEmpty(), prefs.getLong(FILES_FOLDER_SINCE, 0)) },
@@ -139,6 +142,7 @@ class SettingsStore(context: Context) {
             putStringSet(OCR_LANGUAGES, next.ocrLanguages?.map { it.model }?.toSet())
             putBoolean(CLEAR_SENSITIVE, next.clearSensitive)
             putStringSet(CLOSED_FOLDERS, next.closedFolders)
+            putBoolean(HISTORY_OFFER_CLOSED, next.historyOfferClosed)
             putLong(RECEIVE_WIFI, next.receiveWifi ?: ANY_SIZE)
             putLong(RECEIVE_MOBILE, next.receiveMobile ?: ANY_SIZE)
             putString(FILES_FOLDER, next.filesFolder?.uri)
@@ -216,6 +220,7 @@ class SettingsStore(context: Context) {
         const val LANGUAGES_READ = "languagesRead"
         const val CLEAR_SENSITIVE = "clearSensitive"
         const val CLOSED_FOLDERS = "closedFolders"
+        const val HISTORY_OFFER_CLOSED = "historyOfferClosed"
         const val RECEIVE_WIFI = "receiveWifi"
         const val RECEIVE_MOBILE = "receiveMobile"
         const val FILES_FOLDER = "filesFolder"

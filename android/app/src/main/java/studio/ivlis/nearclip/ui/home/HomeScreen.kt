@@ -38,6 +38,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
@@ -63,6 +65,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -104,7 +107,6 @@ import studio.ivlis.nearclip.core.engine.IncomingTransfer
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.TextAction
 import studio.ivlis.nearclip.runtime.AppSettings
-import studio.ivlis.nearclip.runtime.Hidden
 import studio.ivlis.nearclip.runtime.ImageTools
 import studio.ivlis.nearclip.runtime.Notifications
 import studio.ivlis.nearclip.runtime.Replaced
@@ -112,6 +114,7 @@ import studio.ivlis.nearclip.ui.ClipLook
 import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.components.AvatarStack
 import studio.ivlis.nearclip.ui.components.EmptyState
+import studio.ivlis.nearclip.ui.components.Form
 import studio.ivlis.nearclip.ui.components.LogoTile
 import studio.ivlis.nearclip.ui.components.SectionHeader
 import studio.ivlis.nearclip.ui.components.StatusDot
@@ -127,8 +130,25 @@ enum class HistoryFilter(@StringRes val label: Int) {
     Pinned(R.string.filter_pinned),
 }
 
-/** A part of the list. [title]: null for pinned items that need none, [folder]: they are in this folder, which may be [closed]. */
-private class HistorySection(val key: String, val title: String?, val clips: List<Clip>, val folder: String? = null, val closed: Boolean = false)
+/** What was found before the history was shown around one of the items (DESIGN §11.7), and where the list was. */
+private class Before(val query: String, val filter: HistoryFilter, val chosen: List<String>, val index: Int, val offset: Int) {
+    companion object {
+        val Saver = listSaver<Before?, String>(
+            save = { b -> if (b == null) emptyList() else listOf(b.query, b.filter.name, b.index.toString(), b.offset.toString()) + b.chosen },
+            restore = { saved -> Before(saved[0], HistoryFilter.valueOf(saved[1]), saved.drop(4), saved[2].toInt(), saved[3].toInt()) },
+        )
+    }
+}
+
+/** Where a list begins, if not at its top. */
+private sealed interface Place {
+    /** This item stands in the middle and is lit up for a moment. */
+    class Item(val id: String) : Place
+    class At(val index: Int, val offset: Int) : Place
+}
+
+/** What stands above the list as long as nothing is looked for. */
+private enum class Card { PAUSED, EARLIER, REPLACED, NO_DEVICES, INCOMING, NEW_SNIPPET }
 
 /** The snippet editor: a new snippet, or the row of the snippet to edit. */
 private class SnippetEdit(val row: Clip?)
@@ -152,14 +172,21 @@ fun rememberNow(periodMs: Long = 30_000): Long {
 fun HomeScreen(
     snapshot: EngineSnapshot,
     settings: AppSettings,
-    /** Deleted a moment ago (DESIGN §9.9). */
-    hidden: Hidden,
-    /** By device and date (DESIGN §9.4). */
+    /** The history without what was deleted a moment ago (DESIGN §9.9). Null while it is being read. */
+    groups: ClipGroups?,
+    /** Makes the lists in the background (DESIGN §11.2). */
+    finder: HistoryFinder,
+    /** By kind, device and date (DESIGN §9.4, §11.5). */
     filters: HistoryFilters,
     snackbarHost: SnackbarHostState,
     nameOf: (Clip) -> String,
     platformOf: (Clip) -> String,
+    /** An image, without a copy of it on the disk. Any thread. */
+    image: (Clip) -> ByteArray?,
+    /** The file of an image, for other apps. */
     blobFile: (Clip) -> File,
+    /** The text of an item as HTML, or null without one. */
+    html: (Clip) -> String?,
     /** The file of the picture of a link (PROTOCOL §15.3). Any thread. */
     linkPicture: (Clip) -> ByteArray?,
     onOpenDevices: () -> Unit,
@@ -175,12 +202,18 @@ fun HomeScreen(
     onSetPinned: (Set<String>, Boolean) -> Unit,
     /** Every clip id behind the rows, and how many rows there are. */
     onDelete: (Set<String>, Int) -> Unit,
+    /** Every clip id behind the row (DESIGN §11.11). */
+    onTakeBack: (Set<String>) -> Unit,
     onShare: (Clip) -> Unit,
     onOpenLink: (String) -> Unit,
     onSaveImage: (Clip) -> Unit,
     onViewLarge: (Clip) -> Unit,
     incoming: IncomingTransfer? = null,
     incomingName: String = "",
+    /** The history of the others from before this device was added (DESIGN §11.3). */
+    earlier: EarlierHistory = EarlierHistory(),
+    onGetHistory: () -> Unit = {},
+    onCloseHistoryOffer: () -> Unit = {},
     /** Save a snippet in a folder and with its keywords, or replace the snippet with the given id (PROTOCOL §12.4, §14.3, §15.2). */
     onSaveSnippet: (text: String, editing: String?, folder: String, keywords: List<String>) -> Unit = { _, _, _, _ -> },
     /** "Copy text" on an image: lines copied, 0 without text, null when unreadable. */
@@ -208,6 +241,8 @@ fun HomeScreen(
     onRenameFolder: (from: String, to: String) -> Unit = { _, _ -> },
     onDeleteFolder: (String) -> Unit = {},
     onFoldFolder: (name: String, closed: Boolean) -> Unit = { _, _ -> },
+    /** Opens the rule that fills a folder, or a new one for it (DESIGN §11.4). */
+    onFillFolder: (String) -> Unit = {},
     /** Every clip id behind a row, and its new keywords (DESIGN §10.1). */
     onSetKeywords: (Set<String>, List<String>) -> Unit = { _, _ -> },
 ) {
@@ -218,9 +253,11 @@ fun HomeScreen(
     val keyboard = WindowInsets.isImeVisible
     // On a phone on its side the keyboard leaves room for the search field and one result.
     val isTight = keyboard && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
-    val list = remember { FocusRequester() }
+    val results = remember { FocusRequester() }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(HistoryFilter.All) }
+    /** While the whole history shows around an item that was found (DESIGN §11.7). */
+    var before by rememberSaveable(stateSaver = Before.Saver) { mutableStateOf<Before?>(null) }
     val listState = rememberLazyListState()
     // Fresh enough for the countdown of sensitive items (DESIGN §7.1).
     val now = rememberNow(15_000)
@@ -285,91 +322,80 @@ fun HomeScreen(
                     ?: return false
                 ClipData.newUri(context.contentResolver, appName, uri)
             }
-            clip.html != null -> ClipData.newHtmlText(appName, clip.text.orEmpty(), clip.html)
-            else -> ClipData.newPlainText(appName, clip.text.orEmpty())
+            else -> html(clip).let { if (it != null) ClipData.newHtmlText(appName, clip.text.orEmpty(), it) else ClipData.newPlainText(appName, clip.text.orEmpty()) }
         }
-        val thumb = if (clip.isImage) runCatching { ImageTools.thumbnail(blobFile(clip), 320) }.getOrNull() else null
+        val thumb = if (clip.isImage) runCatching { ImageTools.thumbnail(clip.id, 320) { image(clip) } }.getOrNull() else null
         return view.startClipDrag(data, label, thumb)
     }
 
-    // The same content copied more than once is one row.
-    val groups = remember(snapshot.history, hidden, snapshot.groupId, snapshot.deviceId) {
-        val shown = snapshot.history.filter { it.id !in hidden.clips }.map { if (it.folder in hidden.folders) it.copy(folder = "") else it }
-        ClipGroups.of(shown, snapshot.groupId, snapshot.deviceId)
-    }
     val day = Format.dayKey(now)
-    val source = filters.source
-    val days = filters.days
-    val listed = remember(groups, filter, source, days, day) {
-        groups.clips.filter { c ->
-            when (filter) {
-                HistoryFilter.All -> true
-                HistoryFilter.Text -> c.isText && ClipLook.of(c) !is ClipLook.Link
-                HistoryFilter.Links -> c.isText && ClipLook.of(c) is ClipLook.Link
-                HistoryFilter.Images -> c.isImage
-                HistoryFilter.Pinned -> c.pinned
-            } && filters.shows(c, day)
-        }
-    }
-    // Section titles depend on the language: key on the resolved strings / locale so they follow a change.
-    val pinnedTitle = stringResource(R.string.section_pinned)
     val locale = LocalConfiguration.current.locales[0]
-    val imageWord = stringResource(R.string.image_title)
-    val search = remember(listed, revealed, snapshot.members, locale) {
-        HistorySearch(listed) { c -> c.searchFields(nameOf(c), if (c.isSensitive && c.id !in revealed) sensitiveTitle(c, resources) else null, imageWord) }
-    }
-    val searched = query.trim()
-    // What was found stays until the next search is through. Null: nothing was looked for since the history came on the screen.
-    val found by produceState<Found?>(null, search, searched) { value = if (searched.isEmpty()) Found.NOTHING else search.find(searched) }
-    val isRestoring = searched.isNotEmpty() && found == null
-    val hits = found?.hits?.takeIf { searched.isNotEmpty() && found !== Found.NOTHING }
-    val visible = remember(listed, hits) { if (hits == null) listed else listed.associateBy { it.id }.let { rows -> hits.keys.mapNotNull(rows::get) } }
-    // Another search begins with its best result, and the history after it with the newest item. When the user comes back from the
-    // large view, the list is where it was.
-    var searchOnTop by rememberSaveable { mutableStateOf("") }
+    val question = Question(filter, filters.source?.id, filters.days, filters.kind, query.trim(), isAround = before != null)
+    // Titles and names depend on the language, too.
+    val look = remember(snapshot.members, snapshot.deviceId, revealed, settings.closedFolders, day, locale) { Look(context, day, settings.closedFolders, revealed, nameOf) }
+    // What is shown stays until the next list is made. When the user comes back from another screen, the last one is there at once.
+    var list by remember { mutableStateOf(finder.last?.takeIf { it.question == question }) }
+    LaunchedEffect(groups, question, look) { if (groups != null) finder.lists(groups, question, look).collect { list = it } }
+    val shown = list
+    val contents = shown?.contents ?: Contents()
+    val isSearching = question.query.isNotEmpty()
+
+    /** Where the next list begins. */
+    var place by remember { mutableStateOf<Place?>(null) }
+    var lit by remember { mutableStateOf<String?>(null) }
+    // Another list begins at its top. The one from before the user was on another screen is where it was.
+    var listedFor by rememberSaveable { mutableStateOf("") }
     SideEffect {
-        val shown = if (hits != null) found?.query.orEmpty() else ""
-        if (!isRestoring && shown != searchOnTop) {
-            searchOnTop = shown
-            listState.requestScrollToItem(0)
-        }
-    }
-    val sources = remember(groups, snapshot.members, snapshot.deviceId, locale) {
-        groups.clips.distinctBy { it.src }.map { Source(it.src, nameOf(it), platformOf(it)) }
-            .sortedWith(compareBy<Source> { it.id != snapshot.deviceId }.thenBy(Collator.getInstance(locale)) { it.name })
-    }
-    val calendar = remember(groups) { groups.clips.mapTo(HashSet()) { Format.dayKey(it.orderingTs) } }
-    val folders = remember(groups, locale) { folderNames(groups.clips, locale) }
-    val sections = remember(visible, hits != null, filter, day, pinnedTitle, locale, settings.closedFolders) {
-        val out = ArrayList<HistorySection>()
-        // The best results come first, whatever their day and their folder (DESIGN §10.2).
-        if (hits != null) {
-            if (visible.isNotEmpty()) out.add(HistorySection("found", null, visible))
-            return@remember out
-        }
-        val pinnedOnTop = filter == HistoryFilter.All
-        if (pinnedOnTop || filter == HistoryFilter.Pinned) {
-            val pinned = visible.filter { it.pinned }
-            // Items without a folder come first (DESIGN §9.5).
-            if (pinned.isNotEmpty()) out.add(HistorySection("pinned", pinnedTitle.takeIf { pinnedOnTop }, pinned.filter { it.folder.isEmpty() }))
-            for (name in folderNames(pinned, locale)) {
-                out.add(HistorySection("folder-$name", name, pinned.filter { it.folder == name }, folder = name, closed = name in settings.closedFolders))
+        val asked = shown?.question?.toString()
+        if (asked == null || asked == listedFor) return@SideEffect
+        listedFor = asked
+        when (val to = place) {
+            null -> listState.requestScrollToItem(0)
+            is Place.At -> listState.requestScrollToItem(to.index, to.offset)
+            is Place.Item -> {
+                val window = listState.layoutInfo.run { viewportEndOffset - afterContentPadding }
+                listState.requestScrollToItem(shown.placeOf(to.id).coerceAtLeast(0), -window * 2 / 5)
+                lit = shown.groups.rowOf(to.id)?.id
             }
         }
-        val rest = when {
-            pinnedOnTop -> visible.filter { !it.pinned }
-            filter == HistoryFilter.Pinned -> emptyList()
-            else -> visible
-        }
-        val byDay = LinkedHashMap<java.time.LocalDate, MutableList<Clip>>()
-        for (c in rest) byDay.getOrPut(Format.dayKey(c.orderingTs)) { ArrayList() }.add(c)
-        for ((d, clips) in byDay) out.add(HistorySection(d.toString(), Format.dayTitle(context, clips.first().orderingTs, now), clips))
-        out
+        place = null
     }
+    LaunchedEffect(lit) {
+        if (lit != null) {
+            delay(1_800)
+            lit = null
+        }
+    }
+
+    fun showAround(clip: Clip) {
+        before = Before(query, filter, filters.chosen(), listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        place = Place.Item(clip.id)
+        query = ""
+        filter = HistoryFilter.All
+        filters.clear()
+        focus.clearFocus()
+    }
+
+    fun goBack() {
+        val was = before ?: return
+        before = null
+        place = Place.At(was.index, was.offset)
+        query = was.query
+        filter = was.filter
+        filters.choose(was.chosen)
+    }
+
+    val sources = remember(contents, snapshot.members, snapshot.deviceId, locale) {
+        contents.devices.map { Source(it.src, nameOf(it), platformOf(it)) }
+            .sortedWith(compareBy<Source> { it.id != snapshot.deviceId }.thenBy(Collator.getInstance(locale)) { it.name })
+    }
+    val source = filters.source?.let { chosen -> sources.firstOrNull { it.id == chosen.id } ?: chosen }
     // Codes and masked items cannot be selected (DESIGN §8.2). A row stays selected when a newer copy takes its place.
     fun selectable(c: Clip) = !c.isCode && (!c.isSensitive || c.id in revealed)
-    val chosen = if (selection.isEmpty()) emptyList() else selection.mapNotNull { groups.rowOf(it) }.distinctBy { it.id }.filter(::selectable)
+    fun idsOf(c: Clip) = shown?.groups?.idsOf(c).orEmpty()
+    val chosen = if (shown == null) emptyList() else selection.mapNotNull { shown.groups.rowOf(it) }.distinctBy { it.id }.filter(::selectable)
     val selecting = chosen.isNotEmpty()
+    BackHandler(enabled = before != null) { goBack() }
     BackHandler(enabled = selecting) { selection = emptyList() }
     val scrolled by remember { derivedStateOf { listState.canScrollBackward } }
     val barColor by animateColorAsState(
@@ -378,9 +404,19 @@ fun HomeScreen(
     )
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     val sendLabel = stringResource(R.string.send_clipboard)
+    // The results get the room of everything that is none (DESIGN §10.2), and so does what was copied around an item.
+    val cards = if (isSearching || before != null) emptyList() else listOfNotNull(
+        Card.PAUSED.takeIf { settings.paused },
+        Card.EARLIER.takeIf { earlier.shows },
+        Card.REPLACED.takeIf { replaced != null && shown?.groups?.rowOf(replaced.earlier) != null },
+        Card.NO_DEVICES.takeIf { snapshot.otherMembers.isEmpty() },
+        Card.INCOMING.takeIf { incoming != null },
+        Card.NEW_SNIPPET.takeIf { filter == HistoryFilter.Pinned },
+    )
     // A new card on top of the list sits above the viewport while the list keeps its first item: bring it in.
-    LaunchedEffect(incoming?.id, replaced, settings.paused) {
-        if (hits == null && (incoming != null || replaced != null || settings.paused) && listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
+    LaunchedEffect(incoming?.id, replaced, settings.paused, earlier.shows) {
+        val isNew = incoming != null || replaced != null || settings.paused || earlier.shows
+        if (cards.isNotEmpty() && isNew && listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
     }
 
     Scaffold(
@@ -394,14 +430,14 @@ fun HomeScreen(
                         // Codes and sensitive text stay unpinned (PROTOCOL §12.4), and so without a folder.
                         val pinnable = chosen.filter { it.pinnable }
                         fun move(name: String) {
-                            onMoveToFolder(pinnable.flatMap { groups.idsOf(it) }.toSet(), name)
+                            onMoveToFolder(pinnable.flatMap(::idsOf).toSet(), name)
                             selection = emptyList()
                         }
                         if (pinnable.isEmpty()) emptyList()
-                        else folderChoices(folders, pinnable.map { if (it.pinned) it.folder else null }.distinct().singleOrNull(), ::move) { naming = FolderNaming("", ::move) }
+                        else folderChoices(contents.folders, pinnable.map { if (it.pinned) it.folder else null }.distinct().singleOrNull(), ::move) { naming = FolderNaming("", ::move) }
                     },
                     onDelete = {
-                        onDelete(chosen.flatMap { groups.idsOf(it) }.toSet(), chosen.size)
+                        onDelete(chosen.flatMap(::idsOf).toSet(), chosen.size)
                         selection = emptyList()
                     },
                     onCancel = { selection = emptyList() },
@@ -410,7 +446,7 @@ fun HomeScreen(
                         // Next to a long status or with large letters there is no room for the name: then only the logo shows.
                         FlowRow(maxLines = 1, itemVerticalAlignment = Alignment.CenterVertically) {
                             LogoTile(30.dp)
-                            Text(stringResource(R.string.app_name), Modifier.padding(start = 12.dp), softWrap = false, maxLines = 1)
+                            Text(stringResource(R.string.app_name), Modifier.padding(start = 12.dp, end = 8.dp), softWrap = false, maxLines = 1)
                         }
                     },
                     actions = {
@@ -426,12 +462,10 @@ fun HomeScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
                 )
-                SearchField(query, { query = it }, keyboard, list) {
-                    FilterButton(sources, source, days, calendar, onSource = { filters.source = it }, onDays = { filters.days = it })
+                SearchField(query, { query = it; before = null }, keyboard, results) {
+                    FilterButton(filters, sources, contents.days, onChange = { before = null })
                 }
-                if (filters.areOn && !isTight) {
-                    FilterChips(sources.firstOrNull { it.id == source?.id } ?: source, days, { filters.source = it }, { filters.days = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp))
-                }
+                if (filters.areOn && !isTight) FilterChips(filters, source, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp))
                 Spacer(Modifier.height(8.dp))
                 if (!isTight) LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -440,7 +474,7 @@ fun HomeScreen(
                     items(HistoryFilter.entries) { f ->
                         FilterChip(
                             selected = f == filter,
-                            onClick = { filter = f },
+                            onClick = { filter = f; before = null },
                             label = { Text(stringResource(f.label)) },
                             leadingIcon = if (f == filter) {
                                 { Sym(R.drawable.ic_check, null, Modifier.size(18.dp)) }
@@ -450,12 +484,21 @@ fun HomeScreen(
                         )
                     }
                 }
+                if (before != null) FilledTonalButton(
+                    onClick = ::goBack,
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                ) {
+                    Sym(R.drawable.ic_arrow_back, null, Modifier.size(ButtonDefaults.IconSize))
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text(stringResource(R.string.around_back))
+                }
                 Spacer(Modifier.height(4.dp))
             }
         },
         floatingActionButton = {
             // The results get the room of everything that is none (DESIGN §10.2).
-            if (!selecting && !keyboard && searched.isEmpty()) ExtendedFloatingActionButton(
+            if (!selecting && !keyboard && !isSearching) ExtendedFloatingActionButton(
                 onClick = onSendClipboard,
                 expanded = fabExpanded,
                 icon = { Sym(R.drawable.ic_content_paste_go, null) },
@@ -473,94 +516,77 @@ fun HomeScreen(
                 // Text, images and files dropped here are sent like a new copy (DESIGN §7.1); not Nearclip's own drags.
                 .dragAndDropTarget(shouldStartDragAndDrop = { it.toAndroidDragEvent().localState !== NearclipDrag }, target = dropTarget),
         ) {
-        if (!isRestoring) LazyColumn(
+        if (shown == null) Reading(Modifier.padding(padding)) else LazyColumn(
             state = listState,
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 96.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .focusRequester(list)
+                .focusRequester(results)
                 // The last row can be scrolled out from under the keyboard.
                 .consumeWindowInsets(padding)
                 .imePadding()
                 .then(if (locked) Modifier.clearAndSetSemantics {} else Modifier),
         ) {
-            if (hits == null) {
-                if (settings.paused) item("paused") { PausedBanner(Format.paused(context, settings), endsByItself = settings.pausedUntil > 0, onResume, Modifier.animateItem()) }
-                if (replaced != null && snapshot.history.any { it.id == replaced.earlier }) {
-                    item("replaced") { ReplacedBanner(replaced.by, onUndoReplaced, Modifier.animateItem()) }
-                }
-                if (snapshot.otherMembers.isEmpty()) item("no-devices") { NoDevicesCard(onAddDevice, Modifier.animateItem()) }
-                if (incoming != null) item("incoming") {
-                    IncomingCard(
-                        incoming, incomingName,
-                        Modifier
-                            .animateItem()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-            }
-            if (filter == HistoryFilter.Pinned && hits == null) {
-                item("new-snippet") {
-                    FilledTonalButton(
-                        onClick = { editor = SnippetEdit(null) },
-                        modifier = Modifier
-                            .animateItem()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
+            items(cards, key = { it.name }, contentType = { it }) { card ->
+                val place = Modifier.animateItem()
+                when (card) {
+                    Card.PAUSED -> PausedBanner(Format.paused(context, settings), endsByItself = settings.pausedUntil > 0, onResume, place)
+                    Card.EARLIER -> EarlierHistoryCard(earlier, onGetHistory, onCloseHistoryOffer, place)
+                    Card.REPLACED -> ReplacedBanner(replaced?.by.orEmpty(), onUndoReplaced, place)
+                    Card.NO_DEVICES -> NoDevicesCard(onAddDevice, place)
+                    Card.INCOMING -> if (incoming != null) IncomingCard(incoming, incomingName, place.padding(horizontal = 16.dp, vertical = 4.dp))
+                    Card.NEW_SNIPPET -> FilledTonalButton(onClick = { editor = SnippetEdit(null) }, modifier = place.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Sym(R.drawable.ic_add, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.new_snippet))
                     }
                 }
             }
-            if (sections.isEmpty()) {
-                item("empty") {
-                    when {
-                        filters.areOn -> EmptyState(R.drawable.ic_filter_list, stringResource(R.string.empty_search_title), null) {
-                            FilledTonalButton(onClick = filters::clear) { Text(stringResource(R.string.filter_clear)) }
-                        }
-                        hits != null -> EmptyState(R.drawable.ic_search, stringResource(R.string.empty_search_title), stringResource(R.string.empty_search_body))
-                        filter == HistoryFilter.Pinned -> EmptyState(R.drawable.ic_push_pin, stringResource(R.string.empty_pinned_title), stringResource(R.string.empty_pinned_body))
-                        filter != HistoryFilter.All -> EmptyState(R.drawable.ic_history, stringResource(R.string.empty_filter_title), stringResource(R.string.empty_body))
-                        else -> EmptyState(R.drawable.ic_content_paste, stringResource(R.string.empty_title), stringResource(R.string.empty_body))
+            // While long texts are still looked through, or the earlier history comes in, nobody knows yet that there is nothing.
+            if (shown.rows.isEmpty() && shown.isAll && earlier.progress == null) item("empty") {
+                when {
+                    filters.areOn -> EmptyState(R.drawable.ic_filter_list, stringResource(R.string.empty_search_title), null) {
+                        FilledTonalButton(onClick = filters::clear) { Text(stringResource(R.string.filter_clear)) }
                     }
+                    shown.hits != null -> EmptyState(R.drawable.ic_search, stringResource(R.string.empty_search_title), stringResource(R.string.empty_search_body))
+                    filter == HistoryFilter.Pinned -> EmptyState(R.drawable.ic_push_pin, stringResource(R.string.empty_pinned_title), stringResource(R.string.empty_pinned_body))
+                    filter != HistoryFilter.All -> EmptyState(R.drawable.ic_history, stringResource(R.string.empty_filter_title), stringResource(R.string.empty_body))
+                    else -> EmptyState(R.drawable.ic_content_paste, stringResource(R.string.empty_title), stringResource(R.string.empty_body))
                 }
             }
-            for (section in sections) {
-                if (section.title != null) item(key = "h-" + section.key) {
-                    if (section.folder != null) {
-                        FolderHeader(
-                            section.title, section.clips.size, section.closed,
-                            onToggle = { onFoldFolder(section.folder, !section.closed) },
-                            onRename = { naming = FolderNaming(section.folder) { onRenameFolder(section.folder, it) } },
-                            onDelete = { onDeleteFolder(section.folder) },
-                            modifier = Modifier.animateItem(),
-                        )
-                    } else if (section.key == "pinned") {
-                        // Pinned items and snippets (DESIGN §7.1): "New snippet" next to the section title.
-                        Row(Modifier.animateItem().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            SectionHeader(section.title, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Box(Modifier.weight(1f).padding(top = 10.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
-                                TextButton(onClick = { editor = SnippetEdit(null) }) {
-                                    Sym(R.drawable.ic_add, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.new_snippet))
-                                }
+            items(shown.rows.size, key = { shown.rows[it].key }, contentType = { shown.rows[it]::class }) { index ->
+                val row = shown.rows[index]
+                if (row is HistoryRow.Folder) FolderHeader(
+                    row.name, row.count, row.closed,
+                    onToggle = { onFoldFolder(row.name, !row.closed) },
+                    onRename = { naming = FolderNaming(row.name) { onRenameFolder(row.name, it) } },
+                    onFill = { onFillFolder(row.name) },
+                    onDelete = { onDeleteFolder(row.name) },
+                    modifier = Modifier.animateItem(),
+                )
+                if (row is HistoryRow.Title && row.key == HistoryRow.PINNED) {
+                    // Pinned items and snippets (DESIGN §7.1): "New snippet" next to the section title.
+                    Row(Modifier.animateItem().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        SectionHeader(row.text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(Modifier.weight(1f).padding(top = 10.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
+                            TextButton(onClick = { editor = SnippetEdit(null) }) {
+                                Sym(R.drawable.ic_add, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.new_snippet))
                             }
                         }
-                    } else {
-                        SectionHeader(section.title, Modifier.animateItem(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-                if (!section.closed) items(section.clips, key = { it.id }) { clip ->
+                } else if (row is HistoryRow.Title) SectionHeader(row.text, Modifier.animateItem(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (row is HistoryRow.Item) {
+                    val clip = row.clip
                     val isRevealed = clip.id in revealed
                     val maskedLabel = if (clip.isSensitive && !isRevealed) sensitiveTitle(clip) else null
-                    val scannable = !clip.isSensitive && !clip.isCode && clip.isText && clip.text.orEmpty().let { it.isNotBlank() && it.length <= MAX_QR_BYTES && it.toByteArray().size <= MAX_QR_BYTES }
+                    val scannable = !clip.isSensitive && !clip.isCode && clip.body?.let { it.start.isNotBlank() && it.bytes <= MAX_QR_BYTES } == true
                     val qrCode = clip.sha?.let { qrCodes[it] }?.ifEmpty { null }
-                    fun move(name: String) = onMoveToFolder(groups.idsOf(clip), name)
+                    fun move(name: String) = onMoveToFolder(idsOf(clip), name)
                     ClipRow(
                         clip = clip,
-                        receipts = groups.receiptsOf(clip).mapNotNull { sent ->
+                        receipts = shown.groups.receiptsOf(clip).mapNotNull { sent ->
                             val peer = sent.recipients?.singleOrNull() ?: return@mapNotNull null
                             val name = snapshot.members.firstOrNull { it.id == peer }?.name ?: stringResource(R.string.unknown_device)
                             val label = stringResource(when {
@@ -580,7 +606,7 @@ fun HomeScreen(
                         sourceName = nameOf(clip),
                         sourcePlatform = platformOf(clip),
                         now = now,
-                        imageFile = if (clip.isImage) blobFile(clip) else null,
+                        image = if (clip.isImage) ItemImage(clip.id) { image(clip) } else null,
                         actions = ItemActions(
                             copy = { onCopy(clip) },
                             viewLarge = { onViewLarge(clip) },
@@ -591,10 +617,12 @@ fun HomeScreen(
                             openTargets = snapshot.otherMembers.filter { it.id in snapshot.openPeers },
                             openOn = { url, device -> onOpenOn(url, device.id) },
                             retry = onRetryClip,
-                            togglePin = { onSetPinned(groups.idsOf(clip), !clip.pinned) },
+                            togglePin = { onSetPinned(idsOf(clip), !clip.pinned) },
                             share = { onShare(filled(clip)) },
                             saveImage = { onSaveImage(clip) },
-                            delete = { onDelete(groups.idsOf(clip), 1) },
+                            delete = { onDelete(idsOf(clip), 1) },
+                            // The row is the newest copy: when it is older, so are the others.
+                            takeBack = if (snapshot.otherMembers.isNotEmpty() && now - clip.orderingTs < TAKE_BACK_MS) { { onTakeBack(idsOf(clip)) } } else null,
                             toggleReveal = { revealed = if (isRevealed) revealed - clip.id else revealed + clip.id },
                             edit = if (clip.snippet && clip.isText) { { editor = SnippetEdit(clip) } } else null,
                             copyText = if (clip.isImage) { { copyText(clip) } } else null,
@@ -602,22 +630,24 @@ fun HomeScreen(
                             copyQrCode = { if (qrCode != null && onCopyMade(clip, qrCode)) scope.launch { report(clip, qrCopied) } },
                             showQr = if (scannable) { { qr = filled(clip).text } } else null,
                             sendToDevice = if (snapshot.otherMembers.isNotEmpty() && !clip.isCode) { { onSendToDevice(clip) } } else null,
-                            folders = if (clip.pinned) folderChoices(folders, clip.folder, ::move) { naming = FolderNaming("", ::move) } else emptyList(),
+                            folders = if (clip.pinned) folderChoices(contents.folders, clip.folder, ::move) { naming = FolderNaming("", ::move) } else emptyList(),
                             keywords = { tagging = clip.id },
                             // The keyboard of a search would cover half of the list.
                             select = if (selectable(clip)) { { focus.clearFocus(); selection = listOf(clip.id) } } else null,
+                            showAround = if (shown.question.narrows) { { showAround(clip) } } else null,
                         ),
                         revealed = isRevealed,
                         status = statuses[clip.id],
-                        hit = hits?.get(clip.id),
-                        folder = clip.folder.takeIf { it.isNotEmpty() && clip.pinned && hits != null },
-                        pagePicture = groups.pictured(clip)?.let { PagePicture.of(it, linkPicture) },
+                        hit = shown.hits?.get(clip.id),
+                        folder = row.folder,
+                        pagePicture = shown.groups.pictured(clip)?.let { PagePicture.of(it, linkPicture) },
                         selecting = selecting,
                         selected = selecting && chosen.any { it.id == clip.id },
+                        isLit = lit == clip.id,
                         onSelect = if (selectable(clip)) { { on ->
                             selection = chosen.map { it.id }.filter { it != clip.id } + (if (on) listOf(clip.id) else emptyList())
                         } } else null,
-                        onDragStart = { dragOut(clip, maskedLabel ?: ClipLook.of(clip).let { if (it is ClipLook.Text) it.preview else Format.legible(clip.text.orEmpty()) }) },
+                        onDragStart = { dragOut(clip, maskedLabel ?: ClipLook.of(clip).let { if (it is ClipLook.Text) it.preview else Format.legible(clip.body?.start.orEmpty()) }) },
                         locked = locked,
                         modifier = Modifier
                             .animateItem()
@@ -631,13 +661,13 @@ fun HomeScreen(
     }
     editor?.let { edit ->
         if (!locked) SnippetEditor(
-            edit.row, folders,
+            edit.row, contents.folders,
             onSave = { text, folder, keywords ->
                 editor = null
                 // Another folder or other keywords alone make no new snippet.
                 if (edit.row != null && edit.row.text == text) {
-                    if (folder != edit.row.folder) onMoveToFolder(groups.idsOf(edit.row), folder)
-                    if (keywords != edit.row.keywords) onSetKeywords(groups.idsOf(edit.row), keywords)
+                    if (folder != edit.row.folder) onMoveToFolder(idsOf(edit.row), folder)
+                    if (keywords != edit.row.keywords) onSetKeywords(idsOf(edit.row), keywords)
                 } else {
                     onSaveSnippet(text, edit.row?.id, folder, keywords)
                 }
@@ -645,11 +675,25 @@ fun HomeScreen(
             onDismiss = { editor = null },
         )
     }
-    tagging?.let(groups::rowOf)?.let { row ->
-        if (!locked) KeywordsDialog(row, onChange = { onSetKeywords(groups.idsOf(row), it) }, onDismiss = { tagging = null })
+    tagging?.let { shown?.groups?.rowOf(it) }?.let { row ->
+        if (!locked) KeywordsDialog(row, onChange = { onSetKeywords(idsOf(row), it) }, onDismiss = { tagging = null })
     }
     qr?.let { text -> if (!locked) QrSheet(text, onDismiss = { qr = null }) }
     naming?.let { FolderNameDialog(it.initial, onName = { name -> naming = null; it.onName(name) }, onDismiss = { naming = null }) }
+}
+
+/** So long after it was copied, something can be taken back (DESIGN §11.11). */
+private const val TAKE_BACK_MS = 60 * 60_000L
+
+/** While a large history is read from the disk. Most of the time that is over before anybody sees this. */
+@Composable
+private fun Reading(modifier: Modifier = Modifier) {
+    var takesLong by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(400)
+        takesLong = true
+    }
+    if (takesLong) Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 }
 
 /** Takes the place of the top bar while items are selected (DESIGN §8.2). With the space under it, it is as high as that one. */
@@ -773,7 +817,7 @@ private fun DeviceStatusChip(snapshot: EngineSnapshot, paused: Boolean, onOpenDe
                 paused -> Sym(R.drawable.ic_pause, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 others.isEmpty() -> Sym(R.drawable.ic_add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 else -> {
-                    AvatarStack((online.ifEmpty { others }).map { it.platform })
+                    AvatarStack((online.ifEmpty { others }).map(Form::of))
                 }
             }
             Spacer(Modifier.width(8.dp))

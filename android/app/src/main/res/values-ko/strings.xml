@@ -341,7 +341,7 @@
         <item quantity="other">%d대 연결됨</item>
     </plurals>
     <plurals name="sent_to_devices">
-        <item quantity="other">기기 %d대로 전송 대기 중</item>
+        <item quantity="other">기기 %d대로 보냈어요</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="other">%d분 전</item>
@@ -398,7 +398,6 @@
     <string name="transfer_peer_paused">상대 기기에서 일시정지됨</string>
     <string name="transfer_checking">연결 확인 중…</string>
     <string name="pair_import_history">지금까지의 기록도 모두 가져오기</string>
-    <string name="pair_import_history_body">끄면 연결 이후에 복사한 항목만 동기화합니다.</string>
     <string name="clip_received_by">%1$s에서 받음</string>
     <string name="clip_waiting_for">%1$s 수신 대기 중</string>
     <string name="clip_receipt_unavailable">%1$s에서 도착 확인을 지원하지 않음</string>

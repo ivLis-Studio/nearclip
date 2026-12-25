@@ -13,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
+import studio.ivlis.nearclip.core.model.ClipText
 import studio.ivlis.nearclip.ui.home.HistorySearch
 import studio.ivlis.nearclip.ui.home.searchFields
 
@@ -26,7 +27,7 @@ class HistorySearchTest {
             i % 2 == 0 -> "Item $i. The quick brown fox jumps over the lazy dog. ".repeat(4)
             else -> "$i. $korean"
         }
-        Clip(id = "$i", ts = 1, src = "a", kind = ClipKind.TEXT, text = text, groupId = "g", keywords = if (i % 50 == 0) listOf("keyword $i") else emptyList())
+        Clip(id = "$i", ts = 1, src = "a", kind = ClipKind.TEXT, body = ClipText(text), groupId = "g", keywords = if (i % 50 == 0) listOf("keyword $i") else emptyList())
     }
     private val search = HistorySearch(clips) { it.searchFields("MacBook Pro", null, "Image") }
 

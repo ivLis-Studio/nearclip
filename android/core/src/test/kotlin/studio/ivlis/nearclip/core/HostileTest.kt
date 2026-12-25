@@ -11,7 +11,6 @@ import studio.ivlis.nearclip.core.crypto.Crypto
 import studio.ivlis.nearclip.core.crypto.Hex
 import studio.ivlis.nearclip.core.engine.Msg
 import studio.ivlis.nearclip.core.engine.NearclipEngine
-import studio.ivlis.nearclip.core.engine.Persistence
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.SyncPolicy
 import studio.ivlis.nearclip.core.model.Tombstone
@@ -23,7 +22,6 @@ import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
-import studio.ivlis.nearclip.core.store.FileStore
 import java.io.File
 import kotlin.random.Random
 import kotlin.test.Test
@@ -333,13 +331,11 @@ class HostileTest : EngineTest() {
         a.engine.delete(listOf(gone))
         a.engine.snapshot()
         a.stop(); b.stop()
-        val store = FileStore(a.dir)
         fun end(o: JsonObject, vararg keys: String) = JsonObject(o + keys.map { it to JsonPrimitive(Long.MAX_VALUE) })
-        val history = Wire.parseObject(assertNotNull(store.read(Persistence.HISTORY)))
-        store.write(Persistence.HISTORY, JsonObject(history + ("clips" to JsonArray(history.arr("clips")!!.objects().map { end(it, "pinTs", "localOrder") }))).toString())
-        val state = Wire.parseObject(assertNotNull(store.read(Persistence.STATE)))
-        store.write(Persistence.STATE, JsonObject(state + ("members" to JsonArray(state.arr("members")!!.objects().map { end(it, "updatedAt", "addedAt") })) +
-            ("tombstones" to end(state.obj("tombstones")!!, gone))).toString())
+        a.storedBy18 { clips, state ->
+            clips.map { end(it, "pinTs", "localOrder") } to JsonObject(state + ("members" to JsonArray(state.arr("members")!!.objects().map { end(it, "updatedAt", "addedAt") })) +
+                ("tombstones" to end(state.obj("tombstones")!!, gone)))
+        }
 
         a.start()
         assertEquals(1L, a.stored(pinned.id)?.pinTs)

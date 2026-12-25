@@ -41,6 +41,7 @@ class ImageReader(
     private suspend fun CoroutineScope.readImages() {
         // Opening Nearclip, sending and catching up come first.
         delay(START_MS)
+        engine.state.first { !it.isReading }
         val since = System.currentTimeMillis()
         fun unread(snap: EngineSnapshot) = snap.history.asSequence().filter { it.isImage && isUnread(it, snap) }
         val older = unread(engine.state.value).take(LIMIT).map { it.id }.toSet()

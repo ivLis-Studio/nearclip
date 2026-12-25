@@ -8,9 +8,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import studio.ivlis.nearclip.core.proto.arr
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import studio.ivlis.nearclip.core.crypto.B64u
 import studio.ivlis.nearclip.core.crypto.Crypto
 import studio.ivlis.nearclip.core.crypto.Hex
+import studio.ivlis.nearclip.core.crypto.Identity
+import studio.ivlis.nearclip.core.crypto.utf8Size
 import studio.ivlis.nearclip.core.proto.LATEST_TIME
 import studio.ivlis.nearclip.core.proto.bool
 import studio.ivlis.nearclip.core.proto.int
@@ -51,6 +52,8 @@ data class MemberRecord(
     val updatedAt: Long,
     val removed: Boolean = false,
     val historyToken: String? = null,
+    /** The public key of its identity (PROTOCOL §16.2), null while it is not known. */
+    val key: String? = null,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id)
@@ -62,6 +65,7 @@ data class MemberRecord(
         put("updatedAt", updatedAt)
         put("removed", removed)
         historyToken?.let { put("historyToken", it) }
+        key?.let { put("key", it) }
     }
 
     companion object {
@@ -81,6 +85,7 @@ data class MemberRecord(
                 updatedAt = updatedAt,
                 removed = obj.bool("removed") ?: false,
                 historyToken = normalizeId(obj.str("historyToken")),
+                key = Identity.validKey(obj.str("key")),
             )
         }
 
@@ -88,13 +93,15 @@ data class MemberRecord(
 
         /**
          * Last-writer-wins by updatedAt; on a tie prefer the tombstone, otherwise keep the existing record.
+         * The key counts by itself (§16.2): the one that is known stays, unless the device was paired again.
          * Returns the record that should be stored, or null when [existing] stays.
          */
         fun merge(existing: MemberRecord?, incoming: MemberRecord): MemberRecord? {
             if (existing == null) return incoming
             val wins = incoming.updatedAt > existing.updatedAt ||
                 (incoming.updatedAt == existing.updatedAt && incoming.removed && !existing.removed)
-            return if (wins && incoming != existing) incoming else null
+            val key = if (incoming.addedAt > existing.addedAt) incoming.key ?: existing.key else existing.key ?: incoming.key
+            return (if (wins) incoming else existing).copy(key = key).takeIf { it != existing }
         }
     }
 }
@@ -115,7 +122,8 @@ data class Clip(
     val ts: Long,
     val src: String,
     val kind: String,
-    val text: String? = null,
+    /** What a text says. */
+    val body: ClipText? = null,
     val mime: String? = null,
     val size: Long? = null,
     val sha: String? = null,
@@ -138,9 +146,9 @@ data class Clip(
     val localOrder: Long? = null,
     /** Time of the last pin change (PROTOCOL §12.4), 0 when never changed. */
     val pinTs: Long = 0,
-    /** The same text as HTML and as b64u RTF (PROTOCOL §12.5). */
-    val html: String? = null,
-    val rtf: String? = null,
+    /** Which [Formats] of the text there are (PROTOCOL §12.5). */
+    val hasHtml: Boolean = false,
+    val hasRtf: Boolean = false,
     /** Kind of sensitive information the origin found (PROTOCOL §12.6): card, token, privatekey, rrn or unknown. */
     val sensitive: String? = null,
     /** Text the user saved in the app rather than copied (PROTOCOL §12.4). */
@@ -179,11 +187,14 @@ data class Clip(
     val keptSince: Long get() = if (restoredAt > 0) restoredAt else orderingTs
     val isImage: Boolean get() = kind == ClipKind.IMAGE
     val isText: Boolean get() = kind == ClipKind.TEXT
+    /** The whole text. A long one is read from its file, so lists and whatever goes through the history look at the [body]. */
+    val text: String? get() = body?.whole
     val isCode: Boolean get() = otp && isText
     val isSensitive: Boolean get() = sensitive != null && isText
     /** The text is one http(s) address (PROTOCOL §14.4). */
-    val isLink: Boolean get() = isText && GroupRules.isLink(text.orEmpty())
+    val isLink: Boolean get() = isText && body != null && !body.isLong && GroupRules.isLink(body.start)
     val hasLinkPicture: Boolean get() = !linkPicture.isNullOrEmpty()
+    val hasFormats: Boolean get() = hasHtml || hasRtf
     /** Verification codes and sensitive text cannot be pinned (PROTOCOL §12.4), and so have neither folder nor keywords. */
     val pinnable: Boolean get() = !isCode && !isSensitive
     /** Whether the other devices may hear of it at all. */
@@ -201,7 +212,7 @@ data class Clip(
     fun isExpired(now: Long) = isCode && (ts <= now - 180_000 || ts > now + 60_000) ||
         isSensitive && orderingTs <= now - SensitiveText.TTL_MS
 
-    fun wireJson(): JsonObject = buildJsonObject {
+    fun wireJson(formats: Formats = Formats.NONE): JsonObject = buildJsonObject {
         put("id", id)
         put("ts", ts)
         put("src", src)
@@ -215,8 +226,8 @@ data class Clip(
                 put("text", text ?: "")
                 if (otp) put("otp", true)
                 if (!otp) {
-                    html?.let { put("html", it) }
-                    rtf?.let { put("rtf", it) }
+                    formats.html?.let { put("html", it) }
+                    formats.rtf?.let { put("rtf", it) }
                     sensitive?.let { put("sensitive", it) }
                 }
                 if (snippet) {
@@ -238,27 +249,15 @@ data class Clip(
         const val MAX_TEXT_BYTES = 4 * 1024 * 1024
         const val MAX_IMAGE_BYTES = 32L * 1024 * 1024
         const val MAX_CATCHUP_IMAGE_BYTES = 16L * 1024 * 1024
-        /** html (UTF-8) and rtf (decoded) limits (PROTOCOL §12.5). */
-        const val MAX_FORMAT_BYTES = 2 * 1024 * 1024
         /** Members whose history tokens a clip can carry (PROTOCOL §6.2). */
         private const val MAX_TOKENS = 1000
-
-        /** [html] when it fits the limit (PROTOCOL §12.5), else null. */
-        fun validHtml(html: String?): String? =
-            html?.takeIf { it.isNotEmpty() && it.length <= MAX_FORMAT_BYTES && it.toByteArray(Charsets.UTF_8).size <= MAX_FORMAT_BYTES }
-
-        /** [rtf] as canonical b64u when it decodes and fits the limit (PROTOCOL §12.5), else null. */
-        fun validRtf(rtf: String?): String? {
-            val bytes = B64u.decodeOrNull(rtf?.takeIf { it.length <= MAX_FORMAT_BYTES / 3 * 4 + 8 }) ?: return null
-            return if (bytes.isEmpty() || bytes.size > MAX_FORMAT_BYTES) null else B64u.encode(bytes)
-        }
 
         private fun validKind(kind: String?): String? = kind?.takeIf { it.isNotEmpty() && it.length <= 64 }
 
         /** [app] as it is stored and sent (PROTOCOL §14.2), or null when it says nothing. */
         fun validApp(app: String?): String? = app?.let(GroupRules::appName)?.takeIf { it.isNotEmpty() }
 
-        /** Parses and validates the "clip" object of a clip message. Returns null for invalid or unknown kinds. */
+        /** Parses and validates the "clip" object of a clip message, apart from its [Formats]. Returns null for invalid or unknown kinds. */
         fun fromWire(obj: JsonObject?, groupId: String, now: Long): Clip? {
             if (obj == null) return null
             val id = normalizeId(obj.str("id")) ?: return null
@@ -275,13 +274,12 @@ data class Clip(
             return when (obj.str("kind")) {
                 ClipKind.TEXT -> {
                     val text = obj.str("text") ?: return null
-                    if (text.toByteArray(Charsets.UTF_8).size > MAX_TEXT_BYTES) return null
+                    if (text.utf8Size() > MAX_TEXT_BYTES) return null
                     val otp = obj.bool("otp") == true
                     val snippet = !otp && obj.bool("snippet") == true
                     val sensitive = if (otp || snippet) null else validKind(obj.str("sensitive"))
-                    // Codes are nothing else and never carry formats, and snippets are never sensitive (§12.4, §12.5): a receiver keeps the clip.
-                    Clip(id, ts, src, ClipKind.TEXT, text = text, groupId = groupId, receivedAt = now, otp = otp, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) }, historyFor = historyFor, receipt = receipt,
-                        html = if (otp) null else validHtml(obj.str("html")), rtf = if (otp) null else validRtf(obj.str("rtf")),
+                    // Codes are nothing else, and snippets are never sensitive (§12.4): a receiver keeps the clip.
+                    Clip(id, ts, src, ClipKind.TEXT, ClipText(text), groupId = groupId, receivedAt = now, otp = otp, recipients = obj.arr("recipients")?.mapNotNull { normalizeId(it.jsonPrimitive.content) }, historyFor = historyFor, receipt = receipt,
                         sensitive = sensitive, snippet = snippet, app = if (otp || snippet || sensitive != null) null else validApp(obj.str("app")),
                         replaces = if (snippet) normalizeId(obj.str("replaces"))?.takeIf { it != id } else null)
                 }
@@ -305,14 +303,17 @@ data class Clip(
     }
 }
 
-data class Tombstone(val id: String, val ts: Long) {
+/** A deletion. [back]: the clip was taken back, so clipboards that still hold it are cleared (PROTOCOL §16.8). */
+data class Tombstone(val id: String, val ts: Long, val back: Boolean = false) {
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id)
         put("ts", ts)
+        if (back) put("back", true)
     }
 
     companion object {
-        fun fromJson(obj: JsonObject): Tombstone? = Tombstone(normalizeId(obj.str("id")) ?: return null, obj.time("ts") ?: return null)
+        fun fromJson(obj: JsonObject): Tombstone? =
+            Tombstone(normalizeId(obj.str("id")) ?: return null, obj.time("ts") ?: return null, obj.bool("back") == true)
     }
 }
 

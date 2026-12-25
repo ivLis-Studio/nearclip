@@ -90,6 +90,9 @@ object Format {
     /** "12,480", or "12.480" in German. */
     fun number(context: Context, value: Int): String = NumberFormat.getIntegerInstance(locale(context)).format(value)
 
+    /** "MacBook Pro, Office PC, and iPad". */
+    fun list(context: Context, names: List<String>): String = android.icu.text.ListFormatter.getInstance(locale(context)).format(names)
+
     /** "5:31 PM" or "17:31", as the phone is set. */
     fun time(context: Context, ts: Long): String = android.text.format.DateFormat.getTimeFormat(context).format(Date(ts))
 
@@ -162,7 +165,10 @@ sealed interface ClipLook {
 
         fun of(clip: Clip): ClipLook {
             if (clip.isImage) return Image
-            val text = clip.text ?: ""
+            val body = clip.body
+            // A long text is neither a color nor a link, and stays in its file (§11.2).
+            if (body?.isLong == true) return Text(preview(body.start))
+            val text = body?.start.orEmpty()
             TextTools.color(text)?.let { c ->
                 val code = text.trim()
                 return ColorCode(if (code.startsWith("#")) code.uppercase() else code, Color(c.r, c.g, c.b, c.a), c)

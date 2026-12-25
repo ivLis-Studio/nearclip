@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
@@ -17,16 +18,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
@@ -38,15 +45,19 @@ import studio.ivlis.nearclip.core.engine.DiscoveredService
 import studio.ivlis.nearclip.core.engine.EngineConfig
 import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
+import studio.ivlis.nearclip.core.engine.HistoryProgress
 import studio.ivlis.nearclip.core.engine.IncomingTransfer
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.engine.OpenResult
 import studio.ivlis.nearclip.core.engine.SendResult
 import studio.ivlis.nearclip.core.engine.StorageUsage
 import studio.ivlis.nearclip.core.engine.TicketInfo
+import studio.ivlis.nearclip.core.model.AutoFolder
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.ClipText
 import studio.ivlis.nearclip.core.model.ContentKey
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.GroupRules
 import studio.ivlis.nearclip.core.model.ImageLocation
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.SensitiveText
@@ -57,12 +68,16 @@ import studio.ivlis.nearclip.core.tailnet.TailnetOptions
 import studio.ivlis.nearclip.service.SyncService
 import studio.ivlis.nearclip.ui.Actions
 import studio.ivlis.nearclip.ui.Format
+import studio.ivlis.nearclip.ui.home.ClipFacts
+import studio.ivlis.nearclip.ui.home.ClipGroups
+import studio.ivlis.nearclip.ui.home.HistoryFinder
 import studio.ivlis.nearclip.widget.RecentWidget
 import java.io.File
 import kotlin.math.max
 
 sealed interface SendOutcome {
-    data class Sent(val peers: Int, val members: Int) : SendOutcome
+    /** [clip]: what can be taken back (DESIGN §11.11). */
+    data class Sent(val peers: Int, val members: Int, val clip: String? = null) : SendOutcome
     data object Paused : SendOutcome
     data object Empty : SendOutcome
     data object Sensitive : SendOutcome
@@ -89,6 +104,10 @@ sealed interface UiMessage {
     data class OpenedOn(val name: String, val result: OpenResult) : UiMessage
     /** "Copy together" (DESIGN §8.2). */
     data class CopiedTogether(val texts: Int, val imagesLeftOut: Boolean) : UiMessage
+    /** What was sent is gone everywhere (DESIGN §11.11). [old]: devices that may still have it on the clipboard. */
+    data class TakenBack(val old: List<String>) : UiMessage
+    /** The earlier history needs another device that is connected (DESIGN §11.3). [isOld]: there is one, with a version that cannot send it. */
+    data class NoHistory(val isOld: Boolean) : UiMessage
 }
 
 /**
@@ -180,6 +199,10 @@ class Nearclip private constructor(val app: Application) {
     /** Offered for two minutes on top of the history (DESIGN §8.3). */
     val replaced: StateFlow<Replaced?> = _replaced.asStateFlow()
     private var replacedJob: Job? = null
+    private val _justSent = MutableStateFlow<String?>(null)
+    /** What was sent a moment ago while Nearclip was not on the screen: its notification can take it back (DESIGN §11.11). */
+    val justSent: StateFlow<String?> = _justSent.asStateFlow()
+    private var justSentJob: Job? = null
     /** Copies instant capture heard about, and how many of them it has looked at. Main thread. */
     private var copiesHeard = 0
     private var copiesSeen = 0
@@ -196,6 +219,24 @@ class Nearclip private constructor(val app: Application) {
     val receivedFiles: ReceivedFiles
     /** Backup and restore (DESIGN §9.11). */
     val backups: Backups
+
+    /** The history as rows. Null while it is still being read (DESIGN §4.4, §11.2). */
+    val rows: StateFlow<ClipGroups?>
+    /** Makes the lists out of them. Here it outlives a rotation. */
+    val finder = HistoryFinder()
+    private val _historyProgress = MutableStateFlow<HistoryProgress?>(null)
+    /** How far the earlier history of other devices is here, when the user asked for it or it takes a moment (DESIGN §11.3). */
+    val historyProgress: StateFlow<HistoryProgress?> = _historyProgress.asStateFlow()
+    private val _historyHere = MutableStateFlow(false)
+    /** For a moment after all of it has come. */
+    val historyHere: StateFlow<Boolean> = _historyHere.asStateFlow()
+    /** The user waits for it, and the last device that had some has sent all. Main thread. */
+    private var historyWanted = false
+    private var historyDone = false
+    private var historyHereJob: Job? = null
+    /** The folders that have items, and those that rules put something into. Null before the history was read. Main thread. */
+    private var foldersInUse: Set<String>? = null
+    private var ruleFolders = emptySet<String>()
 
     init {
         // A pause for a while may have ended while Nearclip was not running (DESIGN §8.4).
@@ -250,6 +291,16 @@ class Nearclip private constructor(val app: Application) {
         Notifications.ensureChannels(app)
         codes.refresh()
         scope.launch { engine.events.collect { onEvent(it) } }
+        // A state for every change of the history, which is a new list then. Whatever goes through it does not do that on the main thread (DESIGN §11.2).
+        val read = engine.state.filter { !it.isReading }.conflate()
+        val history: Flow<List<Clip>> = read.map { it.history }.distinctUntilChanged { a, b -> a === b }
+        rows = combine(read.distinctUntilChanged { a, b -> a.history === b.history && a.groupId == b.groupId }, removals.hidden) { _, hidden ->
+            // The newest one: what was hidden until it was deleted must not come back for a moment.
+            val snap = engine.state.value
+            val shown = if (hidden.clips.isEmpty() && hidden.folders.isEmpty()) snap.history
+                else snap.history.filter { it.id !in hidden.clips }.map { if (it.folder in hidden.folders) it.copy(folder = "") else it }
+            ClipGroups.of(shown, snap.groupId, snap.deviceId)
+        }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
         scope.launch {
             engine.state.combine(processVisible) { snap, visible ->
                 val peers = snap.otherMembers
@@ -271,20 +322,32 @@ class Nearclip private constructor(val app: Application) {
                 updateImageReaders()
             }
         }
-        scope.launch { engine.state.map { snap -> snap.history.mapNotNullTo(HashSet()) { it.sha } }.distinctUntilChanged().collect { qrCodes.keepOnly(it) } }
+        scope.launch { history.map { clips -> clips.mapNotNullTo(HashSet()) { it.sha } }.distinctUntilChanged().flowOn(Dispatchers.Default).collect { qrCodes.keepOnly(it) } }
         // A folder that is gone leaves nothing behind, so that a new one with its name starts open (DESIGN §9.5).
         scope.launch {
-            engine.state.map { snap -> snap.history.mapNotNullTo(HashSet()) { c -> c.folder.takeIf { c.pinned } } }.distinctUntilChanged().collect { present ->
+            read.distinctUntilChanged { a, b -> a.history === b.history && a.autoFolders == b.autoFolders }.map { snap ->
+                snap.history.mapNotNullTo(HashSet()) { c -> c.folder.takeIf { c.pinned } } to snap.autoFolders
+            }.distinctUntilChanged().flowOn(Dispatchers.Default).collect { (inUse, rules) ->
+                val filled = rules.mapTo(HashSet()) { it.folder }
+                // One that comes into being through a rule is closed at first (DESIGN §11.4): there was nothing in it before.
+                val new = foldersInUse?.let { filled - ruleFolders - it }.orEmpty()
+                foldersInUse = inUse
+                ruleFolders = filled
+                if (new.isNotEmpty()) settings.update { s -> s.copy(closedFolders = s.closedFolders + new) }
+                val present = inUse + filled
                 if (!present.containsAll(settings.value.closedFolders)) settings.update { s -> s.copy(closedFolders = s.closedFolders intersect present) }
             }
         }
+        // What the texts are is known before somebody filters by it (DESIGN §11.5).
+        scope.launch { combine(history, processVisible) { clips, visible -> clips.takeIf { visible } }.conflate().collect { clips -> if (clips != null) ClipFacts.prepare(clips) } }
+        scope.launch { engine.state.map { it.historyProgress }.distinctUntilChanged().collect(::onHistoryProgress) }
         scope.launch { engine.state.map { it.running && !it.paused && it.onlineCount > 0 }.distinctUntilChanged().collect { battery.setWanted(it) } }
         scope.launch { settings.state.collect { updateCaptureWanted() } }
         // The home-screen widget follows history and App lock (DESIGN §7.4).
         scope.launch {
-            combine(engine.state, settings.state.map { it.appLock }.distinctUntilChanged(), removals.hidden) { snap, locked, hidden ->
+            combine(read, settings.state.map { it.appLock }.distinctUntilChanged(), removals.hidden) { snap, locked, hidden ->
                 RecentWidget.content(app, snap, locked, hidden.clips, System.currentTimeMillis())
-            }.distinctUntilChanged().collect { RecentWidget.update(app, it) }
+            }.distinctUntilChanged().flowOn(Dispatchers.Default).collect { RecentWidget.update(app, it) }
         }
         // Wi-Fi ↔ mobile data, new addresses: redial at once and let the embedded node re-bind (PROTOCOL §4.5, §10.4).
         NetInfo.watch(app, onMetered = { engine.setMetered(it) }) {
@@ -404,7 +467,7 @@ class Nearclip private constructor(val app: Application) {
     private suspend fun readText(image: Clip) {
         val languages = OcrLanguage.chosen(app, settings.value)
         // The same picture copied again says the same.
-        val text = engine.state.value.history.firstOrNull { it.sha == image.sha && it.imageText != null }?.imageText
+        val text = withContext(Dispatchers.Default) { engine.state.value.history.firstOrNull { it.sha == image.sha && it.imageText != null }?.imageText }
             ?: engine.blobFile(image).takeIf { it.isFile }?.let { Ocr.recognizeQuietly(app, it, languages) }?.let { Ocr.lines(it).joinToString("\n") }
             ?: return
         // Nothing found, and the user chose other languages meanwhile: it is read again in those.
@@ -416,6 +479,11 @@ class Nearclip private constructor(val app: Application) {
     private fun onEvent(e: EngineEvent) {
         when (e) {
             is EngineEvent.ClipAdded -> if (e.local) titleReader.onCopied(e.clip) else onIncoming(e)
+            is EngineEvent.TakenBack -> tookBack(e.ids.toSet())
+            is EngineEvent.HistoryReceived -> if (e.done) {
+                historyDone = true
+                onHistoryProgress(engine.state.value.historyProgress)
+            }
             is EngineEvent.Transfer -> onTransfer(e.transfer)
             is EngineEvent.PairPrompt -> if (!uiVisible) Notifications.showPairPrompt(app, e.prompt)
             is EngineEvent.PairPromptDismissed -> Notifications.cancelPairPrompt(app)
@@ -426,6 +494,8 @@ class Nearclip private constructor(val app: Application) {
             is EngineEvent.Paired -> {
                 Notifications.cancelPairPrompt(app)
                 pairAttempt = null
+                // The offer to get the earlier history is about this group.
+                if (e.joined) settings.update { it.copy(historyOfferClosed = false) }
                 _pairing.value = PairingUi.Success(e.peerId, e.peerName, e.peerPlatform)
             }
             is EngineEvent.PairFailed -> {
@@ -481,10 +551,16 @@ class Nearclip private constructor(val app: Application) {
         else Notifications.code(app, clip.id, name, code, clip.ts + CODE_OFFER_MS, hidden = lock.hidesContents())
     }
 
+    /** Returns when the history has been read from the disk, which takes a moment after the start of the app. */
+    private suspend fun awaitReading() {
+        engine.state.first { !it.isReading }
+    }
+
     /** "Copy" on a code offer: to this phone's clipboard only. */
-    fun copyCode(id: String): Boolean {
+    suspend fun copyCode(id: String): Boolean {
         Notifications.cancelCode(app)
-        val clip = engine.state.value.history.firstOrNull { it.id == id } ?: return false
+        awaitReading()
+        val clip = engine.clip(id) ?: return false
         if (clip.isExpired(System.currentTimeMillis())) return false
         return holds(clip) || applyToClipboard(clip, announce = false)
     }
@@ -500,9 +576,8 @@ class Nearclip private constructor(val app: Application) {
         val title = app.getString(if (copied) R.string.copied_from else R.string.image_from, name)
         val text = if (copied) imageLine(clip) else app.getString(R.string.saved_to_history)
         Notifications.transferDone(app, clip.id, title, text, null)
-        val file = engine.blobFile(clip)
         scope.launch {
-            val thumb = withContext(Dispatchers.IO) { ImageTools.thumbnail(file, 256) } ?: return@launch
+            val thumb = withContext(Dispatchers.IO) { ImageTools.thumbnail(clip.id, 256) { engine.image(clip) } } ?: return@launch
             if (Notifications.transferDoneFor == clip.id && !uiVisible) Notifications.transferDone(app, clip.id, title, text, thumb)
         }
     }
@@ -593,13 +668,16 @@ class Nearclip private constructor(val app: Application) {
 
     fun thisDeviceLabel(): String = app.getString(if (DeviceInfo.isTablet(app)) R.string.this_tablet else R.string.this_phone)
 
+    /** What the member [device] is called here. */
+    fun nameOf(device: String): String = if (device == engine.deviceId) thisDeviceLabel() else deviceName(device)
+
     /**
      * A snippet as it is copied, dragged or sent: with its placeholders filled in (DESIGN §8.5). Other clips stay as they are.
      */
     fun filled(clip: Clip): Clip {
         val text = clip.text ?: return clip
         if (!clip.snippet || !TextTools.hasPlaceholder(text)) return clip
-        return clip.copy(text = TextTools.fill(text, Format.placeholders(app, engine.newestText())))
+        return clip.copy(body = ClipText(TextTools.fill(text, Format.placeholders(app, engine.newestText()))))
     }
 
     /**
@@ -612,7 +690,7 @@ class Nearclip private constructor(val app: Application) {
         val text = if (clip.isText) filled ?: filled(clip).text else null
         val ok = when {
             // Codes and sensitive text are marked sensitive for Android's clipboard preview; HTML goes along (§12.5).
-            text != null -> clipboard.writeText(text, clip.id, clip.isCode || clip.isSensitive, if (plain) null else clip.html)
+            text != null -> clipboard.writeText(text, clip.id, clip.isCode || clip.isSensitive, if (plain) null else engine.formats(clip).html)
             clip.isImage -> clipboard.writeImage(engine.blobFile(clip), clip.id)
             else -> false
         }
@@ -687,7 +765,7 @@ class Nearclip private constructor(val app: Application) {
     }
 
     private fun offerUndo(before: Held, clip: Clip) {
-        val earlier = engine.state.value.history.firstOrNull { it.id == before.clip } ?: return
+        val earlier = before.clip?.let(engine::clip) ?: return
         if (earlier.isExpired(System.currentTimeMillis()) || ContentKey.of(earlier) == ContentKey.of(clip)) return
         val offer = Replaced(earlier.id, before.filled, clip.id, sourceName(clip))
         _replaced.value = offer
@@ -704,15 +782,116 @@ class Nearclip private constructor(val app: Application) {
         _replaced.value = null
         // Something else was copied since, in another window for example.
         if (clipboard.mark().let { it != null && it != offer.clip }) return
-        val clip = engine.state.value.history.firstOrNull { it.id == offer.earlier } ?: return
+        val clip = engine.clip(offer.earlier) ?: return
         if (applyToClipboard(clip, announce = false, filled = offer.filled)) _messages.tryEmit(UiMessage.Restored)
+    }
+
+    // ---------------------------------------------------------------- taking back (DESIGN §11.11, PROTOCOL §16.8)
+
+    /** Those of an item's copies that can be taken back: the ones from the last hour. */
+    fun recentCopies(ids: Collection<String>): List<String> {
+        val since = System.currentTimeMillis() - 60 * 60_000L
+        return ids.filter { id -> engine.clip(id)?.let { it.orderingTs > since } == true }
+    }
+
+    /** Takes these copies back at once: from every device, and from every clipboard that still holds one. */
+    fun takeBack(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        if (_justSent.value in ids) noteSent(null)
+        engine.delete(ids, back = true)
+        val message = UiMessage.TakenBack(engine.state.value.otherMembers.filter { GroupRules.isOlder(it.app, "1.9.0") }.map { it.name })
+        if (uiVisible) _messages.tryEmit(message) else Toast.makeText(app, Actions.takenBack(app, message), Toast.LENGTH_LONG).show()
+    }
+
+    /** For a minute after something was sent in the background: whoever wants it back has to find the notification first. */
+    private fun noteSent(id: String?) {
+        scope.launch {
+            justSentJob?.cancel()
+            _justSent.value = id
+            justSentJob = scope.launch {
+                delay(60_000)
+                _justSent.value = null
+            }
+        }
+    }
+
+    /**
+     * These were taken back, here or on another device, also when the history does not have them any more. When the clipboard still holds one, what was there before
+     * comes back if that is known (DESIGN §8.3), and otherwise nothing stays there. Nearclip has to see that nothing was copied since, as with codes (PROTOCOL §14.8).
+     */
+    private fun tookBack(ids: Set<String>) {
+        val known = held.value
+        val certain = certainlyHeld()
+        if (certain == null && clipboard.mark() == null) {
+            // Android hides the clipboard now. After a restart it is not known what was put there, but Nearclip's own mark will tell.
+            val mark = known.clip ?: ids.first()
+            if (mark in ids) sweeper.plan(Secret(mark, known.stamp.takeIf { known.clip != null }, System.currentTimeMillis(), isCode = false, isBack = true))
+            return
+        }
+        if (certain?.clip !in ids) return
+        val offer = _replaced.value?.takeIf { it.clip == certain?.clip }
+        val earlier = offer?.earlier?.let(engine::clip)
+        if (earlier != null && applyToClipboard(earlier, announce = false, filled = offer.filled)) return
+        clipboard.clear()
+        onClipboardCleared()
+    }
+
+    // ---------------------------------------------------------------- the history of the others (DESIGN §11.3, PROTOCOL §16.3)
+
+    /** Everything the other devices still have from before this one was added. */
+    fun getWholeHistory() {
+        historyWanted = true
+        // The answer takes a moment, and nobody should wonder about the tap until then.
+        if (_historyProgress.value == null) _historyProgress.value = HistoryProgress(0, 0)
+        scope.launch {
+            if (withContext(Dispatchers.IO) { engine.getWholeHistory() }) return@launch
+            historyWanted = false
+            _historyProgress.value = null
+            _messages.tryEmit(UiMessage.NoHistory(isOld = engine.state.value.onlineCount > 0))
+        }
+    }
+
+    private var historySince = 0L
+
+    /** Most of the time a device only missed a few items, and they are here before anybody could read about it. */
+    private fun onHistoryProgress(progress: HistoryProgress?) {
+        val now = SystemClock.elapsedRealtime()
+        historyHereJob?.cancel()
+        if (progress != null) {
+            if (historySince == 0L) historySince = now
+            if (!historyWanted && now - historySince < 1_000) return
+            _historyHere.value = false
+            _historyProgress.value = progress
+            return
+        }
+        historySince = 0
+        // The next device can have more.
+        historyHereJob = scope.launch {
+            delay(700)
+            val isHere = historyDone && (historyWanted || _historyProgress.value != null)
+            if (isHere) {
+                historyWanted = false
+                historyDone = false
+                _historyHere.value = true
+            }
+            // The user still waits for the first answer otherwise.
+            if (!historyWanted) _historyProgress.value = null
+            if (!isHere) return@launch
+            delay(5_000)
+            _historyHere.value = false
+        }
     }
 
     /** Called when MainActivity gains focus after coming to the foreground (DESIGN §4.3 / §4.6 mobile settings). */
     fun onAppOpened() {
-        val s = settings.value
         openWindowUntil = System.currentTimeMillis() + 15_000
         if (_replaced.value.let { it != null && it.clip != clipboard.mark() }) _replaced.value = null
+        // Whether something new was copied can only be told with the history.
+        if (engine.state.value.isReading) scope.launch { awaitReading(); compareClipboard() } else compareClipboard()
+    }
+
+    private fun compareClipboard() {
+        val s = settings.value
         if (!s.onboardingDone || s.paused) return
         val snap = engine.state.value
         val stamp = clipboard.stamp() ?: 0L
@@ -848,6 +1027,7 @@ class Nearclip private constructor(val app: Application) {
         val text = clean ?: original
         if (text.isBlank()) return@withContext SendOutcome.Empty
         if (settings.value.paused) return@withContext SendOutcome.Paused
+        engine.start()
         val snap = engine.state.value
         val newest = snap.history.firstOrNull { it.groupId == snap.groupId }
         // The newest clip already: it is on the other devices (DESIGN §4.3).
@@ -857,11 +1037,11 @@ class Nearclip private constructor(val app: Application) {
             rememberClip(heldKey, newest)
             return@withContext SendOutcome.AlreadySynced
         }
-        engine.start()
         awaitPeers()
         // The HTML still has the original link.
         val result = engine.sendText(text, requestReceipt = requestReceipt, html = if (clean == null) html else null, detectSensitive = settings.value.detectSensitive)
         rememberClip(heldKey, result.clip)
+        if (!uiVisible) noteSent(result.clip?.id)
         outcome(result)
     }
 
@@ -931,6 +1111,7 @@ class Nearclip private constructor(val app: Application) {
         awaitPeers()
         val result = engine.sendImage(bytes, img.mime, img.width, img.height, id = announced, requestReceipt = requestReceipt)
         if (clipboardStamp != null) rememberClip(file, result.clip)
+        if (!uiVisible) noteSent(result.clip?.id)
         outcome(result)
     }
 
@@ -943,7 +1124,7 @@ class Nearclip private constructor(val app: Application) {
         val clean = copied?.let { cleaned(it.text) }
         val text = clip?.let { filled(it).text } ?: clean ?: copied?.text
         if (text != null) {
-            val html = clip?.html ?: copied?.html.takeIf { clean == null }
+            val html = clip?.let { engine.formats(it).html } ?: copied?.html.takeIf { clean == null }
             return@withContext outcome(engine.sendText(text, recipient = peer, requestReceipt = true, html = html, detectSensitive = settings.value.detectSensitive))
         }
         if (clip?.isImage != true && content !is ClipboardBridge.Image) return@withContext SendOutcome.Empty
@@ -953,7 +1134,7 @@ class Nearclip private constructor(val app: Application) {
         }
         runCatching {
             val img = if (clip?.isImage == true) {
-                ImageTools.Prepared(engine.blobFile(clip).readBytes(), clip.mime ?: "image/png", clip.w ?: 0, clip.h ?: 0)
+                ImageTools.Prepared(checkNotNull(engine.image(clip)), clip.mime ?: "image/png", clip.w ?: 0, clip.h ?: 0)
             } else {
                 ImageTools.prepare(app, (content as ClipboardBridge.Image).uri) ?: return@withContext SendOutcome.Unreadable
             }
@@ -996,7 +1177,7 @@ class Nearclip private constructor(val app: Application) {
         r.paused -> SendOutcome.Paused
         r.tooLarge -> SendOutcome.TooLarge
         r.clip == null -> SendOutcome.Failed
-        else -> SendOutcome.Sent(r.peers, engine.state.value.otherMembers.size)
+        else -> SendOutcome.Sent(r.peers, engine.state.value.otherMembers.size, r.clip?.id)
     }
 
     // ---------------------------------------------------------------- history actions
@@ -1019,7 +1200,7 @@ class Nearclip private constructor(val app: Application) {
         when (removal) {
             is Removal.Items -> {
                 engine.delete(removal.ids)
-                awaitHistory { clips -> clips.none { it.id in removal.ids } }
+                awaitHistory { removal.ids.none { engine.clip(it) != null } }
             }
             is Removal.Folder -> {
                 val ids = clipsIn(removal.name)
@@ -1060,6 +1241,14 @@ class Nearclip private constructor(val app: Application) {
     /** Folds a folder up or open, on this device only. */
     fun setFolderClosed(name: String, closed: Boolean) =
         settings.update { it.copy(closedFolders = if (closed) it.closedFolders + name else it.closedFolders - name) }
+
+    /** Sets a rule for a folder (DESIGN §11.4), and with [sorts] puts what is here already into it. */
+    fun saveRule(rule: AutoFolder, sorts: Boolean) {
+        scope.launch(Dispatchers.Default) {
+            engine.setAutoFolder(rule)
+            if (sorts) engine.sortHistory(rule.id, ClipFacts::kinds)
+        }
+    }
 
     fun saveImage(clip: Clip) {
         scope.launch {
@@ -1168,15 +1357,18 @@ class Nearclip private constructor(val app: Application) {
     }
 
     /** A tap on a widget row (DESIGN §7.4): copies the item on this device only. */
-    fun copyFromWidget(id: String): Boolean {
+    suspend fun copyFromWidget(id: String): Boolean {
         if (settings.value.appLock) return false
-        val clip = engine.state.value.history.firstOrNull { it.id == id } ?: return false
+        awaitReading()
+        val clip = engine.clip(id) ?: return false
         if (clip.isSensitive || clip.isCode) return false
         return holds(clip) || applyToClipboard(clip, announce = false)
     }
 
-    fun widgetContent(): RecentWidget.Content =
-        RecentWidget.content(app, engine.state.value, settings.value.appLock, removals.hidden.value.clips, System.currentTimeMillis())
+    suspend fun widgetContent(): RecentWidget.Content {
+        awaitReading()
+        return RecentWidget.content(app, engine.state.value, settings.value.appLock, removals.hidden.value.clips, System.currentTimeMillis())
+    }
 
     suspend fun storageUsage(): StorageUsage = withContext(Dispatchers.IO) { engine.storageUsage() }
 

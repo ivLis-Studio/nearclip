@@ -25,7 +25,7 @@ object ContentKey {
 
     /** A clip in history: its text, or its image file's SHA-256 (null when neither is known). */
     fun of(clip: Clip): String? = when {
-        clip.isText -> text(clip.text ?: "")
+        clip.isText -> clip.body?.key ?: text("")
         !clip.sha.isNullOrEmpty() -> "f:" + clip.sha.lowercase()
         else -> null
     }

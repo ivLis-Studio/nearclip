@@ -86,7 +86,9 @@ class ItemFeaturesTest : EngineTest() {
         assertEquals(listOf(c.id to far + 1, twin.id to assertNotNull(a.stored(twin.id)).keywordsTs), seen.items("keywords").map { it.str("id") to it.long("ts") })
         assertTrue(seen.items("keywords").all { it.arr("words")?.strings() == listOf("My account", "Bank") })
         assertEquals(setOf(c.id, twin.id), seen.items("pin").filter { it.bool("pinned") == true }.map { it.str("id") }.toSet())
-        assertEquals(listOf("pin", "pin"), old.drain().mapNotNull { it.str("t") }.filter { it != "pong" }, "an older device keeps them for the same reason")
+        val heard = old.drain()
+        assertEquals(setOf(c.id, twin.id), heard.items("pin").map { it.str("id") }.toSet(), "an older device keeps them for the same reason")
+        assertTrue(heard.all { it.str("t") == "pin" })
 
         a.engine.setKeywords(listOf(c.id), listOf("My account", "Bank"))
         assertTrue(peer.drain().items("keywords").isEmpty(), "nothing changed")
@@ -345,7 +347,7 @@ class ItemFeaturesTest : EngineTest() {
         val link = a.copy("https://example.com/a")
         a.engine.setLinkPicture(link.id, jpeg(500))
         val image = assertNotNull(a.engine.sendImage(Random(1).nextBytes(900), "image/png").clip)
-        val long = a.copy("x".repeat(Persistence.INLINE_TEXT_LIMIT + 1))
+        val long = a.copy("x".repeat(3_000))
         a.stop()
         val kept = a.sideFiles()
         assertEquals(setOf("${link.id}.link", "${image.id}.png", "${long.id}.txt"), kept)
@@ -354,10 +356,11 @@ class ItemFeaturesTest : EngineTest() {
         a.start()
         assertEquals(kept, a.sideFiles())
         assertEquals(3, a.history().size)
-        // A history that cannot be read is no reason to delete what belongs to it.
+        // A part of the history that cannot be read is no reason to delete what belongs to it.
         a.stop()
-        File(a.dir, "history.json").delete()
+        a.dir.listFiles { _, name -> name.startsWith(Persistence.CLIPS) && name.endsWith(".json") }!!.forEach { it.writeBytes(it.readBytes().copyOf(20)) }
         a.start()
+        Thread.sleep(300)
         assertEquals(kept, a.sideFiles())
     }
 }

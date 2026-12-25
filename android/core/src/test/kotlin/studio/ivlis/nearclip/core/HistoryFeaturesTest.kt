@@ -1,6 +1,5 @@
 package studio.ivlis.nearclip.core
 
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -19,6 +18,7 @@ import studio.ivlis.nearclip.core.engine.Persistence
 import studio.ivlis.nearclip.core.engine.Repair
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.Formats
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.SyncPolicy
 import studio.ivlis.nearclip.core.model.newId
@@ -233,16 +233,15 @@ class HistoryFeaturesTest : EngineTest() {
         val zero = assertNotNull(a.engine.sendText("pinned with pinTs 0").clip)
         a.stop()
         // The stored history as 1.3 left it: pinned, without pinTs (or with 0).
-        val store = FileStore(a.dir)
-        val doc = Wire.parseObject(assertNotNull(store.read(Persistence.HISTORY)))
-        val clips = assertNotNull(doc.arr("clips")).objects().map { c ->
-            when (c.str("id")) {
-                missing.id -> JsonObject(c + ("pinned" to JsonPrimitive(true)) - "pinTs")
-                zero.id -> JsonObject(c + ("pinned" to JsonPrimitive(true)) + ("pinTs" to JsonPrimitive(0)))
-                else -> c
-            }
+        a.storedBy18 { clips, state ->
+            clips.map { c ->
+                when (c.str("id")) {
+                    missing.id -> JsonObject(c + ("pinned" to JsonPrimitive(true)) - "pinTs")
+                    zero.id -> JsonObject(c + ("pinned" to JsonPrimitive(true)) + ("pinTs" to JsonPrimitive(0)))
+                    else -> c
+                }
+            } to state
         }
-        store.write(Persistence.HISTORY, JsonObject(doc + ("clips" to JsonArray(clips))).toString())
 
         a.start()
         for (c in listOf(missing, zero)) {
@@ -258,9 +257,9 @@ class HistoryFeaturesTest : EngineTest() {
         }
 
         // The next save keeps it.
-        a.engine.sendText("saved afterwards")
         a.stop()
-        val saved = assertNotNull(Wire.parseObject(assertNotNull(FileStore(a.dir).read(Persistence.HISTORY))).arr("clips")).objects()
+        val store = FileStore(a.dir)
+        val saved = store.documents(Persistence.CLIPS).flatMap { Wire.parseObject(store.read(it)!!).arr("items")!!.objects() }
         assertEquals(listOf(1L, 1L), saved.filter { it.str("id") == missing.id || it.str("id") == zero.id }.map { it.long("pinTs") })
     }
 
@@ -343,33 +342,28 @@ class HistoryFeaturesTest : EngineTest() {
         val rtf = B64u.encode("{\\rtf1\\ansi {\\b Bold} and italic}".toByteArray())
         a.engine.sendText("Bold and italic 안녕", html = html, rtf = rtf)
         val got = b.clip("Bold and italic 안녕").clip
-        assertEquals(html, got.html)
-        assertEquals(rtf, got.rtf)
+        assertTrue(got.hasHtml && got.hasRtf)
+        assertEquals(Formats(html, rtf), b.engine.formats(got))
 
-        val big = "<p>" + "x".repeat(Clip.MAX_FORMAT_BYTES) + "</p>"
+        val big = "<p>" + "x".repeat(Formats.MAX_BYTES) + "</p>"
         val plain = assertNotNull(a.engine.sendText("too much formatting", html = big, rtf = "not base64!").clip)
-        assertNull(plain.html)
-        assertNull(plain.rtf)
-        val arrived = b.clip("too much formatting").clip
-        assertNull(arrived.html)
-        assertNull(arrived.rtf)
-        assertNull(assertNotNull(a.engine.sendText("482915", otp = true, html = "<b>482915</b>").clip).html, "codes carry no formats")
+        assertFalse(plain.hasFormats)
+        assertFalse(b.clip("too much formatting").clip.hasFormats)
+        assertFalse(assertNotNull(a.engine.sendText("482915", otp = true, html = "<b>482915</b>").clip).hasFormats, "codes carry no formats")
 
         b.restart()
-        assertEquals(html, b.stored(got.id)?.html)
-        assertEquals(rtf, b.stored(got.id)?.rtf)
+        assertEquals(Formats(html, rtf), b.formats(got.id))
 
         // Receivers keep the clip and ignore malformed or oversized formats.
         val wire = buildJsonObject {
             put("id", "11111111-2222-4333-8444-555555555555"); put("ts", 1L); put("src", a.id); put("kind", "text"); put("text", "t")
-            put("html", "x".repeat(Clip.MAX_FORMAT_BYTES + 1)); put("rtf", "%%%")
+            put("html", "x".repeat(Formats.MAX_BYTES + 1)); put("rtf", "%%%")
         }
-        val parsed = assertNotNull(Clip.fromWire(wire, "g", 1L))
-        assertNull(parsed.html)
-        assertNull(parsed.rtf)
-        assertNotNull(Clip.validHtml("x".repeat(Clip.MAX_FORMAT_BYTES)))
-        assertNotNull(Clip.validRtf(B64u.encode(ByteArray(Clip.MAX_FORMAT_BYTES))))
-        assertNull(Clip.validRtf(B64u.encode(ByteArray(Clip.MAX_FORMAT_BYTES + 1))))
+        assertNotNull(Clip.fromWire(wire, "g", 1L))
+        assertEquals(Formats.NONE, Formats.fromWire(wire))
+        assertNotNull(Formats.valid("x".repeat(Formats.MAX_BYTES), null).html)
+        assertNotNull(Formats.valid(null, B64u.encode(ByteArray(Formats.MAX_BYTES))).rtf)
+        assertNull(Formats.valid(null, B64u.encode(ByteArray(Formats.MAX_BYTES + 1))).rtf)
     }
 
     /** PROTOCOL §12.6: sensitive text is deleted with tombstones 10 minutes after its ordering time; it is never pinned. */
@@ -502,7 +496,7 @@ class HistoryFeaturesTest : EngineTest() {
 
     /** PROTOCOL §12.8: a member that missed a rotation, or shows another group tag, needs pairing again. */
     @Test
-    fun membersThatMissedARotationNeedPairingAgain() {
+    fun membersThatMissedARotationNeedPairingAgainUnlessTheyCanShowWhoTheyAre() {
         var skew = 0L
         val a = Node("Repair Mac", clock = { System.currentTimeMillis() + skew }, tune = { it.copy(repairGraceMs = 30_000) })
         val b = Node("Removed phone")
@@ -516,7 +510,12 @@ class HistoryFeaturesTest : EngineTest() {
         assertNotEquals(oldTag, a.engine.snapshot().groupTag, "removal rotates the key")
         assertEquals(emptyMap(), a.engine.snapshot().repair, "nothing during the grace period")
         skew = 30_000
+        a.until("the grace period is over") { a.engine.snapshot().waiting == setOf(c.id) }
+        assertEquals(emptyMap(), a.engine.snapshot().repair, "it comes back by itself (§16.2)")
+        // Versions before 1.9 never said who they are.
+        a.forgetKeyOf(c.id)
         a.until("rekey after the grace period") { a.engine.snapshot().repair[c.id] == Repair.REKEY }
+        assertEquals(emptySet(), a.engine.snapshot().waiting)
         assertFalse(b.id in a.engine.snapshot().repair)
         a.restart()
         assertEquals(Repair.REKEY, a.engine.snapshot().repair[c.id], "the rotation time is persisted")

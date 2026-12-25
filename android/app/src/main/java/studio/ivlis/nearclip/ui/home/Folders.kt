@@ -63,7 +63,7 @@ fun folderChoices(folders: List<String>, current: String?, onMove: (String) -> U
 
 /** The title of a folder among the pinned items, which folds it up or open, with its menu. */
 @Composable
-fun FolderHeader(name: String, count: Int, closed: Boolean, onToggle: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
+fun FolderHeader(name: String, count: Int, closed: Boolean, onToggle: () -> Unit, onRename: () -> Unit, onFill: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
     var menu by remember { mutableStateOf(false) }
     val turn by animateFloatAsState(if (closed) -90f else 0f, if (LocalReduceMotion.current) snap() else tween(200), label = "folder")
     Row(modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -90,6 +90,7 @@ fun FolderHeader(name: String, count: Int, closed: Boolean, onToggle: () -> Unit
             IconButton(onClick = { menu = true }) { Sym(R.drawable.ic_more_vert, stringResource(R.string.more_actions), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             ClipMenu(
                 listOf(
+                    MenuEntry(stringResource(R.string.sorting_fill), R.drawable.ic_auto_fix_high, onClick = onFill),
                     MenuEntry(stringResource(R.string.folder_rename), R.drawable.ic_edit, onClick = onRename),
                     MenuEntry(stringResource(R.string.folder_delete), R.drawable.ic_delete, destructive = true, info = stringResource(R.string.folder_delete_info), onClick = onDelete),
                 ),

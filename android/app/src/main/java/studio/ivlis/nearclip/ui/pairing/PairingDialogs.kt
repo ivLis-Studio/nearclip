@@ -135,7 +135,7 @@ fun PairingFlowDialogs(
                 icon = { DeviceAvatar(state.uri.platform, size = 48.dp) },
                 title = { Text(stringResource(R.string.pair_link_title, name), textAlign = TextAlign.Center) },
                 text = {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text(stringResource(R.string.pair_link_body, name))
                         PairHistoryToggle(includeHistory) { includeHistory = it }
                     }
@@ -310,7 +310,7 @@ fun PairHistoryToggle(includeHistory: Boolean, onChange: (Boolean) -> Unit) {
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(stringResource(R.string.pair_import_history), style = MaterialTheme.typography.bodyMedium)
-            Text(stringResource(R.string.pair_import_history_body), style = MaterialTheme.typography.bodySmall,
+            Text(stringResource(R.string.pair_import_info), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = includeHistory, onCheckedChange = null)

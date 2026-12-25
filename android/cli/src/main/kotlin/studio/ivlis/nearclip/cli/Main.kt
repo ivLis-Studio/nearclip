@@ -8,26 +8,42 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import studio.ivlis.nearclip.core.crypto.B64u
+import studio.ivlis.nearclip.core.crypto.Hex
+import studio.ivlis.nearclip.core.crypto.Identity
+import studio.ivlis.nearclip.core.crypto.P256
 import studio.ivlis.nearclip.core.engine.Backup
 import studio.ivlis.nearclip.core.engine.BackupError
 import studio.ivlis.nearclip.core.engine.BackupException
 import studio.ivlis.nearclip.core.engine.EngineConfig
 import studio.ivlis.nearclip.core.engine.EngineEvent
+import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.engine.FileTransfer
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.engine.OpenResult
+import studio.ivlis.nearclip.core.model.AutoFolder
+import studio.ivlis.nearclip.core.model.AutoFolderItem
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.DayDigest
 import studio.ivlis.nearclip.core.model.DeviceRule
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.Formats
 import studio.ivlis.nearclip.core.model.GroupRules
+import studio.ivlis.nearclip.core.model.HistoryDigest
+import studio.ivlis.nearclip.core.model.ItemKind
 import studio.ivlis.nearclip.core.model.LinkTitles
+import studio.ivlis.nearclip.core.model.Meaning
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.RuleItem
 import studio.ivlis.nearclip.core.model.RuleKind
 import studio.ivlis.nearclip.core.model.Search
+import studio.ivlis.nearclip.core.model.SearchQuery
 import studio.ivlis.nearclip.core.model.SensitiveText
+import studio.ivlis.nearclip.core.model.TextKinds
 import studio.ivlis.nearclip.core.model.TextTools
+import studio.ivlis.nearclip.core.model.composed
+import studio.ivlis.nearclip.core.nearby.NearbyNames
 import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
@@ -35,6 +51,7 @@ import studio.ivlis.nearclip.core.proto.bool
 import studio.ivlis.nearclip.core.proto.int
 import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.obj
+import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.proto.strings
 import studio.ivlis.nearclip.core.store.FileStore
@@ -78,7 +95,7 @@ private fun log(s: String) = synchronized(err) { err.println(s) }
 private fun strings(list: List<String>) = JsonArray(list.map(::JsonPrimitive))
 
 /** [history]: the extra fields of a history entry (PROTOCOL §9, §12 to §14). */
-private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = false) = buildJsonObject {
+private fun clipJson(c: Clip, formats: Formats, live: Boolean?, ev: String?, history: Boolean = false) = buildJsonObject {
     if (ev != null) put("ev", ev)
     put("id", c.id)
     if (c.delivered) put("delivered", true)
@@ -91,8 +108,8 @@ private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = fa
     c.sha?.let { put("sha", it) }
     c.mime?.let { put("mime", it) }
     if (c.isCode) put("otp", true)
-    c.html?.let { put("html", it) }
-    c.rtf?.let { put("rtf", it) }
+    formats.html?.let { put("html", it) }
+    formats.rtf?.let { put("rtf", it) }
     c.sensitive?.let { put("sensitive", it) }
     if (c.snippet) put("snippet", true)
     if (c.pinned) put("pinned", true)
@@ -109,13 +126,15 @@ private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = fa
     }
 }
 
-private fun membersJson(list: List<MemberRecord>, repair: Map<String, String>) = buildJsonObject {
+private fun membersJson(list: List<MemberRecord>, now: EngineSnapshot) = buildJsonObject {
     put("ev", "members")
-    put("members", JsonArray(list.map { m -> repair[m.id]?.let { JsonObject(m.toJson() + ("repair" to JsonPrimitive(it))) } ?: m.toJson() }))
+    put("members", JsonArray(list.map { m ->
+        JsonObject(m.toJson() + listOfNotNull(now.repair[m.id]?.let { "repair" to JsonPrimitive(it) }, if (m.id in now.waiting) "waiting" to JsonPrimitive(true) else null))
+    }))
 }
 
 private fun usage(): Nothing {
-    log("usage: cli --state <dir> --name <name> [--port <n>] [--live-retry <seconds>] [--tailnet <dir> [--tailnet-control <url>]] [--local-time <weekday>,<minute>,<second>]")
+    log("usage: cli --state <dir> --name <name> [--port <n>] [--live-retry <seconds>] [--tailnet <dir> [--tailnet-control <url>]] [--local-time <weekday>,<minute>,<second>] [--retention <text>,<images>] [--platform <pf>] [--model <name>]")
     exitProcess(2)
 }
 
@@ -134,12 +153,15 @@ private fun textTool(o: JsonObject): JsonElement {
     }
 }
 
-/** A function of PROTOCOL §14.2 to §14.6 and §15 in the form of spec/group-rules.json, spec/link-titles.json and spec/search.json. */
+/** A function of PROTOCOL §14.2 to §14.6, §15 and §16 in the form of the vectors in spec. */
 private fun vector(o: JsonObject): JsonElement {
     fun arg(name: String): String = requireNotNull(o.str(name)) { "vector needs $name" }
     fun number(name: String): Int = requireNotNull(o.int(name)) { "vector needs $name" }
     fun list(name: String): List<String> = requireNotNull(o.arr(name)) { "vector needs $name" }.strings()
     fun rule(): DeviceRule? = GroupRules.cleanRule(requireNotNull(o.obj("rule")) { "vector needs rule" })
+    fun autoFolder(): AutoFolder? = AutoFolder.clean(requireNotNull(o.obj("rule")) { "vector needs rule" })
+    fun item(): JsonObject = requireNotNull(o.obj("item")) { "vector needs item" }
+    fun kinds(item: JsonObject): Set<ItemKind> = item.arr("kinds")?.strings().orEmpty().let { names -> ItemKind.entries.filter { it.wire in names }.toSet() }
     return when (val fn = o.str("fn")) {
         "folder_name" -> JsonPrimitive(GroupRules.folderName(arg("text")))
         "is_link" -> JsonPrimitive(GroupRules.isLink(arg("text")))
@@ -158,9 +180,46 @@ private fun vector(o: JsonObject): JsonElement {
         "clean_keywords" -> strings(Search.cleanKeywords(list("words")))
         "find" -> JsonPrimitive(Search.find(arg("word"), arg("text")))
         "rank" -> JsonPrimitive(Search.rank(arg("query"), list("keywords"), list("fields")))
+        "kinds" -> strings(TextKinds.of(arg("text")).map { it.wire })
+        "pieces" -> strings(TextKinds.pieces(arg("text")))
+        "clean_autofolder" -> autoFolder()?.toJson() ?: JsonNull
+        "autofolder_key" -> JsonPrimitive(autoFolder()?.key.orEmpty())
+        "choose_autofolder" -> {
+            val item = item()
+            val rules = requireNotNull(o.arr("rules")) { "vector needs rules" }.objects().mapNotNull(AutoFolder::clean)
+            JsonPrimitive(AutoFolder.choose(rules, AutoFolder.Item(kinds(item), { item.arr("texts")?.strings().orEmpty() }, item.str("app"), item.str("src").orEmpty()))?.id)
+        }
+        "terms" -> JsonArray(Meaning.terms(arg("query").split(' ').filter { it.isNotEmpty() }, LocalDate.parse(arg("today")), number("first")).map { term ->
+            buildJsonObject {
+                put("words", strings(term.words))
+                term.kind?.let { put("kind", it.wire) }
+                term.days?.let { put("from", it.start.toString()); put("to", it.endInclusive.toString()) }
+            }
+        })
+        "rank_item" -> {
+            val item = item()
+            fun texts(name: String) = item.arr(name)?.strings().orEmpty().map { it.composed() }
+            JsonPrimitive(SearchQuery(arg("query"), LocalDate.parse(arg("today")), number("first")).rank(texts("keywords"), texts("fields"), { kinds(item) }, { LocalDate.parse(item.str("day")) }))
+        }
+        "digests" -> {
+            val clips = requireNotNull(o.arr("clips")) { "vector needs clips" }.objects()
+            val days = HistoryDigest.days(clips.map { Clip(it.str("id").orEmpty(), it.long("ts") ?: 0, src = "", kind = "", groupId = "") })
+            buildJsonObject { put("all", HistoryDigest.all(days)); put("items", JsonArray(days.map(::dayJson))) }
+        }
+        // The public half of the identity is not needed to show it.
+        "proof" -> JsonPrimitive(Identity(P256.privateFromScalar(Hex.decode(arg("private"))), ByteArray(0)).proof(B64u.decode(arg("ephemeral")), Hex.decode(arg("transcript"))))
+        "pairing_link" -> JsonPrimitive(PairingUri.link(arg("uri")))
+        "read_pairing_link" -> PairingUri.fields(arg("text"))?.let { fields -> JsonObject(fields.mapValues { JsonPrimitive(it.value) }) } ?: JsonNull
+        "nearby" -> {
+            val key = Hex.decode(arg("key"))
+            val day = requireNotNull(o.long("day")) { "vector needs day" }
+            buildJsonObject { put("service", NearbyNames.service(key, day)); put("tag", NearbyNames.tag(key, day, arg("device"))) }
+        }
         else -> throw IllegalArgumentException("unknown function $fn")
     }
 }
+
+private fun dayJson(d: DayDigest) = buildJsonObject { put("d", d.day); put("n", d.count); put("x", d.value) }
 
 /** The clock rules go by (PROTOCOL §9 local_time): the one of this computer, or one that was set to a time of the week and runs on. */
 private object LocalClock {
@@ -214,6 +273,17 @@ private fun rulesJson(rules: List<RuleItem>) = buildJsonObject {
     put("items", JsonArray(rules.map { it.toJson() }))
 }
 
+private fun autoFoldersJson(items: List<AutoFolderItem>) = buildJsonObject {
+    put("ev", "autofolders")
+    put("items", JsonArray(items.map { it.toJson() }))
+}
+
+/** An item of the command fill (PROTOCOL §9). */
+private fun filling(o: JsonObject) = NearclipEngine.Filling(
+    at = requireNotNull(o.long("ts")) { "an item needs ts" }, text = o.str("text").orEmpty(), image = o.str("path")?.let { File(it).readBytes() },
+    mime = o.str("mime") ?: "image/png", width = o.int("w"), height = o.int("h"), app = o.str("app"), src = o.str("src"),
+)
+
 private fun tailnetJson(st: TailnetStatus) = buildJsonObject {
     put("ev", "tailnet")
     put("state", st.state)
@@ -240,6 +310,10 @@ fun main(args: Array<String>) {
     var tailnetDir: String? = null
     var tailnetControl: String? = null
     var liveRetry = 0L
+    var retention = 30 to 30
+    // For demos: looks like that device to the others.
+    var platform = Platform.CLI
+    var model: String? = null
     var i = 0
     while (i < args.size) {
         when (args[i]) {
@@ -253,6 +327,12 @@ fun main(args: Array<String>) {
                 val time = args.getOrNull(++i)?.split(',')?.map { it.toIntOrNull() ?: usage() }?.takeIf { it.size == 3 } ?: usage()
                 LocalClock.set(time[0], time[1], time[2])
             }
+            "--retention" -> {
+                val days = args.getOrNull(++i)?.split(',')?.map { it.toIntOrNull() ?: usage() }?.takeIf { it.size == 2 } ?: usage()
+                retention = days[0] to days[1]
+            }
+            "--platform" -> platform = args.getOrNull(++i) ?: usage()
+            "--model" -> model = args.getOrNull(++i) ?: usage()
             else -> usage()
         }
         i++
@@ -268,7 +348,8 @@ fun main(args: Array<String>) {
         TailnetOptions(d, controlUrl = tailnetControl, logPath = File(d, "tailnet.log").absolutePath, testMode = tailnetControl != null)
     }
     val engine = try {
-        NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.8.0", port = port,
+        NearclipEngine(FileStore(dir), EngineConfig(platform = platform, defaultName = name, model = model, appVersion = "1.9.0", port = port,
+            retentionDays = retention.first, imageRetentionDays = retention.second,
             tailnet = tailnet, repairGraceMs = 0, liveRetryMs = liveRetry * 1000, localTime = LocalClock::at))
     } catch (e: Exception) {
         log("init failed: ${e}")
@@ -283,7 +364,7 @@ fun main(args: Array<String>) {
             is EngineEvent.Ready -> emit(buildJsonObject {
                 put("ev", "ready"); put("id", engine.deviceId); put("port", ev.port); put("group", ev.groupId); put("gt", ev.groupTag)
             })
-            is EngineEvent.TicketCreated -> emit(buildJsonObject { put("ev", "ticket"); put("uri", ev.ticket.uri) })
+            is EngineEvent.TicketCreated -> emit(buildJsonObject { put("ev", "ticket"); put("uri", ev.ticket.uri); put("link", ev.ticket.link) })
             is EngineEvent.PairSas -> emit(buildJsonObject { put("ev", "pair_sas"); put("sas", ev.sas); put("confirmOffer", ev.confirmOffer); put("merge", ev.merge) })
             is EngineEvent.PairPrompt -> emit(buildJsonObject {
                 put("ev", "pair_prompt"); put("peer", ev.prompt.peerId); put("name", ev.prompt.name); put("sas", ev.prompt.sas)
@@ -295,7 +376,12 @@ fun main(args: Array<String>) {
                 put("ev", "peer_up"); put("id", ev.record.id); put("name", ev.record.name); put("route", ev.route.wire)
             })
             is EngineEvent.PeerDown -> emit(buildJsonObject { put("ev", "peer_down"); put("id", ev.id) })
-            is EngineEvent.ClipAdded -> if (!ev.local) emit(JsonObject(clipJson(ev.clip, ev.live, "clip") + ("apply" to JsonPrimitive(ev.apply))))
+            is EngineEvent.ClipAdded -> if (!ev.local) emit(JsonObject(clipJson(ev.clip, engine.formats(ev.clip), ev.live, "clip") + ("apply" to JsonPrimitive(ev.apply))))
+            is EngineEvent.ClipsCaughtUp -> ev.clips.forEach { c -> emit(JsonObject(clipJson(c, engine.formats(c), false, "clip") + ("apply" to JsonPrimitive(false)))) }
+            is EngineEvent.HistoryReceived -> emit(buildJsonObject {
+                put("ev", "history_progress"); put("peer", ev.peer); put("received", ev.progress.received); put("total", ev.progress.total)
+                if (ev.done) put("done", true)
+            })
             is EngineEvent.Transfer -> emit(buildJsonObject {
                 val t = ev.transfer
                 put("ev", "transfer"); put("id", t.id); put("from", t.from); put("state", t.state.wire)
@@ -303,7 +389,8 @@ fun main(args: Array<String>) {
                 t.reason?.let { put("reason", it) }
             })
             is EngineEvent.ClipsDeleted -> ev.ids.forEach { id -> emit(buildJsonObject { put("ev", "deleted"); put("id", id) }) }
-            is EngineEvent.MembersChanged -> emit(membersJson(ev.members, engine.snapshot().repair))
+            is EngineEvent.TakenBack -> emit(buildJsonObject { put("ev", "taken_back"); put("ids", strings(ev.ids)) })
+            is EngineEvent.MembersChanged -> emit(membersJson(ev.members, engine.snapshot()))
             is EngineEvent.FileBatchReceived -> {
                 Thread {
                     val files = exportBatch(engine, dir, ev.batch, ev.files)
@@ -324,6 +411,7 @@ fun main(args: Array<String>) {
             is EngineEvent.KeywordsChanged -> emit(buildJsonObject { put("ev", "keywords"); put("id", ev.id); put("words", strings(ev.words)) })
             is EngineEvent.LinkPictureStored -> emit(buildJsonObject { put("ev", "link_picture"); put("id", ev.id); put("sha", ev.sha) })
             is EngineEvent.RulesChanged -> emit(rulesJson(ev.rules))
+            is EngineEvent.AutoFoldersChanged -> emit(autoFoldersJson(engine.autoFolders()))
             is EngineEvent.TooLarge -> emit(buildJsonObject { put("ev", "error"); put("msg", "too large: ${ev.kind}") })
             is EngineEvent.TailnetChanged -> {
                 val key = "${ev.status.state}|${ev.status.ip}|${ev.status.peers.size}"
@@ -516,6 +604,36 @@ fun main(args: Array<String>) {
                     else engine.setRule(device, rule)
                 }
                 "rules" -> emit(rulesJson(engine.rules()))
+                "whole_history" -> engine.getWholeHistory()
+                "autofolder" -> {
+                    val rule = o.obj("rule")?.let(AutoFolder::clean)
+                    if (rule != null) engine.setAutoFolder(rule)
+                    emit(autoFoldersJson(engine.autoFolders()))
+                }
+                "autofolders" -> emit(autoFoldersJson(engine.autoFolders()))
+                "sort_history" -> {
+                    val count = engine.sortHistory(o.str("id").orEmpty())
+                    emit(buildJsonObject { put("ev", "sorted"); put("count", count) })
+                }
+                "fill" -> {
+                    val items = o.arr("items")?.objects()
+                    if (items == null) {
+                        val count = o.int("count") ?: 0
+                        engine.fill(count, o.int("days") ?: 1)
+                        emit(buildJsonObject { put("ev", "filled"); put("count", count) })
+                    } else {
+                        val ids = engine.fill(items.map(::filling))
+                        emit(buildJsonObject { put("ev", "filled"); put("count", ids.size); put("ids", strings(ids)) })
+                    }
+                }
+                "count" -> {
+                    val clips = engine.snapshot().history
+                    val unpinned = clips.filter { !it.pinned }
+                    emit(buildJsonObject {
+                        put("ev", "count"); put("texts", unpinned.count { it.isText }); put("images", unpinned.count { it.isImage }); put("pinned", clips.size - unpinned.size)
+                        put("x", HistoryDigest.all(HistoryDigest.days(clips)))
+                    })
+                }
                 "local_time" -> LocalClock.set(o.int("weekday"), o.int("minute"), o.int("second"))
                 "retention" -> engine.setRetention(o.int("text") ?: 0, o.int("images") ?: 0)
                 "auto_receive" -> engine.setAutoReceive(o.long("wifi"), o.long("mobile"))
@@ -523,15 +641,15 @@ fun main(args: Array<String>) {
                 "backup" -> emit(writeBackup(engine, requireNotNull(o.str("path")), requireNotNull(o.str("password")), o.bool("images") ?: true))
                 "restore" -> emit(restoreBackup(engine, requireNotNull(o.str("path")), requireNotNull(o.str("password"))))
                 "vector" -> emit(buildJsonObject { put("ev", "vector"); put("out", vector(o)) })
-                "delete" -> o.str("id")?.let { engine.delete(listOf(it)) }
+                "delete" -> o.str("id")?.let { engine.delete(listOf(it), back = o.bool("back") == true) }
                 "remove" -> o.str("peer")?.let { engine.removeMember(it) }
                 "rename" -> o.str("name")?.let { engine.rename(it) }
                 "list" -> {
                     val snap = engine.snapshot()
-                    val clips = snap.history.filter { it.groupId == snap.groupId }.map { clipJson(it, null, null, history = true) }
+                    val clips = snap.history.filter { it.groupId == snap.groupId }.map { clipJson(it, engine.formats(it), null, null, history = true) }
                     emit(buildJsonObject { put("ev", "history"); put("clips", JsonArray(clips)) })
                 }
-                "members" -> engine.snapshot().let { emit(membersJson(it.members, it.repair)) }
+                "members" -> engine.snapshot().let { emit(membersJson(it.members, it)) }
                 "tailnet" -> emit(tailnetJson(engine.snapshot().tailnet))
                 "quit" -> quit()
                 else -> emit(buildJsonObject { put("ev", "error"); put("msg", "unknown command ${cmd}") })

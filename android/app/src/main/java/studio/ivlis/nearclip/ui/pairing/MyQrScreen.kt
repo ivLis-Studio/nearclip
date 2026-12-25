@@ -100,7 +100,7 @@ fun MyQrScreen(
                     Box(Modifier.size(264.dp), contentAlignment = Alignment.Center) {
                         val t = ticket
                         if (t != null) {
-                            QrCode(t.uri, stringResource(R.string.qr_a11y, snapshot.deviceName), Modifier.size(264.dp))
+                            QrCode(t.link, stringResource(R.string.qr_a11y, snapshot.deviceName), Modifier.size(264.dp))
                         } else {
                             CircularProgressIndicator()
                         }

@@ -25,6 +25,8 @@ import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.engine.RestoreResult
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
+import studio.ivlis.nearclip.core.model.ClipText
+import studio.ivlis.nearclip.core.model.Formats
 import studio.ivlis.nearclip.core.model.newId
 import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.proto.Plain
@@ -134,7 +136,7 @@ class BackupTest : EngineTest() {
             for (e in entries) {
                 val want = assertNotNull(e.obj("clip"))
                 val got = assertNotNull(a.stored(assertNotNull(want.str("id"))))
-                assertEquals(want, got.copy(historyFor = null).wireJson())
+                assertEquals(want, got.copy(historyFor = null).wireJson(a.engine.formats(got)))
                 assertEquals(e.long("at"), got.orderingTs)
                 assertEquals((e.obj("pin")?.bool("pinned") ?: false) to (e.obj("pin")?.long("ts") ?: 0), got.pinned to got.pinTs)
                 assertEquals(e.obj("folder")?.str("name").orEmpty() to (e.obj("folder")?.long("ts") ?: 0), got.folder to got.folderTs)
@@ -217,7 +219,7 @@ class BackupTest : EngineTest() {
                 putJsonObject("pin") { put("pinned", true); put("ts", huge) }
                 putJsonObject("folder") { put("name", "A\n\u202Efolder" + "z".repeat(99)); put("ts", 9) }
                 putJsonObject("keywords") { putJsonArray("words") { add("#a\nword"); add(7); repeat(9) { add("$it") } }; put("ts", 9) }
-            }, clip = { put("app", "  Safari\n"); put("html", "x".repeat(Clip.MAX_FORMAT_BYTES + 1)); put("receipt", true) }),
+            }, clip = { put("app", "  Safari\n"); put("html", "x".repeat(Formats.MAX_BYTES + 1)); put("rtf", "e30"); put("receipt", true) }),
             text(future, "https://example.com", more = { put("at", Long.MAX_VALUE); put("title", " A\ttitle ") }),
             text(unpinned, "a folder and keywords without a time", more = {
                 put("at", -5); putJsonObject("folder") { put("name", "None") }; putJsonObject("keywords") { putJsonArray("words") { add("none") } }
@@ -228,7 +230,7 @@ class BackupTest : EngineTest() {
         ))
         assertEquals(RestoreResult(3, 0, 5), result)
         val p = assertNotNull(a.stored(plain))
-        assertEquals(listOf(null, null, null, "Safari"), listOf(p.title, p.imageText, p.html, p.app))
+        assertEquals(listOf(null, null, Formats(null, "e30"), "Safari"), listOf(p.title, p.imageText, a.engine.formats(p), p.app))
         assertTrue(p.pinned && p.pinTs == 1L && !p.receipt && p.sourceName?.length == 64 && p.sourcePlatform?.length == 16)
         assertEquals("A folder" + "z".repeat(32) to 9L, p.folder to p.folderTs)
         assertEquals(listOf("a word", "0", "1", "2", "3", "4", "5", "6") to 9L, p.keywords to p.keywordsTs)
@@ -345,14 +347,14 @@ class BackupTest : EngineTest() {
     fun anItemThatDoesNotFitARecordLosesItsFormatsFirst() {
         val out = ByteArrayOutputStream()
         val writer = BackupWriter(out, password, iterations = 1)
-        val fits = Clip(newId(), 5, newId(), ClipKind.TEXT, text = "\u0001".repeat(2_500_000), html = "\u0001".repeat(1_500_000), groupId = "")
+        val fits = Clip(newId(), 5, newId(), ClipKind.TEXT, ClipText("\u0001".repeat(2_500_000)), groupId = "")
         writer.begin(7, "1.7.0", "cli", BackupContents(1, 0, 0, 0))
-        assertTrue(writer.item(fits, null))
-        assertFalse(writer.item(fits.copy(id = newId(), text = "\u0001".repeat(4_000_000)), null))
+        assertTrue(writer.item(fits, Formats(html = "\u0001".repeat(1_500_000)), null))
+        assertFalse(writer.item(fits.copy(id = newId(), body = ClipText("\u0001".repeat(4_000_000))), Formats.NONE, null))
         writer.end()
         val a = Node("Phone")
         assertEquals(RestoreResult(1, 0, 0), a.restore(out.toByteArray()))
-        assertEquals(fits.text to null, a.stored(fits.id)?.let { it.text to it.html })
+        assertEquals(fits.text to Formats.NONE, a.stored(fits.id)?.let { it.text to a.engine.formats(it) })
     }
 
     // ---- restoring ----
@@ -586,7 +588,7 @@ class BackupTest : EngineTest() {
         val a = Node("Mac", clock = clock)
         val old = List(8) { skew += 1_000; a.copy("old $it") }
         val bytes = a.backUp()
-        val b = Node("Phone", clock = clock, tune = { it.copy(maxItems = 5) })
+        val b = Node("Phone", clock = clock, tune = { it.copy(maxTexts = 5) })
         val own = List(5) { skew += 1_000; b.copy("own $it") }
         assertEquals(8, b.restore(bytes).added)
         assertEquals((own + old.takeLast(5)).map { it.text }.toSet(), b.history().map { it.text }.toSet())

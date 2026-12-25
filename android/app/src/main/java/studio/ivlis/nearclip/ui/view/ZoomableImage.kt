@@ -80,15 +80,15 @@ import kotlin.math.roundToInt
 
 /**
  * A picture that fits its window first and can be looked at up to 800 % (DESIGN §9.3): with two fingers, a double tap, Ctrl with the
- * wheel, or + − 0 on a keyboard. Dragging moves it.
+ * wheel, or + − 0 on a keyboard. Dragging moves it. [file]: the one of the item [id], which may still have to be written.
  */
 @Composable
-fun ZoomableImage(file: File, description: String, modifier: Modifier = Modifier) {
+fun ZoomableImage(id: String, file: () -> File, description: String, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val window = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         // The result is null when the file cannot be read.
-        val opened by produceState<Result<Picture?>?>(null, file, window) {
-            value = Result.success(withContext(Dispatchers.IO) { if (window.minDimension > 0) Picture.open(file, window) else null })
+        val opened by produceState<Result<Picture?>?>(null, id, window) {
+            value = Result.success(withContext(Dispatchers.IO) { if (window.minDimension > 0) Picture.open(file(), window) else null })
         }
         val picture = opened?.getOrNull()
         when {

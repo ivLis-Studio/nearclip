@@ -44,6 +44,23 @@ object B64u {
 
 val String.utf8: ByteArray get() = toByteArray(Charsets.UTF_8)
 
+/** The size of [utf8], without making it. Half a character counts like the ? that takes its place. */
+fun String.utf8Size(): Int {
+    var size = 0
+    var i = 0
+    while (i < length) {
+        val c = this[i++]
+        size += when {
+            c < '\u0080' -> 1
+            c < '\u0800' -> 2
+            !c.isSurrogate() -> 3
+            c.isHighSurrogate() && i < length && this[i].isLowSurrogate() -> { i++; 4 }
+            else -> 1
+        }
+    }
+    return size
+}
+
 fun u32(value: Long): ByteArray = byteArrayOf(
     (value ushr 24).toByte(), (value ushr 16).toByte(), (value ushr 8).toByte(), value.toByte(),
 )

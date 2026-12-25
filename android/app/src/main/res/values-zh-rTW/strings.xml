@@ -341,7 +341,7 @@
         <item quantity="other">已連線 %d 台</item>
     </plurals>
     <plurals name="sent_to_devices">
-        <item quantity="other">等待傳送到 %d 台裝置</item>
+        <item quantity="other">已傳送到 %d 台裝置</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="other">%d 分鐘前</item>
@@ -398,7 +398,6 @@
     <string name="transfer_peer_paused">已在對方裝置上暫停</string>
     <string name="transfer_checking">正在檢查連線…</string>
     <string name="pair_import_history">一併帶來全部記錄</string>
-    <string name="pair_import_history_body">關閉時，只會同步配對後複製的項目。</string>
     <string name="clip_received_by">%1$s 已接收</string>
     <string name="clip_waiting_for">等待 %1$s 接收</string>
     <string name="clip_receipt_unavailable">無法確認 %1$s 是否已接收</string>

@@ -345,9 +345,9 @@
         <item quantity="many">%d conectados</item>
     </plurals>
     <plurals name="sent_to_devices">
-        <item quantity="one">En cola para %d dispositivo</item>
-        <item quantity="other">En cola para %d dispositivos</item>
-        <item quantity="many">En cola para %d dispositivos</item>
+        <item quantity="one">Enviado a %d dispositivo</item>
+        <item quantity="other">Enviado a %d dispositivos</item>
+        <item quantity="many">Enviado a %d dispositivos</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="one">hace %d min</item>
@@ -410,7 +410,6 @@
     <string name="transfer_peer_paused">En pausa en el otro dispositivo</string>
     <string name="transfer_checking">Comprobando la conexión…</string>
     <string name="pair_import_history">Traer también todo el historial</string>
-    <string name="pair_import_history_body">Desactivado: solo se sincroniza lo copiado después de vincular.</string>
     <string name="clip_received_by">Recibido en %1$s</string>
     <string name="clip_waiting_for">Esperando a %1$s</string>
     <string name="clip_receipt_unavailable">Estado de entrega no disponible para %1$s</string>

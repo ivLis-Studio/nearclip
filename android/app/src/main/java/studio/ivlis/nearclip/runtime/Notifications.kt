@@ -83,9 +83,10 @@ object Notifications {
 
     /**
      * "Nearclip · Connected to 2 devices" with Send clipboard + Pause/Resume (DESIGN §5 Android). With instant
-     * capture on and Shizuku stopped (it does when the phone restarts), the header says so.
+     * capture on and Shizuku stopped (it does when the phone restarts), the header says so. [justSent]: a clip that was sent in the
+     * background a moment ago, with "Take back" (DESIGN §11.11).
      */
-    fun sync(context: Context, snap: EngineSnapshot, settings: AppSettings, capture: CaptureStatus? = null): Notification {
+    fun sync(context: Context, snap: EngineSnapshot, settings: AppSettings, capture: CaptureStatus? = null, justSent: String? = null): Notification {
         val others = snap.otherMembers
         val online = others.filter { it.id in snap.online }
         val title = when {
@@ -108,6 +109,10 @@ object Notifications {
         } else {
             PendingIntent.getActivity(context, 2, PauseActivity.intent(context), flags)
         }
+        val takeBack = justSent?.let {
+            PendingIntent.getBroadcast(context, 9, Intent(context, NotificationActionReceiver::class.java)
+                .setAction(NotificationActionReceiver.ACTION_TAKE_BACK).putExtra(NotificationActionReceiver.EXTRA_CLIP_ID, it), flags)
+        }
         return NotificationCompat.Builder(context, CHANNEL_SYNC)
             .setSmallIcon(R.drawable.ic_stat_nearclip)
             .setColor(IRIS)
@@ -123,6 +128,7 @@ object Notifications {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openApp(context, 0))
             .apply {
+                if (takeBack != null) addAction(R.drawable.ic_undo, context.getString(R.string.take_back_short), takeBack)
                 if (!settings.paused) addAction(R.drawable.ic_content_paste_go, context.getString(R.string.send_clipboard), send)
             }
             .addAction(

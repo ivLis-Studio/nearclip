@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,6 +27,7 @@ import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +56,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import studio.ivlis.nearclip.BuildConfig
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.StorageUsage
+import studio.ivlis.nearclip.core.model.AutoFolder
 import studio.ivlis.nearclip.core.tailnet.TailnetStatus
 import studio.ivlis.nearclip.runtime.AppSettings
 import studio.ivlis.nearclip.runtime.CaptureSetup
@@ -67,6 +70,8 @@ import studio.ivlis.nearclip.ui.components.SectionHeader
 import studio.ivlis.nearclip.ui.components.SettingsGroup
 import studio.ivlis.nearclip.ui.components.SettingsRow
 import studio.ivlis.nearclip.ui.components.Sym
+import studio.ivlis.nearclip.ui.home.EarlierHistory
+import studio.ivlis.nearclip.ui.home.EarlierHistoryRow
 import studio.ivlis.nearclip.ui.theme.Brand
 
 class SettingsActions(
@@ -98,6 +103,10 @@ class SettingsActions(
     /** Backup (DESIGN §9.11). */
     val createBackup: () -> Unit = {},
     val restoreBackup: () -> Unit = {},
+    /** Everything the other devices still have from before this one was added (DESIGN §11.3). */
+    val getHistory: () -> Unit = {},
+    /** The editor for a rule, or for a new one (DESIGN §11.4). */
+    val openRule: (AutoFolder?) -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,6 +127,11 @@ fun SettingsScreen(
     filesFolderFailing: Boolean = false,
     /** There is something in the history. */
     canBackUp: Boolean = true,
+    earlier: EarlierHistory = EarlierHistory(),
+    /** Folders that fill themselves. */
+    rules: List<AutoFolder> = emptyList(),
+    /** What a device is called, by its id. */
+    nameOf: (String) -> String = { it },
     /** Biometrics or a screen lock is set up (checked again whenever Settings is shown). */
     lockAvailable: () -> Boolean = { true },
     /** App lock engaged: nothing opens over the lock screen. */
@@ -285,6 +299,7 @@ fun SettingsScreen(
             item("history") {
                 SectionHeader(stringResource(R.string.section_history))
                 SettingsGroup {
+                    if (earlier.shows) EarlierHistoryRow(earlier, actions.getHistory)
                     SettingsRow(
                         title = stringResource(R.string.retention_text),
                         summary = stringResource(retentionLabel(settings.retentionDays)),
@@ -297,6 +312,7 @@ fun SettingsScreen(
                         icon = R.drawable.ic_image,
                         onClick = { imageRetentionOpen = true },
                     )
+                    Note(stringResource(R.string.history_limit))
                     toggle(R.string.setting_link_previews, R.string.setting_link_previews_info, R.drawable.ic_link, settings.linkPreviews) { v ->
                         actions.update { it.copy(linkPreviews = v) }
                     }
@@ -318,6 +334,16 @@ fun SettingsScreen(
                         onClick = { clearOpen = true },
                     )
                 }
+            }
+            item("sorting") {
+                SectionHeader(stringResource(R.string.sorting_title))
+                AutoFolderRows(rules, nameOf, actions.openRule)
+                Text(
+                    stringResource(R.string.sorting_info),
+                    Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
             item("backup") {
                 SectionHeader(stringResource(R.string.backup_title))
@@ -481,6 +507,12 @@ fun SettingsScreen(
     }
     @Suppress("UNUSED_VARIABLE") val sdk = Build.VERSION.SDK_INT
     Spacer(Modifier.height(0.dp))
+}
+
+/** What there is to know about the rows above it, in line with their text. */
+@Composable
+private fun Note(text: String) = Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(4.dp), modifier = Modifier.fillMaxWidth()) {
+    Text(text, Modifier.padding(start = 62.dp, end = 20.dp, top = 12.dp, bottom = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 }
 
 fun retentionLabel(days: Int): Int = when (days) {

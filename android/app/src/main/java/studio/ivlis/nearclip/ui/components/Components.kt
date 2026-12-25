@@ -1,5 +1,6 @@
 package studio.ivlis.nearclip.ui.components
 
+import android.content.Context
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,15 +48,40 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import studio.ivlis.nearclip.R
+import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
+import studio.ivlis.nearclip.runtime.DeviceInfo
 import studio.ivlis.nearclip.ui.theme.Brand
 
+/** What the icon of a device goes by: its platform, or one of these for a device that looks different. Which other Android devices are tablets is not known. */
+object Form {
+    const val IPAD = "ipad"
+    const val DESKTOP_MAC = "desktop_mac"
+    const val ANDROID_TABLET = "android_tablet"
+
+    fun of(device: MemberRecord): String {
+        val model = device.model.orEmpty()
+        return when {
+            device.platform == Platform.IOS && model.startsWith("iPad") -> IPAD
+            device.platform == Platform.MAC && model.isNotEmpty() && !model.startsWith("MacBook") -> DESKTOP_MAC
+            else -> device.platform
+        }
+    }
+
+    /** That of this device. */
+    fun own(context: Context): String = if (DeviceInfo.isTablet(context)) ANDROID_TABLET else Platform.ANDROID
+}
+
+/** [platform]: or a [Form]. */
 @DrawableRes
 fun platformIcon(platform: String): Int = when (platform) {
     Platform.MAC -> R.drawable.ic_laptop_mac
+    Form.DESKTOP_MAC -> R.drawable.ic_desktop_mac
     Platform.WINDOWS -> R.drawable.ic_desktop_windows
     Platform.ANDROID -> R.drawable.ic_smartphone
+    Form.ANDROID_TABLET -> R.drawable.ic_tablet_android
     Platform.IOS -> R.drawable.ic_phone_iphone
+    Form.IPAD -> R.drawable.ic_tablet_mac
     Platform.CLI -> R.drawable.ic_terminal
     else -> R.drawable.ic_devices
 }

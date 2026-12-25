@@ -23,11 +23,15 @@ data class EngineConfig(
     val connectTimeoutMs: Int = 4_000,
     val handshakeTimeoutMs: Int = 15_000,
     val pairingDecisionMs: Long = 120_000,
-    val ticketLifetimeMs: Long = 600_000,
+    /** The app may have to be installed first (PROTOCOL §16.9). */
+    val ticketLifetimeMs: Long = 1_800_000,
     /** How long text and links are kept, and images; 0 = forever. */
     val retentionDays: Int = 30,
     val imageRetentionDays: Int = retentionDays,
-    val maxItems: Int = 1000,
+    /** What the history holds at most, without what is pinned (PROTOCOL §7): texts with links, their bytes, and images. */
+    val maxTexts: Int = 10_000,
+    val maxTextBytes: Long = 100_000_000,
+    val maxImages: Int = 1000,
     val syncImages: Boolean = true,
     /**
      * What was copied here last still goes out as a copy, and not as history, to a member that connects within this time

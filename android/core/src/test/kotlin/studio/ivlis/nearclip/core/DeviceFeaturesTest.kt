@@ -477,15 +477,26 @@ class DeviceFeaturesTest : EngineTest() {
         val back = Node("Tablet", dir = c.dir, tune = { it.copy(port = port, dialIntervalMs = 600_000) })
         assertEquals(MemberCheck.State.CONNECTED, a.check()[back.id]?.state)
 
-        // It misses a key rotation and answers with another group.
+        // It misses a key rotation and is given the new key, because this device knows how to recognize it (§16.2).
         back.stop()
         a.until("tablet offline again") { back.id !in a.engine.snapshot().online }
         a.engine.removeMember(b.id)
+        assertEquals(mapOf(c.id to MemberCheck.State.WAITING), a.check().mapValues { it.value.state })
         val behind = Node("Tablet", dir = c.dir, tune = { it.copy(port = port, dialIntervalMs = 600_000) })
-        assertEquals(mapOf(behind.id to MemberCheck.State.PAIRING), a.check().mapValues { it.value.state })
+        assertEquals(mapOf(behind.id to MemberCheck.State.CONNECTED), a.check().mapValues { it.value.state })
+
+        // One that has never said who it is answers with another group.
+        behind.stop()
+        a.until("tablet offline once more") { behind.id !in a.engine.snapshot().online }
+        val d = Node("Another phone")
+        pairQr(a, d)
+        a.engine.removeMember(d.id)
+        a.forgetKeyOf(behind.id)
+        val old = Node("Tablet", dir = c.dir, tune = { it.copy(port = port, dialIntervalMs = 600_000) })
+        assertEquals(mapOf(old.id to MemberCheck.State.PAIRING), a.check().mapValues { it.value.state })
 
         a.engine.setPaused(true)
-        assertNotEquals(MemberCheck.State.CONNECTED, a.check()[behind.id]?.state, "answers at once while paused")
+        assertNotEquals(MemberCheck.State.CONNECTED, a.check()[old.id]?.state, "answers at once while paused")
     }
 
     // ---- placeholders (§13.7) ----

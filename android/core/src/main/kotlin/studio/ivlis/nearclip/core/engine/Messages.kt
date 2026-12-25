@@ -1,6 +1,7 @@
 package studio.ivlis.nearclip.core.engine
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -11,8 +12,11 @@ import studio.ivlis.nearclip.core.crypto.B64u
 import studio.ivlis.nearclip.core.crypto.Crypto
 import studio.ivlis.nearclip.core.crypto.readU32
 import studio.ivlis.nearclip.core.crypto.utf8
+import studio.ivlis.nearclip.core.model.AutoFolderItem
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.DayDigest
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.Formats
 import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.RuleItem
@@ -27,16 +31,25 @@ internal object Msg {
     val PAIR_DECLINE: JsonObject = buildJsonObject { put("t", "pair_decline") }
 
     const val IMAGE_TEXT = "imgtext1"
-    /** welcome.features (PROTOCOL §6.8, §11, §12.1, §13.1, §14.1, §15.1). */
+    /** welcome.features (PROTOCOL §6.8, §11, §12.1, §13.1, §14.1, §15.1, §16.1). */
     val FEATURES = listOf("policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1",
-        "open1", "status1", IMAGE_TEXT, "folder1", "title1", "rules1", "keyword1", "linkpic1")
+        "open1", "status1", IMAGE_TEXT, "folder1", "title1", "rules1", "keyword1", "linkpic1", "identity1", "days1", "autofolder1")
 
-    fun welcome(device: MemberRecord, members: List<MemberRecord>, addrs: List<Endpoint>, features: List<String>) = buildJsonObject {
+    /**
+     * [proof] shows which device this is. [tag], on a session that uses an old key: the one of the key this device has now, and [moved] when that is the key
+     * of another group (PROTOCOL §16.2).
+     */
+    fun welcome(
+        device: MemberRecord, members: List<MemberRecord>, addrs: List<Endpoint>, features: List<String>, proof: String? = null, tag: String? = null, moved: Boolean = false,
+    ) = buildJsonObject {
         put("t", "welcome")
         putJsonArray("features") { features.forEach { add(JsonPrimitive(it)) } }
         put("device", device.toJson())
         putJsonArray("members") { members.forEach { add(it.toJson()) } }
         putJsonArray("addrs") { addrs.forEach { add(it.toJson()) } }
+        proof?.let { put("proof", it) }
+        tag?.let { put("gt", it) }
+        if (moved) put("moved", true)
     }
 
     fun members(list: List<MemberRecord>) = buildJsonObject {
@@ -46,11 +59,11 @@ internal object Msg {
 
     /**
      * [pin]: the stored pin state for a pin1 peer (PROTOCOL §12.4). [folder]: its folder for a folder1 peer (§14.3). [keywords]: its
-     * keywords for a keyword1 peer (§15.2). [wire] can leave out formats that do not fit a frame.
+     * keywords for a keyword1 peer (§15.2).
      */
     fun clip(
         c: Clip, live: Boolean, ageMs: Long? = null, pin: Boolean = false, folder: Boolean = false, keywords: Boolean = false,
-        wire: JsonObject = c.wireJson(),
+        formats: Formats = Formats.NONE,
     ) = buildJsonObject {
         put("t", "clip")
         put("live", live)
@@ -58,7 +71,7 @@ internal object Msg {
         if (pin && c.pinTs > 0) putJsonObject("pin") { put("pinned", c.pinned); put("ts", c.pinTs) }
         if (folder && c.folderTs > 0) putJsonObject("folder") { put("name", c.folder); put("ts", c.folderTs) }
         if (keywords && c.keywordsTs > 0) putJsonObject("keywords") { put("words", JsonArray(c.keywords.map(::JsonPrimitive))); put("ts", c.keywordsTs) }
-        put("clip", wire)
+        put("clip", c.wireJson(formats))
     }
 
     fun clipReceipt(id: String) = buildJsonObject {
@@ -73,11 +86,13 @@ internal object Msg {
         put("refused", reason)
     }
 
-    fun inv(clips: List<JsonObject>, dels: List<Tombstone>, clear: JsonObject? = null) = buildJsonObject {
+    /** [all]: one value for the whole history, for a days1 peer (PROTOCOL §16.3). */
+    fun inv(clips: List<JsonObject>, dels: List<Tombstone>, clear: JsonObject? = null, all: String? = null) = buildJsonObject {
         put("t", "inv")
         putJsonArray("clips") { clips.forEach { add(it) } }
         putJsonArray("dels") { dels.forEach { add(it.toJson()) } }
         clear?.let { put("clear", it) }
+        all?.let { put("all", it) }
     }
 
     /** Clear history on every device (PROTOCOL §12.2). */
@@ -95,9 +110,34 @@ internal object Msg {
         }
     }
 
-    fun want(ids: List<String>) = buildJsonObject {
+    /** [mark]: the peer names it when the last of these clips is out (PROTOCOL §16.3). */
+    fun want(ids: List<String>, mark: Int? = null) = buildJsonObject {
         put("t", "want")
-        putJsonArray("ids") { ids.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+        putJsonArray("ids") { ids.forEach { add(JsonPrimitive(it)) } }
+        mark?.let { put("mark", it) }
+    }
+
+    fun wanted(mark: JsonElement) = buildJsonObject {
+        put("t", "wanted")
+        put("mark", mark)
+    }
+
+    /** Asks for the days of a history, or for what is in some of them (PROTOCOL §16.3). */
+    fun wantDays(list: List<Long>? = null) = buildJsonObject {
+        put("t", "want_days")
+        list?.let { days -> putJsonArray("list") { days.forEach { add(JsonPrimitive(it)) } } }
+    }
+
+    fun days(items: List<DayDigest>) = buildJsonObject {
+        put("t", "days")
+        putJsonArray("items") { items.forEach { add(buildJsonObject { put("d", it.day); put("n", it.count); put("x", it.value) }) } }
+    }
+
+    fun day(day: Long, clips: List<JsonObject>, last: Boolean) = buildJsonObject {
+        put("t", "day")
+        put("d", day)
+        putJsonArray("clips") { clips.forEach { add(it) } }
+        if (last) put("last", true)
     }
 
     fun del(items: List<Tombstone>) = buildJsonObject {
@@ -183,6 +223,12 @@ internal object Msg {
         putJsonArray("items") { items.forEach { add(it.toJson()) } }
     }
 
+    /** The folders that fill themselves (PROTOCOL §16.4). */
+    fun autoFolders(items: List<AutoFolderItem>) = buildJsonObject {
+        put("t", "autofolders")
+        putJsonArray("items") { items.forEach { add(it.toJson()) } }
+    }
+
     /** [group] and [roster] let the other side see what the sender would lose by joining (PROTOCOL §5.3). */
     fun pairRequest(device: MemberRecord, offer: Boolean = false, roster: List<MemberRecord> = emptyList(), group: String? = null) = buildJsonObject {
         group?.let { put("group", it) }
@@ -191,9 +237,9 @@ internal object Msg {
         put("device", device.toJson())
     }
 
-    /** Moves the members of the group with the tag [previous] into [group] (PROTOCOL §5.3). */
-    fun groupMerge(previous: String, group: Group, members: List<MemberRecord>) = buildJsonObject {
-        put("t", "group_merge")
+    /** Gives members that use the key with the tag [previous] the one of [group]: another one of the same group (PROTOCOL §11), or with [merge] of the one they move to (§5.3). */
+    fun newKey(previous: String, group: Group, members: List<MemberRecord>, merge: Boolean) = buildJsonObject {
+        put("t", if (merge) "group_merge" else "rekey")
         put("previous", previous)
         put("groupId", group.id)
         put("key", B64u.encode(group.key))

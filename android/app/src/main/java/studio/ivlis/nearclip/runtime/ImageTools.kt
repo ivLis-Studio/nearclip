@@ -15,6 +15,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.LruCache
 import androidx.core.graphics.createBitmap
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -80,6 +82,9 @@ object ImageTools {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
+    /** For the small pictures of the history. However many rows fly past, no more than two images are in memory at a time. */
+    val decoding: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(2)
+
     /** Pixel size of an image file without decoding it, as it is seen. */
     fun bounds(file: File): Pair<Int, Int>? {
         if (!file.isFile) return null
@@ -111,19 +116,27 @@ object ImageTools {
         return BitmapFactory.decodeFile(file.path, options)?.let { upright(it, orientation(file)) }
     }
 
-    /** A downsampled bitmap no larger than [maxPx] on its longer side (cached). */
-    fun thumbnail(file: File, maxPx: Int): Bitmap? {
-        val key = file.path + "@" + maxPx
+    /**
+     * A small one of an image in the history, with at least [px] pixels on its longer side when it has them (cached under its [id]). [read] gets its bytes, so that
+     * no copy of them comes on the disk for each of a thousand images.
+     */
+    fun thumbnail(id: String, px: Int, read: () -> ByteArray?): Bitmap? {
+        val key = "$id@$px"
         cache.get(key)?.let { return it }
-        if (!file.isFile) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        if (bounds.outWidth <= 0) return null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
-        val bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.let { upright(it, orientation(file)) } ?: return null
-        cache.put(key, bmp)
-        return bmp
+        val bytes = read() ?: return null
+        val (width, height) = sizeOf(bytes)
+        if (width <= 0) return null
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleFor(width, height, px) }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { upright(it, PhotoOrientation.of(bytes)) }?.also { cache.put(key, it) }
+    }
+
+    /** The one that is there already, for the first frame. */
+    fun knownThumbnail(id: String, px: Int): Bitmap? = cache.get("$id@$px")
+
+    /** Pixel size of an image without decoding it, as it is seen. */
+    fun bounds(bytes: ByteArray): Pair<Int, Int>? {
+        val (width, height) = sizeOf(bytes)
+        return if (width <= 0 || height <= 0) null else if (PhotoOrientation.swapsSides(PhotoOrientation.of(bytes))) height to width else width to height
     }
 
     // ---- pictures of links (PROTOCOL §15.3) ----

@@ -1,5 +1,7 @@
 package studio.ivlis.nearclip.core.model
 
+import java.time.LocalDate
+
 /**
  * The keywords of items (PROTOCOL §15.2) and how the search in the history compares (§15.4). spec/search.py is the reference;
  * spec/search.json holds the cases every implementation must pass.
@@ -128,33 +130,48 @@ object Search {
     }
 }
 
-/** What somebody looks for, taken apart once for all the items it is compared with. Their texts have to be [composed]. */
-class SearchQuery(text: String) {
+/**
+ * What somebody looks for, taken apart once for all the items it is compared with. Their texts have to be [composed]. With the day it is [today],
+ * words can also stand for a kind of item or for days (§16.7). [firstDay]: the day a week begins with, 1 for Monday.
+ */
+class SearchQuery(text: String, today: LocalDate? = null, firstDay: Int = 1) {
     /** [tag]: without the # that keywords show in front. */
     private class Word(val text: String) {
         val tag = if (text.length > 1 && text[0] == '#') text.drop(1) else text
     }
 
+    private class Term(val words: List<Word>, val meaning: SearchTerm)
+
+    private val terms: List<Term>
     private val words: List<Word>
     private val whole: Word
     val isEmpty: Boolean get() = words.isEmpty()
 
     init {
         val parts = text.map { if (GroupRules.isSpace(it.code)) ' ' else it }.joinToString("").split(' ').filter { it.isNotEmpty() }
-        words = parts.map(Search::fold).distinct().map(::Word)
+        val meanings = if (today != null) Meaning.terms(parts, today, firstDay) else parts.map { SearchTerm(listOf(it)) }
+        terms = meanings.map { it.copy(words = it.words.map(Search::fold)) }.distinct().map { Term(it.words.map(::Word), it) }
+        words = terms.flatMap { it.words }
         whole = Word(Search.fold(parts.joinToString(" ")))
     }
 
     /**
      * How well an item fits: 0 when a keyword is exactly this, 1 when one begins with it, 2 when every word is in one of its keywords or
-     * fields, null when it does not. Results come in this order, and within it as usual.
+     * fields, 3 when some words only fit by what they mean, null when it does not. Results come in this order, and within it as usual.
+     * [kinds] and the [day] of the item are only asked for when a word can mean one.
      */
-    fun rank(keywords: List<String>, fields: List<String>): Int? = when {
-        isEmpty -> null
-        keywords.any { Search.fold(it) == whole.tag } -> 0
-        keywords.any { Search.end(whole.tag, it, 0) >= 0 } -> 1
-        words.all { w -> keywords.any { Search.locate(w.tag, it) != null } || fields.any { Search.locate(w.text, it) != null } } -> 2
-        else -> null
+    fun rank(keywords: List<String>, fields: List<String>, kinds: () -> Set<ItemKind> = { emptySet() }, day: () -> LocalDate? = { null }): Int? {
+        if (isEmpty) return null
+        if (keywords.any { Search.fold(it) == whole.tag }) return 0
+        if (keywords.any { Search.end(whole.tag, it, 0) >= 0 }) return 1
+        var byMeaning = false
+        for (term in terms) {
+            if (term.words.all { w -> keywords.any { Search.locate(w.tag, it) != null } || fields.any { Search.locate(w.text, it) != null } }) continue
+            val means = term.meaning
+            if (means.kind?.let { it in kinds() } != true && means.days?.let { days -> day()?.let { it in days } } != true) return null
+            byMeaning = true
+        }
+        return if (byMeaning) 3 else 2
     }
 
     /** Whether this keyword is one that was looked for. */

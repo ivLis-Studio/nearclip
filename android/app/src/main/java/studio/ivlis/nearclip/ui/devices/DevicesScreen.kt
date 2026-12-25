@@ -68,6 +68,7 @@ import studio.ivlis.nearclip.core.tailnet.PeerRoute
 import studio.ivlis.nearclip.runtime.DeviceInfo
 import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.components.DeviceAvatar
+import studio.ivlis.nearclip.ui.components.Form
 import studio.ivlis.nearclip.ui.components.SectionHeader
 import studio.ivlis.nearclip.ui.components.SettingsGroup
 import studio.ivlis.nearclip.ui.components.SettingsRow
@@ -246,7 +247,7 @@ private fun ThisDeviceCard(name: String, onRename: () -> Unit, rule: String?, on
         Column {
             Row(Modifier.padding(start = 20.dp, top = 20.dp, bottom = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 DeviceAvatar(
-                    platform = "android",
+                    platform = Form.own(LocalContext.current),
                     size = 56.dp,
                     container = MaterialTheme.colorScheme.primary,
                     content = MaterialTheme.colorScheme.onPrimary,
@@ -334,7 +335,7 @@ private fun DeviceRow(
             }
         },
         leading = {
-            DeviceAvatar(m.platform, online = online, container = MaterialTheme.colorScheme.secondaryContainer)
+            DeviceAvatar(Form.of(m), online = online, container = MaterialTheme.colorScheme.secondaryContainer)
         },
         subtitle = {
             Column {

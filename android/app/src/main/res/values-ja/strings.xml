@@ -341,7 +341,7 @@
         <item quantity="other">%d台接続中</item>
     </plurals>
     <plurals name="sent_to_devices">
-        <item quantity="other">%d台のデバイスへの送信を待機中</item>
+        <item quantity="other">%d台のデバイスに送信しました</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="other">%d分前</item>
@@ -398,7 +398,6 @@
     <string name="transfer_peer_paused">相手のデバイスで一時停止中</string>
     <string name="transfer_checking">接続を確認中…</string>
     <string name="pair_import_history">これまでの履歴もすべて取り込む</string>
-    <string name="pair_import_history_body">オフ：ペアリング後にコピーした項目だけを同期します。</string>
     <string name="clip_received_by">%1$sで受信済み</string>
     <string name="clip_waiting_for">%1$sの受信待ち</string>
     <string name="clip_receipt_unavailable">%1$sの受信状況を確認できません</string>

@@ -344,8 +344,8 @@
         <item quantity="other">%d connected</item>
     </plurals>
     <plurals name="sent_to_devices">
-        <item quantity="one">Queued for %d device</item>
-        <item quantity="other">Queued for %d devices</item>
+        <item quantity="one">Sent to %d device</item>
+        <item quantity="other">Sent to %d devices</item>
     </plurals>
     <plurals name="minutes_ago">
         <item quantity="one">%d min ago</item>
@@ -405,7 +405,6 @@
     <string name="transfer_peer_paused">Paused on the other device</string>
     <string name="transfer_checking">Checking the connection…</string>
     <string name="pair_import_history">Bring the whole history along</string>
-    <string name="pair_import_history_body">Off: only sync items copied after pairing.</string>
     <string name="clip_received_by">Received by %1$s</string>
     <string name="clip_waiting_for">Waiting for %1$s</string>
     <string name="clip_receipt_unavailable">Delivery status unavailable for %1$s</string>

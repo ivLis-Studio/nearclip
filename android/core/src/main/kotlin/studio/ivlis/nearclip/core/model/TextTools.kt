@@ -185,7 +185,7 @@ object TextTools {
 
     // ---- things to act on ----
 
-    private const val MAX_ACTION_BYTES = 10_000
+    const val MAX_ACTION_BYTES = 10_000
     private const val MAX_ACTIONS = 5
 
     private val URL = Regex("[Hh][Tt][Tt][Pp][Ss]?://[^$WS<>\"'`]{4,2000}")
@@ -193,7 +193,7 @@ object TextTools {
     private val EMAIL = Regex(
         "(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\\.[A-Za-z0-9-]{1,63}){0,125}\\.[A-Za-z]{2,24}(?![A-Za-z0-9-])",
     )
-    private val PHONE = Regex(
+    internal val PHONE = Regex(
         "(?<![0-9A-Za-z+])\\+[1-9](?:[ .()-]{0,3}[0-9]){7,14}(?![0-9A-Za-z])" +
             "|(?<![0-9A-Za-z+.-])\\(?0[0-9]{1,2}\\)?[ .-]?[0-9]{3,4}[ .-]?[0-9]{4}(?![0-9A-Za-z-])" +
             "|(?<![0-9A-Za-z+.-])1[568][0-9]{2}-[0-9]{4}(?![0-9A-Za-z-])" +
@@ -214,11 +214,17 @@ object TextTools {
     private fun anyCase(words: List<String>) = words.joinToString("|") { word -> word.map { "[${it.uppercase()}$it]" }.joinToString("") }
 
     /** A way to write a date, with the groups of its year, month and day. */
-    private class DatePattern(pattern: String, val year: Int, val month: Int, val day: Int) {
+    internal class DatePattern(pattern: String, private val year: Int, private val month: Int, private val day: Int) {
         val regex = Regex(pattern)
+
+        /** The year, if there is one, the month and the day of a match. */
+        fun parts(m: MatchResult): Triple<Int?, Int, Int> {
+            val named = m.groupValues[month]
+            return Triple(m.groupValues[year].toIntOrNull(), named.toIntOrNull() ?: (MONTHS.indexOf(named.take(3).lowercase()) + 1), m.groupValues[day].toInt())
+        }
     }
 
-    private val DATES = listOf(
+    internal val DATES = listOf(
         DatePattern("(?<![0-9])(20[0-9]{2})[ ]?[./-][ ]?(1[0-2]|0?[1-9])[ ]?[./-][ ]?$DAY(?![0-9])\\.?", 1, 2, 3),
         DatePattern("(?<![0-9])(?:(20[0-9]{2})[ ]?[년年][ ]?)?(1[0-2]|0?[1-9])[ ]?[월月][ ]?$DAY[ ]?[일日号號]", 1, 2, 3),
         DatePattern("(?<![A-Za-z])$MONTH[ ]$DAY$NTH(?![0-9])(?:,?[ ](20[0-9]{2})(?![0-9]))?", 3, 1, 2),
@@ -275,10 +281,7 @@ object TextTools {
 
     /** A date without a year is the next one from [today] on. */
     private fun date(m: MatchResult, p: DatePattern, today: LocalDate): LocalDate? {
-        val year = m.groupValues[p.year].toIntOrNull()
-        val named = m.groupValues[p.month]
-        val month = named.toIntOrNull() ?: (MONTHS.indexOf(named.take(3).lowercase()) + 1)
-        val day = m.groupValues[p.day].toInt()
+        val (year, month, day) = p.parts(m)
         return try {
             if (year != null) LocalDate.of(year, month, day)
             else LocalDate.of(today.year, month, day).let { if (it < today) LocalDate.of(today.year + 1, month, day) else it }

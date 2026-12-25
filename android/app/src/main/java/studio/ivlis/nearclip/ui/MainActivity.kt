@@ -7,6 +7,13 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
@@ -41,6 +48,8 @@ class MainActivity : FragmentActivity() {
         }
         setContent {
             NearclipTheme {
+                // Android 8 always gives the focus to something. Without this it would be the search field, which brings up the keyboard.
+                if (Build.VERSION.SDK_INT < 28) Box(Modifier.wrapContentSize(Alignment.TopStart).size(1.dp).focusTarget())
                 NearclipRoot(runtime, routeRequests.receiveAsFlow())
             }
         }

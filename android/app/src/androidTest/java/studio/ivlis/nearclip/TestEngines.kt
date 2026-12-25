@@ -11,9 +11,11 @@ import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.store.FileStore
 import java.io.File
 
-/** An engine of its own in [dir], reachable from this device only. */
-fun testEngine(dir: File, name: String): NearclipEngine =
-    NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, port = 0, tickMs = 200, dialIntervalMs = 500, localAddresses = { listOf("127.0.0.1") }))
+/** An engine of its own in [dir], reachable from this device only. [version]: of the app that it says it is. */
+fun testEngine(dir: File, name: String, platform: String = Platform.CLI, model: String? = null, version: String? = null): NearclipEngine = NearclipEngine(
+    FileStore(dir),
+    EngineConfig(platform, name, model, version, port = 0, tickMs = 200, dialIntervalMs = 500, localAddresses = { listOf("127.0.0.1") }),
+)
 
 fun until(what: String, check: () -> Boolean) {
     // An emulator without a graphics card takes its time.
