@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Connect with Nearclip</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<!-- Behind the QR code of "Add Device" (docs/PROTOCOL.md 16.9). The values are behind the # and stay in the browser: nothing may be loaded from elsewhere or sent. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#F2F1EC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1012" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" href="../assets/media/favicon-64.png">
+<link rel="apple-touch-icon" href="../assets/media/apple-touch-icon.png">
+<style>
+  :root { color-scheme: light dark; --paper: #F2F1EC; --card: #FFFFFF; --ink: #17181C; --ink-2: #55575F; --rule: rgba(23, 24, 28, .12); --iris: #4C5BF5; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #0F1012; --card: #1A1B1F; --ink: #F3F3F1; --ink-2: #A5A7AF; --rule: rgba(255, 255, 255, .14); } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%;
+    font: 17px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans JP", "Noto Sans SC", sans-serif; }
+  :lang(ko) { word-break: keep-all; }
+  :lang(ja) { word-break: auto-phrase; }
+  main { flex: 1; width: 100%; max-width: 460px; margin: 0 auto; padding: max(36px, env(safe-area-inset-top)) 22px 28px; display: flex; flex-direction: column; }
+  .brand { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; font-weight: 700; }
+  .brand img { width: 32px; height: 32px; border-radius: 8px; display: block; }
+  h1 { margin: 44px 0 12px; font-size: 33px; line-height: 1.16; letter-spacing: -.03em; text-wrap: balance; overflow-wrap: anywhere; }
+  p { margin: 0; color: var(--ink-2); text-wrap: pretty; }
+  .button { display: flex; align-items: center; justify-content: center; min-height: 58px; margin-top: 28px; padding: 10px 22px; border-radius: 18px; background: var(--iris); color: #FFFFFF; font-weight: 700; font-size: 18px;
+    line-height: 1.25; text-align: center; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+  .button:active { transform: scale(.985); filter: brightness(.94); }
+  .button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, var(--iris) 45%, transparent); outline-offset: 3px; }
+  .small { margin-top: 12px; font-size: 15px; text-align: center; text-wrap: balance; }
+  section { margin-top: 40px; padding: 22px; border-radius: 22px; background: var(--card); border: 1px solid var(--rule); }
+  h2 { margin: 0 0 6px; font-size: 19px; line-height: 1.3; letter-spacing: -.015em; }
+  section .button { background: transparent; border: 1.5px solid var(--rule); color: var(--ink); min-height: 52px; margin: 16px 0 0; font-size: 17px; }
+  footer { margin-top: auto; padding-top: 36px; font-size: 13.5px; }
+  footer p { text-wrap: balance; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <a class="brand" href="../"><img src="../assets/media/icon-512.png" alt=""><span>Nearclip</span></a>
+  <h1 id="title">Connect with Nearclip</h1>
+  <p id="lead"></p>
+  <a class="button" id="open" hidden></a>
+  <p class="small" id="open-info" hidden></p>
+  <section id="get" hidden>
+    <h2 id="get-title"></h2>
+    <p id="get-info"></p>
+    <a class="button" id="store" rel="noreferrer"></a>
+    <a class="button" id="store-2" rel="noreferrer" hidden></a>
+  </section>
+  <footer><p id="privacy"></p></footer>
+</main>
+<noscript><p style="padding: 0 22px 40px; text-align: center">This page needs JavaScript to read the pairing code in its address. The code is not sent anywhere.</p></noscript>
+<script>
+(function () {
+  "use strict";
+  var TEXTS = {
+    en: {
+      page: "Connect with Nearclip", title: "Connect this phone with “%@”", nameless: "Connect this phone with your other device",
+      lead: "What you copy on one of them can then be pasted on the other.",
+      open: "Open Nearclip and connect", openInfo: "That is all when Nearclip is already on this phone.",
+      get: "No Nearclip yet?", getInfo: "Install it, then come back to this page and tap the button above. The code is valid for 30 minutes.",
+      ios: "Get it on the App Store", android: "Get it on Google Play",
+      privacy: "The pairing code is only in this link. This page does not send it anywhere.",
+      empty: "There is no pairing code in this link", emptyLead: "Choose “Add Device” in Nearclip on your other device, and point the camera of this phone at the code.",
+      desktop: "This page is for the phone you want to add", desktopLead: "Point its camera at the code on your other device. To add a computer, choose “Add Device” in Nearclip there and pick the other one under “Nearby”."
+    },
+    ko: {
+      page: "Nearclip 연결", title: "이 휴대폰을 ‘%@’에 연결하기", nameless: "이 휴대폰을 다른 기기에 연결하기",
+      lead: "한쪽에서 복사하면 다른 쪽에 바로 붙여넣을 수 있어요.",
+      open: "Nearclip 열고 연결하기", openInfo: "이 휴대폰에 이미 Nearclip이 있으면 이것만 누르면 돼요.",
+      get: "아직 Nearclip이 없나요?", getInfo: "설치한 다음 이 페이지로 돌아와 위 버튼을 누르세요. 코드는 30분 동안 쓸 수 있어요.",
+      ios: "App Store에서 받기", android: "Google Play에서 받기",
+      privacy: "연결 코드는 이 링크 안에만 있어요. 이 페이지는 코드를 어디에도 보내지 않아요.",
+      empty: "이 링크에는 연결 코드가 없어요", emptyLead: "다른 기기의 Nearclip에서 ‘기기 추가’를 누르고, 이 휴대폰 카메라로 코드를 찍으세요.",
+      desktop: "추가할 휴대폰에서 여는 페이지예요", desktopLead: "휴대폰 카메라로 다른 기기에 보이는 코드를 찍으세요. 컴퓨터를 추가하려면 그 컴퓨터의 Nearclip에서 ‘기기 추가’를 누르고 근처 기기에서 고르세요."
+    },
+    ja: {
+      page: "Nearclipで接続", title: "このスマートフォンを「%@」に接続", nameless: "このスマートフォンをほかのデバイスに接続",
+      lead: "片方でコピーしたものを、もう片方ですぐにペーストできます。",
+      open: "Nearclipを開いて接続", openInfo: "このスマートフォンにNearclipがあれば、これだけで完了です。",
+      get: "Nearclipをまだお持ちでないとき", getInfo: "インストールしたらこのページに戻り、上のボタンをタップしてください。コードは30分間有効です。",
+      ios: "App Storeで入手", android: "Google Playで入手",
+      privacy: "接続コードはこのリンクの中にだけあります。このページからどこにも送信されません。",
+      empty: "このリンクには接続コードがありません", emptyLead: "ほかのデバイスのNearclipで「デバイスを追加」を選び、このスマートフォンのカメラでコードを読み取ってください。",
+      desktop: "追加するスマートフォンで開くページです", desktopLead: "スマートフォンのカメラで、ほかのデバイスに表示されたコードを読み取ってください。パソコンを追加するには、そのパソコンのNearclipで「デバイスを追加」を選び、近くのデバイスから選びます。"
+    },
+    "zh-Hans": {
+      page: "连接 Nearclip", title: "将这部手机与“%@”连接", nameless: "将这部手机与你的其他设备连接",
+      lead: "在一台设备上复制，就能在另一台上直接粘贴。",
+      open: "打开 Nearclip 并连接", openInfo: "如果这部手机上已有 Nearclip，点这里就行。",
+      get: "还没有 Nearclip？", getInfo: "安装后回到此页面，点按上面的按钮。配对码在 30 分钟内有效。",
+      ios: "在 App Store 获取", android: "在 Google Play 获取",
+      privacy: "配对码只在这个链接里，此页面不会把它发送到任何地方。",
+      empty: "这个链接里没有配对码", emptyLead: "在另一台设备的 Nearclip 中选择“添加设备”，再用这部手机的相机扫描二维码。",
+      desktop: "请在要添加的手机上打开此页面", desktopLead: "用手机相机扫描另一台设备上的二维码。要添加电脑，请在那台电脑的 Nearclip 中选择“添加设备”，再从附近的设备中选择。"
+    },
+    "zh-Hant": {
+      page: "連接 Nearclip", title: "將這支手機與「%@」連接", nameless: "將這支手機與你的其他裝置連接",
+      lead: "在一部裝置上拷貝，就能在另一部上直接貼上。",
+      open: "打開 Nearclip 並連接", openInfo: "如果這支手機已經有 Nearclip，點這裡就好。",
+      get: "還沒有 Nearclip？", getInfo: "安裝後回到這個頁面，點一下上面的按鈕。配對碼在 30 分鐘內有效。",
+      ios: "在 App Store 取得", android: "在 Google Play 取得",
+      privacy: "配對碼只在這個連結裡，這個頁面不會把它傳送到任何地方。",
+      empty: "這個連結裡沒有配對碼", emptyLead: "在另一部裝置的 Nearclip 中選擇「新增裝置」，再用這支手機的相機掃描條碼。",
+      desktop: "請在要新增的手機上打開這個頁面", desktopLead: "用手機相機掃描另一部裝置上的條碼。若要新增電腦，請在那部電腦的 Nearclip 中選擇「新增裝置」，再從附近的裝置中選擇。"
+    },
+    es: {
+      page: "Conectar con Nearclip", title: "Conectar este teléfono con «%@»", nameless: "Conectar este teléfono con tu otro dispositivo",
+      lead: "Lo que copies en uno podrás pegarlo en el otro.",
+      open: "Abrir Nearclip y conectar", openInfo: "Si ya tienes Nearclip en este teléfono, no hace falta nada más.",
+      get: "¿Aún no tienes Nearclip?", getInfo: "Instálalo, vuelve a esta página y toca el botón de arriba. El código vale durante 30 minutos.",
+      ios: "Consíguelo en el App Store", android: "Consíguelo en Google Play",
+      privacy: "El código de vinculación solo está en este enlace. Esta página no lo envía a ningún sitio.",
+      empty: "Este enlace no tiene ningún código de vinculación", emptyLead: "Elige «Añadir dispositivo» en Nearclip en tu otro dispositivo y apunta al código con la cámara de este teléfono.",
+      desktop: "Esta página es para el teléfono que quieres añadir", desktopLead: "Apunta con su cámara al código de tu otro dispositivo. Para añadir un ordenador, elige «Añadir dispositivo» en Nearclip en ese ordenador y selecciona el otro entre los cercanos."
+    },
+    de: {
+      page: "Mit Nearclip verbinden", title: "Dieses Telefon mit „%@“ verbinden", nameless: "Dieses Telefon mit deinem anderen Gerät verbinden",
+      lead: "Was du auf dem einen kopierst, kannst du dann auf dem anderen einsetzen.",
+      open: "Nearclip öffnen und verbinden", openInfo: "Mehr ist nicht nötig, wenn Nearclip schon auf diesem Telefon ist.",
+      get: "Noch kein Nearclip?", getInfo: "Installiere es, komm auf diese Seite zurück und tippe auf die Taste oben. Der Code gilt 30 Minuten.",
+      ios: "Im App Store laden", android: "Bei Google Play laden",
+      privacy: "Der Kopplungscode steht nur in diesem Link. Diese Seite sendet ihn nirgendwohin.",
+      empty: "In diesem Link ist kein Kopplungscode", emptyLead: "Wähle auf deinem anderen Gerät in Nearclip „Gerät hinzufügen“ und richte die Kamera dieses Telefons auf den Code.",
+      desktop: "Diese Seite ist für das Telefon, das du hinzufügen willst", desktopLead: "Richte seine Kamera auf den Code auf deinem anderen Gerät. Um einen Computer hinzuzufügen, wähle dort in Nearclip „Gerät hinzufügen“ und dann das andere Gerät in der Nähe."
+    }
+  };
+  var FIELDS = ["v", "id", "nm", "pf", "h", "p", "s"];
+  var APP_STORE = "https://apps.apple.com/app/id6826568136", PLAY = "https://play.google.com/store/apps/details?id=studio.ivlis.nearclip";
+  var $ = function (id) { return document.getElementById(id); };
+
+  function language() {
+    var wanted = [new URLSearchParams(location.search).get("lang")].concat(navigator.languages || [navigator.language]);
+    for (var i = 0; i < wanted.length; i++) {
+      var l = String(wanted[i] || "").toLowerCase();
+      if (/^zh/.test(l)) return /hant|tw|hk|mo/.test(l) ? "zh-Hant" : "zh-Hans";
+      if (TEXTS[l.slice(0, 2)]) return l.slice(0, 2);
+    }
+    return "en";
+  }
+
+  /* Only what a pairing address has. */
+  function values() {
+    var out = {};
+    location.hash.replace(/^#/, "").split("&").forEach(function (part) {
+      var at = part.indexOf("="), name = part.slice(0, Math.max(at, 0));
+      if (FIELDS.indexOf(name) < 0) return;
+      try { out[name] = decodeURIComponent(part.slice(at + 1)); } catch (e) { /* damaged */ }
+    });
+    return out;
+  }
+
+  function show(id, text) {
+    $(id).textContent = text;
+    $(id).hidden = false;
+  }
+
+  function render() {
+    var lang = language(), T = TEXTS[lang], given = values(), ua = navigator.userAgent;
+    var isApple = /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(navigator.platform || "") && navigator.maxTouchPoints > 1), isAndroid = /Android/i.test(ua);
+    var isComplete = given.v === "1" && given.id && given.p && given.s, isPhone = isApple || isAndroid;
+    document.documentElement.lang = lang;
+    document.title = T.page;
+    ["open", "open-info", "get", "store-2"].forEach(function (id) { $(id).hidden = true; });
+    $("privacy").textContent = T.privacy;
+    if (!isComplete || !isPhone) {
+      show("title", isComplete || !isPhone ? T.desktop : T.empty);
+      show("lead", isComplete || !isPhone ? T.desktopLead : T.emptyLead);
+    } else {
+      show("title", given.nm ? T.title.replace("%@", function () { return given.nm; }) : T.nameless);
+      show("lead", T.lead);
+      var query = FIELDS.filter(function (name) { return name in given; }).map(function (name) { return name + "=" + encodeURIComponent(given[name]); }).join("&");
+      /* Android opens the store by itself when the app is not there. */
+      $("open").href = isAndroid ? "intent://pair?" + query + "#Intent;scheme=nearclip;package=studio.ivlis.nearclip;S.browser_fallback_url=" + encodeURIComponent(PLAY) + ";end" : "nearclip://pair?" + query;
+      show("open", T.open);
+      show("open-info", T.openInfo);
+      show("get-title", T.get);
+      show("get-info", T.getInfo);
+      $("get").hidden = false;
+    }
+    $("store").href = isAndroid ? PLAY : APP_STORE;
+    $("store").textContent = isAndroid ? T.android : T.ios;
+    if (!isPhone) {
+      show("get-title", T.get);
+      $("get-info").textContent = "";
+      $("get").hidden = false;
+      $("store-2").href = PLAY;
+      show("store-2", T.android);
+    }
+  }
+  addEventListener("hashchange", render);
+  render();
+})();
+</script>
+</body>
+</html>

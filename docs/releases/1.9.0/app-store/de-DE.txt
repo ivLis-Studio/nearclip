@@ -1,0 +1,9 @@
+• Suche nach dem, was du noch weißt: Gib „Telefonnummer“ oder „gestern“ ein, und du siehst die passenden Einträge, samt dem, was du davor und danach kopiert hast.
+• Ordner, die sich selbst füllen: Lege eine Regel fest, und kopierte Links oder Farben landen in ihrem Ordner.
+• Der ganze Verlauf: Ein neues Gerät kann alles bekommen, was du vorher kopiert hast, und es ist Platz für 10.000 Texte und Links.
+• Zurückholen: Was du aus Versehen kopiert hast, verschwindet von allen Geräten und auch aus ihren Zwischenablagen.
+• Ein QR-Code: Richte die Kamera deines Telefons darauf, von der Installation bis zur Verbindung.
+• Lass das Verlaufsfenster offen und nutze einen Eintrag nach dem anderen, oder teile mehrere Zeilen auf und setze sie der Reihe nach ein (Mac).
+• In der Nähe über Bluetooth (Beta): Texte, Codes und kleine Bilder erreichen Geräte in der Nähe ohne Netzwerk. Du schaltest es in den Einstellungen ein.
+• Wenn du ein Gerät entfernst, müssen andere, die gerade aus waren, nicht mehr neu gekoppelt werden.
+Aktualisiere alle Geräte auf 1.9, damit es überall funktioniert.

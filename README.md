@@ -37,12 +37,13 @@ https://github.com/user-attachments/assets/d8bc854c-e50d-4059-b01a-d28369d9fb0b
 
 <p align="center"><sub>39 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
-## New in 1.8
+## New in 1.9
 
-Give an item your own words as **keywords** and find it by them on every device. Links show the title and the picture of
-their page. On a computer the history can open as one wide row of cards along the bottom of the screen, and you decide
-whether the item you pick is copied or pasted right away. The Mac has a new Settings window with a search. See the
-[1.8 release notes](docs/releases/1.8.0.md).
+**Search for what you remember**: “phone number yesterday” finds it, and one more click shows what else you copied
+around that time. Rules sort what you copy into folders by themselves, and what you copied by mistake can be **taken
+back** from all your devices. A new device can get the whole history, which now has room for 10,000 texts and links. Point
+the camera of your phone at the QR code, and it leads from the install to the connection. See the
+[1.9 release notes](docs/releases/1.9.0.md).
 
 ## Copy on one. Paste on any other.
 
@@ -88,8 +89,9 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 
 - **Real-time sync** of text (up to 4 MB), links, colors and images (up to 32 MB, PNG or JPEG).
 - **Paste in order.** On a computer, copy a name, a number and an address one after another, then press ⌘V or Ctrl+V three
-  times. A small card shows what comes next and lets you skip, step back or reorder. It needs no permission and never reads
-  what you type. **Shortcuts for pinned items** paste a text you use often into any app.
+  times. A small card shows what comes next and lets you skip, step back or reorder. The lines of a text or the cells of a
+  table can be split and pasted one by one as well. It needs no permission and never reads what you type. **Shortcuts for
+  pinned items** paste a text you use often into any app.
 - **Copied files, ready to paste.** Copy files or a folder in Finder or File Explorer and paste them on your other
   computer (up to 200 MB at a time). Phones can receive them too. You choose the folder received files go to and how large
   they may be to arrive without asking, on Wi-Fi and on mobile data.
@@ -97,20 +99,27 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 - **Big images show up right away.** The copying device announces an image before it encodes it, so the others show
   *Receiving an image from iPhone…* with the size and a progress bar at once — in the toast on computers, as a card in
   the phone apps, as a quiet banner on Android in the background — and the same place turns into *Copied from iPhone*.
-- **One shared history** on every device: search, filters by kind, device and date, a large view, drag and drop, delete
-  everywhere with an undo. Clips from a computer show the app they came from, and links can show the title and the picture
-  of their page (off by default). **Pins and snippets** sync too, with the folders you sort them into. Snippets fill in
-  today's date, the time, the weekday or your last copied text when you copy them.
-- **Keywords.** Your own words for an item, like “account” for a bank number. Search finds it by them on every device. It
-  takes several words in any order, and Korean by its first consonants or while a syllable is still being typed.
+- **One shared history** on every device, with up to 10,000 texts and links and 1,000 images: search, filters by kind,
+  device and date, a large view, drag and drop, delete everywhere with an undo. Clips from a computer show the app they
+  came from, and links can show the title and the picture of their page (off by default). **Pins and snippets** sync too,
+  with the folders you sort them into. Snippets fill in today's date, the time, the weekday or your last copied text when
+  you copy them.
+- **Search for what you remember.** “Phone number”, “account number”, “yesterday” or “last week” find what fits, also
+  together. Add your own words to an item as **keywords**, like “rent” for a bank number, and every device finds it by
+  them. The search takes several words in any order, and Korean by its first consonants or while a syllable is still being
+  typed. From an item you found you can look at what was copied around it.
+- **Folders that fill themselves.** Set a rule, like links with github.com into Work, and what you copy goes there. A rule
+  can ask for kinds, words, the app and the device, and all your devices share the rules.
 - **A popup, or a row of cards.** On a computer the history opens as a small window or along the bottom of the screen. The
-  item you pick is copied, or pasted right into the app you were using. ⌥ or Alt does the other one, just that once.
+  item you pick is copied, or pasted right into the app you were using. ⌥ or Alt does the other one, just that once. With
+  the pin pressed the window stays open while you click one item after another into your document.
 - **Text in images.** Search your history for the words in a screenshot, or copy the text out of any image. It is
   recognized on your own devices (Vision on Apple devices, Windows.Media.Ocr on Windows, Tesseract on Android), which
   share the result with each other. QR codes in images open or copy the same way. Nothing is uploaded.
 - **Open on another device.** Send a link straight to the browser of another device, or start a call on your phone from
   a number on your computer. For a phone without Nearclip, show any text or link as a QR code.
-- **Undo.** When a copy from another device replaces what you had copied, one click puts yours back.
+- **Undo and take back.** When a copy from another device replaces what you had copied, one click puts yours back. What you
+  copied by mistake can be taken back within the hour, from all devices and from their clipboards.
 - **What each device gets.** Only links for the office PC, and only during working hours: set it once on any device and all
   of them keep to it.
 - **Backup.** History and pinned items in one file, encrypted with a password, to restore on any of your devices.
@@ -119,19 +128,22 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 - **Connection check.** Finds out why a device is not connected and shows the button that fixes it. The device list shows
   the battery of connected phones and laptops.
 - **Verification codes, where you type them.** When a text message (on Android, KakaoTalk too) brings a 4–8 digit code,
-  the phone sends just the code to your other devices, which ask *“A verification code arrived from iPhone. Copy it?”*
-  — nothing to tap on the phone, nothing pasted on its own. Android reads its messaging notifications (on by default;
-  Android 15 and later need a one-time allowance through Shizuku or adb); on iPhone a Shortcuts automation on Message
-  runs *Send Verification Code*.
+  the phone sends just the code to your other devices, which ask *“A verification code arrived from iPhone. Copy it?”* On
+  a computer, *Enter in Safari* types it right into the app in front. Nothing to tap on the phone, and nothing is entered
+  on its own. Android reads its messaging notifications (on by default; Android 15 and later need a one-time allowance
+  through Shizuku or adb); on iPhone a Shortcuts automation on Message runs *Send Verification Code*.
 - **No echo loops.** The same content copied again — by a screenshot tool that sets a picture twice, or by Link to
   Windows or Universal Clipboard putting back what Nearclip just wrote — is never sent around again.
-- **Pairing without accounts.** Scan a QR code with a phone, or pick a nearby computer and compare a 6-digit code on
-  both screens. Any paired device can add more.
+- **Pairing without accounts.** Point the camera of a phone at the QR code, and it leads from the install to the
+  connection. Between computers, pick one nearby and compare a 6-digit code on both screens. Any paired device can add more.
 - **Mesh sync.** Every device connects to every device it can reach and passes clips on, so partly connected networks
-  still converge. A device that was away catches up on the last 7 days when it comes back.
+  still converge. A device that was off gets everything it missed when it comes back, and a new one the whole history if you
+  want.
 - **Remote connection** (optional). Turn on *Sync across networks* and sign in with the same free Tailscale account on
   each device. Every app embeds its own Tailscale node — nothing else to install, no VPN profile. Wi-Fi stays preferred,
   and each device shows how it's connected: *Connected · Same network* or *Connected · Remote*.
+- **Nearby over Bluetooth** (beta, optional). Texts, codes and small images go to devices close by without any network. The
+  rest follows as soon as there is one.
 - **Private by design.** Items that password managers mark private are never synced (macOS
   `org.nspasteboard.ConcealedType`, Windows `ExcludeClipboardContentFromMonitorProcessing`, Android
   `EXTRA_IS_SENSITIVE`), computers can ignore apps, and every device can pause, also for just 15 minutes or an hour.
@@ -209,7 +221,8 @@ Requires iOS 17 or later.
 
 Open **Add device** on a device that's already set up:
 
-- **A phone**: scan the QR code with the Nearclip app (the camera app works too).
+- **A phone**: point its camera app at the QR code. It offers the app when Nearclip isn't there yet and connects when it is.
+  The scanner in Nearclip works too.
 - **A computer**: pick it under *Nearby* and check that both screens show the same 6-digit code.
 - **Guest or office Wi-Fi** that blocks discovery between devices: use *Connect by address*.
 - **Different networks**: turn on **Remote connection** on each device and sign in with the same free Tailscale account.
@@ -381,7 +394,11 @@ only, no Visual Studio needed).
 - Android 10+ only lets the foreground app read the clipboard: sending uses the app, the tile, the notification, Share
   or the text-selection menu, unless you turn on instant capture with Shizuku (restart Shizuku after a reboot on
   non-rooted phones; Android 12+ may show a clipboard-access notice per copy). Receiving works in the background.
-- Removing a device is cooperative; for a full key rotation, leave and pair the remaining devices again.
+- Removing a device changes the encryption key of the others. The removed device keeps the history it had until then. A
+  device with a version older than 1.9 that is off at that moment has to be paired again.
+- The Mac App Store edition can't paste into other apps or enter codes there, because the App Store doesn't allow it. It
+  copies, and the direct download does both.
+- Bluetooth is a beta. It may not work with every device, and on iPhone and iPad only while Nearclip is open.
 - The Windows ZIP on GitHub isn't code-signed yet (SmartScreen warns on downloaded copies) and is a self-contained folder
   rather than an installer; the Microsoft Store version is signed and installs like any Store app. The Android APK is
   signed with Nearclip's release key — if you installed an earlier test build, uninstall it first.

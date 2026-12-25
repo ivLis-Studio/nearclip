@@ -265,6 +265,40 @@ for (const file of ["privacy.html"]) {
   await ctx.close();
 }
 
+// ---- 7. the page behind the QR code of "Add Device" (docs/PROTOCOL.md 16.9): it keeps the code to itself, and only a phone gets the button
+console.log("the pairing page");
+const CODE = "v=1&id=1B2C&nm=Junseo%E2%80%99s%20Mac%20%26%20Co&pf=mac&h=192.168.0.2%2C10.0.0.4&p=45821&s=a-b_c";
+const PHONES = { ios: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+  android: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36" };
+for (const [os, locale] of [["ios", "ko-KR"], ["android", "en-US"], ["ios", "de-DE"], ["android", "ja-JP"], ["ios", "es-ES"], ["android", "zh-TW"], ["ios", "zh-CN"], ["mac", "en-US"]]) {
+  const ctx = await browser.newContext({ viewport: os === "mac" ? { width: 1200, height: 800 } : { width: 360, height: 700 }, locale, ...(PHONES[os] ? { userAgent: PHONES[os], isMobile: true, hasTouch: true } : {}) });
+  const page = await ctx.newPage(), asked = [], errors = [];
+  page.on("request", (r) => asked.push(r.url()));
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  await page.goto(BASE + "pair/#" + CODE, { waitUntil: "load" });
+  const r = await page.evaluate(() => ({ title: document.querySelector("h1").textContent, open: document.querySelector("#open").hidden ? null : document.querySelector("#open").getAttribute("href"),
+    store: document.querySelector("#store").href, over: document.documentElement.scrollWidth - innerWidth, lang: document.documentElement.lang,
+    empty: [...document.querySelectorAll("main p, main h1, main h2, main a.button")].filter((n) => n.offsetParent && !n.textContent.trim() && n.id !== "get-info").length }));
+  const what = "pair " + os + " " + locale + ": ";
+  ok(asked.every((u) => u.startsWith(BASE) && !u.includes("s=a-b_c")), what + "nothing is loaded from elsewhere " + asked.filter((u) => !u.startsWith(BASE)));
+  ok(errors.length === 0, what + "no errors " + errors.join(" | "));
+  ok(r.over <= 0 && r.empty === 0, what + "everything fits and says something");
+  ok({ ko: "ko", en: "en", de: "de", ja: "ja", es: "es", zh: locale === "zh-TW" ? "zh-Hant" : "zh-Hans" }[locale.slice(0, 2)] === r.lang, what + "the language of the phone");
+  if (os === "mac") ok(r.open === null && !r.title.includes("Junseo"), what + "a computer is told to use the phone");
+  else {
+    ok(r.title.includes("Junseo’s Mac & Co"), what + "it names the other device: " + r.title);
+    ok(r.open.startsWith((os === "ios" ? "nearclip" : "intent") + "://pair?") && r.open.split("?")[1].split("#")[0] === CODE.replace("%E2%80%99", encodeURIComponent("’")), what + "the app gets the same values: " + r.open);
+    ok(os === "ios" || r.open.endsWith("#Intent;scheme=nearclip;package=studio.ivlis.nearclip;S.browser_fallback_url=" + encodeURIComponent(GOOGLE_PLAY) + ";end"), what + "or the store");
+    ok(r.store === (os === "ios" ? APP_STORE : GOOGLE_PLAY), what + "its store");
+  }
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "pair-" + os + "-" + locale + ".png"), fullPage: true });
+  await page.goto(BASE + "pair/#s=1&x=<img src=x>", { waitUntil: "load" });
+  await page.reload();
+  ok(await page.evaluate(() => document.querySelector("#open").hidden && document.querySelectorAll("img").length === 1), what + "nothing to open without a whole code");
+  await ctx.close();
+}
+
 await browser.close();
 server.close();
 console.log((failures ? "FAILED " + failures : "passed") + " · " + checks + " checks");
