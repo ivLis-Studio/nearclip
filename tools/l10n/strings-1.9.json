@@ -58,5 +58,7 @@
  "nearby_denied": {"en":"Nearclip isn’t allowed to use Bluetooth.","ko":"Nearclip에 블루투스 권한이 없어요.","ja":"NearclipにBluetoothの使用が許可されていません。","zh-Hans":"未允许 Nearclip 使用蓝牙。","zh-Hant":"未允許 Nearclip 使用藍牙。","es":"Nearclip no tiene permiso para usar Bluetooth.","de":"Nearclip darf Bluetooth nicht verwenden."},
  "nearby_unsupported": {"en":"This device can’t do that.","ko":"이 기기에서는 쓸 수 없어요.","ja":"このデバイスでは使えません。","zh-Hans":"此设备不支持。","zh-Hant":"此裝置不支援。","es":"Este dispositivo no puede hacerlo.","de":"Dieses Gerät kann das nicht."},
  "connected_nearby": {"en":"Connected · Bluetooth","ko":"연결됨 · 블루투스","ja":"接続済み · Bluetooth","zh-Hans":"已连接 · 蓝牙","zh-Hant":"已連線 · 藍牙","es":"Conectado · Bluetooth","de":"Verbunden · Bluetooth"},
- "beta": {"en":"Beta","ko":"베타","ja":"ベータ","zh-Hans":"测试版","zh-Hant":"測試版","es":"Beta","de":"Beta"}
+ "beta": {"en":"Beta","ko":"베타","ja":"ベータ","zh-Hans":"测试版","zh-Hant":"測試版","es":"Beta","de":"Beta"},
+ "sent_to_one": {"en":"Sent to 1 device","ko":"기기 1대로 보냈어요","ja":"1台のデバイスに送信しました","zh-Hans":"已发送到 1 台设备","zh-Hant":"已傳送到 1 台裝置","es":"Enviado a 1 dispositivo","de":"An 1 Gerät gesendet","only":["apple"],"replaces":"Queued for 1 device"},
+ "sent_to_many": {"en":"Sent to {0} devices","ko":"기기 {0}대로 보냈어요","ja":"{0}台のデバイスに送信しました","zh-Hans":"已发送到 {0} 台设备","zh-Hant":"已傳送到 {0} 台裝置","es":"Enviado a {0} dispositivos","de":"An {0} Geräte gesendet","only":["apple"]}
 }

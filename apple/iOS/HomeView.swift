@@ -72,7 +72,13 @@ struct HomeView: View {
 
     private var list: some View {
         let model = env.model, shown = shown(model)
-        return ScrollViewReader { proxy in rows(shown, model) { id in DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) } } }
+        return ScrollViewReader { proxy in
+            rows(shown, model) { id in
+                // The field of the search opens or closes meanwhile, and iOS puts the list back to its top at the end of that.
+                DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
+                for wait in [0.4, 0.8] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } } }
+            }
+        }
     }
 
     private func shown(_ model: AppModel) -> HistoryList {
@@ -119,7 +125,9 @@ struct HomeView: View {
             }
             ForEach(Card.all(shown.sections)) { card in
                 Section {
-                    ForEach(card.section.items) { row($0, isInFolder: false) }
+                    ForEach(card.section.items) { item in
+                        row(item, isInFolder: false).onAppear { if item.id == shown.nearEnd { room += HistoryList.moreRoom } }
+                    }
                     ForEach(card.folders) { folder($0) }
                 } header: {
                     HStack {
@@ -336,7 +344,7 @@ struct HomeView: View {
     private func glow(_ id: String) {
         glowing = nil
         DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { glowing = id } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { withAnimation(.easeOut(duration: 0.5)) { if glowing == id { glowing = nil } } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { withAnimation(.easeOut(duration: 0.5)) { if glowing == id { glowing = nil } } }
     }
 
     @ToolbarContentBuilder
@@ -566,6 +574,7 @@ struct FilterChips: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("filter.\(f)")
                 }
             }
             if model.scope.isActive {

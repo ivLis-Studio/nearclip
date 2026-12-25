@@ -740,10 +740,15 @@ final class NearclipFlowTests: XCTestCase {
         timed("the history opens", 15) { app.buttons["home.devices"].exists }
         for _ in 0..<12 where !newest.exists { app.swipeUp() }
         XCTAssertTrue(newest.exists, "the items are not in the list")
-        for _ in 0..<8 { app.swipeUp(velocity: .fast) }
-        let numbers = app.buttons.matching(identifier: "clip.row").allElementsBoundByIndex.compactMap { Int($0.label.dropFirst(7).prefix { $0.isNumber }) }
-        print("  scrolled to", numbers)
-        XCTAssertGreaterThan(numbers.max() ?? 0, 60, "the list does not go on")
+        // Beyond the rows that are made at first.
+        var last = 0
+        for _ in 0..<45 where last < 200 {
+            app.swipeUp(velocity: .fast)
+            let rows = app.buttons.matching(identifier: "clip.row")
+            last = max(last, Int(rows.element(boundBy: rows.count - 1).label.dropFirst(7).prefix { $0.isNumber }) ?? 0)
+        }
+        print("  scrolled to", last)
+        XCTAssertGreaterThanOrEqual(last, 200, "the list does not go on")
         shot("141-long-list")
     }
 

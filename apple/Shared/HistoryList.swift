@@ -29,6 +29,8 @@ struct HistoryList {
     /// There are more items than there is room for.
     private(set) var hasMore = false
     let flat: [ClipItem]
+    /// When this row comes into view it is time for more, so that nobody sees the end.
+    var nearEnd: String? { hasMore ? flat.dropLast(40).last?.id : nil }
     /// The rows and the headers of folders, which the arrow keys go through.
     let stops: [String]
     private var left: Int

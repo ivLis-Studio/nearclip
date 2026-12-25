@@ -54,7 +54,12 @@ enum MacSystem {
     }
 
     /// "MacBook (Mac15,7)" or "Mac (Mac14,13)" — the prefix drives the laptop/desktop glyph on other devices.
-    static var model: String { (hasInternalBattery ? "MacBook" : "Mac") + " (" + hardwareModel + ")" }
+    static var model: String {
+        #if DEBUG
+        if let model = ProcessInfo.processInfo.environment["NC_MODEL"] { return model }
+        #endif
+        return (hasInternalBattery ? "MacBook" : "Mac") + " (" + hardwareModel + ")"
+    }
 
     static var teamIdentifier: String? {
         var code: SecCode?

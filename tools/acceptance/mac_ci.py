@@ -46,6 +46,11 @@ def wait(what, condition, timeout=10, step=0.05):
 def answer_system():
     """The system may ask at any time whether programs may look for devices in the network. The question takes the keys, and hides what is behind it."""
     for window in desktop.windows() if ON_RUNNER else ():
+        if window.app == "Dictation":
+            # Pressing the control key twice asks for it, and the shortcut of the history has that key.
+            print("  the system offers to take dictation", flush=True)
+            os.kill(window.pid, signal.SIGKILL)
+            return True
         if window.app in ("UserNotificationCenter", "CoreServicesUIAgent"):
             controls = desktop.elements(window.pid)
             print("  the system asks:", *(e.name for e in controls if e.role in ("StaticText", "Button")), sep="\n    ", flush=True)
@@ -732,6 +737,9 @@ class App:
 
     def click_by_hand(self, element, right=False, holding=(), count=1):
         top = window_at(element.center)
+        if top.pid != self.pid and answer_system():
+            time.sleep(0.5)
+            top = window_at(element.center)
         assert top.pid == self.pid, f"{element} is covered by {top}"
         click(element.center, right, holding, count)
 
@@ -1787,7 +1795,10 @@ def along_the_bottom(run):
         names = ("Kim Minji", "Lee Jiho")
         run.receive(phone, "\n".join(names))
         row = app.history()
+        app.still()
         app.click("history.keepOpen")
+        run.screen("bottom-kept")
+        wait("pressed pin", lambda: app.expect("history.keepOpen").selected)
         app.menu(app.clip_card(names[0]))
         app.choose(app.text("Split and paste in order (%@)", 2))
         app.card()
@@ -2125,7 +2136,7 @@ def sorting(run):
     keys("esc")
     app.gone(history)
     app.click("sorting.rule")
-    app.click("sorting.delete")
+    desktop("act", n=app.expect("sorting.delete").n, action="AXPress")
     app.saying("No rules yet")
     assert folder(new) == "Code", "the folder was emptied with its rule"
 

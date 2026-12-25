@@ -629,7 +629,8 @@ enum Format {
         // Nothing after the beginning would be shown.
         let lines = text.drop(while: \.isWhitespace).prefix(2_000).split(omittingEmptySubsequences: true, whereSeparator: \.isNewline)
             .prefix(maxLines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+            // Between the cells of a table: a tab can end up without any width.
+            .map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\t", with: "   ") }
         let joined = lines.joined(separator: "\n")
         return joined.count > 400 ? String(joined.prefix(400)) + "…" : joined
     }

@@ -520,7 +520,7 @@ final class AppEnvironment {
             if n == 0 {
                 self.show(Toast(text: String(localized: "Saved — it syncs when your devices are nearby"), symbol: "clock.arrow.circlepath", tint: .secondary, action: action))
             } else {
-                self.show(Toast(text: n == 1 ? String(localized: "Queued for 1 device") : String(localized: "Queued for \(n) devices"), symbol: "paperplane.fill", action: action))
+                self.show(Toast(text: n == 1 ? String(localized: "Sent to 1 device") : String(localized: "Sent to \(String(n)) devices"), symbol: "paperplane.fill", action: action))
             }
         }
     }
