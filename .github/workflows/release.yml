@@ -170,6 +170,13 @@ jobs:
           status: ${{ github.event_name == 'workflow_dispatch' && inputs.submit && 'completed' || 'draft' }}
           whatsNewDirectory: docs/releases/${{ needs.version.outputs.version }}/play
           mappingFile: android/app/build/outputs/mapping/release/mapping.txt
+      - name: Texts and pictures of the listing
+        if: contains(needs.version.outputs.stores, ',google-play,') && inputs.submit
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/listing-env" && "$RUNNER_TEMP/listing-env/bin/python" -m pip install --quiet pyjwt cryptography
+          "$RUNNER_TEMP/listing-env/bin/python" tools/release/play_listing.py --texts docs/store/google-play.json --pictures promo/out/google-play
 
   apple:
     needs: version
@@ -239,6 +246,9 @@ jobs:
         if: contains(needs.version.outputs.stores, ',app-store,') && github.event_name == 'workflow_dispatch' && inputs.submit
         shell: bash
         run: |
+          "$RUNNER_TEMP/submit-env/bin/python" tools/release/appstore_listing.py --version "$VERSION" --platform "$PLATFORM" \
+            --texts docs/store/app-store.json --pictures promo/out/app-store \
+            --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --app "$APP_STORE_APP_ID" --replace-waiting
           "$RUNNER_TEMP/submit-env/bin/python" tools/release/appstore_submit.py --version "$VERSION" --platform "$PLATFORM" \
             --notes "docs/releases/$VERSION/app-store" --review-notes docs/store/app-store.json \
             --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --app "$APP_STORE_APP_ID" --replace-waiting
@@ -332,9 +342,9 @@ jobs:
           $bundle = $bundles[0]
           msstore publish $bundle.FullName -id $env:MICROSOFT_STORE_ID --noCommit
           if ($LASTEXITCODE) { throw "Microsoft Store upload failed" }
-          # The package is what matters: old release notes in the listing do not stop the release.
-          python tools/release/microsoft_notes.py --version $env:VERSION --app $env:MICROSOFT_STORE_ID
-          if ($LASTEXITCODE) { Write-Output "::warning::What's new was not updated in the Microsoft Store listing" }
+          # The package is what matters: an old listing does not stop the release.
+          python tools/release/microsoft_listing.py --version $env:VERSION --app $env:MICROSOFT_STORE_ID --texts docs/store/microsoft-listing.json --pictures promo/out/store --package $bundle.FullName
+          if ($LASTEXITCODE) { Write-Output "::warning::The Microsoft Store listing was not updated" }
           if ($env:SUBMIT -eq 'true') {
             msstore submission publish $env:MICROSOFT_STORE_ID
             if ($LASTEXITCODE) { throw "Microsoft Store submission failed" }

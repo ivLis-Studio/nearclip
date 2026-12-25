@@ -425,6 +425,17 @@ func handle(_ cmd: String, _ o: [String: Any]) {
         let ids = NearclipNode.items(of: node.snapshot().history, following: rule.id, of: rules)
         node.sort(ids, into: rule)
         out.async { emit(["ev": "sorted", "count": ids.count]) }
+    case "fill" where o["items"] is [[String: Any]]:
+        let ids = node.fill((o["items"] as? [[String: Any]] ?? []).map { item in
+            var filling = NearclipNode.Filling(at: (item["ts"] as? NSNumber)?.int64Value ?? 0)
+            (filling.text, filling.app, filling.src) = (item["text"] as? String ?? "", item["app"] as? String, item["src"] as? String)
+            if let path = item["path"] as? String {
+                (filling.image, filling.mime) = (FileManager.default.contents(atPath: path), item["mime"] as? String)
+                (filling.width, filling.height) = (item["w"] as? Int, item["h"] as? Int)
+            }
+            return filling
+        })
+        out.async { emit(["ev": "filled", "count": ids.count, "ids": ids]) }
     case "fill":
         let count = o["count"] as? Int ?? 0
         node.fill(count, days: o["days"] as? Int ?? 1)

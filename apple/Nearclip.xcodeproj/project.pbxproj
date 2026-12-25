@@ -116,6 +116,7 @@
 		71899E271AA3397A615C69DE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DFC1FAFD1CCC8EC0799F582A /* Assets.xcassets */; };
 		72BFA26665E9D623C2AA2368 /* QRActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA8A4A96E8BC658090E674EE /* QRActions.swift */; };
 		75EEC6E6BA833B72E4DBBAE9 /* WindowManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E325BAAA0B3E26334FF44B11 /* WindowManager.swift */; };
+		775C93448D0C64A95F425B26 /* StoreScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99678B232F8C859D28781CAF /* StoreScreens.swift */; };
 		7847479A0C5AB4AB4A04CD0A /* RemoteStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 537D4ECA837CA73D20C6262B /* RemoteStatus.swift */; };
 		79A8E8F59841238D81260B4E /* PasteboardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D2E7AE4389A497049CE64D8 /* PasteboardMonitor.swift */; };
 		79E5DCA1C9DF1EEBA8437727 /* HistoryFinder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 346238E46B156A55D3A77703 /* HistoryFinder.swift */; };
@@ -405,6 +406,7 @@
 		967D929DD5B66C7DD66FCE8E /* ShareHandover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShareHandover.swift; path = ../NearclipKit/Sources/NearclipKit/ShareHandover.swift; sourceTree = "<group>"; };
 		973588F1769449C8C4CBFF42 /* DeviceSyncSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSyncSettings.swift; sourceTree = "<group>"; };
 		975897941875754327B38294 /* SharedItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedItem.swift; sourceTree = "<group>"; };
+		99678B232F8C859D28781CAF /* StoreScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreScreens.swift; sourceTree = "<group>"; };
 		9ADFFB3BD67C711BBB881654 /* EarlierHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EarlierHistory.swift; sourceTree = "<group>"; };
 		A040CFFAFFE2F0E98631F82D /* QuickAccessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickAccessTests.swift; sourceTree = "<group>"; };
 		A137E8B0703E6ED8C652AFFE /* Nearclip.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nearclip.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -563,6 +565,7 @@
 			isa = PBXGroup;
 			children = (
 				A9783437598AC5F7D8DE60D0 /* NearclipFlowTests.swift */,
+				99678B232F8C859D28781CAF /* StoreScreens.swift */,
 			);
 			path = iOSUITests;
 			sourceTree = "<group>";
@@ -1115,6 +1118,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1CDB9F0962CB3DC200601DD8 /* NearclipFlowTests.swift in Sources */,
+				775C93448D0C64A95F425B26 /* StoreScreens.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

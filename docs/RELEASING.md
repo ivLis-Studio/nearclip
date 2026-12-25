@@ -28,6 +28,20 @@ Google Play and the Microsoft Store can publish an update within the hour, so lo
    sheet. validate.yml works builds for development and sees none of that.
 3. When both are fine, run Release again with the stores, `selected_only` and `submit`.
 
+## Texts and pictures of the listings
+
+They go to the stores with the release, in every language, when it is submitted:
+
+| Store | Texts | Pictures, made by promo/stores.sh |
+|---|---|---|
+| App Store | docs/store/app-store.json | promo/out/app-store/{iphone-69,iphone-63,ipad-13,mac}/\<language\> |
+| Google Play | docs/store/google-play.json | promo/out/google-play/{phone,tablet-7,tablet-10,feature}/\<language\> |
+| Microsoft Store | docs/store/microsoft-listing.json | promo/out/store/{screenshots/\<language\>,art,trailer} |
+
+The pictures are not in the repository. To send new ones, run Release from a branch that has them: `git add -f` the three folders on top of the commit
+that is released, push that as a branch of its own, and use it as `--ref` with `selected_only`. Delete the branch afterwards. Without the folders the stores
+keep the pictures they have.
+
 ## One-time setup: repository secrets
 
 Set them with `gh secret set NAME --repo ivLis-Studio/nearclip` (paste the value when asked, or pipe a file into it).
@@ -75,7 +89,7 @@ build directly. Avoid uploading an already used build number.
   that was rejected or never submitted becomes this one, and so does one that still waits for review, whose submission is taken
   back first. While an earlier version is in review the job stops. Retry it with `selected_only` when that version is out.
 * **Microsoft Store** — publishes the direct-download zips, packs the Store MSIX bundle with windows/scripts/package-msix.ps1
-  and uploads it as a draft with the Microsoft Store CLI (`msstore publish --noCommit`). tools/release/microsoft_notes.py
+  and uploads it as a draft with the Microsoft Store CLI (`msstore publish --noCommit`). tools/release/microsoft_listing.py
   then sets "What's new" in every listing language from docs/releases/<version>/microsoft (or play), and `msstore submission
   publish` submits the draft when asked. If only the texts fail, the package is still released and the job shows a warning.
 

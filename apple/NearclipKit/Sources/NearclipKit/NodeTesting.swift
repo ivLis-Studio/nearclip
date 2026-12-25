@@ -15,6 +15,35 @@ public extension NearclipNode {
         }
     }
 
+    /// Something that is stored as if it had been copied at a time and on a device of the group.
+    struct Filling {
+        public var text = "", image: Data?, mime: String?, width: Int?, height: Int?, app: String?
+        public var at: Int64
+        /// The id of the device; nil for this one.
+        public var src: String?
+
+        public init(at: Int64) { self.at = at }
+    }
+
+    /// Stores these items. Nothing is sent. Returns their ids.
+    func fill(_ items: [Filling]) -> [String] {
+        queue.sync {
+            let clips = items.map { item in
+                let src = item.src ?? deviceId, member = store.members[src]
+                var clip = Clip(id: newNearclipId(), ts: item.at, src: src, kind: "text", text: item.text)
+                if let image = item.image {
+                    clip = Clip(id: clip.id, ts: item.at, src: src, kind: "image", mime: item.mime ?? "image/png", size: image.count, sha: Hex.encode(NCCrypto.sha256(image)), w: item.width, h: item.height)
+                    try? store.storeBlob(image, for: clip.id)
+                }
+                clip.app = item.app
+                address(&clip, order: item.at)
+                return StoredClip(clip: clip, groupId: store.state.groupId, pinned: false, receivedAt: item.at, srcName: member?.name ?? deviceName, srcPlatform: member?.platform ?? platform)
+            }
+            store.add(contentsOf: clips)
+            return clips.map(\.id)
+        }
+    }
+
     /// How many texts and images without a pin there are, how many pinned items, and one value for all of them (§16.3).
     func historyCount() -> (texts: Int, images: Int, pinned: Int, digest: String) {
         let history = snapshot().history, unpinned = history.filter { !$0.pinned }
