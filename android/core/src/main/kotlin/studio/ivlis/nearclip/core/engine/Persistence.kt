@@ -23,6 +23,7 @@ import studio.ivlis.nearclip.core.proto.normalizeId
 import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
+import studio.ivlis.nearclip.core.proto.strings
 import studio.ivlis.nearclip.core.proto.time
 import studio.ivlis.nearclip.core.store.Store
 
@@ -34,6 +35,9 @@ internal data class PendingPin(val pinned: Boolean, val ts: Long, val at: Long)
 
 /** A folder change for a clip that is not stored yet (PROTOCOL §14.3), remembered since [at]. */
 internal data class PendingFolder(val name: String, val ts: Long, val at: Long)
+
+/** Keywords for a clip that is not stored yet (PROTOCOL §15.2), remembered since [at]. */
+internal data class PendingKeywords(val words: List<String>, val ts: Long, val at: Long)
 
 /**
  * A group this device merged out of (PROTOCOL §5.3). Its key is kept for a while, so that members that were away can still
@@ -65,6 +69,7 @@ internal class PersistedState(
     val clearTombstones: HashSet<String> = HashSet(),
     val pendingPins: LinkedHashMap<String, PendingPin> = LinkedHashMap(),
     val pendingFolders: LinkedHashMap<String, PendingFolder> = LinkedHashMap(),
+    val pendingKeywords: LinkedHashMap<String, PendingKeywords> = LinkedHashMap(),
     /** What the active members get, by device id (PROTOCOL §14.5). */
     val rules: LinkedHashMap<String, RuleItem> = LinkedHashMap(),
     /** When this device installed a rotated group key (PROTOCOL §12.8); 0 = never in this group. */
@@ -124,6 +129,12 @@ internal object Persistence {
             val ts = p.time("ts") ?: return@forEach
             normalizeId(cid)?.let { st.pendingFolders[it] = PendingFolder(name, ts, p.long("at") ?: 0) }
         }
+        o.obj("pendingKeywords")?.forEach { (cid, v) ->
+            val p = v as? JsonObject ?: return@forEach
+            val words = p.arr("words")?.strings() ?: return@forEach
+            val ts = p.time("ts") ?: return@forEach
+            normalizeId(cid)?.let { st.pendingKeywords[it] = PendingKeywords(words, ts, p.long("at") ?: 0) }
+        }
         o.arr("rules")?.objects()?.forEach { RuleItem.fromJson(it)?.let { r -> st.rules[r.device] = r } }
         st.rekeyedAt = o.long("rekeyedAt") ?: 0
         o.obj("lastSession")?.let { m -> m.keys.forEach { pid -> m.long(pid)?.let { st.lastSession[pid] = it } } }
@@ -161,6 +172,9 @@ internal object Persistence {
         putJsonObject("pendingFolders") {
             st.pendingFolders.forEach { (cid, p) -> putJsonObject(cid) { put("name", p.name); put("ts", p.ts); put("at", p.at) } }
         }
+        putJsonObject("pendingKeywords") {
+            st.pendingKeywords.forEach { (cid, p) -> putJsonObject(cid) { put("words", JsonArray(p.words.map(::JsonPrimitive))); put("ts", p.ts); put("at", p.at) } }
+        }
         putJsonArray("rules") { st.rules.values.forEach { add(it.toJson()) } }
         put("rekeyedAt", st.rekeyedAt)
         putJsonObject("lastSession") { st.lastSession.forEach { (pid, ts) -> put(pid, ts) } }
@@ -182,6 +196,9 @@ internal object Persistence {
     fun rtfFileName(id: String) = "$id.rtf"
 
     fun blobFileName(clip: Clip) = clip.id + if (clip.mime == "image/jpeg") ".jpg" else ".png"
+
+    /** The picture of a link (PROTOCOL §15.3). */
+    fun linkPictureFileName(id: String) = "$id.link"
 
     fun loadHistory(store: Store): List<Clip> {
         val text = store.read(HISTORY) ?: return emptyList()
@@ -238,6 +255,9 @@ internal object Persistence {
                     folder = c.str("folder") ?: "",
                     folderTs = c.long("folderTs") ?: 0,
                     title = c.str("title"),
+                    keywords = c.arr("keywords")?.strings().orEmpty(),
+                    keywordsTs = c.long("keywordsTs") ?: 0,
+                    linkPicture = c.str("linkPicture"),
                     restoredAt = c.long("restoredAt") ?: 0,
                     renewed = c.bool("renewed") == true,
                     keptHere = c.bool("keptHere") == true,
@@ -249,6 +269,9 @@ internal object Persistence {
             )
         }
         out.sortByDescending { it.orderingTs }
+        // Files without an item: Nearclip ended while it restored a backup, or before it had saved what just arrived.
+        val ids = out.mapTo(HashSet()) { it.id }
+        store.files().filter { it.substringBefore('.') !in ids }.forEach(store::delete)
         return out
     }
 
@@ -300,6 +323,8 @@ internal object Persistence {
                     c.replaces?.let { put("replaces", it) }
                     if (c.folderTs > 0) { put("folder", c.folder); put("folderTs", c.folderTs) }
                     c.title?.let { put("title", it) }
+                    if (c.keywordsTs > 0) { put("keywords", JsonArray(c.keywords.map(::JsonPrimitive))); put("keywordsTs", c.keywordsTs) }
+                    c.linkPicture?.let { put("linkPicture", it) }
                     if (c.restoredAt > 0) put("restoredAt", c.restoredAt)
                     if (c.renewed) put("renewed", true)
                     if (c.keptHere) put("keptHere", true)

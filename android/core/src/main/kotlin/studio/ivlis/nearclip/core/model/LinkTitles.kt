@@ -2,16 +2,20 @@ package studio.ivlis.nearclip.core.model
 
 import studio.ivlis.nearclip.core.model.TextTools.WS
 import java.net.IDN
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 
 /**
- * Which links a device opens by itself to read the title of the page, and the title in what it got (PROTOCOL §14.4).
+ * Which links a device opens by itself, the title and the picture that the page has for previews, and how an address shows (PROTOCOL §14.4,
+ * §15.3, §15.4).
  * spec/link_titles.py is the reference; spec/link-titles.json holds the cases every implementation must pass.
  */
 object LinkTitles {
-    /** Not more of a page is looked at. */
-    const val MAX_PAGE_BYTES = 1_048_576
+    /** Not more of a page is looked at. Some have most of a megabyte in front of their title. */
+    const val MAX_PAGE_BYTES = 2_097_152
     private const val MAX_URL_BYTES = 2048
+    private const val MAX_PICTURE_URL_BYTES = 4096
 
     // ---- which links ----
 
@@ -45,14 +49,16 @@ object LinkTitles {
         val authority = address.takeWhile { it != '/' && it != '?' }
         val path = address.drop(authority.length).substringBefore('?')
         val query = address.substringAfter('?', "")
-        return isPublic(authority.lowercase().removeSuffix(":443").removeSuffix(".")) && !worksOnce(path, query)
+        return isPublic(authority) && !worksOnce(path, query)
     }
 
     /**
-     * Android asks for a host in ASCII, and what that is can be an address in this network: a full-width digit becomes a digit, an
-     * ideographic full stop a dot, and a soft hyphen nothing. So the name is looked at in both forms.
+     * Whether this is a host that anybody can look up, with the usual port or none. Android asks for it in ASCII, and what that is can be an
+     * address in this network: a full-width digit becomes a digit, an ideographic full stop a dot, and a soft hyphen nothing. So the name
+     * is looked at in both forms.
      */
-    private fun isPublic(host: String): Boolean {
+    private fun isPublic(authority: String): Boolean {
+        val host = authority.lowercase().removeSuffix(":443").removeSuffix(".")
         val asked = try { IDN.toASCII(host, IDN.ALLOW_UNASSIGNED) } catch (_: IllegalArgumentException) { return false }
         return isPublicName(host) && isPublicName(asked.lowercase().removeSuffix("."))
     }
@@ -88,7 +94,47 @@ object LinkTitles {
         return said.isNotEmpty() && said != address && said != address.takeWhile { it !in "/?#:" }
     }
 
-    // ---- the title of a page ----
+    // ---- an address to look at ----
+
+    /**
+     * An [address] with its letters of other languages in place of their codes: "/wiki/%EB%8C%80…" is "/wiki/대…". What is no UTF-8, or has
+     * something in it that cannot be seen, stays as it is, and so does everything that means something in an address.
+     */
+    fun legible(address: String): String {
+        val out = StringBuilder(address.length)
+        var i = 0
+        while (i < address.length) {
+            var end = i
+            while (isCode(address, end)) end += 3
+            if (end == i) {
+                out.append(address[i++])
+                continue
+            }
+            val codes = address.substring(i, end)
+            out.append(letters(codes) ?: codes)
+            i = end
+        }
+        return out.toString()
+    }
+
+    /** Whether a byte from 0x80 on is written at [i]. Everything below that is ASCII, where the code can be needed. */
+    private fun isCode(t: String, i: Int) = i + 2 < t.length && t[i] == '%' && t[i + 1] in "89ABCDEFabcdef" && t[i + 2] in "0123456789ABCDEFabcdef"
+
+    private fun letters(codes: String): String? {
+        val bytes = ByteArray(codes.length / 3) { codes.substring(3 * it + 1, 3 * it + 3).toInt(16).toByte() }
+        // Unlike a String made of them, a decoder says when they do not fit.
+        val letters = try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString() } catch (_: CharacterCodingException) { return null }
+        return letters.takeIf { it.codePoints().noneMatch(::isUnseen) }
+    }
+
+    /** The categories C and Z: spaces, marks that show nothing or reorder a text, and what no font has to know. */
+    private fun isUnseen(c: Int): Boolean = when (Character.getType(c).toByte()) {
+        Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED,
+        Character.SPACE_SEPARATOR, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> true
+        else -> false
+    }
+
+    // ---- what a page says about itself ----
 
     /** With the characters of Hong Kong, as browsers read pages in Big5. */
     private val BIG5 = if (Charset.isSupported("Big5-HKSCS")) "Big5-HKSCS" else "Big5"
@@ -117,17 +163,65 @@ object LinkTitles {
     private const val SPACE = " \t\r\n\u000C"
     /** Their text is no page: a title in there is not the title. */
     private val SKIPPED = setOf("script", "style", "svg", "noscript", "template", "textarea", "iframe")
-    private val META_TITLES = listOf("og:title", "twitter:title")
+    /** Where the title is, best place first; "title" is the element. */
+    private val TITLES = listOf("og:title", "twitter:title", "title")
+    private val PICTURES = listOf("og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src")
+    private val META = (TITLES - "title" + PICTURES).toSet()
+    private val SCHEME = Regex("[A-Za-z][A-Za-z0-9+.-]*:")
+
+    /** What a page has for previews: its [title], "" when it has none, and the address of its [picture]. */
+    data class Preview(val title: String, val picture: String?)
 
     /** The title of an HTML page: og:title, else twitter:title, else the title element. Empty when it has none. */
-    fun pageTitle(body: ByteArray, contentType: String = ""): String {
-        val found = Page(decode(body, contentType)).titles()
-        return (META_TITLES + "title").map { GroupRules.oneLine(unescape(found[it].orEmpty()), GroupRules.MAX_TITLE) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+    fun pageTitle(body: ByteArray, contentType: String = ""): String = title(Page(decode(body, body.size, contentType)).says())
+
+    /** The address of the picture the page at the address [page] offers for previews: og:image, else twitter:image. Null when it has none that can be asked for. */
+    fun pagePicture(body: ByteArray, contentType: String, page: String): String? = picture(Page(decode(body, body.size, contentType)).says(), page)
+
+    /**
+     * Both, from the first [length] bytes of the page. While there is [more] of it null, unless nothing that follows can change them:
+     * the rest of a page can be a megabyte.
+     */
+    fun preview(body: ByteArray, length: Int, contentType: String, page: String, more: Boolean): Preview? {
+        val read = Page(decode(body, length, contentType), more)
+        val says = read.says()
+        val picture = picture(says, page)
+        val hasBest = picture != null && clean(says["og:title"]).isNotEmpty()
+        return if (!more || read.isOver || hasBest) Preview(title(says), picture) else null
+    }
+
+    private fun title(says: Map<String, String>): String = TITLES.map { clean(says[it]) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+
+    private fun clean(title: String?): String = GroupRules.oneLine(unescape(title.orEmpty()), GroupRules.MAX_TITLE)
+
+    private fun picture(says: Map<String, String>, page: String): String? =
+        PICTURES.firstNotNullOfOrNull { name -> says[name]?.let { pictureAddress(unescape(it), page) } }
+
+    /**
+     * The address a device asks for the picture that a page names, or null. It has to be https on a public name like the page, but may look
+     * like a key: every visitor gets it. http becomes https, and what is missing comes from the address of the [page].
+     */
+    fun pictureAddress(value: String, page: String): String? {
+        val named = value.trim { it in SPACE }.substringBefore('#')
+        if (named.isEmpty() || named[0] == '?' || named.any { it <= ' ' || it == '\\' || it == '\u007F' }) return null
+        val scheme = SCHEME.matchAt(named, 0)?.value?.lowercase()
+        if (scheme != null && scheme != "https:" && scheme != "http:") return null
+        val place = page.substringAfter("://").takeWhile { it !in "?#" }
+        val host = place.substringBefore('/')
+        val address = "https:" + when {
+            scheme != null -> named.drop(scheme.length)
+            named.startsWith("//") -> named
+            named.startsWith("/") -> "//$host$named"
+            else -> "//" + place.substringBeforeLast('/') + "/" + named
+        }
+        if (!address.startsWith("https://") || address.toByteArray(Charsets.UTF_8).size > MAX_PICTURE_URL_BYTES) return null
+        val authority = address.substringAfter("://").takeWhile { it != '/' && it != '?' }
+        return address.takeIf { authority.isNotEmpty() && isPublic(authority) }
     }
 
     /** The text of a page: byte order mark, then the charset of the Content-Type, then the one in the first 4 KB, else UTF-8. */
-    private fun decode(body: ByteArray, contentType: String): String {
-        val length = minOf(body.size, MAX_PAGE_BYTES)
+    private fun decode(body: ByteArray, size: Int, contentType: String): String {
+        val length = minOf(size, MAX_PAGE_BYTES)
         val head = String(body, 0, minOf(length, 4096), Charsets.ISO_8859_1)
         for ((mark, name) in MARKS) if (head.startsWith(mark)) return String(body, mark.length, length - mark.length, Charset.forName(name))
         val declared = charset(TYPE_CHARSET.find(contentType))
@@ -163,14 +257,21 @@ object LinkTitles {
         if (value in 1..0x10FFFF && value !in 0xD800..0xDFFF) String(Character.toChars(value)) else "\uFFFD"
     }
 
-    private class Tag(val name: String, val attributes: Map<String, String>, val end: Int)
+    private class Tag(val name: String, val attributes: Map<String, String>, val end: Int, val isClosed: Boolean)
 
-    /** Finds titles in a page without building it. Every step goes forward, so a page made to hurt takes no longer than another one. */
-    private class Page(private val t: String) {
+    /**
+     * Finds what a page says about itself without building it. Every step goes forward, so a page made to hurt takes no longer than another
+     * one. While there is [more] of it, what is cut off at the end does not count.
+     */
+    private class Page(private val t: String, private val more: Boolean = false) {
         /** The same length as [t]; lowercase() can change it, and it would take other letters for those of a tag. */
         private val lower = CharArray(t.length) { i -> t[i].let { if (it in 'A'..'Z') it + 32 else it } }.concatToString()
+        /** The body began, and only the head counts. */
+        var isOver = false
+            private set
 
-        fun titles(): Map<String, String> {
+        /** The first value of each of the names, as it is written there. */
+        fun says(): Map<String, String> {
             val found = HashMap<String, String>()
             var unclosed = false
             var i = t.indexOf('<')
@@ -180,16 +281,20 @@ object LinkTitles {
                     i = if (end >= 0) t.indexOf('<', end + 3) else -1
                     continue
                 }
-                val tag = tag(i)
+                val tag = tag(i)?.also { if (more && !it.isClosed) return found }
                 if (tag == null) {
                     i = t.indexOf('<', i + 1)
                     continue
                 }
                 i = tag.end
-                if (tag.name == "body" && found.isNotEmpty()) break
+                if (tag.name == "body" && TITLES.any { it in found }) {
+                    isOver = true
+                    break
+                }
                 when (tag.name) {
                     "title" -> {
                         val end = if (unclosed) -1 else lower.indexOf("</title", i)
+                        if (more && end < 0) return found
                         unclosed = end < 0
                         found.putIfAbsent("title", t.substring(i, if (end >= 0) end else i))
                         if (end >= 0) i = end
@@ -198,7 +303,7 @@ object LinkTitles {
                     "meta" -> {
                         val key = (tag.attributes["property"].orEmpty().ifEmpty { tag.attributes["name"].orEmpty() }).trim { it in SPACE }.lowercase()
                         val content = tag.attributes["content"].orEmpty()
-                        if (key in META_TITLES && content.isNotEmpty()) found.putIfAbsent(key, content)
+                        if (key in META && content.isNotEmpty()) found.putIfAbsent(key, content)
                     }
                 }
                 i = t.indexOf('<', i)
@@ -239,7 +344,7 @@ object LinkTitles {
                 }
                 attributes.putIfAbsent(key, value)
             }
-            return Tag(name, attributes, minOf(j + 1, n))
+            return Tag(name, attributes, minOf(j + 1, n), isClosed = j < n)
         }
     }
 }

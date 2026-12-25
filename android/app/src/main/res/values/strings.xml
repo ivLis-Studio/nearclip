@@ -54,7 +54,6 @@
     <string name="notification_shizuku_off">Shizuku is off</string>
     <string name="notification_paused_text">Nothing is sent or received.</string>
     <string name="pair_prompt_notification">Make sure ‘%1$s’ shows %2$s.</string>
-    <string name="search_history">Search history</string>
     <string name="clear_search">Clear search</string>
     <string name="filter_all">All</string>
     <string name="filter_text">Text</string>
@@ -574,8 +573,6 @@
     <string name="folder_delete">Delete folder</string>
     <string name="folder_delete_info">Its items stay pinned.</string>
     <string name="folder_deleted">Folder deleted</string>
-    <string name="setting_link_titles">Show titles of links</string>
-    <string name="setting_link_titles_info">When you copy a link on this device, Nearclip opens the page once to read its title. Sign-in links and others that may work only once are left alone.</string>
     <string name="qr_copy">Copy QR code content</string>
     <string name="qr_open">Open %1$s from the QR code</string>
     <string name="qr_copied">QR code content copied</string>

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -29,11 +30,13 @@ import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.GroupRules
 import studio.ivlis.nearclip.core.model.ImageLocation
 import studio.ivlis.nearclip.core.model.ImageText
+import studio.ivlis.nearclip.core.model.LinkPicture
 import studio.ivlis.nearclip.core.model.LinkTitles
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.RuleItem
 import studio.ivlis.nearclip.core.model.RuleKind
+import studio.ivlis.nearclip.core.model.Search
 import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.SyncPolicy
 import studio.ivlis.nearclip.core.model.Tombstone
@@ -55,6 +58,7 @@ import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
+import studio.ivlis.nearclip.core.proto.strings
 import studio.ivlis.nearclip.core.proto.time
 import studio.ivlis.nearclip.core.store.Store
 import studio.ivlis.nearclip.core.tailnet.PeerRoute
@@ -541,8 +545,8 @@ class NearclipEngine(
     fun saveSnippet(text: String): SendResult = call { produceSnippet(text) }
 
     /**
-     * Editing a snippet saves a new one, in the folder of the old one, which it names, and then deletes the old one everywhere
-     * (PROTOCOL §12.4, §14.1, §14.3).
+     * Editing a snippet saves a new one, with the folder and the keywords of the old one, which it names, and then deletes the old one
+     * everywhere (PROTOCOL §12.4, §14.1, §14.3, §15.2).
      */
     fun editSnippet(id: String, text: String): SendResult = call {
         val old = normalizeId(id)?.let { index[it] }?.takeIf { it.snippet }
@@ -555,10 +559,12 @@ class NearclipEngine(
         if (text.isBlank()) return SendResult(null, 0)
         val now = clock()
         val folder = old?.folder.orEmpty()
+        val keywords = old?.keywords.orEmpty()
         val c = Clip(
             id = newId(), ts = now, src = deviceId, kind = ClipKind.TEXT, text = text, groupId = group.id, receivedAt = now,
             sourceName = st.deviceName, sourcePlatform = config.platform, localOnly = text.toByteArray(Charsets.UTF_8).size > Clip.MAX_TEXT_BYTES,
             pinned = true, pinTs = now, snippet = true, replaces = old?.id, folder = folder, folderTs = if (folder.isEmpty()) 0 else now,
+            keywords = keywords, keywordsTs = if (keywords.isEmpty()) 0 else now,
         )
         return produce(c, live = false)
     }
@@ -691,6 +697,32 @@ class NearclipEngine(
         val clean = GroupRules.oneLine(title, GroupRules.MAX_TITLE)
         if (LinkTitles.isUseful(clean, c.text.orEmpty())) keepTitles(listOf(c.id to clean), from = null)
     }
+
+    /**
+     * Gives clips these keywords on every device, or none with an empty list, in place of those they had (PROTOCOL §15.2). What has keywords
+     * is something to keep, so it is pinned as well. Taking them away does not unpin it.
+     */
+    fun setKeywords(ids: Collection<String>, words: List<String>) = post {
+        val keywords = Search.cleanKeywords(words)
+        val changed = ids.mapNotNull { normalizeId(it) }.distinct().mapNotNull { index[it] }.filter { it.pinnable && it.keywords != keywords }
+            .map { it.copy(keywords = keywords, keywordsTs = timeOfChange(it.keywordsTs)) }
+        changed.forEach(::replaceKeywords)
+        passOnKeywords(changed, from = null)
+        if (keywords.isNotEmpty()) changed.forEach { pin(it, true) }
+    }
+
+    /**
+     * Stores the picture of the page behind a link that this device got, a small JPEG, and shares it (PROTOCOL §15.3). The first picture of a
+     * link stays. Null: the page has none, which this device remembers for itself.
+     */
+    fun setLinkPicture(id: String, jpeg: ByteArray?) = post {
+        val c = unpicturedLink(id) ?: return@post
+        if (jpeg != null) keepLinkPicture(c, jpeg, from = null) else if (c.linkPicture == null) replaceClip(c.copy(linkPicture = ""))
+    }
+
+    /** The picture of a link as a JPEG, or null when it has none. Any thread. */
+    fun linkPicture(c: Clip): ByteArray? =
+        if (c.hasLinkPicture) runCatching { store.readFile(Persistence.linkPictureFileName(c.id)) }.getOrNull() else null
 
     /** What a device gets, or null for everything (PROTOCOL §14.5). */
     fun rule(device: String): DeviceRule? = call { st.rules[device.lowercase()]?.rule?.takeUnless { it.isEmpty } }
@@ -829,14 +861,23 @@ class NearclipEngine(
         }
     }
 
-    /** [c] under an id that nobody has deleted, with its [picture]. */
-    private fun renamed(c: Clip, picture: ByteArray?): Clip = c.copy(id = newId(), pinTs = if (c.pinned) clock() else c.pinTs, renewed = true)
-        .also { if (picture != null) store.writeFile(Persistence.blobFileName(it), picture) }
+    /** [c] under an id that nobody has deleted, with its [picture], or with the one it has as a link. */
+    private fun renamed(c: Clip, picture: ByteArray?): Clip {
+        val fresh = c.copy(id = newId(), pinTs = if (c.pinned) clock() else c.pinTs, renewed = true)
+        if (picture != null) store.writeFile(Persistence.blobFileName(fresh), picture)
+        if (!c.hasLinkPicture) return fresh
+        val moved = linkPicture(c)?.also { store.writeFile(Persistence.linkPictureFileName(fresh.id), it) }
+        return if (moved != null) fresh else fresh.copy(linkPicture = null)
+    }
 
-    /** A pinned item of a backup pins the one that is here; its folder counts like one from another device. */
+    /**
+     * A pinned item of a backup pins the one that is here; its folder counts like one from another device. Its keywords are for one that never
+     * had any (PROTOCOL §15.2).
+     */
     private fun pinRestored(here: Clip, c: Clip) {
         pin(here, true)
         if (c.folderTs > 0) passOnFolders(listOfNotNull(applyFolder(here.id, FolderChange(c.folder, c.folderTs))), from = null)
+        if (c.keywordsTs > 0 && here.keywordsTs == 0L) passOnKeywords(listOfNotNull(applyKeywords(here.id, KeywordsChange(c.keywords, c.keywordsTs))), from = null)
     }
 
     fun setPaused(value: Boolean) = post {
@@ -1313,6 +1354,7 @@ class NearclipEngine(
             store.delete(Persistence.textFileName(c.id))
             store.delete(Persistence.htmlFileName(c.id))
             store.delete(Persistence.rtfFileName(c.id))
+            store.delete(Persistence.linkPictureFileName(c.id))
         }
         markHistory()
         return true
@@ -1348,7 +1390,8 @@ class NearclipEngine(
                 markPersist()
             }
         }
-        if (st.pendingPins.values.removeAll { it.at < tombCutoff } or st.pendingFolders.values.removeAll { it.at < tombCutoff }) markPersist()
+        if (st.pendingPins.values.removeAll { it.at < tombCutoff } or st.pendingFolders.values.removeAll { it.at < tombCutoff } or
+            st.pendingKeywords.values.removeAll { it.at < tombCutoff }) markPersist()
         if (drop.isNotEmpty()) emit(EngineEvent.ClipsDeleted(drop.toList()))
     }
 
@@ -1872,7 +1915,7 @@ class NearclipEngine(
                         null
                     }
                     "incoming" -> { handleIncoming(s, obj); null }
-                    "open", "open_result", "status", "imgtext", "folder", "title", "rules" -> {
+                    "open", "open_result", "status", "imgtext", "folder", "title", "rules", "keywords", "linkpic" -> {
                         if (online[s.peerId] === s) handleDeviceMessage(s, t, obj)
                         null
                     }
@@ -1970,6 +2013,8 @@ class NearclipEngine(
         s.supportsFolders = "folder1" in features
         s.supportsTitles = "title1" in features
         s.supportsRules = "rules1" in features
+        s.supportsKeywords = "keyword1" in features
+        s.supportsLinkPictures = "linkpic1" in features
         s.welcomed = true
         rememberEndpoints(s, obj)
         mergeMembers(parseMembers(obj) + device, s)
@@ -2245,21 +2290,23 @@ class NearclipEngine(
         fun age() = clock().let { now -> now - c.orderingTs.coerceIn(now - 30 * DAY, now) }
         val pin = s.supportsPins
         val folder = s.supportsFolders
+        val keywords = s.supportsKeywords
         if (c.isImage) {
             if (!store.hasFile(Persistence.blobFileName(c))) return false
-            val message = { Msg.clip(c, live, age(), pin, folder) }
+            val message = { Msg.clip(c, live, age(), pin, folder, keywords) }
             // As history the clip comes with its picture and not with all the others that were asked for: versions before 1.7 lose what
             // is announced beyond 16.
             s.sendImage(c.id, c.size ?: 0, { blobFile(c) }, atOnce = live, message)
         } else {
-            var msg = Msg.clip(c, live, age(), pin, folder)
+            var msg = Msg.clip(c, live, age(), pin, folder, keywords)
             // Formats are dropped rather than the clip when the message would not fit a frame (PROTOCOL §3, §12.5).
             val rough = (c.text?.length ?: 0) + (c.html?.length ?: 0) + (c.rtf?.length ?: 0)
             if (rough > 2 * 1024 * 1024 && (c.html != null || c.rtf != null) && Wire.encode(msg).size + 64 > Framing.MAX_FRAME) {
-                msg = Msg.clip(c, live, age(), pin, folder, c.copy(html = null, rtf = null).wireJson())
+                msg = Msg.clip(c, live, age(), pin, folder, keywords, c.copy(html = null, rtf = null).wireJson())
             }
             s.sendJson(msg)
             sendTitles(s, listOf(c))
+            sendLinkPictures(s, listOf(c))
         }
         return true
     }
@@ -2273,9 +2320,14 @@ class NearclipEngine(
         val pin = obj.obj("pin")?.let { p -> p.bool("pinned")?.let { pinned -> p.time("ts")?.let { ts -> pinned to ts } } }
         // So does its folder (§14.3).
         val folder = obj.obj("folder")?.let { folderChange(it.str("name"), it.time("ts")) }
+        // And its keywords (§15.2).
+        val keywords = obj.obj("keywords")?.let { keywordsChange(it.arr("words"), it.time("ts")) }
         var c = parsed.copy(localOrder = order)
-        // Codes and sensitive text have neither.
-        if (c.pinnable) c = c.copy(pinned = pin?.first ?: false, pinTs = pin?.second ?: 0, folder = folder?.name.orEmpty(), folderTs = folder?.ts ?: 0)
+        // Codes and sensitive text have none of them.
+        if (c.pinnable) c = c.copy(
+            pinned = pin?.first ?: false, pinTs = pin?.second ?: 0, folder = folder?.name.orEmpty(), folderTs = folder?.ts ?: 0,
+            keywords = keywords?.words.orEmpty(), keywordsTs = keywords?.ts ?: 0,
+        )
         if (st.tombstones.containsKey(c.id) || c.isExpired(now) || !c.isAddressedTo(deviceId) || !inHistoryScope(c, s, live)) return null
         refusal(c)?.let { reason ->
             if (!index.containsKey(c.id)) refuse(s, c, reason)
@@ -2286,6 +2338,7 @@ class NearclipEngine(
             sendClipReceipt(s, known)
             if (pin != null) applyPin(known.id, pin.first, pin.second)?.let { sendPins(listOf(it), exclude = s) }
             if (folder != null) passOnFolders(listOfNotNull(applyFolder(known.id, folder)), from = s)
+            if (keywords != null) passOnKeywords(listOfNotNull(applyKeywords(known.id, keywords)), from = s)
             return null
         }
         // Cleared history stays cleared, unless the clip is pinned (PROTOCOL §12.2).
@@ -2322,6 +2375,7 @@ class NearclipEngine(
         // A remembered change is newer than what the sender knew: tell it too.
         if ((stored.pinned != told.pinned || stored.pinTs != told.pinTs) && from.supportsPins && canSend(stored, from)) from.sendJson(Msg.pin(listOf(stored)))
         if (stored.folder != told.folder || stored.folderTs != told.folderTs) sendFolders(from, listOf(stored))
+        if (stored.keywords != told.keywords || stored.keywordsTs != told.keywordsTs) sendKeywords(from, listOf(stored))
         // A verification code is offered by the app, not written to the clipboard on its own (PROTOCOL §6.7); a snippet is
         // never written to another device's clipboard (§12.4).
         val apply = live && c.src != deviceId && c.orderingTs >= minOf(st.newestLocalTs, clock()) && !c.isCode && !c.snippet
@@ -2473,6 +2527,11 @@ class NearclipEngine(
                 }
                 if (s.supportsImageText && c.imageText != null) put("txt", c.imageText.isNotEmpty())
                 if (s.supportsTitles && c.title != null) put("ttl", true)
+                if (s.supportsKeywords && c.keywordsTs > 0) {
+                    put("words", JsonArray(c.keywords.map(::JsonPrimitive)))
+                    put("wordsTs", c.keywordsTs)
+                }
+                if (s.supportsLinkPictures && c.hasLinkPicture) put("pic", true)
             }
         }
         // Tombstones of a clear stay out for clear1 peers: the marker clears there and keeps their pins (PROTOCOL §12.2).
@@ -2487,7 +2546,7 @@ class NearclipEngine(
     private class InvEntry(
         val id: String, val ts: Long, val ageMs: Long?, val pinned: Boolean?, val pinTs: Long?, val folder: FolderChange?,
         /** [hasText]: null when the peer did not read the image, false when it found nothing. */
-        val image: Boolean, val hasText: Boolean?, val hasTitle: Boolean,
+        val image: Boolean, val hasText: Boolean?, val hasTitle: Boolean, val keywords: KeywordsChange?, val hasPicture: Boolean,
     )
 
     private fun handleInventory(s: MemberSession, obj: JsonObject) {
@@ -2501,13 +2560,16 @@ class NearclipEngine(
         val entries = obj.arr("clips")?.objects().orEmpty().mapNotNull { o ->
             val id = normalizeId(o.str("id")) ?: return@mapNotNull null
             InvEntry(id, o.long("ts") ?: return@mapNotNull null, o.long("ageMs"), o.bool("pinned"), o.time("pinTs"),
-                folderChange(o.str("folder"), o.time("folderTs")), o.str("k") == ClipKind.IMAGE, o.bool("txt"), o.bool("ttl") == true)
+                folderChange(o.str("folder"), o.time("folderTs")), o.str("k") == ClipKind.IMAGE, o.bool("txt"), o.bool("ttl") == true,
+                keywordsChange(o.arr("words"), o.time("wordsTs")), o.bool("pic") == true)
         }.distinctBy { it.id } // each entry can be answered with a title or a text that is much longer
         // Pin state of the clips stored here (PROTOCOL §12.4).
         val pins = entries.mapNotNull { e -> if (e.pinned != null && e.pinTs != null && index.containsKey(e.id)) applyPin(e.id, e.pinned, e.pinTs) else null }
         if (pins.isNotEmpty()) sendPins(pins, exclude = s)
         // And their folders (§14.3).
         passOnFolders(entries.mapNotNull { e -> if (e.folder != null && index.containsKey(e.id)) applyFolder(e.id, e.folder) else null }, from = s)
+        // And their keywords (§15.2).
+        passOnKeywords(entries.mapNotNull { e -> if (e.keywords != null && index.containsKey(e.id)) applyKeywords(e.id, e.keywords) else null }, from = s)
         // Images the peer has not read and this device has (PROTOCOL §13.4).
         sendImageTexts(s, entries.filter { it.hasText != true }.mapNotNull { e -> index[e.id]?.takeIf { e.hasText == null || it.imageText != "" } })
         // Links whose title the peer does not have (PROTOCOL §14.4).
@@ -2527,6 +2589,8 @@ class NearclipEngine(
         }.map { it.id }.distinct()
         s.requested.addAll(want)
         for (ids in want.chunked(WANTED)) s.sendJson(Msg.want(ids))
+        // Links whose picture the peer does not have, after everything else (PROTOCOL §15.3).
+        sendLinkPictures(s, entries.filter { !it.hasPicture }.mapNotNull { index[it.id] })
     }
 
     private fun handleWant(s: MemberSession, obj: JsonObject) {
@@ -2557,6 +2621,7 @@ class NearclipEngine(
             st.tombstones[it.id] = deletion.ts
             st.pendingPins.remove(it.id)
             st.pendingFolders.remove(it.id)
+            st.pendingKeywords.remove(it.id)
             if (removeFromHistory(it.id)) removed.add(it.id)
             pendingLive.remove(it.id)
             fresh.add(deletion)
@@ -2618,14 +2683,16 @@ class NearclipEngine(
 
     private fun pinWins(c: Clip, pinned: Boolean, ts: Long) = ts > c.pinTs || ts == c.pinTs && pinned && !c.pinned
 
-    /** [c] with the pin and the folder that arrived before it and are newer than its own (PROTOCOL §12.4, §14.3). */
+    /** [c] with the pin, the folder and the keywords that arrived before it and are newer than its own (PROTOCOL §12.4, §14.3, §15.2). */
     private fun withPendingChanges(c: Clip): Clip {
         val pin = st.pendingPins.remove(c.id)
         val folder = st.pendingFolders.remove(c.id)
-        if (pin != null || folder != null) markPersist()
+        val keywords = st.pendingKeywords.remove(c.id)
+        if (pin != null || folder != null || keywords != null) markPersist()
         var out = c
         if (pin != null && c.pinnable && pinWins(c, pin.pinned, pin.ts)) out = out.copy(pinned = pin.pinned, pinTs = pin.ts)
         if (folder != null && c.pinnable && folderWins(c, folder.name, folder.ts)) out = out.copy(folder = folder.name, folderTs = folder.ts)
+        if (keywords != null && c.pinnable && keywordsWin(c, keywords.words, keywords.ts)) out = out.copy(keywords = keywords.words, keywordsTs = keywords.ts)
         return out
     }
 
@@ -2717,9 +2784,56 @@ class NearclipEngine(
         for (part in items.chunked(FOLDER_ITEMS)) s.sendJson(Msg.folder(part))
     }
 
+    // ---- keywords (PROTOCOL §15.2) ----
+
+    /** The keywords a clip was given, and when. */
+    private class KeywordsChange(val words: List<String>, val ts: Long)
+
+    /** A change from another device, or null when it is malformed. */
+    private fun keywordsChange(words: JsonArray?, ts: Long?): KeywordsChange? =
+        if (words == null || ts == null) null else KeywordsChange(Search.cleanKeywords(words.strings()), ts)
+
+    private fun keywordsWin(c: Clip, words: List<String>, ts: Long) = ts > c.keywordsTs || ts == c.keywordsTs && GroupRules.isGreater(Search.key(words), Search.key(c.keywords))
+
+    /** Applies a change of keywords, which pins nothing; returns the clip when it won. Those for clips that are not here yet are remembered. */
+    private fun applyKeywords(id: String, change: KeywordsChange): Clip? {
+        val c = index[id]
+        if (c == null) {
+            if (!st.tombstones.containsKey(id)) rememberKeywords(id, change)
+            return null
+        }
+        if (c.groupId != group.id || !c.pinnable || !keywordsWin(c, change.words, change.ts)) return null
+        return c.copy(keywords = change.words, keywordsTs = change.ts).also(::replaceKeywords)
+    }
+
+    private fun rememberKeywords(id: String, change: KeywordsChange) {
+        val old = st.pendingKeywords[id]
+        if (old != null && !(change.ts > old.ts || change.ts == old.ts && GroupRules.isGreater(Search.key(change.words), Search.key(old.words)))) return
+        st.pendingKeywords.remove(id)
+        st.pendingKeywords[id] = PendingKeywords(change.words, change.ts, clock())
+        while (st.pendingKeywords.size > MAX_PENDING_PINS) st.pendingKeywords.remove(st.pendingKeywords.keys.first())
+        markPersist()
+    }
+
+    private fun replaceKeywords(updated: Clip) {
+        replaceClip(updated)
+        emit(EngineEvent.KeywordsChanged(updated.id, updated.keywords))
+    }
+
+    private fun passOnKeywords(clips: List<Clip>, from: MemberSession?) {
+        for (s in online.values) if (s !== from) sendKeywords(s, clips)
+    }
+
+    /** Sends the keywords of those [clips] that the peer may receive. */
+    private fun sendKeywords(s: MemberSession, clips: List<Clip>) {
+        if (!s.supportsKeywords || s.closed) return
+        val items = clips.filter { it.groupId == group.id && it.shareable && canSend(it, s) }
+        for (part in items.chunked(KEYWORD_ITEMS)) s.sendJson(Msg.keywords(part))
+    }
+
     // ---- links, battery and text in images (PROTOCOL §13) ----
 
-    /** A message of §13 or §14 on the registered session. Only peers that advertised the feature send it. */
+    /** A message of §13 to §15 on the registered session. Only peers that advertised the feature send it. */
     private fun handleDeviceMessage(s: MemberSession, type: String, obj: JsonObject) {
         when (type) {
             "open" -> if (s.supportsOpen) opens.handleRequest(s, obj, receives = filePolicy(s.peerId).receive)
@@ -2750,6 +2864,17 @@ class NearclipEngine(
                 }, from = s)
             }
             "rules" -> if (s.supportsRules) keepRules(obj.arr("items")?.objects().orEmpty().take(MAX_RULES).mapNotNull { RuleItem.fromJson(it) }, from = s)
+            "keywords" -> if (s.supportsKeywords) {
+                passOnKeywords(obj.arr("items")?.objects().orEmpty().take(KEYWORD_ITEMS).mapNotNull { o ->
+                    val id = normalizeId(o.str("id")) ?: return@mapNotNull null
+                    keywordsChange(o.arr("words"), o.time("ts"))?.let { applyKeywords(id, it) }
+                }, from = s)
+            }
+            "linkpic" -> if (s.supportsLinkPictures) {
+                val link = unpicturedLink(obj.str("id")) ?: return
+                val data = obj.str("data")?.takeIf { it.length <= LinkPicture.MAX_BYTES / 3 * 4 + 8 }
+                keepLinkPicture(link, B64u.decodeOrNull(data) ?: return, from = s)
+            }
         }
     }
 
@@ -2821,6 +2946,31 @@ class NearclipEngine(
         if (!s.supportsTitles || s.closed) return
         val items = clips.filter { it.title != null && it.groupId == group.id && it.shareable && canSend(it, s) }
         for (part in items.chunked(TITLES)) s.sendJson(Msg.title(part))
+    }
+
+    // ---- pictures of links (PROTOCOL §15.3) ----
+
+    /** A link of this group without a picture. Everything else that comes with one is ignored. */
+    private fun unpicturedLink(id: String?): Clip? =
+        normalizeId(id)?.let { index[it] }?.takeIf { it.groupId == group.id && !it.hasLinkPicture && it.isLink }
+
+    /** Stores the picture of a link next to the images, and passes it on. */
+    private fun keepLinkPicture(link: Clip, jpeg: ByteArray, from: MemberSession?) {
+        // On a full disk the link does without.
+        if (!LinkPicture.isValid(jpeg) || runCatching { store.writeFile(Persistence.linkPictureFileName(link.id), jpeg) }.isFailure) return
+        val size = LinkPicture.size(jpeg)
+        val updated = link.copy(linkPicture = Hex.encode(Crypto.sha256(jpeg)), w = size?.first, h = size?.second)
+        replaceClip(updated)
+        emit(EngineEvent.LinkPictureStored(updated.id, updated.linkPicture.orEmpty()))
+        for (s in online.values) if (s !== from) sendLinkPictures(s, listOf(updated))
+    }
+
+    /** Sends the pictures of those [clips] that have one and that the peer may receive. */
+    private fun sendLinkPictures(s: MemberSession, clips: List<Clip>) {
+        if (!s.supportsLinkPictures || s.closed) return
+        for (c in clips) if (c.hasLinkPicture && c.groupId == group.id && c.shareable && canSend(c, s)) {
+            s.sendPicture(c.id) { linkPicture(c)?.let { Msg.linkPicture(c.id, it) } }
+        }
     }
 
     // ---- what a device gets (PROTOCOL §14.5) ----
@@ -2947,6 +3097,7 @@ class NearclipEngine(
         st.clearMarker = null
         st.pendingPins.clear()
         st.pendingFolders.clear()
+        st.pendingKeywords.clear()
         st.rekeyedAt = 0
         st.lastSession.clear()
         ticket = null
@@ -3447,9 +3598,10 @@ class NearclipEngine(
         private const val WANTED = 500
         /** Results in one imgtext message (PROTOCOL §13.4). */
         private const val IMAGE_TEXTS = 50
-        /** Items in one folder message, and in one with titles (PROTOCOL §14.3, §14.4). */
+        /** Items in one folder message, in one with titles, and in one with keywords (PROTOCOL §14.3, §14.4, §15.2). */
         private const val FOLDER_ITEMS = 200
         private const val TITLES = 50
+        private const val KEYWORD_ITEMS = 200
         /** The first version that keeps to rules (PROTOCOL §14.5). */
         const val RULES_SINCE = "1.7.0"
         private const val MAX_RULES = 256

@@ -53,7 +53,6 @@
     <string name="notification_shizuku_off">Shizuku 꺼짐</string>
     <string name="notification_paused_text">아무것도 보내거나 받지 않습니다.</string>
     <string name="pair_prompt_notification">‘%1$s’에 표시된 연결 코드가 %2$s인지 확인하세요.</string>
-    <string name="search_history">기록 검색</string>
     <string name="clear_search">검색어 지우기</string>
     <string name="filter_all">전체</string>
     <string name="filter_text">텍스트</string>
@@ -564,8 +563,6 @@
     <string name="folder_delete">폴더 삭제</string>
     <string name="folder_delete_info">안에 있던 항목은 고정된 채로 남아요.</string>
     <string name="folder_deleted">폴더를 삭제했어요</string>
-    <string name="setting_link_titles">링크 제목 표시</string>
-    <string name="setting_link_titles_info">이 기기에서 링크를 복사하면 제목을 읽으려고 그 페이지를 한 번 열어요. 로그인 링크처럼 한 번만 열릴 수 있는 링크는 열지 않아요.</string>
     <string name="qr_copy">QR 코드 내용 복사</string>
     <string name="qr_open">QR 코드의 %1$s 열기</string>
     <string name="qr_copied">QR 코드 내용을 복사했어요</string>

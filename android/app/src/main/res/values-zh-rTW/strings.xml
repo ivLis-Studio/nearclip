@@ -53,7 +53,6 @@
     <string name="notification_shizuku_off">Shizuku 已關閉</string>
     <string name="notification_paused_text">不會傳送或接收任何內容。</string>
     <string name="pair_prompt_notification">請確認「%1$s」顯示 %2$s。</string>
-    <string name="search_history">搜尋記錄</string>
     <string name="clear_search">清除搜尋</string>
     <string name="filter_all">全部</string>
     <string name="filter_text">文字</string>
@@ -564,8 +563,6 @@
     <string name="folder_delete">刪除資料夾</string>
     <string name="folder_delete_info">其中的項目會保持釘選。</string>
     <string name="folder_deleted">已刪除資料夾</string>
-    <string name="setting_link_titles">顯示連結標題</string>
-    <string name="setting_link_titles_info">在此裝置上複製連結時，Nearclip 會開啟一次網頁以讀取標題。登入連結等可能只能使用一次的連結不會被開啟。</string>
     <string name="qr_copy">複製 QR 碼內容</string>
     <string name="qr_open">開啟 QR 碼中的 %1$s</string>
     <string name="qr_copied">已複製 QR 碼內容</string>

@@ -53,7 +53,6 @@
     <string name="notification_shizuku_off">Shizukuがオフです</string>
     <string name="notification_paused_text">送受信は行われません。</string>
     <string name="pair_prompt_notification">「%1$s」に%2$sと表示されていることを確認してください。</string>
-    <string name="search_history">履歴を検索</string>
     <string name="clear_search">検索語を消去</string>
     <string name="filter_all">すべて</string>
     <string name="filter_text">テキスト</string>
@@ -564,8 +563,6 @@
     <string name="folder_delete">フォルダを削除</string>
     <string name="folder_delete_info">中の項目はピン留めされたまま残ります。</string>
     <string name="folder_deleted">フォルダを削除しました</string>
-    <string name="setting_link_titles">リンクのタイトルを表示</string>
-    <string name="setting_link_titles_info">このデバイスでリンクをコピーすると、タイトルを読み取るためにページを一度だけ開きます。ログイン用など、一度しか使えない可能性のあるリンクは開きません。</string>
     <string name="qr_copy">QRコードの内容をコピー</string>
     <string name="qr_open">QRコードの%1$sを開く</string>
     <string name="qr_copied">QRコードの内容をコピーしました</string>

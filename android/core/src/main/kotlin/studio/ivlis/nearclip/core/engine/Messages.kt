@@ -1,5 +1,6 @@
 package studio.ivlis.nearclip.core.engine
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -26,9 +27,9 @@ internal object Msg {
     val PAIR_DECLINE: JsonObject = buildJsonObject { put("t", "pair_decline") }
 
     const val IMAGE_TEXT = "imgtext1"
-    /** welcome.features (PROTOCOL §6.8, §11, §12.1, §13.1, §14.1). */
+    /** welcome.features (PROTOCOL §6.8, §11, §12.1, §13.1, §14.1, §15.1). */
     val FEATURES = listOf("policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1",
-        "open1", "status1", IMAGE_TEXT, "folder1", "title1", "rules1")
+        "open1", "status1", IMAGE_TEXT, "folder1", "title1", "rules1", "keyword1", "linkpic1")
 
     fun welcome(device: MemberRecord, members: List<MemberRecord>, addrs: List<Endpoint>, features: List<String>) = buildJsonObject {
         put("t", "welcome")
@@ -44,15 +45,19 @@ internal object Msg {
     }
 
     /**
-     * [pin]: the stored pin state for a pin1 peer (PROTOCOL §12.4). [folder]: its folder for a folder1 peer (§14.3). [wire] can
-     * leave out formats that do not fit a frame.
+     * [pin]: the stored pin state for a pin1 peer (PROTOCOL §12.4). [folder]: its folder for a folder1 peer (§14.3). [keywords]: its
+     * keywords for a keyword1 peer (§15.2). [wire] can leave out formats that do not fit a frame.
      */
-    fun clip(c: Clip, live: Boolean, ageMs: Long? = null, pin: Boolean = false, folder: Boolean = false, wire: JsonObject = c.wireJson()) = buildJsonObject {
+    fun clip(
+        c: Clip, live: Boolean, ageMs: Long? = null, pin: Boolean = false, folder: Boolean = false, keywords: Boolean = false,
+        wire: JsonObject = c.wireJson(),
+    ) = buildJsonObject {
         put("t", "clip")
         put("live", live)
         ageMs?.let { put("ageMs", it) }
         if (pin && c.pinTs > 0) putJsonObject("pin") { put("pinned", c.pinned); put("ts", c.pinTs) }
         if (folder && c.folderTs > 0) putJsonObject("folder") { put("name", c.folder); put("ts", c.folderTs) }
+        if (keywords && c.keywordsTs > 0) putJsonObject("keywords") { put("words", JsonArray(c.keywords.map(::JsonPrimitive))); put("ts", c.keywordsTs) }
         put("clip", wire)
     }
 
@@ -155,6 +160,21 @@ internal object Msg {
     fun title(clips: List<Clip>) = buildJsonObject {
         put("t", "title")
         putJsonArray("items") { clips.forEach { c -> add(buildJsonObject { put("id", c.id); put("title", c.title) }) } }
+    }
+
+    /** Keyword changes (PROTOCOL §15.2). */
+    fun keywords(clips: List<Clip>) = buildJsonObject {
+        put("t", "keywords")
+        putJsonArray("items") {
+            clips.forEach { c -> add(buildJsonObject { put("id", c.id); put("words", JsonArray(c.keywords.map(::JsonPrimitive))); put("ts", c.keywordsTs) }) }
+        }
+    }
+
+    /** The picture of a link (PROTOCOL §15.3). */
+    fun linkPicture(id: String, jpeg: ByteArray) = buildJsonObject {
+        put("t", "linkpic")
+        put("id", id)
+        put("data", B64u.encode(jpeg))
     }
 
     /** What the devices of the group get (PROTOCOL §14.5). */

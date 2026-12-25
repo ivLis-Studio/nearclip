@@ -53,7 +53,6 @@
     <string name="notification_shizuku_off">Shizuku está desactivado</string>
     <string name="notification_paused_text">No se envía ni se recibe nada.</string>
     <string name="pair_prompt_notification">Comprueba que “%1$s” muestre %2$s.</string>
-    <string name="search_history">Buscar en el historial</string>
     <string name="clear_search">Borrar búsqueda</string>
     <string name="filter_all">Todo</string>
     <string name="filter_text">Texto</string>
@@ -582,8 +581,6 @@
     <string name="folder_delete">Eliminar carpeta</string>
     <string name="folder_delete_info">Sus elementos siguen fijados.</string>
     <string name="folder_deleted">Carpeta eliminada</string>
-    <string name="setting_link_titles">Mostrar títulos de los enlaces</string>
-    <string name="setting_link_titles_info">Cuando copias un enlace en este dispositivo, Nearclip abre la página una vez para leer su título. No abre enlaces de inicio de sesión ni otros que quizá solo funcionen una vez.</string>
     <string name="qr_copy">Copiar contenido del código QR</string>
     <string name="qr_open">Abrir %1$s del código QR</string>
     <string name="qr_copied">Contenido del código QR copiado</string>

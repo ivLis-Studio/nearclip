@@ -1,10 +1,15 @@
 package studio.ivlis.nearclip.core
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import studio.ivlis.nearclip.core.crypto.Crypto
 import studio.ivlis.nearclip.core.crypto.P256
 import studio.ivlis.nearclip.core.crypto.concat
@@ -205,6 +210,9 @@ abstract class EngineTest {
 
         fun sendChunk(id: String, index: Int, data: ByteArray) = conn.write(channel.seal(Plain.chunk(id, index, data)))
 
+        /** The next message, or null when something else came, such as a chunk. */
+        fun readNext(): JsonObject? = read()
+
         private fun read(): JsonObject? {
             val plain = channel.open(conn.read())
             if (plain.isNotEmpty() && plain[0] == Plain.TYPE_CHUNK) indexes.add(readU32(plain, 37).toInt())
@@ -233,4 +241,48 @@ abstract class EngineTest {
     }
 
     protected fun ids(obj: JsonObject, key: String): List<String> = obj.arr(key)?.objects()?.mapNotNull { it.str("id") }.orEmpty()
+
+    // ---- messages made by hand ----
+
+    protected fun jsonOf(value: Any?): JsonElement = when (value) {
+        null -> JsonNull
+        is JsonElement -> value
+        is Number -> JsonPrimitive(value)
+        is Boolean -> JsonPrimitive(value)
+        else -> JsonPrimitive(value.toString())
+    }
+
+    protected fun item(vararg fields: Pair<String, Any?>) = JsonObject(fields.associate { (k, v) -> k to jsonOf(v) })
+
+    protected fun message(type: String, items: List<JsonObject>) = buildJsonObject {
+        put("t", type)
+        putJsonArray("items") { items.forEach { add(it) } }
+    }
+
+    protected fun inventory(vararg entries: JsonObject) = buildJsonObject {
+        put("t", "inv")
+        putJsonArray("clips") { entries.forEach { add(it) } }
+        putJsonArray("dels") {}
+    }
+
+    /** A text clip as this peer would send it. */
+    protected fun RawPeer.text(text: String, id: String = newId(), age: Long = 0, live: Boolean = true, more: JsonObjectBuilder.() -> Unit = {}) = buildJsonObject {
+        put("t", "clip")
+        put("live", live)
+        put("ageMs", age)
+        putJsonObject("clip") {
+            put("id", id)
+            put("ts", System.currentTimeMillis() - age)
+            put("src", this@text.id)
+            put("kind", "text")
+            put("text", text)
+            more()
+        }
+    }
+
+    protected fun RawPeer.connected(): RawPeer = also { next("inv") }
+
+    protected fun Node.copy(text: String): Clip = assertNotNull(engine.sendText(text).clip)
+
+    protected fun List<JsonObject>.items(type: String): List<JsonObject> = filter { it.str("t") == type }.flatMap { it.arr("items")?.objects().orEmpty() }
 }

@@ -16,6 +16,7 @@ import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.runtime.Nearclip
 import studio.ivlis.nearclip.ui.ClipLook
+import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.MainActivity
 import studio.ivlis.nearclip.ui.SendActivity
 import studio.ivlis.nearclip.ui.home.ClipGroups
@@ -101,7 +102,7 @@ class RecentWidget : AppWidgetProvider() {
             val look = if (page != null) ClipLook.of(c) else null
             // What the page is called, and where it is (DESIGN §9.7).
             if (look is ClipLook.Link) return page + "\n" + look.address
-            return c.text.orEmpty().trim().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString("\n").take(200)
+            return Format.legible(c.text.orEmpty()).trim().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString("\n").take(200)
         }
     }
 }

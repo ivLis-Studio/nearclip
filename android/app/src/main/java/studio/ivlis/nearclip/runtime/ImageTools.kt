@@ -4,16 +4,24 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.LruCache
+import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 object ImageTools {
     const val MAX_IMAGE = 32 * 1024 * 1024
@@ -117,6 +125,67 @@ object ImageTools {
         cache.put(key, bmp)
         return bmp
     }
+
+    // ---- pictures of links (PROTOCOL §15.3) ----
+
+    private const val LINK_PICTURE_SIDE = 640
+    private const val LINK_PICTURE_BYTES = 80_000
+    private const val MIN_SIDE = 64
+    /** What the header may say of a picture from the web, and of one that another device made small. A little file can claim any size. */
+    private const val MAX_WEB_PIXELS = 50_000_000L
+    private const val MAX_LINK_PIXELS = 4_000_000L
+
+    /**
+     * What is kept of the picture a page has for previews: a new small JPEG on white, without metadata, and of a moving picture the first
+     * frame. Null when it is no picture, cut off, tiny or huge.
+     */
+    fun reducedForLink(file: ByteArray): ByteArray? {
+        val picture = runCatching { decodeFromWeb(file) }.getOrNull() ?: return null
+        var side = LINK_PICTURE_SIDE
+        while (true) {
+            val scale = minOf(1f, side.toFloat() / maxOf(picture.width, picture.height))
+            val area = Rect(0, 0, (picture.width * scale).roundToInt().coerceAtLeast(1), (picture.height * scale).roundToInt().coerceAtLeast(1))
+            val small = createBitmap(area.width(), area.height()).apply { eraseColor(Color.WHITE) }
+            Canvas(small).drawBitmap(picture, null, area, Paint(Paint.FILTER_BITMAP_FLAG))
+            for (quality in 85 downTo 45 step 10) compress(small, Bitmap.CompressFormat.JPEG, quality).let { if (it.size <= LINK_PICTURE_BYTES) return it }
+            side = side * 3 / 4
+        }
+    }
+
+    private fun decodeFromWeb(file: ByteArray): Bitmap? {
+        val (width, height) = sizeOf(file)
+        if (minOf(width, height) < MIN_SIDE || width.toLong() * height > MAX_WEB_PIXELS) return null
+        val sample = sampleFor(width, height, LINK_PICTURE_SIDE)
+        if (Build.VERSION.SDK_INT >= 28) {
+            // Stands a photo upright by itself, and refuses a picture that is cut off.
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(file))) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetSampleSize(sample)
+            }
+        }
+        return BitmapFactory.decodeByteArray(file, 0, file.size, BitmapFactory.Options().apply { inSampleSize = sample })?.let { upright(it, PhotoOrientation.of(file)) }
+    }
+
+    /** The picture of a link with at least [px] pixels on its longer side when it has them (cached under its [sha]); null when it cannot be read. */
+    fun linkPicture(sha: String, px: Int, read: () -> ByteArray?): Bitmap? {
+        val key = "$sha@$px"
+        cache.get(key)?.let { return it }
+        val file = read() ?: return null
+        val (width, height) = sizeOf(file)
+        if (width <= 0 || height <= 0 || width.toLong() * height > MAX_LINK_PIXELS) return null
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleFor(width, height, px) }
+        return BitmapFactory.decodeByteArray(file, 0, file.size, options)?.also { cache.put(key, it) }
+    }
+
+    /** The one that is shown already, for the first frame. */
+    fun knownLinkPicture(sha: String, px: Int): Bitmap? = cache.get("$sha@$px")
+
+    /** What the header says, without decoding; -1 when it is no picture. */
+    private fun sizeOf(file: ByteArray): Pair<Int, Int> =
+        BitmapFactory.Options().apply { inJustDecodeBounds = true }.let { BitmapFactory.decodeByteArray(file, 0, file.size, it); it.outWidth to it.outHeight }
+
+    /** The largest power of two that leaves [px] pixels on the longer side. */
+    private fun sampleFor(width: Int, height: Int, px: Int): Int = Integer.highestOneBit((maxOf(width, height) / px).coerceAtLeast(1))
 
     /** Saves an image clip to Pictures/Nearclip. Needs WRITE_EXTERNAL_STORAGE below Android 10. */
     fun saveToGallery(context: Context, file: File, mime: String, displayName: String): Boolean {

@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,9 +36,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import studio.ivlis.nearclip.R
@@ -139,6 +146,23 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier, color: Color = Ma
         modifier = modifier
             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)
             .semantics { heading() },
+    )
+}
+
+/** Something that applies and goes with a tap. [remove]: what the tap does, for TalkBack. */
+@Composable
+fun RemovableChip(text: String, remove: String, @DrawableRes icon: Int? = null, onRemove: () -> Unit) {
+    InputChip(
+        selected = true,
+        onClick = onRemove,
+        label = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp)) },
+        leadingIcon = icon?.let { { Sym(it, null, Modifier.size(18.dp)) } },
+        trailingIcon = { Sym(R.drawable.ic_close, null, Modifier.size(18.dp)) },
+        modifier = Modifier.clearAndSetSemantics {
+            role = Role.Button
+            contentDescription = remove
+            onClick { onRemove(); true }
+        },
     )
 }
 

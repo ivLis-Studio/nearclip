@@ -13,9 +13,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Every case in spec/link-titles.json (PROTOCOL §14.4; spec/link_titles.py is the reference), and pages meant to hurt. */
+/** Every case in spec/link-titles.json (PROTOCOL §14.4, §15.3, §15.4; spec/link_titles.py is the reference), and pages meant to hurt. */
 class LinkTitlesTest {
     private val vectors = Wire.parseObject(File(System.getProperty("nearclip.linkTitles") ?: "../../spec/link-titles.json").readText())
+    private val page = assertNotNull(vectors.str("page"))
 
     @Test
     fun links() {
@@ -30,11 +31,60 @@ class LinkTitlesTest {
     @Test
     fun pages() {
         val cases = assertNotNull(vectors.arr("pages")).objects()
-        assertTrue(cases.size >= 30)
+        assertTrue(cases.size >= 39)
         assertEquals(emptyList(), cases.mapNotNull { case ->
-            val got = LinkTitles.pageTitle(Base64.getDecoder().decode(case.str("body")), case.str("type").orEmpty())
-            if (got == case.str("title")) null else "${case.str("title")}: got $got"
+            val body = Base64.getDecoder().decode(case.str("body"))
+            val got = LinkTitles.pageTitle(body, case.str("type").orEmpty()) to LinkTitles.pagePicture(body, case.str("type").orEmpty(), page)
+            if (got == case.str("title") to case.str("picture")) null else "${case.str("title")}, ${case.str("picture")}: got $got"
         })
+    }
+
+    @Test
+    fun pictures() {
+        val cases = assertNotNull(vectors.arr("pictures")).objects()
+        assertTrue(cases.size >= 38)
+        assertEquals(emptyList(), cases.mapNotNull { case ->
+            val got = LinkTitles.pictureAddress(assertNotNull(case.str("in")), page)
+            if (got == case.str("out")) null else "${case.str("in")}: got $got"
+        })
+        for ((page, folder) in listOf("https://a.example" to "", "https://a.example/" to "", "https://a.example/b" to "", "https://a.example/b/" to "/b", "https://a.example?c=/d/" to "")) {
+            assertEquals("https://a.example$folder/x.png", LinkTitles.pictureAddress("x.png", page), page)
+        }
+    }
+
+    @Test
+    fun addresses() {
+        val cases = assertNotNull(vectors.arr("addresses")).objects()
+        assertTrue(cases.size >= 14)
+        assertEquals(emptyList(), cases.mapNotNull { case ->
+            val got = LinkTitles.legible(assertNotNull(case.str("in")))
+            if (got == case.str("out")) null else "${case.str("in")}: got $got"
+        })
+        // One code after the other and nothing between them, up to the end.
+        assertEquals("가".repeat(100_000), LinkTitles.legible("%EA%B0%80".repeat(100_000)))
+    }
+
+    /** Wherever a page is cut off, what is known by then is what all of it says, or nothing is known yet. */
+    @Test
+    fun halfAPageTellsNothingWrong() {
+        for (case in assertNotNull(vectors.arr("pages")).objects()) {
+            val body = Base64.getDecoder().decode(case.str("body"))
+            fun preview(length: Int, more: Boolean) = LinkTitles.preview(body, length, case.str("type").orEmpty(), page, more)
+            val all = assertNotNull(preview(body.size, more = false))
+            assertEquals(LinkTitles.Preview(case.str("title").orEmpty(), case.str("picture")), all)
+            for (length in 0..body.size) preview(length, more = true)?.let { assertEquals(all, it, "$length of ${body.size} bytes of ${String(body)}") }
+        }
+    }
+
+    @Test
+    fun theRestOfAPageIsLeftOutOnceItCannotChangeAnything() {
+        fun isKnown(start: String) = LinkTitles.preview(start.toByteArray(), start.toByteArray().size, "text/html", page, more = true) != null
+        val title = "<meta property=og:title content=Title>"
+        val picture = "<meta property=og:image content=/a.png>"
+        assertTrue(isKnown(title + picture))
+        assertTrue(isKnown("<title>Title</title><body>"), "only the head counts")
+        for (start in listOf(title, picture, "<title>Title</title>$picture", "<meta name=twitter:title content=Title>$picture", title + "<meta property=og:image content=http://nas/a.png>",
+            title + picture.dropLast(1), "<title><body>", "<body>", "<meta property=og:title content=' '>$picture")) assertFalse(isKnown(start), start)
     }
 
     /** A redirect passes the same check, but nothing is taken off it. */
@@ -104,6 +154,7 @@ class LinkTitlesTest {
         for ((i, body) in pages.withIndex()) {
             val started = System.nanoTime()
             LinkTitles.pageTitle(body, "text/html; charset=" + "utf-8 ".repeat(1000))
+            LinkTitles.preview(body, body.size, "text/html", page, more = true)
             val took = (System.nanoTime() - started) / 1_000_000
             assertTrue(took < 1_500, "page $i took $took ms")
         }

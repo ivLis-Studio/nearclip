@@ -107,8 +107,8 @@ object ClipKind {
 /**
  * A clip as stored locally. The wire fields are those of PROTOCOL §6.1; [groupId], [pinned], [receivedAt],
  * [sourceName], [sourcePlatform], [localOnly], [refused], [restoredAt], [renewed] and [keptHere] never leave the device ([pinned]
- * and [pinTs] travel as the pin state of §12.4, [folder] and [folderTs] as the folder of §14.3, [imageText] and [title] in
- * messages of their own, §13.4 and §14.4).
+ * and [pinTs] travel as the pin state of §12.4, [folder] and [folderTs] as the folder of §14.3, [keywords] and [keywordsTs] as the
+ * keywords of §15.2, [imageText], [title] and the picture of a link in messages of their own, §13.4, §14.4 and §15.3).
  */
 data class Clip(
     val id: String,
@@ -119,6 +119,7 @@ data class Clip(
     val mime: String? = null,
     val size: Long? = null,
     val sha: String? = null,
+    /** Pixels of an image, or here only of the picture of a link. */
     val w: Int? = null,
     val h: Int? = null,
     val groupId: String,
@@ -157,6 +158,14 @@ data class Clip(
     val folderTs: Long = 0,
     /** Title of the page behind a link (PROTOCOL §14.4). */
     val title: String? = null,
+    /** Words that the search finds it by (PROTOCOL §15.2), and the time of their last change, 0 when never changed. */
+    val keywords: List<String> = emptyList(),
+    val keywordsTs: Long = 0,
+    /**
+     * SHA-256 of the picture of the page behind a link (PROTOCOL §15.3), null until one is known. "": the page has none, which stays on
+     * this device.
+     */
+    val linkPicture: String? = null,
     /** When it came back from a backup (PROTOCOL §14.7), 0 when it did not. */
     val restoredAt: Long = 0,
     /** It got a new id then or later, so no deletion of it can be from before (PROTOCOL §14.7). */
@@ -174,7 +183,8 @@ data class Clip(
     val isSensitive: Boolean get() = sensitive != null && isText
     /** The text is one http(s) address (PROTOCOL §14.4). */
     val isLink: Boolean get() = isText && GroupRules.isLink(text.orEmpty())
-    /** Verification codes and sensitive text cannot be pinned (PROTOCOL §12.4). */
+    val hasLinkPicture: Boolean get() = !linkPicture.isNullOrEmpty()
+    /** Verification codes and sensitive text cannot be pinned (PROTOCOL §12.4), and so have neither folder nor keywords. */
     val pinnable: Boolean get() = !isCode && !isSensitive
     /** Whether the other devices may hear of it at all. */
     val shareable: Boolean get() = !localOnly && !keptHere

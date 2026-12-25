@@ -1,7 +1,5 @@
 package studio.ivlis.nearclip.core
 
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -39,54 +37,12 @@ import kotlin.test.assertTrue
 
 /** PROTOCOL §14.1 to §14.5 between in-process engines, and raw peers that send what no implementation should. */
 class GroupFeaturesTest : EngineTest() {
-    private val before17 = Msg.FEATURES - setOf("folder1", "title1", "rules1")
+    private val before17 = Msg.FEATURES - setOf("folder1", "title1", "rules1", "keyword1", "linkpic1")
     private val links = DeviceRule(kinds = setOf(RuleKind.LINK))
-
-    private fun json(value: Any?): JsonElement = when (value) {
-        null -> JsonNull
-        is JsonElement -> value
-        is Number -> JsonPrimitive(value)
-        is Boolean -> JsonPrimitive(value)
-        else -> JsonPrimitive(value.toString())
-    }
-
-    private fun item(vararg fields: Pair<String, Any?>) = JsonObject(fields.associate { (k, v) -> k to json(v) })
-
-    private fun message(type: String, items: List<JsonObject>) = buildJsonObject {
-        put("t", type)
-        putJsonArray("items") { items.forEach { add(it) } }
-    }
 
     private fun folder(id: String, name: Any?, ts: Any?) = message("folder", listOf(item("id" to id, "name" to name, "ts" to ts)))
 
-    /** A text clip as this peer would send it. */
-    private fun RawPeer.text(text: String, id: String = newId(), age: Long = 0, live: Boolean = true, more: JsonObjectBuilder.() -> Unit = {}) = buildJsonObject {
-        put("t", "clip")
-        put("live", live)
-        put("ageMs", age)
-        putJsonObject("clip") {
-            put("id", id)
-            put("ts", System.currentTimeMillis() - age)
-            put("src", this@text.id)
-            put("kind", "text")
-            put("text", text)
-            more()
-        }
-    }
-
-    private fun inventory(vararg entries: JsonObject) = buildJsonObject {
-        put("t", "inv")
-        putJsonArray("clips") { entries.forEach { add(it) } }
-        putJsonArray("dels") {}
-    }
-
-    private fun RawPeer.connected(): RawPeer = also { next("inv") }
-
-    private fun Node.copy(text: String): Clip = assertNotNull(engine.sendText(text).clip)
-
     private fun Node.folderOf(id: String) = stored(id)?.folder
-
-    private fun List<JsonObject>.items(type: String): List<JsonObject> = filter { it.str("t") == type }.flatMap { it.arr("items")?.objects().orEmpty() }
 
     private fun List<JsonObject>.texts(): List<String?> = filter { it.str("t") == "clip" }.map { it.obj("clip")?.str("text") }
 
@@ -241,7 +197,7 @@ class GroupFeaturesTest : EngineTest() {
             return a.clip(text).clip
         }
         assertEquals("A very long name" + "x".repeat(44), app("one") { put("app", " A\tvery\u202E long\nname" + "x".repeat(80)) }.app)
-        for ((n, bad) in listOf(json(7), json(""), json("\u200B"), json(null), item("name" to "Safari")).withIndex()) assertNull(app("bad $n") { put("app", bad) }.app)
+        for ((n, bad) in listOf(jsonOf(7), jsonOf(""), jsonOf("\u200B"), jsonOf(null), item("name" to "Safari")).withIndex()) assertNull(app("bad $n") { put("app", bad) }.app)
         assertNull(app("482915") { put("app", "Messages"); put("otp", true) }.app)
         assertNull(app("4242 4242 4242 4242") { put("app", "Safari"); put("sensitive", "card") }.app)
         val old = newId()
@@ -316,7 +272,7 @@ class GroupFeaturesTest : EngineTest() {
         val peer = RawPeer(a, Msg.FEATURES).connected()
         val watcher = RawPeer(a, Msg.FEATURES).connected()
         fun rule(ts: Any?, kinds: List<String>?, device: String = peer.id) =
-            message("rules", listOf(JsonObject(item("device" to device, "ts" to ts) + listOfNotNull(kinds?.let { "kinds" to kotlinx.serialization.json.JsonArray(it.map(::json)) }))))
+            message("rules", listOf(JsonObject(item("device" to device, "ts" to ts) + listOfNotNull(kinds?.let { "kinds" to kotlinx.serialization.json.JsonArray(it.map(::jsonOf)) }))))
         peer.send(rule(1000, listOf("link", "hologram")))
         a.until("rule") { a.engine.rule(peer.id) == links }
         assertEquals(mapOf(peer.id to links), a.engine.snapshot().rules)
@@ -405,8 +361,10 @@ class GroupFeaturesTest : EngineTest() {
         val link = a.copy("https://example.com/a")
         a.engine.setPinned(text.id, true)
         a.engine.setFolder(listOf(text.id, link.id), "Work")
+        a.engine.setKeywords(listOf(text.id), listOf("work"))
         a.engine.storeImageText("Invoice", image.id)
         a.engine.setTitle(link.id, "Example")
+        a.engine.setLinkPicture(link.id, byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()))
         assertNotNull(a.engine.saveSnippet("a snippet is a text"))
         assertNotNull(a.engine.saveSnippet("https://example.com/snippet"))
         val hand = assertNotNull(a.engine.sendText("by hand", recipient = peer.id, requestReceipt = true).clip)
@@ -414,7 +372,8 @@ class GroupFeaturesTest : EngineTest() {
         val seen = peer.drain()
         assertEquals(listOf("https://example.com/a", "https://example.com/snippet", "by hand", "https://example.com/a"), seen.texts())
         assertEquals(listOf(link.id), seen.items("folder").map { it.str("id") })
-        assertTrue(seen.none { it.str("t") in listOf("pin", "incoming", "imgtext") } && peer.chunks == 0, seen.toString())
+        assertTrue(seen.none { it.str("t") in listOf("pin", "keywords", "incoming", "imgtext") } && peer.chunks == 0, seen.toString())
+        assertTrue(seen.any { it.str("t") == "linkpic" && it.str("id") == link.id }, "its picture makes no image of a link")
         peer.close()
         a.until("offline") { peer.id !in a.engine.snapshot().online }
         val inv = RawPeer(a, Msg.FEATURES, app = "1.7.0", id = peer.id).next("inv")
@@ -463,7 +422,7 @@ class GroupFeaturesTest : EngineTest() {
             }
         })
         sender.sendChunk(image, 0, byteArrayOf(1, 2, 3))
-        sender.send(sender.text("by hand", hand) { put("receipt", true); putJsonArray("recipients") { add(json(a.id)) } })
+        sender.send(sender.text("by hand", hand) { put("receipt", true); putJsonArray("recipients") { add(jsonOf(a.id)) } })
         sender.send(sender.text("https://example.com"))
         a.clip("https://example.com")
         assertEquals(listOf("https://example.com", "by hand"), a.history().map { it.text })

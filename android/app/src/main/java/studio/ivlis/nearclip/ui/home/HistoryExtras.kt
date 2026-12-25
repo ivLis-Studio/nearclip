@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -21,7 +22,9 @@ import android.view.DragAndDropPermissions
 import android.view.View
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
@@ -32,10 +35,14 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,11 +51,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +69,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.withTranslation
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.Search
 import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.TextTools
 import studio.ivlis.nearclip.ui.components.Sym
@@ -67,13 +77,15 @@ import kotlin.math.min
 
 /** The masked title of a sensitive item (DESIGN §7.1); unknown kinds are generic. */
 @Composable
-fun sensitiveTitle(clip: Clip): String = when (clip.sensitive) {
-    SensitiveText.CARD -> SensitiveText.cardLast4(clip.text.orEmpty())?.let { stringResource(R.string.sensitive_card, it) }
-        ?: stringResource(R.string.sensitive_other)
-    SensitiveText.TOKEN -> stringResource(R.string.sensitive_token)
-    SensitiveText.PRIVATE_KEY -> stringResource(R.string.sensitive_private_key)
-    SensitiveText.RRN -> stringResource(R.string.sensitive_rrn)
-    else -> stringResource(R.string.sensitive_other)
+fun sensitiveTitle(clip: Clip): String = sensitiveTitle(clip, LocalResources.current)
+
+fun sensitiveTitle(clip: Clip, resources: Resources): String = when (clip.sensitive) {
+    SensitiveText.CARD -> SensitiveText.cardLast4(clip.text.orEmpty())?.let { resources.getString(R.string.sensitive_card, it) }
+        ?: resources.getString(R.string.sensitive_other)
+    SensitiveText.TOKEN -> resources.getString(R.string.sensitive_token)
+    SensitiveText.PRIVATE_KEY -> resources.getString(R.string.sensitive_private_key)
+    SensitiveText.RRN -> resources.getString(R.string.sensitive_rrn)
+    else -> resources.getString(R.string.sensitive_other)
 }
 
 /** "Deleted in 9 min" under a sensitive item (PROTOCOL §12.6: 10 minutes after its ordering time). */
@@ -86,15 +98,30 @@ fun sensitiveCountdown(clip: Clip, now: Long): String {
 }
 
 /**
- * The line of an image's text that has [query], shortened around it (DESIGN §8.6). Null when the text does not have it.
+ * A dialog to type in. It looks like Material's, but stands above the keyboard, where its buttons stay in reach. With large letters it fills
+ * what is left there. On a phone on its side that is hardly more than the field, so the title goes.
  */
-fun foundLine(text: String, query: String): String? {
-    val line = text.lineSequence().firstOrNull { it.contains(query, ignoreCase = true) } ?: return null
-    val at = line.indexOf(query, ignoreCase = true)
-    val from = line.offsetByCodePoints(at, -minOf(16, line.codePointCount(0, at)))
-    val end = at + query.length
-    val to = line.offsetByCodePoints(end, minOf(40, line.codePointCount(end, line.length)))
-    return (if (from > 0) "…" else "") + line.substring(from, to).trim() + (if (to < line.length) "…" else "")
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun EditorDialog(title: String, onDismiss: () -> Unit, buttons: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) = BasicAlertDialog(
+    onDismissRequest = onDismiss,
+    modifier = Modifier
+        .safeDrawingPadding()
+        .padding(vertical = 8.dp),
+    properties = DialogProperties(decorFitsSystemWindows = false),
+) {
+    BoxWithConstraints(propagateMinConstraints = true) {
+        val isLow = maxHeight < 240.dp
+        Surface(shape = AlertDialogDefaults.shape, color = AlertDialogDefaults.containerColor, contentColor = AlertDialogDefaults.textContentColor) {
+            Column(Modifier.padding(start = 24.dp, end = 24.dp, top = if (isLow) 12.dp else 24.dp, bottom = if (isLow) 4.dp else 24.dp)) {
+                if (!isLow) Text(title, Modifier.padding(bottom = 16.dp), color = AlertDialogDefaults.titleContentColor, style = MaterialTheme.typography.headlineSmall)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) { content() }
+                }
+                FlowRow(Modifier.align(Alignment.End).padding(top = if (isLow) 0.dp else 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+            }
+        }
+    }
 }
 
 /** The buttons of the snippet editor: a label, and the placeholder it types (DESIGN §8.5). */
@@ -103,13 +130,18 @@ private val PLACEHOLDERS = listOf(
     R.string.insert_weekday to TextTools.WEEKDAY, R.string.insert_clipboard to TextTools.CLIPBOARD,
 )
 
-/** "New snippet" / "Edit" (DESIGN §7.1, §8.5), and the folder it goes into (§9.5). */
+/** "New snippet" / "Edit" (DESIGN §7.1, §8.5), the folder it goes into (§9.5) and its keywords (§10.1). [snippet]: the one to edit. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SnippetEditor(initial: String?, initialFolder: String, folders: List<String>, onSave: (text: String, folder: String) -> Unit, onDismiss: () -> Unit) {
+fun SnippetEditor(snippet: Clip?, folders: List<String>, onSave: (text: String, folder: String, keywords: List<String>) -> Unit, onDismiss: () -> Unit) {
+    val initial = snippet?.text.orEmpty()
+    val initialFolder = snippet?.folder.orEmpty()
+    val initialKeywords = snippet?.keywords.orEmpty()
     // Editing starts with the cursor after the text.
-    var value by remember { mutableStateOf(TextFieldValue(initial ?: "", TextRange((initial ?: "").length))) }
+    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
     var folder by remember { mutableStateOf(initialFolder) }
+    var words by remember { mutableStateOf(initialKeywords.joinToString(", ")) }
+    val keywords = Search.cleanKeywords(splitKeywords(words))
     var choosing by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -122,57 +154,61 @@ fun SnippetEditor(initial: String?, initialFolder: String, folders: List<String>
         value = TextFieldValue(value.text.replaceRange(at, value.selection.max, token), TextRange(at + token.length))
         focus.requestFocus()
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        // Above the keyboard: with large letters it fills what is left there, and Save must stay in reach.
-        modifier = Modifier
-            .safeDrawingPadding()
-            .padding(vertical = 16.dp),
-        properties = DialogProperties(decorFitsSystemWindows = false),
-        title = { Text(stringResource(if (initial == null) R.string.new_snippet else R.string.action_edit)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    placeholder = { Text(stringResource(R.string.snippet_placeholder)) },
-                    minLines = 3,
-                    maxLines = 8,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focus),
-                )
-                Spacer(Modifier.height(16.dp))
-                Text(stringResource(R.string.insert_label), style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((label, placeholder) in PLACEHOLDERS) AssistChip(onClick = { insert(placeholder) }, label = { Text(stringResource(label)) })
-                }
-                Spacer(Modifier.height(8.dp))
-                val label = stringResource(R.string.folder_label)
-                val name = folder.ifEmpty { stringResource(R.string.folder_none) }
-                Text(label, style = MaterialTheme.typography.labelLarge)
-                Box {
-                    AssistChip(
-                        onClick = { choosing = true },
-                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = { Sym(if (folder.isEmpty()) R.drawable.ic_folder_off else R.drawable.ic_folder, null, Modifier.size(18.dp)) },
-                        trailingIcon = { Sym(R.drawable.ic_expand_more, null, Modifier.size(18.dp)) },
-                        modifier = Modifier.semantics { contentDescription = "$label, $name" },
-                    )
-                    // A new folder is not among the others before the snippet is saved.
-                    val all = if (folder.isEmpty() || folder in folders) folders else folders + folder
-                    ClipMenu(folderChoices(all, folder, onMove = { folder = it }, onNew = { naming = true }), expanded = choosing, onDismiss = { choosing = false })
-                }
-            }
-        },
-        confirmButton = {
+    EditorDialog(
+        stringResource(if (snippet == null) R.string.new_snippet else R.string.action_edit), onDismiss,
+        buttons = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             TextButton(
-                onClick = { onSave(value.text, folder) },
-                enabled = value.text.isNotBlank() && (value.text != initial || folder != initialFolder),
+                onClick = { onSave(value.text, folder, keywords) },
+                enabled = value.text.isNotBlank() && (value.text != initial || folder != initialFolder || keywords != initialKeywords),
             ) { Text(stringResource(R.string.save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { value = it },
+            placeholder = { Text(stringResource(R.string.snippet_placeholder)) },
+            minLines = 3,
+            maxLines = 8,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focus),
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(stringResource(R.string.insert_label), style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, placeholder) in PLACEHOLDERS) AssistChip(onClick = { insert(placeholder) }, label = { Text(stringResource(label)) })
+        }
+        Spacer(Modifier.height(8.dp))
+        val label = stringResource(R.string.folder_label)
+        val name = folder.ifEmpty { stringResource(R.string.folder_none) }
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        Box {
+            AssistChip(
+                onClick = { choosing = true },
+                label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Sym(if (folder.isEmpty()) R.drawable.ic_folder_off else R.drawable.ic_folder, null, Modifier.size(18.dp)) },
+                trailingIcon = { Sym(R.drawable.ic_expand_more, null, Modifier.size(18.dp)) },
+                modifier = Modifier.semantics { contentDescription = "$label, $name" },
+            )
+            // A new folder is not among the others before the snippet is saved.
+            val all = if (folder.isEmpty() || folder in folders) folders else folders + folder
+            ClipMenu(folderChoices(all, folder, onMove = { folder = it }, onNew = { naming = true }), expanded = choosing, onDismiss = { choosing = false })
+        }
+        Spacer(Modifier.height(8.dp))
+        val title = stringResource(R.string.keywords_title)
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = words,
+            onValueChange = { words = it },
+            placeholder = { Text(stringResource(R.string.keywords_commas)) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = title },
+        )
+    }
     if (naming) FolderNameDialog("", onName = { naming = false; folder = it }, onDismiss = { naming = false })
 }
 

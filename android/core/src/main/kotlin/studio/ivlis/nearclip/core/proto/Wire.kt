@@ -68,6 +68,9 @@ fun JsonObject.arr(key: String): JsonArray? = this[key] as? JsonArray
 
 fun JsonArray.objects(): List<JsonObject> = mapNotNull { it as? JsonObject }
 
+/** What is no string is left out. */
+fun JsonArray.strings(): List<String> = mapNotNull { e -> (e as? JsonPrimitive)?.takeIf { it.isString }?.content }
+
 fun JsonElement?.asObject(): JsonObject? = this as? JsonObject
 
 /** Lowercase canonical form of an id; returns null for anything that is not a 36-char UUID string. */

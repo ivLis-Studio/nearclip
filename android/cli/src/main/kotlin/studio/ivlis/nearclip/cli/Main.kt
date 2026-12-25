@@ -25,6 +25,7 @@ import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.RuleItem
 import studio.ivlis.nearclip.core.model.RuleKind
+import studio.ivlis.nearclip.core.model.Search
 import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.TextTools
 import studio.ivlis.nearclip.core.pairing.PairingUri
@@ -35,6 +36,7 @@ import studio.ivlis.nearclip.core.proto.int
 import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.str
+import studio.ivlis.nearclip.core.proto.strings
 import studio.ivlis.nearclip.core.store.FileStore
 import studio.ivlis.nearclip.core.tailnet.TailnetOptions
 import studio.ivlis.nearclip.core.tailnet.TailnetStatus
@@ -73,6 +75,8 @@ private fun emit(obj: JsonObject) {
 
 private fun log(s: String) = synchronized(err) { err.println(s) }
 
+private fun strings(list: List<String>) = JsonArray(list.map(::JsonPrimitive))
+
 /** [history]: the extra fields of a history entry (PROTOCOL §9, §12 to §14). */
 private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = false) = buildJsonObject {
     if (ev != null) put("ev", ev)
@@ -96,6 +100,8 @@ private fun clipJson(c: Clip, live: Boolean?, ev: String?, history: Boolean = fa
     c.replaces?.let { put("replaces", it) }
     if (c.folder.isNotEmpty()) put("folder", c.folder)
     c.title?.let { put("title", it) }
+    if (c.keywords.isNotEmpty()) put("keywords", strings(c.keywords))
+    if (c.hasLinkPicture) put("linkPicture", c.linkPicture)
     if (history) {
         c.refused?.let { put("refused", it) }
         c.imageText?.let { put("imageText", it) }
@@ -128,10 +134,11 @@ private fun textTool(o: JsonObject): JsonElement {
     }
 }
 
-/** A function of PROTOCOL §14.2 to §14.6 in the form of spec/group-rules.json and spec/link-titles.json. */
+/** A function of PROTOCOL §14.2 to §14.6 and §15 in the form of spec/group-rules.json, spec/link-titles.json and spec/search.json. */
 private fun vector(o: JsonObject): JsonElement {
     fun arg(name: String): String = requireNotNull(o.str(name)) { "vector needs $name" }
     fun number(name: String): Int = requireNotNull(o.int(name)) { "vector needs $name" }
+    fun list(name: String): List<String> = requireNotNull(o.arr(name)) { "vector needs $name" }.strings()
     fun rule(): DeviceRule? = GroupRules.cleanRule(requireNotNull(o.obj("rule")) { "vector needs rule" })
     return when (val fn = o.str("fn")) {
         "folder_name" -> JsonPrimitive(GroupRules.folderName(arg("text")))
@@ -145,6 +152,12 @@ private fun vector(o: JsonObject): JsonElement {
         "reception" -> JsonPrimitive(GroupRules.reception(requireNotNull(o.long("size")), o.bool("metered") == true, o.long("wifi"), o.long("mobile")).wire)
         "older" -> JsonPrimitive(GroupRules.isOlder(o.str("app"), arg("than")))
         "page_title" -> JsonPrimitive(LinkTitles.pageTitle(Base64.getDecoder().decode(arg("body")), arg("type")))
+        "page_picture" -> JsonPrimitive(LinkTitles.pagePicture(Base64.getDecoder().decode(arg("body")), arg("type"), arg("page")))
+        "picture_address" -> JsonPrimitive(LinkTitles.pictureAddress(arg("text"), arg("page")))
+        "legible" -> JsonPrimitive(LinkTitles.legible(arg("text")))
+        "clean_keywords" -> strings(Search.cleanKeywords(list("words")))
+        "find" -> JsonPrimitive(Search.find(arg("word"), arg("text")))
+        "rank" -> JsonPrimitive(Search.rank(arg("query"), list("keywords"), list("fields")))
         else -> throw IllegalArgumentException("unknown function $fn")
     }
 }
@@ -253,7 +266,7 @@ fun main(args: Array<String>) {
         TailnetOptions(d, controlUrl = tailnetControl, logPath = File(d, "tailnet.log").absolutePath, testMode = tailnetControl != null)
     }
     val engine = try {
-        NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.7.0", port = port,
+        NearclipEngine(FileStore(dir), EngineConfig(platform = Platform.CLI, defaultName = name, appVersion = "1.8.0", port = port,
             tailnet = tailnet, repairGraceMs = 0, localTime = LocalClock::at))
     } catch (e: Exception) {
         log("init failed: ${e}")
@@ -306,6 +319,8 @@ fun main(args: Array<String>) {
             is EngineEvent.ImageTextStored -> emit(buildJsonObject { put("ev", "image_text"); put("id", ev.id); put("text", ev.text) })
             is EngineEvent.FolderChanged -> emit(buildJsonObject { put("ev", "folder"); put("id", ev.id); put("name", ev.name) })
             is EngineEvent.TitleStored -> emit(buildJsonObject { put("ev", "title"); put("id", ev.id); put("title", ev.title) })
+            is EngineEvent.KeywordsChanged -> emit(buildJsonObject { put("ev", "keywords"); put("id", ev.id); put("words", strings(ev.words)) })
+            is EngineEvent.LinkPictureStored -> emit(buildJsonObject { put("ev", "link_picture"); put("id", ev.id); put("sha", ev.sha) })
             is EngineEvent.RulesChanged -> emit(rulesJson(ev.rules))
             is EngineEvent.TooLarge -> emit(buildJsonObject { put("ev", "error"); put("msg", "too large: ${ev.kind}") })
             is EngineEvent.TailnetChanged -> {
@@ -484,6 +499,13 @@ fun main(args: Array<String>) {
                     val title = o.str("title")
                     if (id == null || title == null) emit(buildJsonObject { put("ev", "error"); put("msg", "title needs id and title") })
                     else engine.setTitle(id, title)
+                }
+                "keywords" -> engine.setKeywords(o.arr("ids")?.strings().orEmpty(), o.arr("words")?.strings().orEmpty())
+                "link_picture" -> {
+                    val id = o.str("id")
+                    val data = o.str("data")
+                    if (id == null || data == null) emit(buildJsonObject { put("ev", "error"); put("msg", "link_picture needs id and data") })
+                    else engine.setLinkPicture(id, Base64.getDecoder().decode(data))
                 }
                 "rule" -> {
                     val device = o.str("device")

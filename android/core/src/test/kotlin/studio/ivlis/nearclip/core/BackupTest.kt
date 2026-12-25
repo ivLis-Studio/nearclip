@@ -2,8 +2,10 @@ package studio.ivlis.nearclip.core
 
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import studio.ivlis.nearclip.core.crypto.B64u
 import studio.ivlis.nearclip.core.crypto.Crypto
@@ -34,6 +36,7 @@ import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
+import studio.ivlis.nearclip.core.proto.strings
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -66,8 +69,6 @@ class BackupTest : EngineTest() {
 
     private fun Node.restore(bytes: ByteArray, password: String = this@BackupTest.password): RestoreResult =
         engine.restoreBackup(Backup.read(password) { bytes.inputStream() })
-
-    private fun Node.copy(text: String): Clip = assertNotNull(engine.sendText(text).clip)
 
     private fun Node.image(seed: Int, size: Int = 3_000): Clip = assertNotNull(engine.sendImage(Random(seed).nextBytes(size), "image/png").clip)
 
@@ -215,9 +216,12 @@ class BackupTest : EngineTest() {
                 put("title", "Not a link"); put("imageText", "Not an image"); put("srcName", "x".repeat(500)); put("srcPlatform", "y".repeat(500))
                 putJsonObject("pin") { put("pinned", true); put("ts", huge) }
                 putJsonObject("folder") { put("name", "A\n\u202Efolder" + "z".repeat(99)); put("ts", 9) }
+                putJsonObject("keywords") { putJsonArray("words") { add("#a\nword"); add(7); repeat(9) { add("$it") } }; put("ts", 9) }
             }, clip = { put("app", "  Safari\n"); put("html", "x".repeat(Clip.MAX_FORMAT_BYTES + 1)); put("receipt", true) }),
             text(future, "https://example.com", more = { put("at", Long.MAX_VALUE); put("title", " A\ttitle ") }),
-            text(unpinned, "a folder without a time", more = { put("at", -5); putJsonObject("folder") { put("name", "None") } }),
+            text(unpinned, "a folder and keywords without a time", more = {
+                put("at", -5); putJsonObject("folder") { put("name", "None") }; putJsonObject("keywords") { putJsonArray("words") { add("none") } }
+            }),
             text(hologram, clip = { put("kind", "hologram") }), text(long, "x".repeat(Clip.MAX_TEXT_BYTES + 1)), text("nonsense"),
             text(text = "482915", clip = { put("otp", true) }), text(text = "4242 4242 4242 4242", clip = { put("sensitive", "card") }),
             end(8),
@@ -227,10 +231,11 @@ class BackupTest : EngineTest() {
         assertEquals(listOf(null, null, null, "Safari"), listOf(p.title, p.imageText, p.html, p.app))
         assertTrue(p.pinned && p.pinTs == 1L && !p.receipt && p.sourceName?.length == 64 && p.sourcePlatform?.length == 16)
         assertEquals("A folder" + "z".repeat(32) to 9L, p.folder to p.folderTs)
+        assertEquals(listOf("a word", "0", "1", "2", "3", "4", "5", "6") to 9L, p.keywords to p.keywordsTs)
         val f = assertNotNull(a.stored(future))
         assertTrue(f.orderingTs <= System.currentTimeMillis())
         assertEquals("A title", f.title)
-        assertEquals(Triple(0L, "", 0L), a.stored(unpinned)?.let { Triple(it.orderingTs, it.folder, it.folderTs) })
+        assertEquals(listOf(0L, "", 0L, emptyList<String>(), 0L), a.stored(unpinned)?.let { listOf(it.orderingTs, it.folder, it.folderTs, it.keywords, it.keywordsTs) })
     }
 
     @Test
@@ -265,11 +270,13 @@ class BackupTest : EngineTest() {
         pairQr(a, b)
         val link = assertNotNull(a.engine.sendText("https://example.com/a", app = "Safari").clip)
         a.engine.setTitle(link.id, "Example")
+        a.engine.setLinkPicture(link.id, byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()))
         val rich = assertNotNull(a.engine.sendText("rich", html = "<b>rich</b>", rtf = B64u.encode("{\\rtf1 rich}".utf8)).clip)
         val image = a.image(1, 2 * Plain.CHUNK_SIZE + 7)
         a.engine.storeImageText("Invoice", image.id)
         val snippet = assertNotNull(a.engine.saveSnippet("Baker Street").clip)
         a.engine.setFolder(listOf(snippet.id), "Addresses")
+        a.engine.setKeywords(listOf(snippet.id), listOf("home"))
         val hand = assertNotNull(a.engine.sendText("by hand", recipient = b.id, requestReceipt = true).clip)
         a.engine.sendText("482915", otp = true)
         a.engine.sendText("4242 4242 4242 4242", detectSensitive = true)
@@ -312,6 +319,8 @@ class BackupTest : EngineTest() {
         assertTrue(entries.values.none { e -> assertNotNull(e.obj("clip")).keys.any { it in listOf("historyFor", "recipients", "receipt") } })
         assertEquals(setOf("t", "clip", "at", "srcName", "srcPlatform"), entries[rich.id]?.keys, "nothing without a value")
         assertEquals("Example" to "Safari", entries[link.id]?.let { it.str("title") to it.obj("clip")?.str("app") })
+        assertEquals(setOf("t", "clip", "at", "title", "srcName", "srcPlatform"), entries[link.id]?.keys, "the picture of a link is in no backup")
+        assertEquals(listOf("home") to a.stored(snippet.id)?.keywordsTs, entries[snippet.id]?.obj("keywords")?.let { it.arr("words")?.strings() to it.long("ts") })
         val chunks = records.filter { it[0] == Plain.TYPE_CHUNK }
         assertEquals(3, chunks.size)
         assertEquals(image.id, Wire.parseObject(records[records.indexOf(chunks[0]) - 1], 1).obj("clip")?.str("id"), "the chunks come right after their image")
@@ -382,6 +391,22 @@ class BackupTest : EngineTest() {
     }
 
     @Test
+    fun whatIsHereGetsKeywordsOnlyWhenItNeverHadAny() {
+        val a = Node("Old Mac")
+        for (text in listOf("never had any", "had some once", "not pinned")) a.engine.setKeywords(listOf(a.copy(text).id), listOf("from the backup"))
+        a.engine.setPinned(a.history().first { it.text == "not pinned" }.id, false)
+        val b = Node("New Mac")
+        val (never, once, unpinned) = listOf("never had any", "had some once", "not pinned").map { b.copy(it).id }
+        b.engine.setPinned(never, true)
+        b.engine.setKeywords(listOf(once), listOf("a word"))
+        b.engine.setKeywords(listOf(once), emptyList())
+        val peer = RawPeer(b, Msg.FEATURES).connected()
+        assertEquals(RestoreResult(0, 3, 0), b.restore(a.backUp()))
+        assertEquals(listOf(listOf("from the backup"), emptyList(), emptyList()), listOf(never, once, unpinned).map { b.stored(it)?.keywords })
+        assertEquals(listOf(never), peer.drain().items("keywords").map { it.str("id") })
+    }
+
+    @Test
     fun anItemThatWasDeletedComesBackAsANewOne() {
         val a = Node("Mac")
         val peer = RawPeer(a, Msg.FEATURES)
@@ -443,6 +468,27 @@ class BackupTest : EngineTest() {
         b.until("and one from here") { b.history().isEmpty() }
     }
 
+    /** The picture of a link is in no backup, but one can come from another device before the link gets its new id. */
+    @Test
+    fun aLinkTakesItsPictureAlongToItsNewId() {
+        val a = Node("Old Mac")
+        val link = a.copy("https://example.com/a")
+        val picture = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()) + Random(1).nextBytes(500)
+        a.engine.setPinned(link.id, true)
+        a.engine.setLinkPicture(link.id, picture)
+        val b = Node("New Mac")
+        b.restore(a.backUp())
+        assertNull(assertNotNull(b.stored(link.id)).linkPicture)
+        b.engine.setLinkPicture(link.id, picture)
+        val peer = RawPeer(b, Msg.FEATURES).connected()
+        peer.send(message("del", listOf(item("id" to link.id, "ts" to System.currentTimeMillis() - 60_000))))
+        b.until("deleted under the old id") { b.stored(link.id) == null }
+        val back = b.history().single()
+        assertContentEquals(picture, b.engine.linkPicture(back))
+        assertEquals(listOf("${back.id}.link"), File(b.dir, "blobs").list().orEmpty().toList())
+        assertEquals(back.id, peer.next("linkpic").str("id"))
+    }
+
     @Test
     fun restoredHistoryStaysHereUntilItIsPinned() {
         val a = Node("Old Mac")
@@ -479,8 +525,8 @@ class BackupTest : EngineTest() {
     fun pinnedItemsReachTheOtherDevicesLikeSnippets() {
         val a = Node("Old Mac")
         val pinned = a.copy("Baker Street")
-        a.engine.setPinned(pinned.id, true)
         a.engine.setFolder(listOf(pinned.id), "Addresses")
+        a.engine.setKeywords(listOf(pinned.id), listOf("home"))
         a.copy("plain")
         val bytes = a.backUp()
         val b = Node("New Mac")
@@ -495,6 +541,7 @@ class BackupTest : EngineTest() {
         val got = c.clip("Baker Street")
         assertFalse(got.live || got.apply)
         assertEquals(Triple(true, a.stored(pinned.id)?.pinTs, "Addresses"), Triple(got.clip.pinned, got.clip.pinTs, got.clip.folder))
+        assertEquals(listOf("home") to a.stored(pinned.id)?.keywordsTs, got.clip.keywords to got.clip.keywordsTs)
         assertEquals(order, b.engine.clipboardOrder(), "restoring is no clipboard action")
         b.engine.sendText("after it")
         c.clip("after it")

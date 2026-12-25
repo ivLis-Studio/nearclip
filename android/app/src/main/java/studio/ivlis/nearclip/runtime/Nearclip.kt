@@ -240,7 +240,9 @@ class Nearclip private constructor(val app: Application) {
         textReader = ImageReader(app, engine, scope, settleMs = 8_000, isUnread = { c, snap -> c.imageText == null && c.groupId == snap.groupId }, read = ::readText)
         qrCodes = QrCodes(store)
         qrReader = ImageReader(app, engine, scope, settleMs = 1_000, isUnread = { c, _ -> qrCodes.isUnread(c) }) { qrCodes.read(it, engine.blobFile(it)) }
-        titleReader = LinkTitleReader(engine, PageReader({ app.resources.configuration.locales.let { all -> List(all.size()) { all[it] } } }), scope) { settings.value.linkTitles }
+        titleReader = LinkTitleReader(
+            engine, PageReader({ app.resources.configuration.locales.let { all -> List(all.size()) { all[it] } } }), scope, reduce = ImageTools::reducedForLink,
+        ) { settings.value.linkPreviews }
         sweeper = ClipboardSweeper(clipboard, capture, settings, scope, onCleared = ::onClipboardCleared)
         sweeper.look()
         receivedFiles = ReceivedFiles(app, engine, settings, scope)
@@ -1071,13 +1073,17 @@ class Nearclip private constructor(val app: Application) {
 
     // ---------------------------------------------------------------- 1.4 history (DESIGN §7.1)
 
-    /** Saves a snippet in a folder, "" for none (PROTOCOL §12.4, §14.3); editing one saves the new text and deletes the old one everywhere. */
-    suspend fun saveSnippet(text: String, editing: String? = null, folder: String = ""): Boolean = withContext(Dispatchers.IO) {
+    /**
+     * Saves a snippet in a folder, "" for none, and with its keywords (PROTOCOL §12.4, §14.3, §15.2); editing one saves the new text and
+     * deletes the old one everywhere.
+     */
+    suspend fun saveSnippet(text: String, editing: String? = null, folder: String = "", keywords: List<String> = emptyList()): Boolean = withContext(Dispatchers.IO) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return@withContext false
         engine.start()
         val saved = (if (editing != null) engine.editSnippet(editing, trimmed) else engine.saveSnippet(trimmed)).clip
         if (saved != null && saved.folder != folder) putInFolder(listOf(saved.id), folder)
+        if (saved != null && saved.keywords != keywords) engine.setKeywords(listOf(saved.id), keywords)
         saved != null
     }
 

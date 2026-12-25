@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +52,8 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -67,6 +71,10 @@ import studio.ivlis.nearclip.runtime.ImageTools
 import studio.ivlis.nearclip.ui.ClipLook
 import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.components.Sym
+import studio.ivlis.nearclip.ui.home.KeywordTag
+import studio.ivlis.nearclip.ui.home.PagePicture
+import studio.ivlis.nearclip.ui.home.PagePictureTile
+import studio.ivlis.nearclip.ui.home.keywordsLabel
 import studio.ivlis.nearclip.ui.home.linkHost
 import studio.ivlis.nearclip.ui.home.rememberNow
 import studio.ivlis.nearclip.ui.home.sensitiveCountdown
@@ -89,11 +97,11 @@ class LargeViewActions(
 
 /**
  * One item of the history on the whole screen (DESIGN §9.3): text to select from, or a picture to zoom into, with where it comes from
- * above and what can be done with it below.
+ * above and what can be done with it below. [pagePicture]: of the page behind a link (§10.3).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LargeView(clip: Clip, sourceName: String, picture: File?, qrCode: String?, actions: LargeViewActions, onBack: () -> Unit) {
+fun LargeView(clip: Clip, sourceName: String, picture: File?, pagePicture: PagePicture?, qrCode: String?, actions: LargeViewActions, onBack: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -150,6 +158,7 @@ fun LargeView(clip: Clip, sourceName: String, picture: File?, qrCode: String?, a
             Actions(
                 info = status ?: if (masked) null else infoOf(clip, picture),
                 isStatus = status != null,
+                keywords = clip.keywords,
             ) {
                 Button(onClick = { if (done(actions.copy())) copied = true }, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
                     ActionLabel(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy, if (copied) copiedLabel else stringResource(R.string.action_copy))
@@ -180,13 +189,13 @@ fun LargeView(clip: Clip, sourceName: String, picture: File?, qrCode: String?, a
                     .padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())
                     .background(MaterialTheme.colorScheme.surfaceDim),
             )
-            else -> LargeText(clip, onCopy = { if (done(actions.copyPart(it))) status = copiedLabel }, Modifier.padding(padding))
+            else -> LargeText(clip, pagePicture, onCopy = { if (done(actions.copyPart(it))) status = copiedLabel }, Modifier.padding(padding))
         }
     }
 }
 
 @Composable
-private fun LargeText(clip: Clip, onCopy: (String) -> Unit, modifier: Modifier) {
+private fun LargeText(clip: Clip, pagePicture: PagePicture?, onCopy: (String) -> Unit, modifier: Modifier) {
     val text = clip.text.orEmpty()
     val look = remember(clip.id) { ClipLook.of(clip) }
     // The shorter a text, the larger its letters: a number can be read out from across the table.
@@ -195,7 +204,9 @@ private fun LargeText(clip: Clip, onCopy: (String) -> Unit, modifier: Modifier) 
         text.length > 24 -> MaterialTheme.typography.headlineSmall
         else -> MaterialTheme.typography.displaySmall
     }
-    Column(modifier.fillMaxSize()) {
+    // An address is short. It scrolls along with what is known of its page, so that a phone on its side has room for all of it.
+    val hasPage = clip.title != null || pagePicture != null
+    Column(modifier.fillMaxSize().then(if (hasPage) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
         if (look is ClipLook.ColorCode) {
             Box(
                 Modifier
@@ -207,14 +218,29 @@ private fun LargeText(clip: Clip, onCopy: (String) -> Unit, modifier: Modifier) 
                     .background(look.color),
             )
         }
+        if (pagePicture != null) LargePagePicture(pagePicture)
         clip.title?.let { title ->
             Text(title, Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp), style = MaterialTheme.typography.titleLarge)
         }
         SelectableText(
-            text, style, onCopy, Modifier.weight(1f).fillMaxWidth(), padding = 20.dp,
+            text, style, onCopy, (if (hasPage) Modifier else Modifier.weight(1f)).fillMaxWidth(), padding = 20.dp,
             accents = remember(clip.id) { if (clip.snippet) TextTools.placeholders(text) else emptyList() },
         )
     }
+}
+
+/** Not larger than it is, and with room for the title and the address below it. */
+@Composable
+private fun LargePagePicture(picture: PagePicture) {
+    val window = LocalWindowInfo.current.containerSize
+    val most = with(LocalDensity.current) { window.height.toDp() } * 0.35f
+    PagePictureTile(
+        picture, window.width, RoundedCornerShape(16.dp),
+        Modifier
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp)
+            .sizeIn(maxWidth = picture.width.dp, maxHeight = minOf(picture.height.dp, most))
+            .aspectRatio(picture.width.toFloat() / picture.height),
+    )
 }
 
 @Composable
@@ -263,10 +289,10 @@ internal fun countsOf(text: String): Pair<Int, Int> {
     return characters to text.trimEnd('\n', '\r').lineSequence().count()
 }
 
-/** What can be done with the item, under a line about it that also says what became of the last action. */
+/** What can be done with the item, under its keywords and a line about it that also says what became of the last action. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Actions(info: String?, isStatus: Boolean, buttons: @Composable () -> Unit) {
+private fun Actions(info: String?, isStatus: Boolean, keywords: List<String>, buttons: @Composable () -> Unit) {
     val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     // A phone on its side has room next to the buttons, and none to spare above them.
     val isLow = height < 480.dp
@@ -280,6 +306,17 @@ private fun Actions(info: String?, isStatus: Boolean, buttons: @Composable () ->
                 .windowInsetsPadding(BottomAppBarDefaults.windowInsets)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
+            if (keywords.isNotEmpty()) {
+                val label = keywordsLabel(keywords)
+                FlowRow(
+                    Modifier
+                        .padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
+                        .clearAndSetSemantics { contentDescription = label },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    for (word in keywords) KeywordTag(word, Modifier.alignByBaseline(), style = MaterialTheme.typography.labelLarge)
+                }
+            }
             if (info != null && !isLow) Info(info, isStatus, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Build
+import android.util.Base64
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,12 +17,14 @@ import com.google.zxing.qrcode.encoder.Encoder
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
+import studio.ivlis.nearclip.core.model.LinkPicture
 import studio.ivlis.nearclip.core.store.FileStore
 import studio.ivlis.nearclip.runtime.ImageTools
 import studio.ivlis.nearclip.runtime.QrCodes
@@ -29,9 +33,11 @@ import studio.ivlis.nearclip.ui.view.Picture
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.Random
+import java.util.zip.CRC32
 import kotlin.math.abs
 
-/** Pictures as Android decodes them: photos that lie on their side, parts of large ones (DESIGN §9.3) and QR codes (§9.8). */
+/** Pictures as Android decodes them: photos that lie on their side, parts of large ones (DESIGN §9.3), QR codes (§9.8) and pictures of links (§10.3). */
 @RunWith(AndroidJUnit4::class)
 class PicturesOnDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -134,6 +140,70 @@ class PicturesOnDeviceTest {
         ImageTools.thumbnail(cut, 100)
     }
 
+    // ---- pictures of links (PROTOCOL §15.3) ----
+
+    private fun file(b: Bitmap, format: Bitmap.CompressFormat) = ByteArrayOutputStream().also { b.compress(format, 90, it) }.toByteArray()
+
+    /** What is kept of the picture a page has, after looking whether other devices take it. */
+    private fun kept(file: ByteArray): Bitmap {
+        val jpeg = checkNotNull(ImageTools.reducedForLink(file)) { "not a picture" }
+        assertTrue("${jpeg.size} bytes", LinkPicture.isValid(jpeg) && jpeg.size <= 80_000)
+        assertFalse("metadata", "Exif" in String(jpeg, Charsets.ISO_8859_1))
+        return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size).also { assertEquals(it.width to it.height, LinkPicture.size(jpeg)) }
+    }
+
+    @Test
+    fun thePictureOfAPageIsKeptSmall() {
+        for (format in listOf(Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.JPEG, @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP)) {
+            val large = kept(file(seen(2400, 1260), format))
+            assertEquals(640 to 336, large.width to large.height)
+            assertSeen("$format", large)
+        }
+        assertEquals("a small one keeps its size", 200 to 100, kept(file(seen(200, 100), Bitmap.CompressFormat.PNG)).let { it.width to it.height })
+        for (orientation in 1..8) assertSeen("photo $orientation", kept(photo(orientation).readBytes()).also { assertEquals(320 to 480, it.width to it.height) })
+        // Nothing is harder to make small than noise.
+        val noise = Random(1).let { random -> Bitmap.createBitmap(IntArray(1200 * 1200) { random.nextInt() or (0xFF shl 24) }, 1200, 1200, Bitmap.Config.ARGB_8888) }
+        assertTrue(kept(file(noise, Bitmap.CompressFormat.PNG)).width in 200..640)
+        // Logos are often transparent.
+        val logo = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).also { Canvas(it).drawRect(100f, 100f, 200f, 200f, Paint().apply { color = Color.BLUE }) }
+        val onWhite = kept(file(logo, Bitmap.CompressFormat.PNG))
+        assertColor("around the logo", Color.WHITE, onWhite.getPixel(20, 20))
+        assertColor("the logo", Color.BLUE, onWhite.getPixel(150, 150))
+        assertColor("the first frame", Color.RED, kept(Base64.decode(MOVING, Base64.DEFAULT)).getPixel(48, 32))
+    }
+
+    @Test
+    fun whatIsNoUsefulPictureIsNotKept() {
+        val png = file(seen(640, 336), Bitmap.CompressFormat.PNG)
+        assertNull(ImageTools.reducedForLink(ByteArray(0)))
+        assertNull(ImageTools.reducedForLink("<html>Not found</html>".toByteArray()))
+        assertNull("a dot for counting visitors", ImageTools.reducedForLink(file(seen(1, 1), Bitmap.CompressFormat.PNG)))
+        assertNull("a line", ImageTools.reducedForLink(file(seen(640, 63), Bitmap.CompressFormat.PNG)))
+        // A little file that says it has 60 megapixels.
+        val huge = png.copyOf()
+        ByteBuffer.wrap(huge).putInt(16, 10_000).putInt(20, 6_000).putInt(29, CRC32().apply { update(huge, 12, 17) }.value.toInt())
+        assertEquals(10_000, BitmapFactory.Options().apply { inJustDecodeBounds = true; BitmapFactory.decodeByteArray(huge, 0, huge.size, this) }.outWidth)
+        assertNull("huge", ImageTools.reducedForLink(huge))
+        if (Build.VERSION.SDK_INT >= 28) for (whole in listOf(png, file(seen(640, 336), Bitmap.CompressFormat.JPEG))) assertNull("cut off", ImageTools.reducedForLink(whole.copyOf(whole.size / 2)))
+    }
+
+    /** Any device of the group can send a picture, and what it says about itself may be a lie. */
+    @Test
+    fun picturesFromOtherDevicesDoNoHarm() {
+        val jpeg = file(seen(640, 336), Bitmap.CompressFormat.JPEG)
+        fun shown(name: String, file: ByteArray?) = ImageTools.linkPicture("$name-test", 200) { file }
+        assertSeen("shown", shown("good", jpeg)!!)
+        assertSeen("known", shown("good", null)!!)
+        val header = (2 until jpeg.size).first { jpeg[it] == 0xFF.toByte() && jpeg[it + 1].toInt() and 0xFF in 0xC0..0xC2 }
+        val huge = jpeg.copyOf().also { file -> for (i in 5..8) file[header + i] = 0xEA.toByte() }
+        assertEquals(0xEAEA to 0xEAEA, LinkPicture.size(huge))
+        assertNull(shown("huge", huge))
+        assertNull(shown("broken", jpeg.copyOf(3) + ByteArray(1_000) { 7 }))
+        assertNull(shown("gone", null))
+        // Whatever Android makes of half a picture, it does not crash.
+        shown("cut", jpeg.copyOf(jpeg.size / 2))
+    }
+
     // ---- QR codes ----
 
     private fun code(text: String, ink: Int, paper: Int, module: Int = 6): Bitmap {
@@ -179,5 +249,13 @@ class PicturesOnDeviceTest {
         codes.read(clip("three"), File(folder, "missing.png"))
         assertTrue(codes.isUnread(clip("three")))
         assertEquals(200, BitmapFactory.decodeFile(plain.path).width)
+    }
+
+    private companion object {
+        /** A GIF of two frames, the first one red and the second one blue. */
+        const val MOVING = "R0lGODlhYABAAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAYABAAAAIgAABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTql" +
+            "zJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtKnTp1CjSp1KtarVq1izat3KtavXr2DDih1LtqzZs2jTql3Ltq3bkwEBACH5BAEKAAEALAAAAABgAEAAgQAA/wAAAAAAAAAAAAiA" +
+            "AAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMmypcuXMGPKnEmzps2bOHPq3Mmzp8+fQIMKHUq0qNGjSJMqXcq0qdOnUKNKnUq1qtWrWLNq3cq1q9evYMOKHU" +
+            "u2rNmzaNOqXcu2rduTAQEAOw=="
     }
 }

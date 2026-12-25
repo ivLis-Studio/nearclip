@@ -64,7 +64,7 @@ internal class BlobAssembly(val clip: Clip, val live: Boolean, private val newFi
  * An established member session (PROTOCOL §4, §6) with one reader and one writer thread.
  * JSON messages are handed to the engine thread synchronously, which keeps ordering intact and lets the
  * engine tell the reader which image transfers to expect. The writer always prefers JSON messages over
- * blob chunks, so pings and small messages interleave with large transfers.
+ * blob chunks, so pings and small messages interleave with large transfers. The pictures of links come last.
  */
 internal class MemberSession(
     private val engine: NearclipEngine,
@@ -115,6 +115,9 @@ internal class MemberSession(
     var supportsFolders = false
     var supportsTitles = false
     var supportsRules = false
+    /** PROTOCOL §15.1: keyword1, linkpic1. */
+    var supportsKeywords = false
+    var supportsLinkPictures = false
     /** The battery level sent last on this session, and when (PROTOCOL §13.3). */
     var batterySent: Battery? = null
     var batterySentAt = 0L
@@ -128,6 +131,8 @@ internal class MemberSession(
     private val wake = lock.newCondition()
     private val control = ArrayDeque<Out>()
     private val blobs = ArrayDeque<BlobJob>()
+    /** The pictures of links that wait, by clip id. */
+    private val pictures = LinkedHashMap<String, () -> JsonObject?>()
     /** The image whose chunks are being written. */
     private var sending: String? = null
     private var byeQueued = false
@@ -161,6 +166,18 @@ internal class MemberSession(
             val ahead = atOnce && sending != clipId
             if (ahead) control.addLast(Out(Plain.json(message()), final = false))
             blobs.addLast(BlobJob(clipId, size, file, message.takeUnless { ahead }))
+            wake.signalAll()
+        }
+    }
+
+    /**
+     * Queues the picture of a link behind everything else (PROTOCOL §15.3). Its [message] is made when its turn comes, because an inventory
+     * can ask for hundreds of them, and is null when the picture is gone by then.
+     */
+    fun sendPicture(clipId: String, message: () -> JsonObject?) {
+        lock.withLock {
+            if (closed || byeQueued) return
+            pictures[clipId] = message
             wake.signalAll()
         }
     }
@@ -236,12 +253,16 @@ internal class MemberSession(
             while (true) {
                 var item: Out? = null
                 var job: BlobJob? = null
+                var picture: (() -> JsonObject?)? = null
                 lock.withLock {
                     if (cursor == null) sending = null
-                    while (!closed && control.isEmpty() && cursor == null && blobs.isEmpty()) wake.await()
+                    while (!closed && control.isEmpty() && cursor == null && blobs.isEmpty() && pictures.isEmpty()) wake.await()
                     if (closed) return
                     item = control.pollFirst()
-                    if (item == null && cursor == null) job = blobs.pollFirst()?.also { sending = it.clipId }
+                    if (item == null && cursor == null) {
+                        job = blobs.pollFirst()?.also { sending = it.clipId }
+                        if (job == null) picture = pictures.keys.firstOrNull()?.let(pictures::remove)
+                    }
                 }
                 val out = item
                 val nextJob = job
@@ -259,6 +280,8 @@ internal class MemberSession(
                         cursor = null
                         engine.onBlobSent(this, cur.job.clipId)
                     }
+                } else {
+                    picture?.invoke()?.let { writePlain(Plain.json(it)) }
                 }
             }
         } catch (_: Exception) {

@@ -109,10 +109,12 @@ fun ClipRow(
     revealed: Boolean = false,
     /** Inline feedback in place of the caption ("Reading text…", "Copied 3 lines"). */
     status: String? = null,
-    /** The line of an image's text that history search found, in place of its size (DESIGN §8.6). */
-    found: String? = null,
+    /** Why it is among the results of a search. The line of an image's text takes the place of its size (DESIGN §8.6, §10.1). */
+    hit: Hit? = null,
     /** Its folder, shown while searching, where the folders do not (DESIGN §9.5). */
     folder: String? = null,
+    /** The picture of the page behind a link, in place of the link sign (DESIGN §10.3). */
+    pagePicture: PagePicture? = null,
     /** While several items are selected (DESIGN §8.2) a tap selects; [onSelect] is null for items that cannot be. */
     selecting: Boolean = false,
     selected: Boolean = false,
@@ -143,7 +145,7 @@ fun ClipRow(
     val copyLabel = stringResource(R.string.action_copy)
     val moreLabel = stringResource(R.string.more_actions)
     val countdown = if (clip.isSensitive) sensitiveCountdown(clip, now) else null
-    val foundText = found?.let { stringResource(R.string.found_in_image, it) }
+    val foundText = hit?.line?.let { stringResource(R.string.found_in_image, it) }
     val summary = when {
         masked -> maskedTitle ?: ""
         // Nobody wants to hear a whole address after what the page is called.
@@ -159,7 +161,8 @@ fun ClipRow(
         look is ClipLook.Image -> stringResource(R.string.a11y_image_clip, origin, relative)
         else -> stringResource(R.string.a11y_clip, summary, origin, relative)
     } + (foundText?.let { ", $it" } ?: "") + (if (clip.pinned) ", " + stringResource(R.string.a11y_pinned) else "") +
-        (countdown?.let { ", $it" } ?: "") + (if (clip.snippet) ", " + stringResource(R.string.snippet_tag) else "") + (folder?.let { ", $it" } ?: "")
+        (countdown?.let { ", $it" } ?: "") + (if (clip.snippet) ", " + stringResource(R.string.snippet_tag) else "") + (folder?.let { ", $it" } ?: "") +
+        (if (clip.keywords.isNotEmpty()) ", " + keywordsLabel(clip.keywords) else "")
 
     fun confirm(done: Boolean) {
         if (done) {
@@ -245,7 +248,7 @@ fun ClipRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val checked = copied || marked
-                    if (masked) Leading(ClipLook.Text(""), checked, null, R.drawable.ic_lock) else Leading(look, checked, imageFile)
+                    if (masked) Leading(ClipLook.Text(""), checked, null, glyph = R.drawable.ic_lock) else Leading(look, checked, imageFile, pagePicture)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         if (masked) {
@@ -260,6 +263,7 @@ fun ClipRow(
                         }
                         Spacer(Modifier.height(4.dp))
                         Caption(clip, copied, sourceName, sourcePlatform, relative, status, marked, folder)
+                        if (clip.keywords.isNotEmpty()) KeywordLine(clip.keywords, hit?.keywords.orEmpty(), marked, Modifier.padding(top = 4.dp))
                         for (receipt in receipts) {
                             Text(receipt.label, style = MaterialTheme.typography.labelSmall,
                                 color = when {
@@ -282,8 +286,9 @@ fun ClipRow(
 }
 
 @Composable
-private fun Leading(look: ClipLook, copied: Boolean, imageFile: File?, glyph: Int? = null) {
+private fun Leading(look: ClipLook, copied: Boolean, imageFile: File?, page: PagePicture? = null, glyph: Int? = null) {
     val shape = RoundedCornerShape(12.dp)
+    val width = if (page?.isWide == true) 48.dp * 1.6f else 48.dp
     val reduceMotion = LocalReduceMotion.current
     AnimatedContent(
         targetState = copied,
@@ -296,7 +301,7 @@ private fun Leading(look: ClipLook, copied: Boolean, imageFile: File?, glyph: In
         if (isCopied) {
             Box(
                 Modifier
-                    .size(48.dp)
+                    .size(width, 48.dp)
                     .clip(shape)
                     .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
@@ -321,7 +326,11 @@ private fun Leading(look: ClipLook, copied: Boolean, imageFile: File?, glyph: In
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
                     )
                 }
-                is ClipLook.Link -> GlyphTile(R.drawable.ic_link)
+                is ClipLook.Link -> if (page != null) {
+                    PagePictureTile(page, with(LocalDensity.current) { width.roundToPx() }, shape, Modifier.size(width, 48.dp))
+                } else {
+                    GlyphTile(R.drawable.ic_link)
+                }
                 is ClipLook.Text -> GlyphTile(R.drawable.ic_notes)
             }
         }

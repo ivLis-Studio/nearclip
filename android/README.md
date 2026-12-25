@@ -51,11 +51,14 @@ python3 tools/interop/run.py                       # swift × kotlin × dotnet: 
 manager marks `EXTRA_IS_SENSITIVE` is never recorded or sent (send-on-open and "Send clipboard"), an
 ordinary clip right after it is. `TextToolsOnDeviceTest` repeats the text and photo cases of `spec/` on Android's own
 regular expressions, and `OcrTest` reads text in all seven languages with the bundled models.
-`GroupFeaturesOnDeviceTest` repeats the cases of PROTOCOL §14, because a backup from a phone has to open on a computer.
+`GroupFeaturesOnDeviceTest` repeats the cases of PROTOCOL §14 and §15, because a backup from a phone has to open on a computer and a
+search has to find the same on both.
 `ReceivedFilesTest` and `BackupsTest` write into a document provider of their own (`TestFolder`) that can be full, gone or
 choosy (Android 10+).
 `LargeViewTest` puts two fingers on a picture and selects part of a text, `PicturesOnDeviceTest` decodes photos that lie on their
-side and finds QR codes, and `ClipboardSweeperTest` clears the real clipboard, or leaves it alone.
+side, finds QR codes and makes the pictures of links small, and `ClipboardSweeperTest` clears the real clipboard, or leaves it alone.
+`KeywordsTest` types keywords into their editor, looks for them and for the letters of an address, checks that the results have the list for
+themselves, and measures the picture of a link in its row. `HistorySearchTest` types in a history of 1,000 items.
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -104,6 +107,7 @@ core  ─ crypto/      Crypto.kt (P-256 ECDH, X9.63, HKDF-SHA256, AES-256-GCM, S
       ─ model/       Group, MemberRecord (LWW merge), Clip, Tombstone, Endpoint, Platform
                      TextTools, ImageLocation, ImageText (PROTOCOL §13; spec/ has the cases)
                      GroupRules, LinkTitles (PROTOCOL §14; spec/ has the cases)
+                     Search, LinkPicture (PROTOCOL §15; spec/ has the cases), Composed (NFC without its traps)
       ─ pairing/     PairingUri (nearclip://pair build/parse)
       ─ store/       Store abstraction, FileStore (atomic writes), KeyProtector (group-key wrapping hook)
       ─ engine/      NearclipEngine (single engine thread owns all state), MemberSession (reader/writer threads,
@@ -164,8 +168,14 @@ Android knows no type for `.nearclip`: Nearclip offers itself for files of unkno
 low-priority thread reads the text with Tesseract in the languages chosen in Settings. It is stored with the history and shared with
 the other devices. ZXing looks for QR codes, and what they say stays on the phone, encrypted like the history.
 
-**Titles of links.** Off by default. For a link that was copied on this phone, `runtime/PageReader.kt` opens the page once, also from
-the background service, within the limits of PROTOCOL §14.4. The other devices get the title from here.
+**Previews of links.** Off by default. For a link that was copied on this phone, `runtime/PageReader.kt` opens the page once for its title and
+then the picture the page names, also from the background service, within the limits of PROTOCOL §14.4 and §15.3. `ImageTools` makes a small
+JPEG out of the picture, and nothing else of it is kept. The other devices get both from here.
+
+**Search.** `ui/home/HistorySearch.kt` prepares the texts of the history once and compares them away from the UI thread for every letter that
+is typed (PROTOCOL §15.4). A new letter ends the search for the one before. What was found stays on the screen until the next results are there.
+An address shows and is found with its letters ("…/wiki/대한민국" for "…/wiki/%EB%8C%80…", `Format.legible`). The clipboard, other apps and the
+large view get it as it was copied.
 
 **Codes and sensitive text on the clipboard.** `runtime/ClipboardSweeper.kt` clears a code when it expires and sensitive text after
 3 minutes, when nothing else was copied since. On Android 10+ Nearclip only sees that with the focus or while instant capture
