@@ -1424,6 +1424,8 @@ knows the old key, so knowing it is not enough to be given the new one: a member
 * The peer sees `gt` in the `welcome`. It does not count the session as a connection, waits up to 15 s for the message and takes it when it is an active member of the list, the sender
   is one, too, and has shown the key that it has in the list. A `group_merge` on such a session can also be for the group that the peer is in already, when both have left the one of the
   old key for it.
+* When both `welcome`s of a session with an old key have the tag of the current key of the other one, somebody else has given it to the member meanwhile. Its tag in DNS-SD can still be the
+  one from before. The session ends with `bye`, and the two connect again with the current key, whatever is advertised.
 * **Both have a new key**, because each removed a device while the other was away. Then both `welcome`s have `gt`. When exactly one of them has `moved`, that one sends its group, or
   else the one with the greater tag in byte order. The other one takes it as above.
 * **The members that come with a key.** Somebody who was removed can have told a device anything before it heard of that: that a member has another key, that there is one more, or that

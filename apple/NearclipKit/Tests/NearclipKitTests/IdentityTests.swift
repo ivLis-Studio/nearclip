@@ -115,6 +115,30 @@ final class IdentityTests: PeerTestCase {
         }
     }
 
+    /// The phone gets the new key from one device, and what the other one has seen of it on the network is from before that.
+    func testWhoeverHasTheNewKeyAlreadyIsMetWithThat() throws {
+        let a = try peer("Mac"), lost = try peer("Lost"), c = try peer("Phone"), d = try peer("Windows")
+        for p in [lost, c, d] { pair(a, p) }
+        known([a, c, d])
+        c.goOffline(from: a)
+        let old = tag(a), id = c.node.deviceId
+        a.node.removeMember(lost.node.deviceId)
+        d.waitUntil("the new key") { self.tag(d) != old && self.isUp(d, a) }
+        leaves(a, d)
+        meet(c, d)
+        XCTAssertEqual(tag(c), tag(a))
+        XCTAssertEqual(a.node.snapshot().waiting, [id])
+        // The phone does not know where the Mac is now.
+        c.node.queue.sync { c.node.store.state.endpoints[a.node.deviceId] = nil }
+        a.node.setPaused(false)
+        a.waitUntil("ready") { !a.node.snapshot().paused }
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: c.listening))
+        a.node.queue.sync { a.node.setDiscovered([id: .init(id: id, name: "Phone", platform: "cli", gt: old, pm: false, endpoint: .hostPort(host: "127.0.0.1", port: port))]) }
+        a.waitUntil("connected", timeout: 8) { self.isUp(a, c) }
+        XCTAssertEqual(a.node.snapshot().waiting, [])
+        try settle(a, c); try settle(c, a)
+    }
+
     func testARemovedDeviceGetsNothing() throws {
         let a = try peer("Mac"), lost = try peer("Lost"), c = try peer("Phone")
         pair(a, lost); pair(a, c)

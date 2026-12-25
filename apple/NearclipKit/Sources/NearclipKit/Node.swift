@@ -2458,8 +2458,15 @@ public final class NearclipNode: @unchecked Sendable {
         let isShown = self.keys(of: pid).contains(where: s.hasShown)
         // Without the right proof nothing it says counts: the real member is still away.
         guard handoverKeys(for: pid).contains(where: { $0.account == keys.account }), let old = store.state.previous?.first(where: { $0.account == keys.account }),
-              welcome.gt != groupTag, isShown || (old.needsProof != true && welcome.gt == nil) else { s.bye("shutdown"); return }
+              isShown || (old.needsProof != true && welcome.gt == nil) else { s.bye("shutdown"); return }
         rememberEndpoints(pid, endpoints)
+        if welcome.gt == groupTag {
+            // Somebody else has given it the key, and what was seen of it on the network is from before that. With that tag the two would only ever meet like this.
+            discovered[pid]?.gt = groupTag
+            s.bye("rekey")
+            dialMember(peerId: pid, candidates: dialCandidates(for: pid))
+            return
+        }
         let isMerge = old.id != store.state.groupId
         if let theirs = welcome.gt, isMerge == (welcome.moved == true) ? GroupRules.isGreater(theirs, than: groupTag) : !isMerge {
             // Each side has another key by now. The one of the group that somebody has moved to stays, or else the one with the greater tag.
