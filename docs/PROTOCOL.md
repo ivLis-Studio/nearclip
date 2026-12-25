@@ -1331,7 +1331,8 @@ picture the page offers for previews. Other devices get the result and never ask
 
 `rank` in `spec/search.py` decides which items a search shows and which come first, and `find` which piece of a text a word stands for. The vectors are in
 `spec/search.json`. The fields of an item are its text (what is shown of it while it is masked), title, app, folder, the name of its device, the
-text in an image when "Search text in images" is on, and the word for its kind when it is an image.
+text in an image when "Search text in images" is on, and the word for its kind when it is an image. A link has one more, its address with letters in place of
+their codes (`legible` in `spec/link_titles.py`): "대한민국" finds `https://ko.wikipedia.org/wiki/%EB%8C%80%ED%95%9C%EB%AF%BC%EA%B5%AD`.
 
 * Every word of the search has to be in one of the keywords or fields. Capitals and full-width forms make no difference. A `#` in front of a word is
   left out where keywords are compared, because they are shown with one.

@@ -59,6 +59,14 @@ enum ClipContent: Equatable {
     var isLink: Bool { if case .link = self { return true } else { return false } }
 }
 
+extension URL {
+    /// "ko.wikipedia.org" and "/wiki/대한민국", as a row or a card shows a link (DESIGN.md §10.3).
+    var legible: (host: String, path: String) {
+        let path = path()
+        return (host() ?? absoluteString, path.count > 1 ? LinkTitles.legible(path) : "")
+    }
+}
+
 struct ClipItem: Identifiable, Hashable {
     var clip: StoredClip
     /// Every history entry with the same content (newest first); deleting the item deletes them all.

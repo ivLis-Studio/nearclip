@@ -112,7 +112,7 @@ final class LargeViewController: NSObject, NSWindowDelegate {
     // MARK: Size
 
     /// Wide enough for the footer of a picture with a QR code in every language.
-    private static let least = NSSize(width: 540, height: 300)
+    fileprivate static let least = NSSize(width: 540, height: 300)
 
     /// As large as the item needs, within three quarters of the screen, around the middle it has.
     private func fit(_ item: ClipItem, animated: Bool) {
@@ -218,6 +218,9 @@ struct LargeView: View {
     /// What the window has besides the item, with the lines between them.
     static let chrome = captionHeight + footerHeight + 2
     private static let textInset = NSSize(width: 22, height: 18)
+    /// For a link: its title, its address, the logo of its page and what is between them.
+    private static let titleFont = NSFont.systemFont(ofSize: 19, weight: .semibold), addressFont = NSFont.systemFont(ofSize: 14)
+    private static let logoSide: CGFloat = 84, linkSpacing: CGFloat = 10
 
     var body: some View {
         LockGate(model: model) {
@@ -322,29 +325,35 @@ struct LargeView: View {
     /// The picture and the title of the page, and the whole address.
     private func link(_ item: ClipItem) -> some View {
         let picture = LinkPicture.of(item.clip, in: model)
-        return ScrollView {
-            if let picture, picture.isWide {
-                Image(decorative: picture.image, scale: 1).resizable().scaledToFit()
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                if let picture, !picture.isWide {
-                    LinkPictureView(picture: picture, symbolSize: 26)
-                        .frame(width: 84, height: 84)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+        return GeometryReader { window in
+            ScrollView {
+                if let picture, picture.isWide {
+                    // As high as it is without a scroll bar beside it. If the bar made it lower, everything could fit without the bar, which then would come and go
+                    // for ever.
+                    Color.clear
+                        .frame(height: window.size.width / picture.ratio)
+                        .overlay(Image(decorative: picture.image, scale: 1).resizable().scaledToFill())
+                        .clipped()
                 }
-                if let title = item.clip.title {
-                    Text(verbatim: title)
-                        .font(.system(size: 19, weight: .semibold))
+                VStack(alignment: .leading, spacing: Self.linkSpacing) {
+                    if let picture, !picture.isWide {
+                        LinkPictureView(picture: picture, symbolSize: 26)
+                            .frame(width: Self.logoSide, height: Self.logoSide)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                    }
+                    if let title = item.clip.title {
+                        Text(verbatim: title).font(Font(Self.titleFont as CTFont))
+                    }
+                    Text(verbatim: item.clip.clip.text ?? "")
+                        .font(Font(Self.addressFont as CTFont))
+                        .foregroundStyle(item.clip.title == nil ? .primary : .secondary)
                 }
-                Text(verbatim: item.clip.clip.text ?? "")
-                    .font(.system(size: 14))
-                    .foregroundStyle(item.clip.title == nil ? .primary : .secondary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Self.textInset.width + 5)
+                .padding(.vertical, Self.textInset.height)
             }
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Self.textInset.width + 5)
-            .padding(.vertical, Self.textInset.height)
         }
     }
 
@@ -401,8 +410,8 @@ struct LargeView: View {
             }
             return size
         }
-        let text = clip.text ?? ""
-        if case .text = ClipContent.of(clip), !clip.isSensitive {
+        let text = clip.text ?? "", content = ClipContent.of(clip)
+        if case .text = content, !clip.isSensitive {
             let width = min(ClipRow.looksLikeCode(text) ? 760 : 580, most.width)
             // A long text fills the window anyway, and measuring it takes time.
             guard text.utf8.count < 20_000 else { return NSSize(width: width, height: most.height) }
@@ -410,10 +419,16 @@ struct LargeView: View {
             let height = reading(clip).boundingRect(with: room, options: [.usesLineFragmentOrigin, .usesFontLeading]).height
             return NSSize(width: width, height: height + 2 * textInset.height + 8)
         }
-        if let preview {
-            guard preview.isWide else { return NSSize(width: 520, height: 260) }
-            let width = min(620, most.width)
-            return NSSize(width: width, height: width / preview.ratio + 120)
+        if case .link = content, !clip.isSensitive {
+            let isWide = preview?.isWide == true, width = min(isWide ? 620 : LargeViewController.least.width, most.width)
+            let room = NSSize(width: width - 2 * textInset.width - 10, height: .greatestFiniteMagnitude)
+            func measured(_ text: String, _ font: NSFont) -> CGFloat {
+                NSAttributedString(string: text, attributes: [.font: font]).boundingRect(with: room, options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+            }
+            var height = measured(text, addressFont) + 2 * textInset.height + 8
+            if let title = item.clip.title { height += measured(title, titleFont) + linkSpacing }
+            if let preview { height += isWide ? width / preview.ratio : logoSide + linkSpacing }
+            return NSSize(width: width, height: height)
         }
         return NSSize(width: 520, height: 200)
     }

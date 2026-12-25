@@ -318,7 +318,7 @@ private struct CardContent: View {
     }
 
     private func link(_ url: URL) -> some View {
-        let picture = LinkPicture.of(item.clip, in: model), path = url.path().count > 1 ? url.path() : "", address = (url.host() ?? url.absoluteString) + path
+        let picture = LinkPicture.of(item.clip, in: model), (host, path) = url.legible, address = host + path
         return VStack(alignment: .leading, spacing: 0) {
             if let picture, picture.isWide {
                 LinkPictureView(picture: picture, symbolSize: 26)

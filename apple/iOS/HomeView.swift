@@ -19,6 +19,8 @@ struct HomeView: View {
     @Bindable var env: AppEnvironment
     @State private var showTransfers = false
     @State private var query = ""
+    /// The search field is in use. The results have the room of everything that has nothing to do with them (DESIGN.md §10.2).
+    @State private var isSearching = false
     @State private var filter: HistoryFilter = .all
     /// "New snippet" (nil item) or Edit, in a sheet (DESIGN.md §7.1).
     @State private var snippet: SnippetSheet?
@@ -65,15 +67,17 @@ struct HomeView: View {
         let model = env.model
         let items = model.items(filter: filter, query: query)
         return List {
-            if model.replaced != nil {
-                Section {
-                    ReplacedNote(model: model) { env.undoReplaced() }
-                        .font(.subheadline)
+            if !isSearching {
+                if model.replaced != nil {
+                    Section {
+                        ReplacedNote(model: model) { env.undoReplaced() }
+                            .font(.subheadline)
+                    }
                 }
-            }
-            Section {
-                StatusCard(env: env)
-                    .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                Section {
+                    StatusCard(env: env)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                }
             }
             Section {
                 FilterChips(model: model, filter: $filter)
@@ -110,7 +114,7 @@ struct HomeView: View {
             case .devices: DevicesView(env: env, embedded: true)
             }
         }
-        .searchable(text: $query, prompt: Text("Search text or keywords"))
+        .searchable(text: $query, isPresented: $isSearching, prompt: Text("Search text or keywords"))
         .refreshable { model.refresh() }
         .overlay {
             if dropTargeted { DropOverlay() }
@@ -166,7 +170,7 @@ struct HomeView: View {
             if env.toast == nil, let t = model.shownTransfer {
                 TransferOverlay(transfer: t, name: model.deviceName(t.from), symbol: model.deviceSymbol(t.from))
             }
-            if picked != nil { copyTogetherButton(pickedItems) } else { SendBar(env: env) }
+            if picked != nil { copyTogetherButton(pickedItems) } else if !isSearching { SendBar(env: env) }
         }
         // On top of the history: as part of the bar, it would move the whole screen when it comes and goes.
         .background(alignment: .top) {
@@ -181,6 +185,7 @@ struct HomeView: View {
         .animation(.spring(duration: 0.35), value: model.pendingDeletion)
         .animation(.spring(duration: 0.4), value: env.codeOffer?.id)
         .animation(.snappy, value: picked == nil)
+        .animation(.snappy, value: isSearching)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }
@@ -956,7 +961,7 @@ struct ClipRowView: View {
                 .lineLimit(2)
                 .foregroundStyle(.primary)
         case .link(let url):
-            let host = url.host() ?? url.absoluteString, path = url.path().count > 1 ? url.path() : ""
+            let (host, path) = url.legible
             VStack(alignment: .leading, spacing: 1) {
                 if let title = sc.title {
                     Text(verbatim: title).font(.body.weight(.semibold)).lineLimit(2)

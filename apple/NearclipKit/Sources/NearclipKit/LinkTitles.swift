@@ -348,4 +348,25 @@ public enum LinkTitles {
 
     /// Whether a device may ask this address for a picture, also when the one before sends it there.
     public static func isPictureAddress(_ address: String) -> Bool { address.lowercased().hasPrefix("https:") && pictureAddress(address, on: address) != nil }
+
+    // MARK: An address to look at
+
+    private static let codes = regex("(?:%[89A-Fa-f][0-9A-Fa-f])+")
+    private static let unseen: Set<Unicode.GeneralCategory> = [
+        .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator, .spaceSeparator,
+    ]
+
+    /// An address with its letters of other languages in place of their codes: "/wiki/%EB%8C%80…" is "/wiki/대…". What is no UTF-8, or has something
+    /// in it that cannot be seen, stays as it is, and so does everything that means something in an address.
+    public static func legible(_ address: String) -> String {
+        let ns = address as NSString
+        var out = "", end = 0
+        for m in codes.matches(in: address, range: NSRange(location: 0, length: ns.length)) {
+            let bytes = ns.substring(with: m.range).split(separator: "%").compactMap { UInt8($0, radix: 16) }
+            guard let letters = String(bytes: bytes, encoding: .utf8), !letters.unicodeScalars.contains(where: { unseen.contains($0.properties.generalCategory) }) else { continue }
+            out += ns.substring(with: NSRange(location: end, length: m.range.location - end)) + letters
+            end = m.range.upperBound
+        }
+        return end == 0 ? address : out + ns.substring(from: end)
+    }
 }

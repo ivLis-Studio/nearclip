@@ -124,7 +124,7 @@ if let tailnetDir {
 }
 let node: NearclipNode
 do {
-    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.7.0",
+    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.8.0",
                                      port: port, bonjour: false,
                                      secretStore: FileSecretStore(directory: stateURL.appendingPathComponent("secrets")),
                                      tailnet: tailnetOptions)
@@ -297,6 +297,7 @@ func quit() -> Never {
         return LinkTitles.page(Data(base64Encoded: o["body"] as? String ?? "") ?? Data(), contentType: o["type"] as? String ?? "")
             .picture(from: o["page"] as? String ?? "") ?? NSNull()
     case "picture_address": return LinkTitles.pictureAddress(text, on: o["page"] as? String ?? "") ?? NSNull()
+    case "legible": return LinkTitles.legible(text)
     case "clean_keywords": return HistorySearch.cleanKeywords(o["words"] as? [String] ?? [])
     case "find": return HistorySearch.find(o["word"] as? String ?? "", in: text) ?? NSNull()
     case "rank": return HistorySearch(o["query"] as? String ?? "").rank(keywords: o["keywords"] as? [String] ?? [], fields: o["fields"] as? [String] ?? [])?.rawValue ?? NSNull()

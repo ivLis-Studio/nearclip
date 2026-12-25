@@ -552,7 +552,7 @@ struct ClipRow: View {
                 .lineLimit(2)
                 .truncationMode(.tail)
         case .link(let url):
-            let host = url.host() ?? url.absoluteString, path = url.path().count > 1 ? url.path() : ""
+            let (host, path) = url.legible
             if let title = sc.title {
                 Text(verbatim: title)
                     .font(.system(size: 13, weight: .semibold))

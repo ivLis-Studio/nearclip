@@ -36,6 +36,9 @@ final class LinkTitlesTests: XCTestCase {
             let value = try XCTUnwrap(c["in"] as? String)
             XCTAssertEqual(LinkTitles.pictureAddress(value, on: address), c["out"] as? String, value.debugDescription)
         }
+        for c in try XCTUnwrap(vectors["addresses"] as? [[String: Any]]) {
+            XCTAssertEqual(LinkTitles.legible(try XCTUnwrap(c["in"] as? String)), c["out"] as? String)
+        }
     }
 
     func testReadingEndsWithTitleAndPicture() {

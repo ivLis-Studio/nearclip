@@ -743,9 +743,12 @@ its ids. Every new control has an accessibility label, works with the keyboard o
   together is what is looked for, also while the system marks it as unfinished. A click on something else finishes the syllable first, in every field: a button that empties the
   field or saves would otherwise leave it there or out. A row found in an image shows the line with the first word that is in it (8.6).
 * With results in the order of their rank there are no day headers, as before.
+* On a phone the keyboard leaves room for a few rows. While the search is on, the card with the connection, the notes above the history and the button for sending make way for the results.
 
 ### 10.3 Previews of links
 
+* An address in a row, on a card or in a caption shows with its letters, as in a browser: "ko.wikipedia.org/wiki/대한민국" and not "…/wiki/%EB%8C%80%ED%95%9C…"
+  (`legible` in `spec/link_titles.py`). What is copied, sent and opened stays as it is, and so does the whole address in the large view.
 * `setting_link_previews` with `setting_link_previews_info` replaces the setting for titles (9.7). It keeps what the user chose there and stays off for everybody else.
 * A link with a picture shows it in place of the link sign, cropped to fill. A picture that is at least 400 pixels wide and 1.2 times as wide as high gets a tile 1.6 times as wide
   as the others. Smaller and higher ones are mostly logos: they stay whole on white. The large view shows the picture above the title.

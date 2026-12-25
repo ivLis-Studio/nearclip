@@ -1455,6 +1455,7 @@ def scenario_vectors(impl, cmd, tmp):
             [("page_title", {"body": c["body"], "type": c["type"]}, c["title"]) for c in titles["pages"]] + \
             [("page_picture", {"body": c["body"], "type": c["type"], "page": titles["page"]}, c["picture"]) for c in titles["pages"]] + \
             [("picture_address", {"text": c["in"], "page": titles["page"]}, c["out"]) for c in titles["pictures"]] + \
+            [("legible", {"text": c["in"]}, c["out"]) for c in titles["addresses"]] + \
             [("find", {"word": c["word"], "text": c["text"]}, c["out"]) for c in search["find"]] + \
             [("rank", {k: c[k] for k in ("query", "keywords", "fields")}, c["out"]) for c in search["rank"]] + \
             [("clean_keywords", {"words": c["in"]}, c["out"]) for c in search["keywords"]]
