@@ -560,4 +560,40 @@
   <data name="FolderOpenA11y" xml:space="preserve"><value>資料夾「{0}」，{1} 項，已展開</value></data>
   <data name="FolderClosedA11y" xml:space="preserve"><value>資料夾「{0}」，{1} 項，已摺疊</value></data>
   <data name="ShareSend" xml:space="preserve"><value>傳送</value></data>
+  <data name="KeywordsTitle" xml:space="preserve"><value>關鍵字</value></data>
+  <data name="KeywordsAdd" xml:space="preserve"><value>加入關鍵字…</value></data>
+  <data name="KeywordsEdit" xml:space="preserve"><value>編輯關鍵字…</value></data>
+  <data name="KeywordsHint" xml:space="preserve"><value>輸入關鍵字後按 Enter</value></data>
+  <data name="KeywordsNew" xml:space="preserve"><value>新關鍵字</value></data>
+  <data name="KeywordsFull" xml:space="preserve"><value>每個項目最多 {0} 個關鍵字</value></data>
+  <data name="KeywordsInfo" xml:space="preserve"><value>用這些字也能搜尋到此項目，在你的所有裝置上都有效。它會被釘選，不會隨時間刪除。</value></data>
+  <data name="KeywordsRemove" xml:space="preserve"><value>移除關鍵字「{0}」</value></data>
+  <data name="KeywordsCommas" xml:space="preserve"><value>以逗號分隔</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>搜尋內容或關鍵字</value></data>
+  <data name="SettingLinkPreviews" xml:space="preserve"><value>顯示連結預覽</value></data>
+  <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>在此裝置上複製連結時，Nearclip 會開啟一次網頁以取得標題和圖片。登入連結等可能只能使用一次的連結不會被開啟。</value></data>
+  <data name="WindowPage" xml:space="preserve"><value>記錄視窗</value></data>
+  <data name="WindowPageInfo" xml:space="preserve"><value>按下快速鍵時開啟的視窗。</value></data>
+  <data name="LookTitle" xml:space="preserve"><value>樣式</value></data>
+  <data name="LookPopup" xml:space="preserve"><value>彈出視窗</value></data>
+  <data name="LookPopupInfo" xml:space="preserve"><value>小視窗中的列表</value></data>
+  <data name="LookBar" xml:space="preserve"><value>螢幕底部</value></data>
+  <data name="LookBarInfo" xml:space="preserve"><value>橫向排開的卡片</value></data>
+  <data name="LookTry" xml:space="preserve"><value>試試看</value></data>
+  <data name="CardSize" xml:space="preserve"><value>卡片大小</value></data>
+  <data name="CardLarge" xml:space="preserve"><value>大</value></data>
+  <data name="CardSmall" xml:space="preserve"><value>單行</value></data>
+  <data name="CardSizeInfo" xml:space="preserve"><value>也可以拖曳底部列的上緣。</value></data>
+  <data name="CardSizePopup" xml:space="preserve"><value>用於螢幕底部樣式。</value></data>
+  <data name="CardMakeLarge" xml:space="preserve"><value>放大卡片</value></data>
+  <data name="CardMakeSmall" xml:space="preserve"><value>縮小卡片</value></data>
+  <data name="FolderPinned" xml:space="preserve"><value>已釘選到「{0}」</value></data>
+  <data name="FolderA11y" xml:space="preserve"><value>檔案夾 {0}，{1} 個項目</value></data>
+  <data name="ChooseTitle" xml:space="preserve"><value>選擇項目時</value></data>
+  <data name="ChooseCopyInfo" xml:space="preserve"><value>在需要的位置按 {0}</value></data>
+  <data name="ChoosePaste" xml:space="preserve"><value>直接貼上</value></data>
+  <data name="ChoosePasteInfo" xml:space="preserve"><value>直接進入你剛才使用的 App</value></data>
+  <data name="ChooseOncePaste" xml:space="preserve"><value>按 {0} 可僅此一次直接貼上。</value></data>
+  <data name="ChooseOnceCopy" xml:space="preserve"><value>按 {0} 可僅此一次只複製。</value></data>
+  <data name="KeysFilter" xml:space="preserve"><value>下一個或上一個篩選條件</value></data>
 </root>

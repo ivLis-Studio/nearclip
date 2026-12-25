@@ -639,4 +639,15 @@
     <string name="setting_clear_sensitive_info">コピーから3分後に消去します。その間に別のものをコピーした場合はそのままです。</string>
     <string name="file_open_failed">ファイルを開けませんでした。</string>
     <string name="restore_incomplete">一部の項目を復元できませんでした。空き容量を確認してから、もう一度お試しください。</string>
+    <string name="keywords_title">キーワード</string>
+    <string name="keywords_add">キーワードを付ける…</string>
+    <string name="keywords_edit">キーワードを編集…</string>
+    <string name="keywords_new">新しいキーワード</string>
+    <string name="keywords_full">キーワードは1項目につき%1$s個までです</string>
+    <string name="keywords_info">このキーワードで検索しても見つかります。時間がたっても消えないようにピン留めされ、すべてのデバイスに反映されます。</string>
+    <string name="keywords_remove">キーワード「%1$s」を外す</string>
+    <string name="keywords_commas">カンマで区切ってください</string>
+    <string name="search_hint">内容やキーワードを検索</string>
+    <string name="setting_link_previews">リンクのプレビューを表示</string>
+    <string name="setting_link_previews_info">このデバイスでリンクをコピーすると、タイトルと画像を取得するためにページを一度だけ開きます。ログイン用など、一度しか使えない可能性のあるリンクは開きません。</string>
 </resources>

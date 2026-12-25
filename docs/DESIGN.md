@@ -717,3 +717,88 @@ phone's languages, English, and Korean when nothing else is chosen are on. At le
 | Privacy | clear sensitive text from the clipboard |
 | History | retention for text and images, link titles, app names, languages in images, backup |
 
+## 10. Additions in 1.8
+
+Protocol: PROTOCOL.md section 15. **No new notifications.** All strings, in every language, are in `tools/l10n/strings-1.8.json`; the names in `code` are
+its ids. Every new control has an accessibility label, works with the keyboard on computers and keeps its place when text is larger.
+
+### 10.1 Keywords
+
+* The item menu has `keywords_add`, or `keywords_edit` when there are some, after the folder entry, for everything that can be pinned. Computers also: ⌘K / Ctrl+K on the
+  selected item.
+* The editor says `keywords_title` and shows the item on one line, its keywords as "#account" each with a button that removes it (`keywords_remove`), and a field for the next
+  one with the cursor in it (`keywords_hint` on computers, `keywords_new` with an Add button on phones). `keywords_info` stands below.
+  * Enter or a comma (`,`, `，` or `、`) adds what was typed. Enter in an empty field, Done or Esc closes the editor, and what is still in the field counts too.
+    Backspace in an empty field removes the last keyword. Every change is saved at once, also when the editor is closed in another way.
+  * With 8 keywords the field is disabled and says `keywords_full`.
+* Rows show keywords after the folder or the pin, in the accent color: as many as there is room for, at least one, then "+2". While searching, the ones that were found
+  come first and are filled, so it is clear why the item is there. The large view shows all of them. A copy of an item is one row with the others (4.4): it shows the keywords
+  of the copy whose were changed last, and a change goes to every copy.
+* The snippet editor has a row `keywords_title` with a field (`keywords_commas`).
+* An item with keywords is pinned (PROTOCOL 15.2). "Clear history" and retention leave it alone like any pinned item.
+
+### 10.2 Search
+
+* The field says `search_hint`. What it finds and in which order is `rank` in `spec/search.py`. A search on the way counts: the text with the syllable that is still being put
+  together is what is looked for, also while the system marks it as unfinished. A row found in an image shows the line with the first word that is in it (8.6).
+* With results in the order of their rank there are no day headers, as before.
+
+### 10.3 Previews of links
+
+* `setting_link_previews` with `setting_link_previews_info` replaces the setting for titles (9.7). It keeps what the user chose there and stays off for everybody else.
+* A link with a picture shows it in place of the link sign, cropped to fill. A picture that is at least 400 pixels wide and 1.2 times as wide as high gets a tile 1.6 times as wide
+  as the others. Smaller and higher ones are mostly logos: they stay whole on white. The large view shows the picture above the title.
+* Pictures from other devices show while the setting is off, too. They are hidden with everything else by App lock and "Hide Nearclip in screen sharing".
+
+### 10.4 The history along the bottom of the screen (computers)
+
+`look_title` on the page `window_page` of the settings: `look_popup` (default, the window of 4.4) or `look_bar`. Both open with the same shortcut and the icon, show the same items and
+do the same things with the same keys. Each choice is a picture of a small desktop, and `look_try` opens the window.
+
+* **Place.** The whole width of the screen with the mouse, at its lower edge and above the Dock or the taskbar, on every space and over full-screen apps. It slides up in 0.34 s and
+  down in 0.18 s, and fades under Reduce Motion. A click elsewhere, Esc or the shortcut closes it.
+* **Upper line:** the search field (with the cursor), the filters, a button per folder with its number of items, then `filter_button`, the state of the connection, card size, and
+  settings. The icon for transfers and "Add Device…" are in a menu with the pause choices, as in the popup.
+* **Cards** in one row, newest first. Pinned items stand at their time under "All" and lead the Pinned filter, ordered as in the popup. ← → select, ⌘← ⌘→ (Ctrl+PageUp and Ctrl+PageDown on Windows) go through the
+  filters and folders, the wheel and the trackpad move the row. The row scrolls only as far as it takes to see the selected card and the beginning of the next.
+  * A card: device and app with the icon of the app, the time, the content, and at the bottom folder, keywords and its number ⌘1–9. Short texts are large, long ones fade out, code is monospaced, colors
+    fill the card, links show their picture, title and address, images fill it with their size in a corner.
+  * An image on its way stands first, with its progress.
+* **Size.** Dragging the upper edge changes the height between 280 and 440 and is remembered. Below that the cards become single lines (`card_small`, height 140). A double click on the edge and the button
+  switch between both.
+* **Dragging a card** onto a folder button pins it there (`folder_pinned` in the upper line). When a card leaves the bar, the bar steps aside, so that a text field below it can take the card. When another
+  app takes it, the bar stays away; otherwise it comes back.
+* What the popup shows over its list (snippet editor, keywords, folder names, shortcuts, QR code) stands in the middle of the bar's lower half of the screen, and banners in the upper line. The keywords editor takes the
+  place of the upper line. App lock shows its page in the bar.
+* The large view (9.3) opens above the bar.
+
+### 10.5 Copying or pasting (computers)
+
+* `choose_title`: Copy with `choose_copy_info` (default), or `choose_paste` with `choose_paste_info`. This is the setting that was "Paste after choosing from history", and it keeps its value. It applies to Enter,
+  a click, a number and the first entry of the menu, in both looks and in the large view.
+* Alt together with any of these does the other one, just that once (`choose_once_paste`, `choose_once_copy`). The menu has both, the usual one first. Shift+Enter still leaves out the formats, also together with Alt.
+* The window gives the keys back at once when something is chosen: ⌘V right after Enter lands in the app in front. Copying shows a check mark on the row or card for 0.45 s before the window closes, pasting closes it right away.
+* Pasting needs a permission on a Mac, for which macOS 27 has a new name and a list with a + instead of switches. No text names it. Without it, the item is copied, the card says `shortcut_copied` and
+  `paste_not_allowed`, and the settings show `paste_allow_title` with `paste_allow_list` (macOS 27 and later) or `paste_allow_switch` and a button that opens the list. The App Store edition cannot paste for
+  the user: it has none of these choices.
+* While a list for pasting in order is on (9.1), what is chosen waits there for its turn as before.
+
+### 10.6 The settings of the Mac
+
+A window with a side bar and pages of rows on cards. Every page begins with its name and one sentence. A gear in the history window and ⌘, open it.
+
+| Page | Rows |
+|---|---|
+| Devices | the devices as tiles with their sync settings, Add Device, Remote connection, the connection check, this Mac with its name, address and what it gets, leaving |
+| `window_page` | the look, copying or pasting, card size, previews of links, apps |
+| `page_exchange` | pausing, images, then when copying: files, photo locations, tracking; when receiving: the clipboard, toasts, links, files, sizes, the folder |
+| `page_keeping` | storage, how long to keep what, search in images, backup, clearing the history |
+| Privacy | sensitive text, screen sharing, App lock, apps to ignore, access to the clipboard, password managers, encryption |
+| `page_keys` | the two shortcuts, the keys in the history window, shortcuts of pinned items |
+| General | opening at login, the Share menu, version, updates, licenses |
+
+* `settings_search` above the pages finds rows by their name and by other words for them, in the way of 10.2. A click or Enter on a result opens its page, scrolls to the row and lights it up for a moment. No result:
+  `settings_none` with `settings_none_info`.
+* The window remembers its size and place. A link from elsewhere in the app opens the page it is about.
+* Windows keeps its settings window and gets the page `window_page` with the look, copying or pasting, card size, previews of links and apps.
+

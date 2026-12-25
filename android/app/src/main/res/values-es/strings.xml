@@ -657,4 +657,15 @@
     <string name="setting_clear_sensitive_info">A los 3 minutos de copiarla, salvo que hayas copiado otra cosa.</string>
     <string name="file_open_failed">No se pudo abrir el archivo.</string>
     <string name="restore_incomplete">No se ha restaurado todo. Revisa el espacio disponible y vuelve a intentarlo.</string>
+    <string name="keywords_title">Palabras clave</string>
+    <string name="keywords_add">Añadir palabras clave…</string>
+    <string name="keywords_edit">Editar palabras clave…</string>
+    <string name="keywords_new">Nueva palabra clave</string>
+    <string name="keywords_full">Hasta %1$s palabras clave por elemento</string>
+    <string name="keywords_info">La búsqueda también encuentra el elemento por estas palabras en todos tus dispositivos. Queda fijado para que no se borre con el tiempo.</string>
+    <string name="keywords_remove">Quitar la palabra clave %1$s</string>
+    <string name="keywords_commas">Sepáralas con comas</string>
+    <string name="search_hint">Buscar texto o palabras clave</string>
+    <string name="setting_link_previews">Mostrar vista previa de los enlaces</string>
+    <string name="setting_link_previews_info">Cuando copias un enlace en este dispositivo, Nearclip abre la página una vez para obtener su título y su imagen. No abre enlaces de inicio de sesión ni otros que quizá solo funcionen una vez.</string>
 </resources>

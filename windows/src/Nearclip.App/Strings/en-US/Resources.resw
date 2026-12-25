@@ -560,4 +560,40 @@ Paste there.</value></data>
   <data name="FolderOpenA11y" xml:space="preserve"><value>Folder {0}, items: {1}, open</value></data>
   <data name="FolderClosedA11y" xml:space="preserve"><value>Folder {0}, items: {1}, closed</value></data>
   <data name="ShareSend" xml:space="preserve"><value>Send</value></data>
+  <data name="KeywordsTitle" xml:space="preserve"><value>Keywords</value></data>
+  <data name="KeywordsAdd" xml:space="preserve"><value>Add keywords…</value></data>
+  <data name="KeywordsEdit" xml:space="preserve"><value>Edit keywords…</value></data>
+  <data name="KeywordsHint" xml:space="preserve"><value>Type a keyword and press Enter</value></data>
+  <data name="KeywordsNew" xml:space="preserve"><value>New keyword</value></data>
+  <data name="KeywordsFull" xml:space="preserve"><value>Up to {0} keywords per item</value></data>
+  <data name="KeywordsInfo" xml:space="preserve"><value>Search finds the item by these words too, on all your devices. It gets pinned so that it isn’t deleted over time.</value></data>
+  <data name="KeywordsRemove" xml:space="preserve"><value>Remove keyword {0}</value></data>
+  <data name="KeywordsCommas" xml:space="preserve"><value>Separate them with commas</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>Search text or keywords</value></data>
+  <data name="SettingLinkPreviews" xml:space="preserve"><value>Show previews of links</value></data>
+  <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>When you copy a link on this device, Nearclip opens the page once for its title and picture. Sign-in links and others that may work only once are left alone.</value></data>
+  <data name="WindowPage" xml:space="preserve"><value>History window</value></data>
+  <data name="WindowPageInfo" xml:space="preserve"><value>What opens when you press the shortcut.</value></data>
+  <data name="LookTitle" xml:space="preserve"><value>Look</value></data>
+  <data name="LookPopup" xml:space="preserve"><value>Popup</value></data>
+  <data name="LookPopupInfo" xml:space="preserve"><value>A list in a small window</value></data>
+  <data name="LookBar" xml:space="preserve"><value>Bottom of the screen</value></data>
+  <data name="LookBarInfo" xml:space="preserve"><value>Cards in one wide row</value></data>
+  <data name="LookTry" xml:space="preserve"><value>Try it</value></data>
+  <data name="CardSize" xml:space="preserve"><value>Card size</value></data>
+  <data name="CardLarge" xml:space="preserve"><value>Large</value></data>
+  <data name="CardSmall" xml:space="preserve"><value>One line</value></data>
+  <data name="CardSizeInfo" xml:space="preserve"><value>You can also drag the upper edge of the bar.</value></data>
+  <data name="CardSizePopup" xml:space="preserve"><value>For the row at the bottom of the screen.</value></data>
+  <data name="CardMakeLarge" xml:space="preserve"><value>Larger cards</value></data>
+  <data name="CardMakeSmall" xml:space="preserve"><value>Smaller cards</value></data>
+  <data name="FolderPinned" xml:space="preserve"><value>Pinned in {0}</value></data>
+  <data name="FolderA11y" xml:space="preserve"><value>Folder {0}, items: {1}</value></data>
+  <data name="ChooseTitle" xml:space="preserve"><value>When you choose an item</value></data>
+  <data name="ChooseCopyInfo" xml:space="preserve"><value>Press {0} where you want it</value></data>
+  <data name="ChoosePaste" xml:space="preserve"><value>Paste right away</value></data>
+  <data name="ChoosePasteInfo" xml:space="preserve"><value>Goes straight into the app you were using</value></data>
+  <data name="ChooseOncePaste" xml:space="preserve"><value>{0} pastes right away, just that once.</value></data>
+  <data name="ChooseOnceCopy" xml:space="preserve"><value>{0} only copies, just that once.</value></data>
+  <data name="KeysFilter" xml:space="preserve"><value>Next or previous filter</value></data>
 </root>

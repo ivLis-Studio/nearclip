@@ -647,4 +647,15 @@
     <string name="setting_clear_sensitive_info">3 Minuten nach dem Kopieren, außer du hast inzwischen etwas anderes kopiert.</string>
     <string name="file_open_failed">Datei konnte nicht geöffnet werden.</string>
     <string name="restore_incomplete">Es wurde nicht alles wiederhergestellt. Prüfe den freien Speicherplatz und versuche es erneut.</string>
+    <string name="keywords_title">Schlagwörter</string>
+    <string name="keywords_add">Schlagwörter hinzufügen …</string>
+    <string name="keywords_edit">Schlagwörter bearbeiten …</string>
+    <string name="keywords_new">Neues Schlagwort</string>
+    <string name="keywords_full">Höchstens %1$s Schlagwörter pro Eintrag</string>
+    <string name="keywords_info">Die Suche findet den Eintrag auf all deinen Geräten auch über diese Wörter. Er wird fixiert, damit er mit der Zeit nicht gelöscht wird.</string>
+    <string name="keywords_remove">Schlagwort %1$s entfernen</string>
+    <string name="keywords_commas">Durch Kommas trennen</string>
+    <string name="search_hint">Text oder Schlagwörter suchen</string>
+    <string name="setting_link_previews">Vorschau von Links anzeigen</string>
+    <string name="setting_link_previews_info">Wenn du auf diesem Gerät einen Link kopierst, öffnet Nearclip die Seite einmal für ihren Titel und ihr Bild. Anmeldelinks und andere, die vielleicht nur einmal funktionieren, bleiben unberührt.</string>
 </resources>

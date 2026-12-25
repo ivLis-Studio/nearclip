@@ -639,4 +639,15 @@
     <string name="setting_clear_sensitive_info">복사하고 3분이 지나면 지워요. 그사이 다른 걸 복사했다면 건드리지 않아요.</string>
     <string name="file_open_failed">파일을 열지 못했어요.</string>
     <string name="restore_incomplete">모두 복원하지는 못했어요. 남은 저장 공간을 확인한 뒤 다시 시도하세요.</string>
+    <string name="keywords_title">키워드</string>
+    <string name="keywords_add">키워드 달기…</string>
+    <string name="keywords_edit">키워드 바꾸기…</string>
+    <string name="keywords_new">새 키워드</string>
+    <string name="keywords_full">키워드는 %1$s개까지 달 수 있어요</string>
+    <string name="keywords_info">이 키워드로 검색해도 찾을 수 있어요. 오래돼도 지워지지 않게 고정되고, 내 모든 기기에 적용돼요.</string>
+    <string name="keywords_remove">‘%1$s’ 키워드 빼기</string>
+    <string name="keywords_commas">쉼표로 나눠 쓰세요</string>
+    <string name="search_hint">내용이나 키워드 검색</string>
+    <string name="setting_link_previews">링크 미리보기</string>
+    <string name="setting_link_previews_info">이 기기에서 링크를 복사하면 그 페이지를 한 번 열어 제목과 사진을 가져와요. 로그인 링크처럼 한 번만 열릴 수 있는 링크는 열지 않아요.</string>
 </resources>

@@ -733,6 +733,27 @@ Section 14 adds these commands and events:
 | `restored` | `added`, `known`, `skipped`, or `error`: `format`, `version`, `password` or `damaged` |
 | `files` | each entry additionally carries `wait`: `wifi` while it waits for an ordinary connection (14.6) |
 
+Section 15 adds these commands and events:
+
+| Command | Fields | Effect |
+|---|---|---|
+| `keywords` | `ids` (array), `words` (array) | give clips these keywords, or none with an empty list (15.2) |
+| `link_picture` | `id`, `data` (base64) | store the picture of a link, as if this device had read it (15.3) |
+
+| `fn` of `vector` | Arguments |
+|---|---|
+| `clean_keywords` | `words` |
+| `find` | `word`, `text` |
+| `rank` | `query`, `keywords`, `fields` |
+| `page_picture` | `body` (base64), `type`, `page` |
+| `picture_address` | `text`, `page` |
+
+| Event | Fields |
+|---|---|
+| `clip`, `history` | additionally `keywords` (not empty) and `linkPicture` (the SHA-256 of the JPEG in hex) when present |
+| `keywords` | `id`, `words`: the keywords of a stored clip changed, here or on another device |
+| `link_picture` | `id`, `sha`: a picture was stored |
+
 With `--tailnet`, the CLI starts the embedded node as soon as its listener is up (node state in the given
 directory, verbose node logs in `<dir>/tailnet.log`). `--tailnet-control` points it at a test control
 server (`tailnet/out/nctestcontrol`, which approves every node) and enables the node's test mode.
@@ -1137,8 +1158,9 @@ get the result and never open the page.
   such as a password reset, a sign-in, an invitation or a long key. `page_title` finds `og:title`, else `twitter:title`, else `<title>`.
 * The request is one `GET` without cookies, credentials, referrer or cache, with `Accept: text/html`, the user's languages in `Accept-Language` and
   `User-Agent: Mozilla/5.0 (compatible; Nearclip; +https://ivlis-studio.github.io/nearclip/)`. It runs no scripts and loads nothing else. At
-  most 5 redirects, each to an address that passes the same check without the step that removes tracking, 8 s in all and 1 MiB
-  of the body. Only status 200 with `text/html` or `application/xhtml+xml` counts.
+  most 5 redirects, each to an address that passes the same check without the step that removes tracking, 8 s in all and 2 MiB
+  of the body (1 MiB before 1.8). Only status 200 with `text/html` or `application/xhtml+xml` counts. A device SHOULD stop reading once it has
+  `og:title` and a picture (15.3), because the rest of a page can be a megabyte.
 * The host has to pass the check twice: as it is written, and in the ASCII form in which the system looks it up. There a full-width digit is a
   digit and a soft hyphen nothing. A public name that leads into the local network needs no check of its own, because no request is sent
   before the server has shown a valid certificate for that name.
@@ -1243,3 +1265,75 @@ A code that Nearclip wrote to a clipboard is cleared from it when the code expir
 wrote it or, on the device where it was copied, after it was copied. Only a clipboard that still holds it is cleared, which means that the system reports
 no change since. When the same text is copied again, its time starts again. A device that cannot see its clipboard in the background looks again when it
 can. "Clear them from the clipboard too" turns this off for sensitive text (default on).
+
+## 15. Additions in 1.8
+
+### 15.1 Features
+
+`welcome.features` additionally advertises `keyword1` (15.2) and `linkpic1` (15.3). These messages travel only on the registered session with a
+peer that advertised the feature. Older peers ignore the new fields below (section 0).
+
+### 15.2 Keywords (`keyword1`)
+
+A keyword is a word the user gives an item so that the search (15.4) finds it, whatever is in it: "account" for a number, "map" for a picture.
+Every stored clip has `keywords` (a list, empty for none) and `keywordsTs` (the time of its last change, 0 when never changed), separate from the pin
+state and the folder.
+
+```json
+{"t":"keywords","items":[{"id":"<uuid>","words":["account","bank"],"ts":1792800000000}]}
+```
+
+* `clean_keywords` in `spec/search.py` makes the list as it is stored and sent: names (14.2) of at most 20 code points without a `#` in front, none
+  twice in the sense of the search, and at most 8. Senders and receivers both apply it. The vectors are in `spec/search.json`.
+* A change replaces the whole list. A local one sets `keywordsTs = max(now, keywordsTs + 1)` and sends the item to every `keyword1` session that may
+  receive the clip, in messages with at most 200 items each.
+* An item with keywords is one the user wants to keep. A local change that leaves a clip with keywords therefore also pins it, as in 12.4, when it
+  is not pinned. Devices from before 1.8 keep it for the same reason. Unpinning keeps the keywords, but the clip then ages like any other, and
+  taking all keywords away does not unpin it.
+* An incoming item **wins** when `ts > keywordsTs`, or `ts == keywordsTs` and its `keywords_key` (`spec/search.py`) is greater in UTF-8 byte order. A
+  winning item for a stored clip of the current group is applied, persisted and forwarded to the other `keyword1` sessions. It changes no pin. Items
+  for clips that are not stored are remembered like pins (12.4: at most 1,000, for 30 days).
+* `clip` messages to a `keyword1` peer carry `"keywords":{"words":[…],"ts":…}` next to `live` when `keywordsTs > 0`. `inv` entries carry `"words"` and
+  `"wordsTs"` then. The receiver applies both like an item.
+* Codes and sensitive text have no keywords: such items are ignored. An edited snippet is created with the keywords of the old one.
+* A backup (14.7) has `"keywords":{"words":[…],"ts":…}` in its records of clips. A restored item gets them like its folder. One that is there
+  already gets them when it is pinned by the backup and never had any.
+
+### 15.3 Pictures of links (`linkpic1`)
+
+With "Show previews of links" on (the setting of 14.4 under a new name, still **off** by default), a device that reads the title of a page also gets the
+picture the page offers for previews. Other devices get the result and never ask for it.
+
+* `page_picture` in `spec/link_titles.py` finds the address: `og:image:secure_url`, else `og:image`, `og:image:url`, `twitter:image` or
+  `twitter:image:src`, completed with the address the page came from after redirects. It has to be `https` on the usual port of a public name, checked
+  twice like the one of the page (14.4). It may look like a key, because the page gives it to every visitor. The vectors are in `spec/link-titles.json`.
+* The request is one `GET` like the one for the page, with `Accept: image/jpeg,image/png,image/webp,image/gif` and without `Accept-Language`. At most 5
+  redirects, each to an address that passes the same check, 8 s in all and 5 MiB. Only status 200 with one of these four types counts, and a picture that
+  is cut off is none. It is not tried again.
+* The device decodes it with the decoder of the operating system, at a reduced size and only when its header says at most 50 million pixels and both
+  sides have at least 64. What it keeps is a new JPEG on white with at most 640 pixels on the longer side and 80,000 bytes, the first frame of a moving
+  picture. Metadata does not come along.
+
+```json
+{"t":"linkpic","id":"<clip uuid>","data":"<b64u of the JPEG>"}
+```
+
+* A new picture goes to every `linkpic1` session that may receive the clip. A receiver stores it when the clip is a link of the current group and has no
+  picture yet, and `data` has at most 100,000 bytes and begins with `FF D8 FF`. It then forwards it to its other `linkpic1` sessions. Everything else is
+  ignored. The picture is stored like the images of the history, encrypted and next to it, and goes with the clip.
+* `inv` entries for `linkpic1` peers carry `"pic":true` on clips with a picture. After processing an `inv`, a device sends its pictures for the listed clips
+  without `pic`, after everything else it has to send for this `inv`. After sending a `clip` to a `linkpic1` peer, it sends the picture if it has one.
+* A device remembers on its own that a page has no picture. A link that is copied again gets the title and the picture of the earlier copy when that was
+  read, and the page is not opened again.
+* Pictures of links are in no backup and do not count as images: retention, rules (14.5) and storage treat the clip as the link it is.
+
+### 15.4 Search
+
+`rank` in `spec/search.py` decides which items a search shows and which come first, and `find` which piece of a text a word stands for. The vectors are in
+`spec/search.json`. The fields of an item are its text (what is shown of it while it is masked), title, app, folder, the name of its device, the
+text in an image when "Search text in images" is on, and the word for its kind when it is an image.
+
+* Every word of the search has to be in one of the keywords or fields. Capitals and full-width forms make no difference.
+* Korean is compared the way it is typed. The last syllable stands for everything it can still become, so "계ㅈ" and "계조" find "계좌" and "각" finds
+  "가구". A consonant stands for every syllable that begins with it: "ㄱㅈ" finds "계좌". The two letters of "ㄳ" count one by one.
+* Items with a keyword that is exactly the search come first, then those with one that begins with it, then the others, each in their usual order.

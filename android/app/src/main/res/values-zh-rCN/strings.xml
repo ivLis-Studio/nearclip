@@ -639,4 +639,15 @@
     <string name="setting_clear_sensitive_info">复制 3 分钟后清除；如果期间复制了其他内容则保留。</string>
     <string name="file_open_failed">无法打开文件。</string>
     <string name="restore_incomplete">未能恢复全部内容。请检查可用存储空间，然后重试。</string>
+    <string name="keywords_title">关键词</string>
+    <string name="keywords_add">添加关键词…</string>
+    <string name="keywords_edit">编辑关键词…</string>
+    <string name="keywords_new">新关键词</string>
+    <string name="keywords_full">每项最多 %1$s 个关键词</string>
+    <string name="keywords_info">用这些词也能搜索到此项内容，在你的所有设备上都有效。它会被固定，不会随时间删除。</string>
+    <string name="keywords_remove">移除关键词“%1$s”</string>
+    <string name="keywords_commas">用逗号分隔</string>
+    <string name="search_hint">搜索内容或关键词</string>
+    <string name="setting_link_previews">显示链接预览</string>
+    <string name="setting_link_previews_info">在此设备上复制链接时，Nearclip 会打开一次网页以获取标题和图片。登录链接等可能只能使用一次的链接不会被打开。</string>
 </resources>

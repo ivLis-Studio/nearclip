@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Reference implementation of the titles of links (PROTOCOL.md 14.4) and generator of spec/link-titles.json.
+"""Reference implementation of the titles and pictures of links (PROTOCOL.md 14.4 and 15.3) and generator of spec/link-titles.json.
 
     python3 spec/link_titles.py            # check the vectors in spec/link-titles.json
     python3 spec/link_titles.py --write    # regenerate them
 
-readable() decides which links a device opens to read the title of the page, and page_title() finds the title in what it got.
+readable() decides which links a device opens to read the title of the page, page_title() finds the title in what it got, and
+page_picture() the address of its picture.
 Every engine has the same functions and runs the same vectors.
 """
 import base64, codecs, json, os, re, sys
@@ -81,7 +82,7 @@ def to_read(text):
 
 # ---- the title of a page -----------------------------------------------------------------------------------------
 
-LIMIT = 1_048_576
+LIMIT = 2_097_152  # 1 MiB before 1.8. YouTube has more than 800 KB in front of its title.
 CHARSETS = {}
 for canonical, names in {
     "utf-8": "utf-8 utf8 unicode-1-1-utf-8", "utf-16le": "utf-16 utf-16le", "utf-16be": "utf-16be",
@@ -181,8 +182,12 @@ def _tag(t, i):
     return name, attributes, min(j + 1, n)
 
 
-def page_title(data, content_type=""):
-    """The title of an HTML page: og:title, else twitter:title, else <title>. Empty when it has none."""
+TITLES = ("og:title", "twitter:title", "title")
+PICTURES = ("og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src")
+
+
+def _said(data, content_type):
+    """What an HTML page says about itself: the first value of each of these names, as it is written there."""
     t = decode(data[:LIMIT], content_type)
     lower = t.lower() if len(t.lower()) == len(t) else "".join(c.lower() if c.isascii() else c for c in t)
     found = {}
@@ -197,7 +202,7 @@ def page_title(data, content_type=""):
             i = t.find("<", i + 1)
             continue
         name, attributes, i = tag
-        if name == "body" and found:
+        if name == "body" and any(key in found for key in TITLES):
             break
         if name == "title":
             end = lower.find("</title", i)
@@ -210,14 +215,62 @@ def page_title(data, content_type=""):
             i = end
         elif name == "meta":
             key = (attributes.get("property") or attributes.get("name") or "").strip(SPACE).lower()
-            if key in ("og:title", "twitter:title") and attributes.get("content"):
+            if key in TITLES[:2] + PICTURES and attributes.get("content"):
                 found.setdefault(key, attributes["content"])
         i = t.find("<", i)
-    for key in ("og:title", "twitter:title", "title"):
+    return found
+
+
+def page_title(data, content_type=""):
+    """The title of an HTML page: og:title, else twitter:title, else <title>. Empty when it has none."""
+    found = _said(data, content_type)
+    for key in TITLES:
         title = one_line(_unescape(found.get(key, "")), 200)
         if title:
             return title
     return ""
+
+
+# ---- the picture of a page ---------------------------------------------------------------------------------------
+
+
+def picture_address(value, page):
+    """The address a device asks for the picture a page names, or None. It has to be https on a public name like the page, but may look like a
+    key: every visitor gets it. http becomes https, and what is missing comes from the address of the page (https://host/path)."""
+    value = value.strip(SPACE).split("#")[0]
+    if not value or value[0] == "?" or "\\" in value or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in value):
+        return None
+    host, path = re.match(r"https://([^/?#]+)([^?#]*)", page, re.I).groups()
+    scheme = re.match(r"([A-Za-z][A-Za-z0-9+.\-]*):(.*)", value, re.S)
+    if scheme:
+        if scheme.group(1).lower() not in ("http", "https"):
+            return None
+        value = scheme.group(2)
+    elif value.startswith("/") and not value.startswith("//"):
+        value = "//" + host + value
+    elif not value.startswith("//"):
+        value = "//" + host + (path[:path.rfind("/") + 1] or "/") + value
+    m = re.match(r"//([^/?]+)", value)
+    if not m or len(("https:" + value).encode("utf-8")) > 4096:
+        return None
+    host = m.group(1).lower()
+    if host.endswith(":443"):
+        host = host[:-4]
+    try:
+        looked_up = host.encode("idna").decode()
+    except UnicodeError:
+        return None
+    return "https:" + value if _public(host) and _public(looked_up) else None
+
+
+def page_picture(data, content_type, page):
+    """The address of the picture an HTML page offers for previews: og:image, else twitter:image. None when it has none that can be asked for."""
+    found = _said(data, content_type)
+    for key in PICTURES:
+        address = picture_address(_unescape(found.get(key, "")), page)
+        if address:
+            return address
+    return None
 
 
 # ---- vectors -----------------------------------------------------------------------------------------------------
@@ -303,14 +356,34 @@ PAGES = [
     ("text/html", b"<title>\xff\xfe broken</title>"),
     ("text/html", b"<titlebar>x</titlebar><title>Exact</title>"),
     ("text/html", b""),
+    ("text/html", b"<title>T</title><meta property='og:image' content='https://cdn.example.com/a.png?w=1200&amp;h=630'>"),
+    ("text/html", b"<meta name='twitter:image' content='/card.jpg'><meta property='og:image' content=''><title>T</title>"),
+    ("text/html", b"<meta property='og:image' content='http://cdn.example.com/a.png'><meta property='og:image:secure_url' content='https://secure.example.com/a.png'>"),
+    ("text/html", b"<meta property='og:image' content='http://192.168.0.1/a.png'><meta property='twitter:image:src' content='https://cdn.example.com/b.png'>"),
+    ("text/html", b"<meta property=og:image content=https://cdn.example.com/1.png><meta property=og:image content=https://cdn.example.com/2.png>"),
+    ("text/html", b"<meta property=og:image content=//cdn.example.com/1.png><body><title>Late</title><meta property=og:title content=Card>"),
+    ("text/html", b"<title>T</title><body><meta property=og:image content=https://cdn.example.com/late.png>"),
+    ("text/html", b"<meta property=og:image:width content=1200><meta itemprop=image content=https://cdn.example.com/item.png><title>T</title>"),
+    ("text/html", b"<title>T</title><meta property='og:image' content='https:&#x2F;&#x2F;cdn.example.com/a.jpg?type&#x3D;w800'>"),
+]
+PAGE = "https://www.example.com/news/today.html?id=7"
+NAMED = [
+    "https://cdn.example.com/a.png", " https://cdn.example.com/a.png\n", "HTTPS://CDN.EXAMPLE.COM/A.PNG", "http://cdn.example.com/a.png", "http://cdn.example.com:80/a.png",
+    "//cdn.example.com/a.png", "/a.png", "a.png", "../a.png", "img/a:b.png", "?a.png", "#a", "", "/a.png#top", "https://cdn.example.com", "https://cdn.example.com?a=1", "https:/a.png", "https:a.png", "///a.png",
+    "https://opengraph.example.com/0ad94ed400c38de2e4e23d4918aa53eca632cfc6ae42d604d9c85ad20030813c/a", "https://cdn.example.com/token/550e8400-e29b-41d4-a716-446655440000.png",
+    "https://cdn.example.com:443/a.png", "https://cdn.example.com:8443/a.png", "https://user:pass@cdn.example.com/a.png", "https://192.168.0.1/a.png", "https://192.168.0.１/a.png", "https://[fe80::1]/a.png",
+    "https://printer.local/a.png", "https://nas/a.png", "https://laptop.tail1234.ts.net/a.png", "https://예시.kr/사진.png", "https://cdn.example.com/a b.png", "https://cdn.example.com\\@evil.example/a.png",
+    "data:image/png;base64,AAAA", "javascript:alert(1)", "file:///etc/passwd", "https://cdn.example.com/" + "a" * 4072, "https://cdn.example.com/" + "a" * 4073,
 ]
 
 
 def build():
     return {
-        "about": "PROTOCOL.md 14.4. Generated by spec/link_titles.py. open: the address to read, null when the link is left alone.",
+        "about": "PROTOCOL.md 14.4 and 15.3. Generated by spec/link_titles.py. open: the address to read, null when the link is left alone. page: where the pages come from.",
         "links": [{"in": u, "open": to_read(u)} for u in URLS],
-        "pages": [{"type": t, "body": base64.b64encode(b).decode(), "title": page_title(b, t)} for t, b in PAGES],
+        "page": PAGE,
+        "pages": [{"type": t, "body": base64.b64encode(b).decode(), "title": page_title(b, t), "picture": page_picture(b, t, PAGE)} for t, b in PAGES],
+        "pictures": [{"in": v, "out": picture_address(v, PAGE)} for v in NAMED],
     }
 
 

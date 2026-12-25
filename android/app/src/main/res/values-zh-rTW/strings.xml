@@ -639,4 +639,15 @@
     <string name="setting_clear_sensitive_info">複製 3 分鐘後清除；如果期間複製了其他內容則保留。</string>
     <string name="file_open_failed">無法開啟檔案。</string>
     <string name="restore_incomplete">未能回復所有項目。請檢查可用的儲存空間，然後再試一次。</string>
+    <string name="keywords_title">關鍵字</string>
+    <string name="keywords_add">加入關鍵字…</string>
+    <string name="keywords_edit">編輯關鍵字…</string>
+    <string name="keywords_new">新關鍵字</string>
+    <string name="keywords_full">每個項目最多 %1$s 個關鍵字</string>
+    <string name="keywords_info">用這些字也能搜尋到此項目，在你的所有裝置上都有效。它會被釘選，不會隨時間刪除。</string>
+    <string name="keywords_remove">移除關鍵字「%1$s」</string>
+    <string name="keywords_commas">以逗號分隔</string>
+    <string name="search_hint">搜尋內容或關鍵字</string>
+    <string name="setting_link_previews">顯示連結預覽</string>
+    <string name="setting_link_previews_info">在此裝置上複製連結時，Nearclip 會開啟一次網頁以取得標題和圖片。登入連結等可能只能使用一次的連結不會被開啟。</string>
 </resources>

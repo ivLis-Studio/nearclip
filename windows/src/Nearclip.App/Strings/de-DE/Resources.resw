@@ -560,4 +560,40 @@ Dort einfügen.</value></data>
   <data name="FolderOpenA11y" xml:space="preserve"><value>Ordner {0}, Einträge: {1}, geöffnet</value></data>
   <data name="FolderClosedA11y" xml:space="preserve"><value>Ordner {0}, Einträge: {1}, geschlossen</value></data>
   <data name="ShareSend" xml:space="preserve"><value>Senden</value></data>
+  <data name="KeywordsTitle" xml:space="preserve"><value>Schlagwörter</value></data>
+  <data name="KeywordsAdd" xml:space="preserve"><value>Schlagwörter hinzufügen …</value></data>
+  <data name="KeywordsEdit" xml:space="preserve"><value>Schlagwörter bearbeiten …</value></data>
+  <data name="KeywordsHint" xml:space="preserve"><value>Schlagwort eingeben und Enter drücken</value></data>
+  <data name="KeywordsNew" xml:space="preserve"><value>Neues Schlagwort</value></data>
+  <data name="KeywordsFull" xml:space="preserve"><value>Höchstens {0} Schlagwörter pro Eintrag</value></data>
+  <data name="KeywordsInfo" xml:space="preserve"><value>Die Suche findet den Eintrag auf all deinen Geräten auch über diese Wörter. Er wird fixiert, damit er mit der Zeit nicht gelöscht wird.</value></data>
+  <data name="KeywordsRemove" xml:space="preserve"><value>Schlagwort {0} entfernen</value></data>
+  <data name="KeywordsCommas" xml:space="preserve"><value>Durch Kommas trennen</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>Text oder Schlagwörter suchen</value></data>
+  <data name="SettingLinkPreviews" xml:space="preserve"><value>Vorschau von Links anzeigen</value></data>
+  <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>Wenn du auf diesem Gerät einen Link kopierst, öffnet Nearclip die Seite einmal für ihren Titel und ihr Bild. Anmeldelinks und andere, die vielleicht nur einmal funktionieren, bleiben unberührt.</value></data>
+  <data name="WindowPage" xml:space="preserve"><value>Verlaufsfenster</value></data>
+  <data name="WindowPageInfo" xml:space="preserve"><value>Was sich mit dem Tastenkürzel öffnet.</value></data>
+  <data name="LookTitle" xml:space="preserve"><value>Darstellung</value></data>
+  <data name="LookPopup" xml:space="preserve"><value>Popup</value></data>
+  <data name="LookPopupInfo" xml:space="preserve"><value>Eine Liste in einem kleinen Fenster</value></data>
+  <data name="LookBar" xml:space="preserve"><value>Unterer Bildschirmrand</value></data>
+  <data name="LookBarInfo" xml:space="preserve"><value>Karten in einer breiten Reihe</value></data>
+  <data name="LookTry" xml:space="preserve"><value>Ausprobieren</value></data>
+  <data name="CardSize" xml:space="preserve"><value>Kartengröße</value></data>
+  <data name="CardLarge" xml:space="preserve"><value>Groß</value></data>
+  <data name="CardSmall" xml:space="preserve"><value>Eine Zeile</value></data>
+  <data name="CardSizeInfo" xml:space="preserve"><value>Du kannst auch den oberen Rand der Leiste ziehen.</value></data>
+  <data name="CardSizePopup" xml:space="preserve"><value>Für die Reihe am unteren Bildschirmrand.</value></data>
+  <data name="CardMakeLarge" xml:space="preserve"><value>Größere Karten</value></data>
+  <data name="CardMakeSmall" xml:space="preserve"><value>Kleinere Karten</value></data>
+  <data name="FolderPinned" xml:space="preserve"><value>In {0} fixiert</value></data>
+  <data name="FolderA11y" xml:space="preserve"><value>Ordner {0}, Einträge: {1}</value></data>
+  <data name="ChooseTitle" xml:space="preserve"><value>Wenn du einen Eintrag wählst</value></data>
+  <data name="ChooseCopyInfo" xml:space="preserve"><value>Drücke {0}, wo du ihn brauchst</value></data>
+  <data name="ChoosePaste" xml:space="preserve"><value>Sofort einfügen</value></data>
+  <data name="ChoosePasteInfo" xml:space="preserve"><value>Landet direkt in der App, die du verwendet hast</value></data>
+  <data name="ChooseOncePaste" xml:space="preserve"><value>{0} fügt nur dieses eine Mal sofort ein.</value></data>
+  <data name="ChooseOnceCopy" xml:space="preserve"><value>{0} kopiert nur dieses eine Mal.</value></data>
+  <data name="KeysFilter" xml:space="preserve"><value>Nächster oder vorheriger Filter</value></data>
 </root>

@@ -649,4 +649,15 @@
     <string name="setting_clear_sensitive_info">3 minutes after copying, unless you copied something else.</string>
     <string name="file_open_failed">Couldn’t open the file.</string>
     <string name="restore_incomplete">Not everything was restored. Check the available storage, then try again.</string>
+    <string name="keywords_title">Keywords</string>
+    <string name="keywords_add">Add keywords…</string>
+    <string name="keywords_edit">Edit keywords…</string>
+    <string name="keywords_new">New keyword</string>
+    <string name="keywords_full">Up to %1$s keywords per item</string>
+    <string name="keywords_info">Search finds the item by these words too, on all your devices. It gets pinned so that it isn’t deleted over time.</string>
+    <string name="keywords_remove">Remove keyword %1$s</string>
+    <string name="keywords_commas">Separate them with commas</string>
+    <string name="search_hint">Search text or keywords</string>
+    <string name="setting_link_previews">Show previews of links</string>
+    <string name="setting_link_previews_info">When you copy a link on this device, Nearclip opens the page once for its title and picture. Sign-in links and others that may work only once are left alone.</string>
 </resources>
