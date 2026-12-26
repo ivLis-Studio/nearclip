@@ -81,7 +81,7 @@
   <Target Name="CheckTailnetLibrary" BeforeTargets="Build" Condition="'$(RuntimeIdentifier)' != '' and '$(NearclipTailnet)' != 'false'">
     <Error Condition="!Exists('..\..\native\$(RuntimeIdentifier)\nctailnet.dll')" Text="Missing native\$(RuntimeIdentifier)\nctailnet.dll — run tailnet/build.sh windows first." />
   </Target>
-  <!-- Licenses of everything inside nctailnet.dll (tailnet/build.sh notices); Settings › About opens it. -->
+  <!-- Licenses of everything inside nctailnet.dll (tailnet/build.sh notices); Settings › General opens it. -->
   <ItemGroup>
     <Content Include="..\..\..\tailnet\notices\THIRD_PARTY_NOTICES.txt" Link="THIRD_PARTY_NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
