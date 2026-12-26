@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +47,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.model.ItemKind
 import studio.ivlis.nearclip.ui.Format
+import studio.ivlis.nearclip.ui.components.LongMenu
 import studio.ivlis.nearclip.ui.components.RemovableChip
 import studio.ivlis.nearclip.ui.components.Sym
 import studio.ivlis.nearclip.ui.components.platformIcon
@@ -205,7 +205,7 @@ fun FilterButton(filters: HistoryFilters, sources: List<Source>, calendar: Set<L
         }
         // It is longer than most phones. Under its button it leaves the rest of the screen alone.
         val room = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } - 248.dp
-        DropdownMenu(open, onDismissRequest = { open = false }, Modifier.heightIn(max = room.coerceAtLeast(240.dp))) {
+        LongMenu(open, onDismissRequest = { open = false }, Modifier.heightIn(max = room.coerceAtLeast(240.dp))) {
             MenuTitle(stringResource(R.string.filter_kind))
             choice(stringResource(R.string.filter_any_kind), kind == null, R.drawable.ic_category) { filters.kind = null }
             for (k in SPECIAL_KINDS) choice(stringResource(k.label), k == kind, k.icon) { filters.kind = k }

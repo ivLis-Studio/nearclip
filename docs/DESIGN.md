@@ -851,6 +851,7 @@ its ids. Every new control has an accessibility label, works with the keyboard o
 ### 11.5 Kinds and days (PROTOCOL 16.5, 16.7)
 
 * The filter menu (9.4) begins with `filter_kind`: `filter_any_kind`, `kind_phone`, `kind_email`, `kind_address`, `kind_account`, `kind_date`, `kind_color`. A chosen one is a chip like the others.
+  Android has all of it in one menu, longer than a phone: a bar at its edge shows that it goes on, as in the menu of an item.
 * Words in the search can stand for them and for days. `search_hint` says so. Items that only fit by meaning come after the others.
 * What a text is gets worked out in the background and is remembered while the app runs.
 

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +50,7 @@ import studio.ivlis.nearclip.core.model.TextTools
 import studio.ivlis.nearclip.runtime.ImageTools
 import studio.ivlis.nearclip.ui.ClipLook
 import studio.ivlis.nearclip.ui.Format
+import studio.ivlis.nearclip.ui.components.LongMenu
 import studio.ivlis.nearclip.ui.components.Sym
 import java.time.LocalDate
 
@@ -201,7 +201,7 @@ private fun entryOf(action: TextAction, actions: ItemActions): MenuEntry {
 fun ClipMenu(entries: List<MenuEntry>, expanded: Boolean, onDismiss: () -> Unit, picture: ItemImage? = null, onPicture: () -> Unit = {}) {
     var submenu by remember(expanded) { mutableStateOf<String?>(null) }
     val parent = entries.firstOrNull { it.children.isNotEmpty() && it.label == submenu }
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    LongMenu(expanded, onDismissRequest = onDismiss) {
         if (parent != null) {
             DropdownMenuItem(
                 text = { Text(parent.label, style = MaterialTheme.typography.titleSmall) },
