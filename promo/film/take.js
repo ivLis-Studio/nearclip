@@ -543,7 +543,7 @@
   K.runs = runs.map(([w, at, d, back]) => ({ plan: [w, T.map[0] - 0.2 + at, d, back], clip: Clip() }));
 
   window.ready = (async () => {
-    const faces = ["800 64px Pretendard", "700 64px Pretendard", "600 64px Pretendard", "500 64px Pretendard", "400 16px 'Segoe UI W'", "600 16px 'Segoe UI W'", "400 16px 'Malgun W'", "600 16px 'Malgun W'", "600 16px 'Malgun S'", "400 16px 'Roboto A'", "500 16px 'Roboto A'"];
+    const faces = ["800 64px Pretendard", "700 64px Pretendard", "600 64px Pretendard", "500 64px Pretendard", "400 16px 'Segoe UI W'", "600 16px 'Segoe UI W'", "400 16px 'Malgun W'", "600 16px 'Malgun W'", "400 16px 'Roboto A'", "500 16px 'Roboto A'"];
     await Promise.all(faces.map((f) => document.fonts.load(f, "가A1").catch(() => null)));
     await document.fonts.ready;
     const urls = new Set([...document.querySelectorAll(".sym")].map((n) => "/assets/symbols/" + n.dataset.symbol + ".png"));

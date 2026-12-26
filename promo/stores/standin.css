@@ -107,10 +107,6 @@ html, body { width: auto; height: auto; overflow: hidden; background: transparen
 .d-pair { position: relative; border-radius: 28px; background: #eceef6; display: flex; flex-direction: column; align-items: center; }
 
 /* ---------------------------------------------------------------- Windows */
-/* It shows semibold Korean in the regular weight, because Malgun Gothic has nothing in between. */
-@font-face { font-family: "Malgun S"; font-weight: 400 600; src: url(/winfonts/malgun-400); }
-@font-face { font-family: "Malgun S"; font-weight: 700; src: url(/winfonts/malgun-700); }
-:root:lang(ko) { --win: "Segoe UI W", "Malgun S", sans-serif; }
 .w-desk { position: absolute; inset: 0; background: #f2f1ec; font-family: var(--win); color: #1b1b1b; }
 .w-desk svg { display: block; }
 :lang(ko) .w-desk { word-break: keep-all; }

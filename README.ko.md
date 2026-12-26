@@ -33,7 +33,7 @@
 </p>
 
 <!-- 영상은 GitHub 첨부 파일이라 여기서 바로 재생됩니다. 원본: promo/ -->
-https://github.com/user-attachments/assets/fab5cdf0-f616-4400-9bbd-7e48193b83df
+https://github.com/user-attachments/assets/3cb7e666-62b4-41c2-a739-2765a2fcd443
 
 <p align="center"><sub>50초 · 소리를 켜고 보세요 · <a href="https://ivlis-studio.github.io/nearclip/?lang=ko#film">웹사이트에서 보기</a></sub></p>
 

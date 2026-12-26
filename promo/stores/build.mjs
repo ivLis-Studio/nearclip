@@ -127,8 +127,8 @@ async function look(f) {
     for (let round = 0; round < 3; round++) { const [a, b, c, d] = box, col = (x, y) => isBlue(x, y), row = (y, x) => isBlue(x, y); box[0] = out1(cx, -1, 0, b, d, col); box[2] = out1(cx, 1, w - 1, b, d, col) + 1; box[1] = out1(cy, -1, 0, box[0], box[2], row); box[3] = out1(cy, 1, h - 1, box[0], box[2], row) + 1; }
     if (best[0] > side * side * 0.4 && Math.abs(box[2] - box[0] - box[3] + box[1]) < 6 * o.unit) o.qr = [(box[0] + box[2]) / 2 / o.unit, (box[1] + box[3]) / 2 / o.unit, (box[2] - box[0] + box[3] - box[1]) / 2 / o.unit]; else problems.push(f + ": no QR code found " + JSON.stringify([best, box]));
   }
-  // On Android a list goes on below the picture, which ends between two of these: the rows, and the lines of text outside of them. Then the filters above the list, a
-  // second sign for the network that the emulator shows on a tablet, and half a line at the very end of the screen.
+  // On Android a list goes on below the picture, which ends between two of these: the rows, and the lines of text outside of them. Then the filters above the list,
+  // and half a line at the very end of the screen.
   if (kind.startsWith("android")) {
     const u = o.unit, W = w / u, points = (list) => list.map((l) => l.map((v) => v / u)), page = at(Math.round(3 * u), Math.round(225 * u)), far = (p) => Math.abs(p[0] - page[0]) + Math.abs(p[1] - page[1]) + Math.abs(p[2] - page[2]);
     const across = (y0, y1, x0, x1, min, gap) => { const out = []; let on = -1, blank = 0; for (let x = Math.round(x0 * u); x <= x1 * u; x++) { let ink = false; for (let y = Math.round(y0 * u); y <= y1 * u && !ink && x < x1 * u; y++) ink = far(at(x, y)) > min; if (ink) { if (on < 0) on = x; blank = 0; } else if (on >= 0 && (++blank > gap * u || x >= x1 * u)) { out.push([on, x - blank + 1]); on = -1; blank = 0; } } return points(out); };
@@ -139,11 +139,6 @@ async function look(f) {
       if (state !== "devices") o.chips = across(156.4, 156.4, 0, W, 20, 1).map(([a, z]) => [a - 5.4, z > W - 1 ? 2 * W : z + 5.4]);
       if (state === "history" && kind === "android") { const end = points(linesOf(Math.round(16 * u), Math.round(140 * u), Math.round((boxes[boxes.length - 1][1] + 2) * u), h, 2 * u, true)); if (end.length) o.tail = end[0][0]; }
     }
-    // One more of these: in the sign for the mobile network, the one before the battery, the emulator shows a gap with an exclamation mark when it has no connection there.
-    // weak: where the sign ends, and the color of the battery next to it.
-    const signs = across(9, 17, W - 130, W - 8, 60, 1.2), [mobile, battery] = signs.slice(-2);
-    if (signs.length > 2 && across(10.5, 17, mobile[0] - 1, mobile[1] + 1, 60, 0.4).length === 2) o.weak = [mobile[1], ...at(Math.round(((battery[0] + battery[1]) / 2) * u), Math.round(13 * u)).slice(0, 3)];
-    if (signs.length > 1 && Math.abs(signs[0][1] - signs[0][0] - signs[1][1] + signs[1][0]) < 1.2 && signs[1][0] - signs[0][1] < 5) o.twice = signs[0];
   }
   // The first row of the history in a window, which is the selected one: from where to where, in points from the upper edge of the window.
   if (o.box && state === "history") {
