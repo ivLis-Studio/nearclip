@@ -25,7 +25,7 @@ Google Play and the Microsoft Store can publish an update within the hour, so lo
 1. Actions › Release › Run workflow with `stores` = `none`. This builds everything and drafts the GitHub release.
 2. Actions › Release check › Run workflow with the number of that run and the release before. It installs the APK over that release and works it on two
    emulators, works the Mac app of the download on two versions of macOS, and installs the package for the Microsoft Store and works it with its share
-   sheet. validate.yml works builds for development and sees none of that.
+   sheet. validate.yml works builds for development and sees none of that. `only` repeats one part of it.
 3. When both are fine, run Release again with the stores, `selected_only` and `submit`.
 
 ## Texts and pictures of the listings

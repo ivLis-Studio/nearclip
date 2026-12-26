@@ -64,8 +64,8 @@ def says(what):
 
 
 def is_search(n):
-    """The search field of the history. Until 1.7 it had another name."""
-    return any(name in (n.text, n.desc) for name in (t("search_hint"), "Search history"))
+    """The search field of the history. It had another name in 1.8, and another one before."""
+    return any(name in (n.text, n.desc) for name in (t("search_hint"), "Search text or keywords", "Search history"))
 
 
 class Phone:
