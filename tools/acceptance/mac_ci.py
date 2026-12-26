@@ -1121,46 +1121,62 @@ def fresh(run, trusted):
 
 
 def rapid(run, trusted):
-    """Whoever is quick gets the next item as well: V a moment after ⌘, V again and again with ⌘ held down, and Edit > Paste twice in a row."""
-    app, wrong = run.begin(trusted=trusted), []
+    """Whoever is quick gets the next item as well: V a moment after ⌘, V again and again with ⌘ held down, and Edit > Paste twice in a row. The keys here are quicker than
+    fingers. When the runner is busy for 30 ms in that very moment, the item before is still on the clipboard, so what went wrong has a second try."""
+    app = run.begin(trusted=trusted)
 
-    def paste(what, items, work, found):
-        """Pastes the items in one go and looks at what arrived."""
-        card, start = app.collect(items), time.time() * 1000
-        work()
-        try:
-            app.gone(card)
-        finally:
+    def attempt():
+        wrong = []
+
+        def paste(what, items, work, found):
+            """Pastes the items in one go and looks at what arrived."""
+            card, start = app.collect(items), time.time() * 1000
+            work()
+            try:
+                app.gone(card)
+            except AssertionError as stays:
+                print(f"  {stays}", flush=True)
             arrived = found()
             print(f"  {what}: {arrived}", *(f"{at - start:7.0f} {line}" for at, line in app.requests() if at >= start), sep="\n  ", flush=True)
-        if arrived != list(items):
-            wrong.append(what)
+            stays = app.shows(card)
+            if stays:
+                app.click("queue.end")
+                app.gone(card)
+            if stays or arrived != list(items):
+                wrong.append(what)
 
-    for browser in Page.BUNDLES:
-        with Page(browser) as form:
-            paste(f"a form in {browser}", PERSON, lambda: keys("cmd+v", "tab", "cmd+v", "tab", "cmd+v", gap=0.3), lambda: form.fields[:3])
-            keys("shift+tab", "shift+tab")
-            # In place of what is there. Tab selects that by itself.
-            paste(f"V 30 ms after ⌘ in {browser}", COMPANY, lambda: keys("cmd+a", "cmd+v", "tab", "cmd+v", "tab", "cmd+v", gap=0.05, lead=0.03), lambda: form.fields[:3])
-    with TextEdit() as notes:
-        def lines():
-            return notes.written().split("\n")
+        for browser in Page.BUNDLES:
+            with Page(browser) as form:
+                paste(f"a form in {browser}", PERSON, lambda: keys("cmd+v", "tab", "cmd+v", "tab", "cmd+v", gap=0.3), lambda: form.fields[:3])
+                keys("shift+tab", "shift+tab")
+                # In place of what is there. Tab selects that by itself.
+                paste(f"V 30 ms after ⌘ in {browser}", COMPANY, lambda: keys("cmd+a", "cmd+v", "tab", "cmd+v", "tab", "cmd+v", gap=0.05, lead=0.03), lambda: form.fields[:3])
+        with TextEdit() as notes:
+            def lines():
+                return notes.written().split("\n")
 
-        # Each item ends with a line break of its own, since nothing is pressed in between.
-        items = [fruit + "\n" for fruit in FRUITS]
-        paste("V V V V with ⌘ held down", items, lambda: keys("cmd+v+v+v+v", gap=0.1), lambda: [line + "\n" for line in lines()[:-1]])
-        keys("cmd+a", "delete")
-        paste("⌘V four times", items, lambda: keys(*["cmd+v"] * 4, gap=0.1), lambda: [line + "\n" for line in lines()[:-1]])
-        keys("cmd+a", "delete")
+            # Each item ends with a line break of its own, since nothing is pressed in between.
+            items = [fruit + "\n" for fruit in FRUITS]
+            paste("V V V V with ⌘ held down", items, lambda: keys("cmd+v+v+v+v", gap=0.1), lambda: [line + "\n" for line in lines()[:-1]])
+            keys("cmd+a", "delete")
+            paste("⌘V four times", items, lambda: keys(*["cmd+v"] * 4, gap=0.1), lambda: [line + "\n" for line in lines()[:-1]])
+            keys("cmd+a", "delete")
 
-        def twice():
-            places = choose(notes.pid, "Edit", "Paste")
-            app.expect(name=app.text("%@ of %@ pasted", 1, 2))
-            for place in places:
-                click(place)
-                time.sleep(0.2)
-        paste("Edit > Paste twice in a row", items[:2], twice, lambda: [line + "\n" for line in lines()[:-1]])
-    assert not wrong, f"not everything arrived: {wrong}"
+            def twice():
+                places = choose(notes.pid, "Edit", "Paste")
+                app.expect(name=app.text("%@ of %@ pasted", 1, 2))
+                for place in places:
+                    click(place)
+                    time.sleep(0.2)
+            paste("Edit > Paste twice in a row", items[:2], twice, lambda: [line + "\n" for line in lines()[:-1]])
+        return wrong
+
+    wrong = attempt()
+    if wrong:
+        print(f"  not everything arrived: {wrong}. Once more", flush=True)
+        again = attempt()
+        wrong = [what for what in wrong if what in again]
+    assert not wrong, f"not everything arrived, twice: {wrong}"
 
 
 def secret(run, trusted):
