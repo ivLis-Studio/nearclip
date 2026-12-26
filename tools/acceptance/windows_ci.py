@@ -3163,11 +3163,11 @@ def through_forced(run):
 
 
 def largest_text(run):
-    """The smallest places with the largest text that Windows offers, in the two languages with the longest words: the card for pasting in order, the one for a code and the editor
-    of a rule. No word is cut off or broken."""
+    """The smallest places with the largest text that Windows offers, in the two languages with the longest words and in Korean, where what stands out is bold: the card for pasting in
+    order, the one for a code and the editor of a rule. No word is cut off or broken."""
     desktop.set_text_size(225)
     try:
-        for language in ("de-DE", "es-ES"):
+        for language in ("de-DE", "es-ES", "ko-KR"):
             app = run.begin(language)
             card = collect(run, PERSON)
             park()

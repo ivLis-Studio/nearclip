@@ -663,14 +663,14 @@ Decisions / interpretations:
   take it from what they belong to, and dialogs and tooltips are told (`Loc.FontLanguage`). An app in English, Spanish or German has no opinion on these characters, so the first language of Windows still counts
   there. The calendar reads its language when it is made. Latin letters stay in Segoe UI Variable. Windows itself draws the menu of the tray icon and the name of a folder under a dragged card, without a language.
 - At a weight of 600 Windows takes the light face of YaHei, JhengHei and Malgun, and draws it twice: such words look thinner than those around them. Up to 550 it takes the regular face, and from 650 the bold one. So
-  in Chinese what stands out is bold instead of semi-bold (`Loc.Strong`, in XAML `Emphasis.IsStrong`). Yu Gothic UI has a semi-bold face. In Korean it is as it always was.
+  in Chinese and Korean what stands out is bold instead of semi-bold (`Loc.Strong`, in XAML `Emphasis.IsStrong`). Yu Gothic UI has a semi-bold face.
 
 Verified on the Mac: the type check and the XAML check, unit tests (596), the interop scenarios for this part with itself and with Swift (32/32), the contrast of every text over white and over black, the QR code
 with ZXing, and the model of the app with stand-ins for WinUI and real engines (318 checks of 1.8, 234 new ones). With 11,000 items a new copy takes 0.03 ms on the UI thread, a search 16 to 37 ms and a filter
 2 to 9 ms in the background.
 
 Seen on the runner: every step of 1.8 with the new lists, and the pictures for the stores in seven languages. Steps for the rest: `meaning`, `around`, `staying`, `splitting`, `entering`, `sorting`,
-`taking_back`, `whole_history` (9,000 items), `through`, `fonts` (Chinese, Japanese and Korean), and `largest_text` (225 % in German and Spanish). Windows does not tell from which font a character comes, so
+`taking_back`, `whole_history` (9,000 items), `through`, `fonts` (Chinese, Japanese and Korean), and `largest_text` (225 % in German, Spanish and Korean). Windows does not tell from which font a character comes, so
 `fonts` lays the letters of each font that it can be over those in the picture.
 
 Two things about tests. A window as large as the screen hides the taskbar, also when it is behind all others and never has the keys, so `Backdrop` leaves the place of the taskbar free. And with the offer of the

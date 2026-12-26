@@ -258,7 +258,7 @@ and `promo/make.sh`. All of it goes to the Store with a release ([docs/RELEASING
   Spanish and German. Korean text uses keep-all line breaking (word joiners between Hangul characters), like the Apple apps.
   Dates and times in snippets and menus follow the regional settings of Windows, whatever language the app is in.
   Every tree of elements has the language that its Chinese, Japanese and Korean characters take their font from (`Loc.FontLanguage`). New windows get it in `WindowHelper.ApplyTheme`, a
-  dialog has to be told. Words that stand out have `Loc.Strong` (`Emphasis.IsStrong` in XAML) in place of semi-bold, which Windows draws too thin in Chinese.
+  dialog has to be told. Words that stand out have `Loc.Strong` (`Emphasis.IsStrong` in XAML) in place of semi-bold, which Windows draws too thin in Chinese and Korean.
 * **Theming**: light, dark and high contrast follow the Windows setting or the app's own choice. Brushes in code come
   from keyed ThemeResource styles (`Controls/Themed.cs`), never from `Application.Current.Resources` directly.
 

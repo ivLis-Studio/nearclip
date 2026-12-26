@@ -34,9 +34,9 @@ internal static class Loc
         }
     }
 
-    /// <summary>The weight of words that stand out. The Chinese fonts of Windows are light, regular and bold. For semi-bold it takes the light one and draws that twice, and the words look
-    /// thinner than those around them.</summary>
-    public static Windows.UI.Text.FontWeight Strong => Language.StartsWith("zh", StringComparison.Ordinal) ? FontWeights.Bold : FontWeights.SemiBold;
+    /// <summary>The weight of words that stand out. The Chinese and Korean fonts of Windows are light, regular and bold. For semi-bold it takes the light one and draws that twice, and the
+    /// words look thinner than those around them.</summary>
+    public static Windows.UI.Text.FontWeight Strong => Language.Split('-')[0] is "zh" or "ko" ? FontWeights.Bold : FontWeights.SemiBold;
 
     public static string S(string key) => KeepAll(Raw(key));
 
