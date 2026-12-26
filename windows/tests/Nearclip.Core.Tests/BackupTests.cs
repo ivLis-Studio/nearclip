@@ -117,7 +117,7 @@ public sealed class BackupTests : IDisposable
         foreach (var entry in expected.GetProperty("clips").EnumerateArray())
         {
             var clip = entry.GetProperty("clip");
-            var sc = Find(a, clip.GetProperty("id").GetString()!)!;
+            var sc = a.Node.WithFormats(Find(a, clip.GetProperty("id").GetString()!)!);
             foreach (var (key, value) in new[] { ("text", sc.Clip.Text), ("html", sc.Clip.Html), ("rtf", sc.Clip.Rtf), ("app", sc.Clip.App), ("sha", sc.Clip.Sha), ("src", sc.Clip.Src) })
                 Assert.Equal(WireJson.Str(clip, key), value);
             foreach (var (key, value) in new[] { ("title", sc.Title), ("imageText", sc.ImageText), ("srcName", sc.SrcName), ("srcPlatform", sc.SrcPlatform) })
@@ -434,7 +434,7 @@ public sealed class BackupTests : IDisposable
 
         var now = new FakeClock();
         var b = Peer("New", now);
-        b.Node.SetRetention(7, 7, maxItems: 2);
+        b.Node.SetRetention(7, 7, maxTexts: 2);
         foreach (var i in Enumerable.Range(0, 3)) b.Node.SendText("copied here " + i);
         b.Node.ClearHistory();
         Until(() => b.Node.ClearMarkerId is not null, "cleared before");
@@ -637,10 +637,14 @@ public sealed class BackupMemoryTests
     /// <summary>What is really in use, at every tenth of the way.</summary>
     sealed class Peak(long start) : IProgress<double>
     {
+        /// <summary>It can stay at zero: what earlier tests have left goes meanwhile, and then less is in use than at the start.</summary>
         public long Above { get; private set; }
+        public int Looks { get; private set; }
         public void Report(double value)
         {
-            if ((int)(value * 100) % 10 == 0) Above = Math.Max(Above, GC.GetTotalMemory(true) - start);
+            if ((int)(value * 100) % 10 != 0) return;
+            Above = Math.Max(Above, GC.GetTotalMemory(true) - start);
+            Looks++;
         }
     }
 
@@ -664,7 +668,8 @@ public sealed class BackupMemoryTests
         Assert.InRange(new FileInfo(path).Length, (long)count * size, (long)count * size + 1_000_000);
         using (var backup = NearclipNode.ReadBackup(File.OpenRead(path), "password", peak, cancel))
             Assert.Equal(count, b.Node.RestoreBackup(backup, peak, cancel).Added);
-        Assert.InRange(peak.Above, 1, most);
+        Assert.NotEqual(0, peak.Looks);
+        Assert.InRange(peak.Above, 0, most);
         Assert.InRange(b.Node.QueuedFor(peer.Id), 1, NearclipNode.BacklogBytes + 2 * size);
         // The other device gets all of them in the end.
         for (var i = 0; i < count; i++) peer.Next("clip", 60);

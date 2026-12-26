@@ -5,11 +5,11 @@ using System.Text;
 namespace Nearclip.Core;
 
 /// <summary>One way to reach a peer during a dial race (PROTOCOL.md §4.5, §10.3).</summary>
-/// <param name="ConnectTo">TCP target: the peer itself, or the tailnet bridge proxy (127.0.0.1:proxyPort).</param>
-/// <param name="Address">The peer address this candidate stands for (remembered when it wins).</param>
-/// <param name="ProxyRequest">"NCTN1 &lt;token&gt; &lt;ip&gt;:&lt;port&gt;\n" when dialing through the tailnet bridge.</param>
+/// <param name="ConnectTo">TCP target: the peer itself, or a bridge on this device (127.0.0.1:proxyPort).</param>
+/// <param name="Address">The peer address this candidate stands for (remembered when it wins). Over Bluetooth there is none.</param>
+/// <param name="ProxyRequest">The line for a bridge: "NCTN1 &lt;token&gt; &lt;ip&gt;:&lt;port&gt;\n" for the tailnet, "NCBT1 &lt;token&gt; &lt;member id&gt;\n" for Bluetooth (§16.10).</param>
 /// <param name="Delay">Tailnet candidates start after the LAN candidates.</param>
-internal sealed record DialCandidate(Endpoint ConnectTo, Endpoint Address, string? ProxyRequest = null, TimeSpan Delay = default, bool Remote = false)
+internal sealed record DialCandidate(Endpoint ConnectTo, Endpoint? Address, string? ProxyRequest = null, TimeSpan Delay = default, PeerRoute Route = PeerRoute.Lan)
 {
     public static DialCandidate Direct(Endpoint e) => new(e, e);
 }
@@ -22,11 +22,11 @@ internal static class Dialer
     public static async Task<(Socket Socket, Endpoint Endpoint)> ConnectAnyAsync(IReadOnlyList<Endpoint> targets, TimeSpan timeout, CancellationToken ct)
     {
         var (s, c) = await RaceAsync(targets.Distinct().Select(DialCandidate.Direct).ToList(), timeout, ct).ConfigureAwait(false);
-        return (s, c.Address);
+        return (s, c.ConnectTo);
     }
 
     /// <summary>Starts every candidate (after its delay) in parallel and keeps the first connection that opens — for
-    /// proxied candidates once the tailnet bridge answered 0. The others are closed.</summary>
+    /// proxied candidates once the bridge answered 0. The others are closed.</summary>
     public static async Task<(Socket Socket, DialCandidate Candidate)> RaceAsync(IReadOnlyList<DialCandidate> candidates, TimeSpan timeout, CancellationToken ct)
     {
         if (candidates.Count == 0) throw NearclipException.Io("no address");
@@ -68,7 +68,7 @@ internal static class Dialer
             await socket.SendAsync(Encoding.ASCII.GetBytes(c.ProxyRequest), SocketFlags.None, wait.Token).ConfigureAwait(false);
             var status = new byte[1];
             var n = await socket.ReceiveAsync(status, SocketFlags.None, wait.Token).ConfigureAwait(false);
-            if (n != 1 || status[0] != 0) throw NearclipException.Io($"tailnet dial failed ({(n == 1 ? status[0] : -1)})");
+            if (n != 1 || status[0] != 0) throw NearclipException.Io($"{c.Route} dial failed ({(n == 1 ? status[0] : -1)})");
             return (socket, c);
         }
         catch
@@ -120,5 +120,12 @@ internal static class Dialer
             return a.ToString();
         }
         catch (Exception) { return null; }
+    }
+
+    /// <summary>The port of this side, or 0.</summary>
+    public static int LocalPort(Socket socket)
+    {
+        try { return socket.LocalEndPoint is IPEndPoint ep ? ep.Port : 0; }
+        catch (Exception) { return 0; }
     }
 }

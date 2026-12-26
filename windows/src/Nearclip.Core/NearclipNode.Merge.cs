@@ -3,16 +3,11 @@ using static Nearclip.Core.WireJson;
 
 namespace Nearclip.Core;
 
-/// <summary>Merging two groups, and members that follow later (PROTOCOL.md §5.3).</summary>
+/// <summary>Merging two groups (PROTOCOL.md §5.3).</summary>
 public sealed partial class NearclipNode
 {
-    const int HandoverLimit = 6;
     /// <summary>How long a device that was just added gets redialed every second when it does not know the group yet.</summary>
     const long SettlingMs = 10_000;
-    /// <summary>Keys of <c>State.Previous</c>, for members that have not followed into the current group yet.</summary>
-    readonly List<GroupKeys> _previousKeys = [];
-    /// <summary>Handovers to a member that did not show up in the current group afterwards.</summary>
-    readonly Dictionary<string, (int Count, DateTime Last)> _handovers = new();
 
     // ---- what the two people see and approve ----
 
@@ -70,49 +65,43 @@ public sealed partial class NearclipNode
             return;
         }
         var old = GroupId;
-        InstallMerge(accept.GroupId, accept.Key, accept.Members, true);
-        if (GroupId != old) Emit(new NodeEvent.Paired(GroupId, accept.Device.Id, accept.Device.Name, accept.Device.Platform, false));
+        InstallMerge(accept.GroupId, accept.Key, accept.Members, distribute: true);
+        if (GroupId == old) return;
+        NotePaired(accept.Device);
+        Emit(new NodeEvent.Paired(GroupId, accept.Device.Id, accept.Device.Name, accept.Device.Platform, false));
     }
-
-    void ReceiveMerge(PeerSession source, JsonElement o)
-    {
-        if (source.PeerId is not { } pid || _online.GetValueOrDefault(pid) != source || !source.SupportsMerge ||
-            Str(o, "previous") != GroupTag || Str(o, "groupId") is not { } id ||
-            B64u.Decode(Str(o, "key")) is not { Length: 32 } key) return;
-        InstallMerge(id, key, ReadMembers(o, "members"), false);
-    }
-
-    static byte[] GroupMerge(string previous, string id, byte[] key, IEnumerable<MemberRecord> members) => WireJson.Object(w =>
-    {
-        w.WriteString("t", "group_merge"); w.WriteString("previous", previous); w.WriteString("groupId", id);
-        w.WriteString("key", B64u.Encode(key));
-        w.WritePropertyName("members"); WriteMembers(w, members);
-    });
 
     /// <summary>Moves this device into another group: one its user approved, or one a member of its group approved for all
     /// of them.</summary>
+    /// <param name="distribute">It was approved here. The members that are connected hear of it from this device.</param>
     void InstallMerge(string id, byte[] key, List<MemberRecord> members, bool distribute)
     {
-        if (id == GroupId || !Guid.TryParseExact(id, "D", out _) || members.Select(m => m.Id).Distinct().Count() != members.Count ||
-            !members.Any(m => m.Id == DeviceId && !m.Removed)) return;
-        var next = members.ToDictionary(m => m.Id);
-        var old = Roster();
-        var now = Now();
-        // Added to the old group while the approving device was away: they come along, for new copies only.
-        foreach (var m in old.Where(m => !next.ContainsKey(m.Id)))
-            next[m.Id] = m with { HistoryToken = Ids.New(), AddedAt = now, UpdatedAt = TimeOfChange(m.UpdatedAt) };
-        var previous = GroupTag;
-        SwitchGroup(id, key, new PreviousGroup(GroupId, now, old.Select(m => m.Id).ToList(),
-            old.Where(m => m.Id != DeviceId && !next[m.Id].Removed).Select(m => m.Id).ToList()));
+        if (id == GroupId || Ids.Read(id) != id || !IsList(members)) return;
+        var next = members.ToDictionary(m => m.Id, FromList);
+        var (state, old, now) = (_store.State, Roster(DeviceId), Now());
+        bool Stays(string member) => next.GetValueOrDefault(member) is { Removed: false };
+        var gone = old.Select(m => m.Id).Where(member => next.GetValueOrDefault(member) is { Removed: true }).ToList();
+        // Added to the old group while the approving device was away: they come along, for new copies only. Once somebody was removed, the ones that this device was not paired with can be
+        // made up (§16.2).
+        foreach (var m in old.Where(m => !next.ContainsKey(m.Id) && (gone.Count == 0 || state.PairedHere.ContainsKey(m.Id))))
+            next[m.Id] = m with { HistoryToken = Ids.New(), AddedAt = now, UpdatedAt = TimeOfChange(m.UpdatedAt), Key = gone.Count == 0 ? m.Key : IdentityWhenPaired(m.Id) };
+        KeepKey(new GroupKeys(GroupTag, AuthKey), GroupId, now, old.Select(m => m.Id).Where(Stays), gone, [DeviceId, .. old.Select(m => m.Id)]);
+        var (left, previous) = (GroupId, GroupTag);
+        var (paired, shown, doubted) = (state.PairedHere.Where(p => Stays(p.Key)).ToList(), state.Shown.Where(Stays).ToList(), state.Doubted.Where(d => Stays(d.Key)).ToList());
+        SwitchGroup(id, key);
+        // They are who they were in the old group.
+        foreach (var (member, identity) in paired) state.PairedHere[member] = identity;
+        state.Shown.UnionWith(shown);
+        foreach (var (member, since) in doubted) state.Doubted[member] = since;
         _store.Members = next;
         EnsureOwnRecord();
-        PrunePrevious();
-        _store.SaveNow();
+        PruneOldKeys();
+        if (_store.SaveNow()) _o.SecretStore.Delete("group-key-" + left);
         if (distribute)
         {
-            var msg = GroupMerge(previous, id, key, members);
-            foreach (var m in old)
-                if (_online.GetValueOrDefault(m.Id) is { SupportsMerge: true } s) s.SendJson(msg);
+            var msg = NewKey("group_merge", previous, id, key, Told(members));
+            foreach (var s in _online.Values)
+                if (s.SupportsMerge && IsWhoItSays(s)) s.SendJson(msg);
         }
         foreach (var session in _sessions.Where(x => x.IsMember).ToList())
         {
@@ -124,90 +113,5 @@ public sealed partial class NearclipNode
         RefreshAdvertisement();
         Emit(MembersEvent());
         Emit(new NodeEvent.NearbyChanged(NearbyList()));
-    }
-
-    // ---- members that have not followed yet ----
-
-    void LoadPreviousKeys()
-    {
-        foreach (var g in _store.State.Previous)
-            if (_o.SecretStore.Load("group-key-" + g.Id) is { Length: 32 } key)
-                _previousKeys.Add(new GroupKeys(g.Id, NcCrypto.GroupTag(key), NcCrypto.AuthKey(key)));
-    }
-
-    /// <summary>Keeps the group this device merges out of. Without <paramref name="leaving"/> (it left, or joined another
-    /// group by pairing) the keys of earlier groups are dropped as well. Call before the group changes.</summary>
-    void KeepPrevious(string next, PreviousGroup? leaving)
-    {
-        var known = _store.State.Previous;
-        var kept = leaving is null ? [] : known.Where(g => g.Id != next && g.Id != leaving.Id).Append(leaving).TakeLast(PreviousGroup.Limit).ToList();
-        _previousKeys.RemoveAll(k => k.Id == GroupId);
-        _previousKeys.Add(new GroupKeys(GroupId, GroupTag, AuthKey));
-        _previousKeys.RemoveAll(k => kept.All(g => g.Id != k.Id));
-        foreach (var gone in known.Select(g => g.Id).Append(GroupId).Distinct())
-            if (gone != next && kept.All(g => g.Id != gone)) _o.SecretStore.Delete("group-key-" + gone);
-        _store.State.Previous = kept;
-        _handovers.Clear();
-    }
-
-    /// <summary>Keys of previous groups <paramref name="id"/> may still use, oldest first.</summary>
-    internal List<GroupKeys> HandoverKeys(string id)
-    {
-        if (_store.State.Previous.Count == 0 || _store.Members.GetValueOrDefault(id) is not { Removed: false }) return [];
-        // It keeps coming back with the old key: it cannot take the new group, so stop trying for a while.
-        if (_handovers.TryGetValue(id, out var h) && h.Count >= HandoverLimit && DateTime.UtcNow - h.Last < TimeSpan.FromHours(1)) return [];
-        return _store.State.Previous.Where(g => g.Waiting.Contains(id))
-            .Select(g => _previousKeys.FirstOrDefault(k => k.Id == g.Id)).OfType<GroupKeys>().ToList();
-    }
-
-    /// <summary>Advertised with this group's tag, or with a previous group's tag by a member that can still follow.</summary>
-    bool IsReachable(Discovered d) => d.Gt == GroupTag || HandoverKeys(d.Id).Any(k => k.Tag == d.Gt);
-
-    HashSet<string> WaitingMembers() => _store.State.Previous.SelectMany(g => g.Waiting)
-        .Where(id => _store.Members.GetValueOrDefault(id) is { Removed: false }).ToHashSet();
-
-    /// <summary>Gives a member that still uses a previous group the current one. It reconnects with the new key.</summary>
-    void HandOver(PeerSession s, string pid, GroupKeys keys, bool supported)
-    {
-        if (HandoverKeys(pid).All(k => k.Id != keys.Id)) { s.Bye("shutdown"); return; }
-        _handovers[pid] = (_handovers.GetValueOrDefault(pid).Count + 1, DateTime.UtcNow);
-        // Versions before 1.5 cannot change groups. They follow after an update.
-        if (!supported) { s.Bye("shutdown"); return; }
-        s.SendJson(GroupMerge(keys.Tag, GroupId, GroupKey, MemberList()));
-        s.Bye("rekey");
-        _backoff[pid] = (DateTime.UtcNow.AddSeconds(1), 20);
-    }
-
-    /// <summary><paramref name="id"/> is connected in the current group: nothing left to hand over.</summary>
-    void Followed(string id)
-    {
-        _handovers.Remove(id);
-        if (!_store.State.Previous.Any(g => g.Waiting.Contains(id))) return;
-        _store.State.Previous = _store.State.Previous.Select(g => g with { Waiting = g.Waiting.Where(w => w != id).ToList() }).ToList();
-        PrunePrevious();
-        _store.SaveSoon();
-    }
-
-    /// <summary>Drops previous groups nobody waits in, expired ones, and at once those a removed device still knows the key
-    /// of.</summary>
-    void PrunePrevious()
-    {
-        var previous = _store.State.Previous;
-        if (previous.Count == 0) return;
-        var now = Now();
-        bool Active(string id) => _store.Members.GetValueOrDefault(id) is { Removed: false };
-        var kept = previous
-            .Select(g => g.Waiting.All(Active) ? g : g with { Waiting = g.Waiting.Where(Active).ToList() })
-            .Where(g => g.Waiting.Count > 0 && now - g.MergedAt <= PreviousGroup.LifetimeMs &&
-                !g.Members.Any(id => _store.Members.GetValueOrDefault(id) is { Removed: true }))
-            .ToList();
-        if (kept.SequenceEqual(previous)) return;
-        foreach (var g in previous.Where(g => kept.All(k => k.Id != g.Id)))
-        {
-            _previousKeys.RemoveAll(k => k.Id == g.Id);
-            if (g.Id != GroupId) _o.SecretStore.Delete("group-key-" + g.Id);
-        }
-        _store.State.Previous = kept;
-        _store.SaveSoon();
     }
 }

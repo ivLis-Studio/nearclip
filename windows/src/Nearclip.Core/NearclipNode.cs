@@ -80,6 +80,8 @@ public sealed partial class NearclipNode : IDisposable
     Timer? _timer;
     long _tick;
     long _newestLocalTs;
+    /// <summary>When the history was last looked through for what is over its time.</summary>
+    long _prunedAt = long.MinValue;
 
     // Remote connection (embedded Tailscale node, PROTOCOL.md §10).
     /// <summary>Tailnet port every Nearclip node accepts connections on.</summary>
@@ -115,6 +117,9 @@ public sealed partial class NearclipNode : IDisposable
         LoadTransfers();
         DeviceId = _store.State.DeviceId;
         DeviceName = _store.State.DeviceName;
+        _identity = LoadIdentity(options.SecretStore);
+        _ownKey = B64u.Encode(_identity.PublicX963);
+        var left = (_store.State.Previous ?? []).Select(g => "group-key-" + g.Id).ToList();
         var key = options.SecretStore.Load("group-key-" + _store.State.GroupId);
         if (key is not { Length: 32 })
         {
@@ -124,15 +129,18 @@ public sealed partial class NearclipNode : IDisposable
             _store.State.JoinedAt = Now();
             _store.Members.Clear();
             _store.State.Endpoints.Clear();
-            foreach (var g in _store.State.Previous) options.SecretStore.Delete("group-key-" + g.Id);
-            _store.State.Previous = [];
+            _store.State.Previous = null;
+            ForgetOldKeys();
             options.SecretStore.Save(key, "group-key-" + _store.State.GroupId);
         }
         SetGroupKey(key);
-        LoadPreviousKeys();
+        LoadOldKeys();
         _newestLocalTs = _store.State.ClipboardOrder;
         EnsureOwnRecord();
-        _store.SaveNow();
+        FinishKeyChange();
+        if (!_store.SaveNow()) return;
+        foreach (var name in left)
+            if (name != "group-key-" + GroupId) options.SecretStore.Delete(name);
     }
 
     void SetGroupKey(byte[] key)
@@ -173,10 +181,15 @@ public sealed partial class NearclipNode : IDisposable
         if (_disposed) return;
         Stop();
         _disposed = true;
-        Q.Invoke(() => _store.Dispose());
+        Q.Invoke(() =>
+        {
+            StopNearby();
+            _store.Dispose();
+        });
         Q.Dispose();
         _events.Dispose();
         _tq.Dispose();
+        _identity.Dispose();
     }
 
     public NodeSnapshot Snapshot() => Q.Invoke(SnapshotInternal);
@@ -187,6 +200,9 @@ public sealed partial class NearclipNode : IDisposable
     public string BlobPath(string id) => _store.BlobPath(Ids.Norm(id));
 
     public byte[]? ReadBlob(string id) => _store.ReadBlob(Ids.Norm(id));
+
+    /// <summary>The clip with its HTML and RTF (<see cref="StoredClip.HasFormats"/>), to copy or show them. Reads them from the disk.</summary>
+    public StoredClip WithFormats(StoredClip sc) => sc with { Clip = _store.WithFormats(sc) };
 
     /// <param name="otp">A verification code found in a message (PROTOCOL.md §6.7).</param>
     public bool? SupportsTargeting(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer)?.SupportsPolicies);
@@ -265,7 +281,7 @@ public sealed partial class NearclipNode : IDisposable
             return null;
         }
         var cid = announcedId is not null && Guid.TryParseExact(announcedId, "D", out _) && !_store.Has(announcedId)
-            && !_store.State.Tombstones.ContainsKey(announcedId) ? announcedId : Ids.New();
+            && !_store.IsDeleted(announcedId) ? announcedId : Ids.New();
         var c = new Clip(cid, NextLocalTs(), DeviceId, "image", Mime: mime, Size: data.Length,
             Sha: Hex.Encode(SHA256.HashData(data)), W: width, H: height, Recipients: recipient is null ? null : [recipient], Receipt: requestReceipt ? true : null,
             App: GroupRules.AppName(app));
@@ -288,7 +304,8 @@ public sealed partial class NearclipNode : IDisposable
             if (!_running || _paused || !_syncImages) return;
             _announced[id] = DateTime.UtcNow;
             foreach (var s in _online.Values.ToList())
-                if (s.IsMember && s.PeerId is { } peer && FilePolicy(peer) is { Send: true, Images: true } && RuleAllows(peer, RuleKind.Image, Now())) s.SendJson(WireJson.Incoming(id));
+                if (s.IsMember && s.Route != PeerRoute.Nearby && s.PeerId is { } peer && FilePolicy(peer) is { Send: true, Images: true } && RuleAllows(peer, RuleKind.Image, Now()))
+                    s.SendJson(WireJson.Incoming(id));
         });
         return id;
     }
@@ -317,7 +334,7 @@ public sealed partial class NearclipNode : IDisposable
         var sc = new StoredClip(c, GroupId, false, Now(), DeviceName, Platform, LocalOnly: true);
         _store.Add(sc, blob);
         Emit(new NodeEvent.ClipAdded(sc, true, false, true));
-        Prune();
+        DropOld();
         return sc;
     });
 
@@ -329,26 +346,28 @@ public sealed partial class NearclipNode : IDisposable
         _store.SaveSoon();
     });
 
-    public void Delete(IEnumerable<string> ids)
+    /// <param name="back">They are taken back (PROTOCOL.md §16.8): the clipboards that still hold them are cleared as well.</param>
+    public void Delete(IEnumerable<string> ids, bool back = false)
     {
         var list = ids.Select(Ids.Norm).ToList();
-        Q.Post(() => ApplyDeletes(list.Select(i => new IdTs(i, Now())).ToList(), null));
+        Q.Post(() => ApplyDeletes(list.Select(i => new IdTs(i, Now(), back)).ToList(), null));
     }
 
-    /// <summary>How many days text with links and images are kept (PROTOCOL.md §14.1), 0 for ever.</summary>
-    public void SetRetention(int textDays, int imageDays, int maxItems = 1000) => Q.Post(() =>
+    /// <summary>How many days text with links and images are kept (PROTOCOL.md §14.1), 0 for ever. Call it before <see cref="Start"/>, which drops what is over 30 days otherwise.</summary>
+    public void SetRetention(int textDays, int imageDays, int maxTexts = Wire.MaxHistoryTexts, int maxImages = Wire.MaxHistoryImages) => Q.Post(() =>
     {
         _store.TextDays = Math.Max(0, textDays);
         _store.ImageDays = Math.Max(0, imageDays);
-        _store.MaxItems = Math.Max(1, maxItems);
-        _declined.Clear();
+        _store.MaxTexts = Math.Max(1, maxTexts);
+        _store.MaxImages = Math.Max(1, maxImages);
+        ForgetDeclined();
         Prune();
     });
 
     public void SetSyncImages(bool on) => Q.Post(() =>
     {
         _syncImages = on;
-        _declined.Clear();
+        ForgetDeclined();
     });
 
     /// <summary>"Remove location from photos" (default on): images copied here go without GPS metadata (PROTOCOL.md §13.5).</summary>
@@ -379,10 +398,8 @@ public sealed partial class NearclipNode : IDisposable
         if (id == DeviceId || !_store.Members.TryGetValue(id, out var r)) return;
         r = r with { Removed = true, UpdatedAt = TimeOfChange(r.UpdatedAt) };
         _store.Members[id] = r;
-        PrunePrevious();
-        if (_online.TryGetValue(id, out var s)) s.Bye("removed");
         foreach (var (pid, o) in _online.ToList()) if (pid != id && !o.SupportsRekey) o.SendJson(Members([r]));
-        RotateAfterRemoval();
+        ChangeKey(NcCrypto.Random(32), [id]);
         Emit(MembersEvent());
     });
 
@@ -526,13 +543,14 @@ public sealed partial class NearclipNode : IDisposable
     });
 
     /// <summary>The device's network changed (wake, interface up/down): drop sessions that went silent, forget back-off
-    /// and redial now (PROTOCOL.md §4.5, §10.4).</summary>
-    public void NetworkChanged() => Q.Post(() =>
+    /// and redial now (PROTOCOL.md §4.5, §10.4). Those over Bluetooth have nothing to do with it (§16.10).</summary>
+    public void NetworkChanged() => NetworkChanged(DateTime.UtcNow);
+
+    internal void NetworkChanged(DateTime now) => Q.Post(() =>
     {
         if (_tailnetListener is not null) _tq.Post(TailnetBridge.NetworkChanged);
         if (!_running || _paused) return;
-        var now = DateTime.UtcNow;
-        foreach (var s in _online.Values.ToList()) if ((now - s.LastReceived).TotalSeconds > 20) s.Close();
+        foreach (var s in _online.Values.ToList()) if (s.Route != PeerRoute.Nearby && (now - s.LastReceived).TotalSeconds > 20) s.Close();
         _backoff.Clear();
         foreach (var s in _online.Values.ToList()) s.SendJson(Simple("ping"));
         RedialDisconnected(now);
@@ -540,25 +558,22 @@ public sealed partial class NearclipNode : IDisposable
 
     // ================================================================ internal state
 
-    internal MemberRecord OwnRecord
+    internal MemberRecord OwnRecord => _store.Members.TryGetValue(DeviceId, out var r) ? r : NewOwnRecord();
+
+    MemberRecord NewOwnRecord()
     {
-        get
-        {
-            if (_store.Members.TryGetValue(DeviceId, out var r)) return r;
-            var now = Now();
-            return new MemberRecord(DeviceId, DeviceName, Platform, _o.Model, _o.AppVersion, now, now, false);
-        }
+        var now = Now();
+        return new MemberRecord(DeviceId, DeviceName, Platform, _o.Model, _o.AppVersion, now, now, false, Key: _ownKey);
     }
 
     void EnsureOwnRecord()
     {
-        var now = Now();
-        var rec = _store.Members.TryGetValue(DeviceId, out var r) ? r : new MemberRecord(DeviceId, DeviceName, Platform, _o.Model, _o.AppVersion, now, now, false);
-        if (rec.Name != DeviceName || rec.Platform != Platform || rec.App != _o.AppVersion || rec.Model != _o.Model || rec.Removed || !Wire.IsTime(rec.UpdatedAt))
+        var rec = OwnRecord;
+        if (rec.Name != DeviceName || rec.Platform != Platform || rec.App != _o.AppVersion || rec.Model != _o.Model || rec.Key != _ownKey || rec.Removed || !Wire.IsTime(rec.UpdatedAt))
         {
             rec = rec with
             {
-                Name = DeviceName, Platform = Platform, App = _o.AppVersion, Model = _o.Model, Removed = false,
+                Name = DeviceName, Platform = Platform, App = _o.AppVersion, Model = _o.Model, Key = _ownKey, Removed = false,
                 UpdatedAt = TimeOfChange(rec.UpdatedAt),
             };
         }
@@ -581,7 +596,7 @@ public sealed partial class NearclipNode : IDisposable
         DeviceId, DeviceName, Platform, GroupId, GroupTag, MemberList(), _online.Keys.ToHashSet(),
         new Dictionary<string, long>(_store.State.LastSeen), _store.History.ToList(), NearbyList(), _port, _paused,
         _pairingMode, _o.AddressProvider(), _online.ToDictionary(kv => kv.Key, kv => kv.Value.Route), _remoteEnabled, _tailnet,
-        RepairStates(), new Dictionary<string, BatteryStatus>(_batteries), WaitingMembers(), RuleList());
+        RepairStates(), new Dictionary<string, BatteryStatus>(_batteries), WaitingMembers(), RuleList(), FolderRuleList());
 
     void Emit(NodeEvent e)
     {
@@ -655,6 +670,15 @@ public sealed partial class NearclipNode : IDisposable
         return s;
     }
 
+    /// <summary>For the bridges on this device. Nothing from outside gets there.</summary>
+    internal static Socket BindLoopback()
+    {
+        var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        s.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        s.Listen(64);
+        return s;
+    }
+
     void StartListener(int preferred)
     {
         Socket listener;
@@ -683,12 +707,12 @@ public sealed partial class NearclipNode : IDisposable
         _port = ((IPEndPoint)listener.LocalEndPoint!).Port;
         var cts = new CancellationTokenSource();
         _listenCts = cts;
-        _ = Task.Run(() => AcceptLoop(listener, false, cts.Token));
+        _ = Task.Run(() => AcceptLoop(listener, client => Q.Post(() => Accept(client)), cts.Token));
         Emit(new NodeEvent.Ready(_port, GroupId, GroupTag));
         StartTailnetIfNeeded();
     }
 
-    async Task AcceptLoop(Socket listener, bool viaTailnet, CancellationToken ct)
+    internal static async Task AcceptLoop(Socket listener, Action<Socket> accept, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -702,18 +726,18 @@ public sealed partial class NearclipNode : IDisposable
                 await Task.Delay(200, CancellationToken.None).ConfigureAwait(false);
                 continue;
             }
-            Q.Post(() => Accept(client, viaTailnet));
+            accept(client);
         }
     }
 
-    void Accept(Socket client, bool viaTailnet)
+    void Accept(Socket client, PeerRoute? relayed = null)
     {
         if (!_running || _paused)
         {
             client.Dispose();
             return;
         }
-        var s = new PeerSession(this, client, viaTailnet);
+        var s = new PeerSession(this, client, relayed);
         _sessions.Add(s);
         s.Start();
     }
@@ -728,13 +752,10 @@ public sealed partial class NearclipNode : IDisposable
             // Inbound tailnet connections arrive here from the bridge (loopback only).
             try
             {
-                var l = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                l.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-                l.Listen(64);
-                _tailnetListener = l;
+                var l = _tailnetListener = BindLoopback();
                 var cts = new CancellationTokenSource();
                 _tailnetCts = cts;
-                _ = Task.Run(() => AcceptLoop(l, true, cts.Token));
+                _ = Task.Run(() => AcceptLoop(l, client => Q.Post(() => Accept(client, PeerRoute.Remote)), cts.Token));
             }
             catch (SocketException e)
             {
@@ -813,7 +834,7 @@ public sealed partial class NearclipNode : IDisposable
         if (_running && !_paused) RedialDisconnected(DateTime.UtcNow);
     }
 
-    /// <summary>All ways to reach a member: the discovered service, remembered endpoints and its tailnet node.</summary>
+    /// <summary>All ways to reach a member: the discovered service, remembered endpoints, its tailnet node and Bluetooth.</summary>
     List<DialCandidate> DialCandidates(string id)
     {
         var eps = new List<Endpoint>();
@@ -824,7 +845,7 @@ public sealed partial class NearclipNode : IDisposable
             var id8 = id.Replace("-", "")[..Math.Min(8, id.Replace("-", "").Length)];
             eps.AddRange(_tailnet.Peers.Where(p => p.IdPrefix == id8).Select(p => new Endpoint(p.Ip, TailnetPort)));
         }
-        return CandidatesFor(eps);
+        return [.. CandidatesFor(eps), .. NearbyCandidates(id)];
     }
 
     /// <summary>Direct candidates for LAN endpoints; tailnet endpoints go through the bridge proxy (and through the OS when
@@ -844,9 +865,9 @@ public sealed partial class NearclipNode : IDisposable
             }
             if (e.H == ts.Ip) continue;
             if (ts.IsRunning && ts.ProxyPort is { } pp && ts.Token is { } token)
-                outList.Add(new DialCandidate(new Endpoint("127.0.0.1", pp), e, $"NCTN1 {token} {e.H}:{e.P}\n", TailnetDelay, true));
+                outList.Add(new DialCandidate(new Endpoint("127.0.0.1", pp), e, $"NCTN1 {token} {e.H}:{e.P}\n", TailnetDelay, PeerRoute.Remote));
             osTailnet ??= _o.AddressProvider().Any(TailnetAddress.Contains);
-            if (osTailnet == true) outList.Add(new DialCandidate(e, e, null, TailnetDelay, true));
+            if (osTailnet == true) outList.Add(new DialCandidate(e, e, null, TailnetDelay, PeerRoute.Remote));
         }
         if (outList.Count == 0 && fallback && list.Count > 0) outList.Add(DialCandidate.Direct(list[0]));
         return outList;
@@ -928,9 +949,9 @@ public sealed partial class NearclipNode : IDisposable
 
     void ConsiderDial(Discovered d)
     {
-        if (!_running || _paused || _online.ContainsKey(d.Id) || _dialing.ContainsKey(d.Id)) return;
+        if (!_running || _paused || IsConnected(d.Id) || _dialing.ContainsKey(d.Id)) return;
         if (_store.Members.TryGetValue(d.Id, out var m) && m.Removed) return;
-        // A member still in a previous group does not recognize this device in discovery, so it will not dial first (§5.3).
+        // A member that still uses an old key does not recognize this device in discovery, so it will not dial first (§5.3, §16.2).
         if (string.CompareOrdinal(DeviceId, d.Id) < 0 || d.Gt != GroupTag)
         {
             DialMember(d.Id, DialCandidates(d.Id));
@@ -939,30 +960,38 @@ public sealed partial class NearclipNode : IDisposable
         {
             Q.After(TimeSpan.FromSeconds(3), () =>
             {
-                if (_discovered.TryGetValue(d.Id, out var d2) && IsReachable(d2) && !_online.ContainsKey(d.Id) && !_dialing.ContainsKey(d.Id))
+                if (_discovered.TryGetValue(d.Id, out var d2) && IsReachable(d2) && !IsConnected(d.Id) && !_dialing.ContainsKey(d.Id))
                     DialMember(d2.Id, DialCandidates(d2.Id));
             });
         }
     }
 
-    /// <param name="handover">Dial with a previous group's key (PROTOCOL.md §5.3); by default when the member is seen
-    /// advertising that group.</param>
+    /// <param name="handover">Dial with an old key (PROTOCOL.md §5.3, §16.2); by default when the member is seen advertising it.</param>
     void DialMember(string? peerId, IReadOnlyList<DialCandidate> targets, GroupKeys? handover = null)
     {
-        if (!_running || _paused || targets.Count == 0) return;
+        if (!_running || _paused) return;
+        // Bluetooth has no part in the race on the networks: somebody else can answer at an address that the member had, and would win it.
+        var near = targets.Where(t => t.Route == PeerRoute.Nearby).ToList();
+        if (peerId is not null && near.Count > 0) Q.After(NearbyDelay, () => DialNearby(peerId, near, handover));
+        if (near.Count == targets.Count) return;
         if (peerId is not null)
         {
-            if (_online.ContainsKey(peerId) || _dialing.ContainsKey(peerId)) return;
+            if (IsConnected(peerId) || _dialing.ContainsKey(peerId)) return;
             if (_store.Members.TryGetValue(peerId, out var m) && m.Removed) return;
             _dialing[peerId] = DateTime.UtcNow;
-            if (handover is null && _discovered.TryGetValue(peerId, out var seen) && seen.Gt != GroupTag)
-                handover = HandoverKeys(peerId).FirstOrDefault(k => k.Tag == seen.Gt);
         }
         else if (_sessions.Any(x => x.Role == PeerSession.SessionRole.Client && x.Mode == PeerSession.SessionMode.Member &&
                                     !x.IsClosing && x.Targets.Intersect(targets.Select(t => t.Address)).Any()))
         {
             return; // already dialing / connected to that address
         }
+        Dial(peerId, targets.Except(near).ToList(), handover);
+    }
+
+    void Dial(string? peerId, IReadOnlyList<DialCandidate> targets, GroupKeys? handover)
+    {
+        if (peerId is not null && handover is null && _discovered.TryGetValue(peerId, out var seen) && seen.Gt != GroupTag)
+            handover = HandoverKeys(peerId).FirstOrDefault(k => k.Tag == seen.Gt);
         var s = new PeerSession(this, PeerSession.SessionMode.Member, targets, handover) { ExpectedPeerId = peerId };
         _sessions.Add(s);
         s.Start();
@@ -997,10 +1026,16 @@ public sealed partial class NearclipNode : IDisposable
         }
         ExpireTransfers(now);
         RetryFilePulls(now);
-        Prune();
-        PrunePrevious();
+        DropOld();
+        // By the clock, which can also be set.
+        if (Now() - _prunedAt is < 0 or >= 60_000) Prune();
+        PruneOldKeys();
         UpdateRepair();
-        foreach (var s in _online.Values.ToList()) SendBattery(s);
+        foreach (var s in _online.Values.ToList())
+        {
+            SendBattery(s);
+            ReportHistory(s);
+        }
         if (_tick++ % 5 != 0 || _paused) return;
         RedialDisconnected(now);
     }
@@ -1010,7 +1045,7 @@ public sealed partial class NearclipNode : IDisposable
     {
         foreach (var (id, rec) in _store.Members.ToList())
         {
-            if (id == DeviceId || rec.Removed || _online.ContainsKey(id) || _dialing.ContainsKey(id)) continue;
+            if (id == DeviceId || rec.Removed || IsConnected(id) || _dialing.ContainsKey(id)) continue;
             var b = _backoff.TryGetValue(id, out var bb) ? bb : (Next: DateTime.MinValue, Delay: 20.0);
             if (now < b.Next) continue;
             // Every known way to reach the member at once; the first connection wins (PROTOCOL.md §4.5).
@@ -1031,35 +1066,40 @@ public sealed partial class NearclipNode : IDisposable
             s.Close();
             return;
         }
-        if (s.Handover is not null)
+        if (s.Handover is { } used)
         {
-            // Only this device's own record: the peer must not mix the new group's members into its old list (§5.3).
-            s.SendJson(Welcome(OwnRecord, [], OwnEndpoints(), extended: true, imageText: _readsImageText));
+            // Only this device's own record: the peer must not mix the members of now into its old list (§5.3).
+            s.SendJson(Welcome(OwnRecord, [], OwnEndpoints(), extended: true, imageText: _readsImageText, proof: s.ProofOf(_identity), groupTag: GroupTag,
+                moved: _store.State.OldKeys.Find(k => k.Tag == used.Tag)?.Group != GroupId));
             return;
         }
         // Removal is decided only after the peer's welcome has been merged (PROTOCOL.md §4.3, see SessionWelcome):
         // a device that was removed and re-added while this device was offline carries a newer record of itself
         // than our tombstone, so answering "bye removed" here would wrongly remove it again.
-        s.SendJson(Welcome(OwnRecord, MemberList(), OwnEndpoints(), extended: true, imageText: _readsImageText));
+        s.SendJson(Welcome(OwnRecord, Told(MemberList()), OwnEndpoints(), extended: true, imageText: _readsImageText, proof: s.ProofOf(_identity)));
     }
 
     internal void SessionWelcome(PeerSession s, MemberRecord device, List<MemberRecord> members, List<Endpoint> addrs)
     {
         if (s.Retired) { s.Close(); return; }
         if (s.PeerId is not { } pid) return;
-        if (s.ExpectedPeerId is { } expected && expected != pid) _dialing.Remove(expected);
-        _dialing.Remove(pid);
+        if (s.Route != PeerRoute.Nearby)
+        {
+            if (s.ExpectedPeerId is { } expected && expected != pid) _dialing.Remove(expected);
+            _dialing.Remove(pid);
+        }
+        if (s is { Route: PeerRoute.Nearby, IsRelayed: false }) _nearbyMet?.Invoke(s.LocalPort, pid);
         var eps = new List<Endpoint>();
         if (s.Role == PeerSession.SessionRole.Client && s.DialedEndpoint is { } a) eps.Add(a);
-        // Never remember the loopback address of connections relayed by the tailnet bridge (§10.1).
-        else if (s.Role == PeerSession.SessionRole.Server && !s.ViaTailnet && s.RemoteHost is { } host && addrs.Count > 0) eps.Add(new Endpoint(host, addrs[0].P));
+        // Never remember the loopback address of connections relayed by a bridge (§10.1).
+        else if (s.Role == PeerSession.SessionRole.Server && !s.IsRelayed && s.RemoteHost is { } host && addrs.Count > 0) eps.Add(new Endpoint(host, addrs[0].P));
         eps.AddRange(addrs);
-        RememberEndpoints(pid, eps);
-        if (s.Handover is { } keys)
+        if (s.Handover is not null)
         {
-            HandOver(s, pid, keys, s.SupportsMerge);
+            HandOver(s, pid, eps);
             return;
         }
+        RememberEndpoints(pid, eps);
         members.Add(device);
         MergeMembers(members, s);
         if (s.IsClosed || s.Phase != PeerSession.SessionPhase.Established) return;
@@ -1069,15 +1109,23 @@ public sealed partial class NearclipNode : IDisposable
             s.Bye("removed");
             return;
         }
+        // It has another key by now and gives it to this device, which then connects again (§16.2).
+        if (s.PeerTag is { } theirs && theirs != GroupTag)
+        {
+            s.AwaitsKey = true;
+            return;
+        }
+        NoteShown(s);
         if (!RegisterOnline(s)) return;
         _backoff.Remove(pid);
         SendRules(s);
+        SendFolderRules(s);
         SendInventory(s);
         OfferFiles(s);
         SendBattery(s);
     }
 
-    /// <summary>One session per peer (PROTOCOL.md §4.4): keep the one whose client has the smaller deviceId.</summary>
+    /// <summary>One session per peer (PROTOCOL.md §4.4): keep the one whose client has the smaller deviceId. One on a network always takes the place of one over Bluetooth.</summary>
     bool RegisterOnline(PeerSession s)
     {
         var pid = s.PeerId!;
@@ -1086,14 +1134,21 @@ public sealed partial class NearclipNode : IDisposable
         {
             var newClient = s.Role == PeerSession.SessionRole.Client ? DeviceId : pid;
             var oldClient = existing.Role == PeerSession.SessionRole.Client ? DeviceId : pid;
-            if (string.CompareOrdinal(newClient, oldClient) < 0)
+            var isOtherWay = (existing.Route == PeerRoute.Nearby) != (s.Route == PeerRoute.Nearby);
+            // The same one has called twice over Bluetooth. The one that was called tells connections apart by who calls, and has ended the first one by now (§16.10).
+            var isAgain = !isOtherWay && s.Route == PeerRoute.Nearby && newClient == oldClient;
+            if (isOtherWay ? existing.Route == PeerRoute.Nearby : isAgain || string.CompareOrdinal(newClient, oldClient) < 0)
             {
                 _online[pid] = s;
-                existing.Bye("duplicate");
+                if (isAgain) existing.Close();
+                else existing.Bye("duplicate");
                 _store.State.SessionAt[pid] = Now();
+                if (isOtherWay && _store.Members.TryGetValue(pid, out var member)) Emit(new NodeEvent.PeerUp(member, s.Route));
                 return true;
             }
             s.Bye("duplicate");
+            // Who calls over Bluetooth has lost the other connection. As long as this side has not noticed that, it would turn all the calls away.
+            if (isOtherWay && s.Role != PeerSession.SessionRole.Client) Prove(existing);
             return false;
         }
         _online[pid] = s;
@@ -1108,15 +1163,15 @@ public sealed partial class NearclipNode : IDisposable
 
     internal void SessionMessage(PeerSession s, string type, JsonElement o)
     {
-        if (s.Retired || s.Handover is not null) return;
+        if (s.Retired) return;
+        if (type is "rekey" or "group_merge")
+        {
+            HandleNewKey(o, s);
+            return;
+        }
+        if (s.Handover is not null || s.AwaitsKey) return;
         switch (type)
         {
-            case "group_merge":
-                ReceiveMerge(s, o);
-                break;
-            case "rekey":
-                ApplyRekey(o, s);
-                break;
             case "clip":
                 if (Prop(o, "clip") is { } ce && ReadClip(ce) is { } clip)
                     HandleClip(clip, Bool(o, "live") ?? false, Long(o, "ageMs"), ReadState(o).For(s), s);
@@ -1129,6 +1184,18 @@ public sealed partial class NearclipNode : IDisposable
                 break;
             case "want":
                 HandleWant(o, s);
+                break;
+            case "wanted":
+                HandleWanted(o, s);
+                break;
+            case "want_days":
+                HandleWantDays(o, s);
+                break;
+            case "days":
+                HandleDays(o, s);
+                break;
+            case "day":
+                HandleDay(o, s);
                 break;
             case "del":
                 ApplyDeletes(ReadIdTs(o, "items"), s);
@@ -1178,6 +1245,9 @@ public sealed partial class NearclipNode : IDisposable
             case "rules":
                 HandleRules(o, s);
                 break;
+            case "autofolders":
+                HandleFolderRules(o, s);
+                break;
             case "error":
                 // The app writes this to a file.
                 LogMessage("peer error " + GroupRules.OneLine(Str(o, "code") + " " + Str(o, "msg"), 200));
@@ -1199,8 +1269,8 @@ public sealed partial class NearclipNode : IDisposable
             DropTransfer(id, s, "disconnected");
         if (s.Role == PeerSession.SessionRole.Client && s.Mode == PeerSession.SessionMode.Member)
         {
-            if (s.ExpectedPeerId is { } e) _dialing.Remove(e);
-            if (s.PeerId is { } p) _dialing.Remove(p);
+            if (s.ExpectedPeerId is { } e && s.Route != PeerRoute.Nearby) _dialing.Remove(e);
+            if (s.PeerId is { } p && s.Route != PeerRoute.Nearby) _dialing.Remove(p);
             if (s.CloseError is { } failure && !s.ReceivedWelcome) LogMessage($"dial {(s.ExpectedPeerId ?? "?")[..Math.Min(8, (s.ExpectedPeerId ?? "?").Length)]}: {failure.Code}");
         }
         if (s.PeerId is { } pid && _online.TryGetValue(pid, out var cur) && cur == s)
@@ -1212,19 +1282,20 @@ public sealed partial class NearclipNode : IDisposable
             ForgetSession(pid);
             Emit(new NodeEvent.FileTransfersChanged());
         }
+        EndCatchUp(s);
         if (_codeSession == s)
         {
             _codeSession = null;
             Emit(new NodeEvent.PairPromptDismissed());
         }
         if (_joinSession == s) _joinSession = null;
-        // The member may still use a group this device merged out of (§5.3).
-        if (s.Role == PeerSession.SessionRole.Client && s.Mode == PeerSession.SessionMode.Member && s.ExpectedPeerId is { } expected &&
-            s.CloseError is { Kind: ErrorKind.Remote, Code: "group_mismatch" })
+        // The member may still use an old key (§5.3, §16.2).
+        if (s.Role == PeerSession.SessionRole.Client && s.Mode == PeerSession.SessionMode.Member && s.CloseError is { Kind: ErrorKind.Remote, Code: "group_mismatch" } &&
+            (s.ExpectedPeerId ?? WaitingAt(s.DialedEndpoint)) is { } expected)
         {
             _check?.Mismatched.Add(expected);
             var keys = HandoverKeys(expected);
-            var tried = s.Handover is { } last ? keys.FindIndex(k => k.Id == last.Id) : -1;
+            var tried = s.Handover is { } last ? keys.FindIndex(k => k.Tag == last.Tag) : -1;
             if (tried + 1 < keys.Count) DialMember(expected, DialCandidates(expected), keys[tried + 1]);
             // It was added a moment ago and may still be storing the group it was given.
             else if (_store.Members.GetValueOrDefault(expected) is { } rec && Now() - rec.AddedAt is >= 0 and < SettlingMs)

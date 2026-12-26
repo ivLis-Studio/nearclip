@@ -51,12 +51,14 @@ public sealed class SerialQueue : IDisposable
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         Post(() =>
         {
-            try { tcs.SetResult(func()); }
-            catch (Exception e) { tcs.SetException(e); }
+            try { tcs.TrySetResult(func()); }
+            catch (Exception e) { tcs.TrySetException(e); }
         });
         if (_items.IsAddingCompleted && !tcs.Task.IsCompleted) tcs.TrySetCanceled();
         return tcs.Task;
     }
+
+    public Task InvokeAsync(Action action) => InvokeAsync(() => { action(); return 0; });
 
     /// <summary>Lets queued work finish, then stops the thread.</summary>
     public void Dispose()

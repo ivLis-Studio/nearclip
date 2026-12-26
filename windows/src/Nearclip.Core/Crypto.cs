@@ -120,24 +120,24 @@ public sealed class FrameCipher : IDisposable
     public void Dispose() => _aes.Dispose();
 }
 
-/// <summary>Ephemeral P-256 key pair for one handshake.</summary>
-public sealed class EphemeralKey : IDisposable
+/// <summary>A P-256 key pair: the ephemeral one of a handshake, or the identity of a device (PROTOCOL.md §16.2).</summary>
+public sealed class KeyPair : IDisposable
 {
     readonly ECDiffieHellman _ecdh;
 
-    public EphemeralKey() => _ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+    public KeyPair() => _ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
 
-    /// <summary>Imports a fixed key (test vectors).</summary>
-    public EphemeralKey(byte[] privateScalar, byte[] publicX963)
+    /// <summary>Imports a stored key.</summary>
+    /// <param name="publicX963">Null: it is worked out, which not every version of Windows can.</param>
+    public KeyPair(byte[] privateScalar, byte[]? publicX963 = null)
     {
-        if (!NcCrypto.IsValidPublicKey(publicX963)) throw NearclipException.Crypto("bad public key");
-        _ecdh = ECDiffieHellman.Create(new ECParameters
-        {
-            Curve = ECCurve.NamedCurves.nistP256,
-            D = privateScalar,
-            Q = new ECPoint { X = publicX963[1..33], Y = publicX963[33..65] },
-        });
+        if (publicX963 is not null && !NcCrypto.IsValidPublicKey(publicX963)) throw NearclipException.Crypto("bad public key");
+        var key = new ECParameters { Curve = ECCurve.NamedCurves.nistP256, D = privateScalar };
+        if (publicX963 is not null) key.Q = new ECPoint { X = publicX963[1..33], Y = publicX963[33..65] };
+        _ecdh = ECDiffieHellman.Create(key);
     }
+
+    public byte[] PrivateScalar => _ecdh.ExportParameters(true).D!;
 
     /// <summary>Uncompressed X9.63 public key (65 bytes).</summary>
     public byte[] PublicX963
@@ -171,6 +171,11 @@ public sealed class EphemeralKey : IDisposable
             throw NearclipException.Crypto("key agreement failed: " + e.Message);
         }
     }
+
+    /// <summary>Shows that a device has the private key of its identity (PROTOCOL.md §16.2), to the one that made the ephemeral key of this session. That one gets the same
+    /// from its own private key and the public one of the identity.</summary>
+    /// <param name="transcript"><c>TH</c> of §4.1.</param>
+    public string Proof(byte[] peerX963, byte[] transcript) => B64u.Encode(NcCrypto.Hmac(NcCrypto.Derive(SharedSecret(peerX963), "identity", 32), transcript));
 
     public void Dispose() => _ecdh.Dispose();
 }

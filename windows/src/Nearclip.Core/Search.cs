@@ -59,6 +59,10 @@ public static class Search
     public static int? Rank(string query, IEnumerable<string> keywords, IEnumerable<string> fields) =>
         new SearchQuery(query).Rank(keywords.Select(Compose).ToList(), fields.Select(Compose).ToList());
 
+    /// <summary>The same with what words can stand for (PROTOCOL.md §16.7).</summary>
+    public static int? Rank(string query, IEnumerable<string> keywords, IEnumerable<string> fields, IReadOnlyList<ItemKind> kinds, DateOnly day, DateOnly today, int first) =>
+        new SearchQuery(query, today, first).Rank(keywords.Select(Compose).ToList(), fields.Select(Compose).ToList(), () => kinds, day);
+
     // ---- keywords ----
 
     public const int MostKeywords = 8;
@@ -89,12 +93,15 @@ public sealed class SearchQuery
     readonly List<Word> _words, _tags;
     readonly Word _whole;
 
-    public SearchQuery(string text)
+    /// <param name="today">With it a word or a phrase can also stand for a kind of item or for days (PROTOCOL.md §16.7).</param>
+    /// <param name="first">The day a week begins with, from 1 for Monday to 7.</param>
+    public SearchQuery(string text, DateOnly? today = null, int first = 1)
     {
         var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         _words = words.Select(w => new Word(w)).ToList();
         _tags = words.Select(w => new Word(Tag(Search.Fold(w)))).ToList();
         _whole = new Word(Tag(Search.Fold(string.Join(' ', words))));
+        Terms = today is { } day ? SearchMeaning.Terms(words, day, first) : [];
     }
 
     /// <summary>Keywords show with a # in front, so they are also looked for with one. A full-width one is one as well, once the word is folded.</summary>
@@ -102,16 +109,30 @@ public sealed class SearchQuery
 
     public bool IsEmpty => _words.Count == 0;
 
+    /// <summary>The words, those of a phrase that means something together.</summary>
+    public IReadOnlyList<SearchTerm> Terms { get; }
+
     /// <summary>How well an item fits: 0 when a keyword is exactly this, 1 when one begins with it, 2 when every word is in one of its keywords or
-    /// fields, null when it does not. Results come in this order, and within it as usual.</summary>
-    public int? Rank(IReadOnlyCollection<string> keywords, IReadOnlyCollection<string> fields)
+    /// fields, 3 when it fits by what words stand for, null when it does not. Results come in this order, and within it as usual.</summary>
+    /// <param name="kinds">What the item is, if that is asked for.</param>
+    /// <param name="day">The day of the item.</param>
+    public int? Rank(IReadOnlyCollection<string> keywords, IReadOnlyCollection<string> fields, Func<IReadOnlyList<ItemKind>>? kinds = null, DateOnly day = default)
     {
         if (IsEmpty) return null;
         if (keywords.Any(_whole.Is)) return 0;
         if (keywords.Any(_whole.Begins)) return 1;
-        for (var i = 0; i < _words.Count; i++)
-            if (!keywords.Any(k => _tags[i].In(k) is not null) && !fields.Any(f => _words[i].In(f) is not null)) return null;
-        return 2;
+        // Looked for once, because a text can be megabytes long.
+        var found = new bool?[_words.Count];
+        bool Has(int i) => found[i] ??= keywords.Any(k => _tags[i].In(k) is not null) || fields.Any(f => _words[i].In(f) is not null);
+        if (Enumerable.Range(0, _words.Count).All(Has)) return 2;
+        var at = 0;
+        foreach (var term in Terms)
+        {
+            if (!(term.Kind is { } kind && kinds?.Invoke().Contains(kind) == true) && !(term.Days is var (from, to) && from <= day && day <= to) &&
+                !Enumerable.Range(at, term.Words.Count).All(Has)) return null;
+            at += term.Words.Count;
+        }
+        return at > 0 ? 3 : null;
     }
 
     /// <summary>Whether a keyword is one of those that were looked for.</summary>

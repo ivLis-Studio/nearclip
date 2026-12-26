@@ -1,8 +1,9 @@
 // Headless Nearclip peer for cross-implementation tests (PROTOCOL.md §9).
-//   Nearclip.Cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]] [--platform <pf>]
-//                [--app-version <version>] [--local-time <weekday>,<minute>,<second>]
+//   Nearclip.Cli --state <dir> --name <name> [--port <n>] [--tailnet <dir> [--tailnet-control <url>]] [--platform <pf>] [--model <name>]
+//                [--app-version <version>] [--live-retry <seconds>] [--local-time <weekday>,<minute>,<second>] [--retention <text>,<images>]
 // One JSON event per line on stdout, one JSON command per line on stdin, free-form log on stderr.
 using System.Buffers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -14,8 +15,10 @@ var port = 0;
 string? tailnetDir = null;
 string? tailnetControl = null;
 var platform = "cli";
-var appVersion = "1.8.0";
+var model = "dotnet";
+var appVersion = "1.9.0";
 var liveRetry = 0;
+var retention = (Text: 30, Images: 30);
 // What this device's clock is ahead of the real one, for the hours of a rule (PROTOCOL.md §14.5).
 var clockShift = TimeSpan.Zero;
 for (var i = 0; i < args.Length; i++)
@@ -27,12 +30,15 @@ for (var i = 0; i < args.Length; i++)
         case "--port" when i + 1 < args.Length: port = int.TryParse(args[++i], out var p) ? p : 0; break;
         case "--tailnet" when i + 1 < args.Length: tailnetDir = args[++i]; break;
         case "--tailnet-control" when i + 1 < args.Length: tailnetControl = args[++i]; break;
-        // Demo flag, like the Swift CLI: look like that kind of device.
+        // Demo flags, like the Swift CLI: look like that kind of device, for example "ios" and "iPad".
         case "--platform" when i + 1 < args.Length: platform = args[++i]; break;
+        case "--model" when i + 1 < args.Length: model = args[++i]; break;
         case "--app-version" when i + 1 < args.Length: appVersion = args[++i]; break;
         case "--live-retry" when i + 1 < args.Length && int.TryParse(args[i + 1], out var seconds): i++; liveRetry = seconds; break;
         case "--local-time" when i + 1 < args.Length && args[i + 1].Split(',') is [var day, var minute, var second] &&
             int.TryParse(day, out var d) && int.TryParse(minute, out var m) && int.TryParse(second, out var s): i++; clockShift = ShiftTo(d, m, s); break;
+        case "--retention" when i + 1 < args.Length && args[i + 1].Split(',') is [var texts, var images] && int.TryParse(texts, out var textDays) &&
+            int.TryParse(images, out var imageDays): i++; retention = (textDays, imageDays); break;
         default: Usage(); break;
     }
 }
@@ -97,7 +103,7 @@ void WriteTexts(Utf8JsonWriter w, string key, IEnumerable<string> texts)
     w.WriteEndArray();
 }
 
-void WriteMembers(Utf8JsonWriter w, IEnumerable<MemberRecord> members, IReadOnlyDictionary<string, string>? repair)
+void WriteMembers(Utf8JsonWriter w, IEnumerable<MemberRecord> members, IReadOnlyDictionary<string, string> repair, IReadOnlySet<string> waiting)
 {
     w.WriteStartArray("members");
     foreach (var m in members)
@@ -112,7 +118,8 @@ void WriteMembers(Utf8JsonWriter w, IEnumerable<MemberRecord> members, IReadOnly
         w.WriteNumber("updatedAt", m.UpdatedAt);
         w.WriteBoolean("removed", m.Removed);
         if (m.HistoryToken is not null) w.WriteString("historyToken", m.HistoryToken);
-        if (repair?.GetValueOrDefault(m.Id) is { } needed) w.WriteString("repair", needed);
+        if (repair.GetValueOrDefault(m.Id) is { } needed) w.WriteString("repair", needed);
+        if (waiting.Contains(m.Id)) w.WriteBoolean("waiting", true);
         w.WriteEndObject();
     }
     w.WriteEndArray();
@@ -127,7 +134,7 @@ try
         DeviceName = name,
         Platform = platform,
         AppVersion = appVersion,
-        Model = "dotnet",
+        Model = model,
         Port = port,
         SecretStore = new FileSecretStore(Path.Combine(Path.GetFullPath(stateDir!), "secrets")),
         Tailnet = tailnetDir is null ? null : new TailnetOptions(Path.GetFullPath(tailnetDir), tailnetControl,
@@ -145,6 +152,21 @@ catch (Exception e)
 }
 
 void EmitRules(IReadOnlyList<RuleItem> rules) => Emit(w => { w.WriteString("ev", "rules"); WireJson.WriteRules(w, rules); });
+
+void EmitFolderRules()
+{
+    var rules = node.KeptFolderRules;
+    Emit(w =>
+    {
+        w.WriteString("ev", "autofolders");
+        w.WriteStartArray("items");
+        foreach (var rule in rules) WireJson.WriteFolderRule(w, rule);
+        w.WriteEndArray();
+    });
+}
+
+void EmitClip(StoredClip sc, bool live, bool apply) =>
+    Emit(w => { w.WriteString("ev", "clip"); w.WriteBoolean("apply", apply); WriteClip(w, node.WithFormats(sc), live); });
 
 void EmitTailnet(TailnetStatus st) => Emit(w =>
 {
@@ -190,7 +212,7 @@ node.Event += ev =>
             Emit(w => { w.WriteString("ev", "ready"); w.WriteString("id", node.DeviceId); w.WriteNumber("port", r.Port); w.WriteString("group", r.GroupId); w.WriteString("gt", r.GroupTag); });
             break;
         case NodeEvent.TicketCreated t:
-            Emit(w => { w.WriteString("ev", "ticket"); w.WriteString("uri", t.Ticket.Uri); });
+            Emit(w => { w.WriteString("ev", "ticket"); w.WriteString("uri", t.Ticket.Uri); w.WriteString("link", t.Ticket.Link); });
             break;
         case NodeEvent.PairCode c:
             Emit(w => { w.WriteString("ev", "pair_sas"); w.WriteString("sas", c.Code); w.WriteBoolean("confirmOffer", c.ConfirmOffer); w.WriteBoolean("merge", c.Merge); });
@@ -245,8 +267,24 @@ node.Event += ev =>
         case NodeEvent.RulesChanged r:
             EmitRules(r.Rules);
             break;
+        case NodeEvent.FolderRulesChanged:
+            EmitFolderRules();
+            break;
         case NodeEvent.ClipAdded { Local: false } a:
-            Emit(w => { w.WriteString("ev", "clip"); w.WriteBoolean("apply", a.Apply); WriteClip(w, a.Clip, a.Live); });
+            EmitClip(a.Clip, a.Live, a.Apply);
+            break;
+        case NodeEvent.HistoryAdded h:
+            foreach (var c in h.Clips) EmitClip(c, live: false, apply: false);
+            break;
+        case NodeEvent.HistoryProgress h:
+            Emit(w =>
+            {
+                w.WriteString("ev", "history_progress"); w.WriteString("peer", h.Peer); w.WriteNumber("received", h.Received); w.WriteNumber("total", h.Total);
+                if (h.Done) w.WriteBoolean("done", true);
+            });
+            break;
+        case NodeEvent.TakenBack t:
+            Emit(w => { w.WriteString("ev", "taken_back"); WriteTexts(w, "ids", t.Ids); });
             break;
         case NodeEvent.TransferChanged tc:
             Emit(w =>
@@ -265,7 +303,7 @@ node.Event += ev =>
             foreach (var id in d.Ids) Emit(w => { w.WriteString("ev", "deleted"); w.WriteString("id", id); });
             break;
         case NodeEvent.MembersChanged m:
-            Emit(w => { w.WriteString("ev", "members"); WriteMembers(w, m.Members, m.Repair); });
+            Emit(w => { w.WriteString("ev", "members"); WriteMembers(w, m.Members, m.Repair, m.Waiting); });
             break;
         case NodeEvent.BatchCompleted b:
         {
@@ -312,6 +350,7 @@ node.Event += ev =>
 
 if (node.Snapshot().DeviceName != name) node.Rename(name);
 if (tailnetDir is not null) node.SetRemoteEnabled(true);
+node.SetRetention(retention.Text, retention.Images);
 node.Start();
 
 var quitting = 0;
@@ -439,6 +478,50 @@ void Handle(string cmd, JsonElement o)
         case "retention":
             node.SetRetention((int)(WireJson.Long(o, "text") ?? 0), (int)(WireJson.Long(o, "images") ?? 0));
             break;
+        case "whole_history":
+            if (!node.GetWholeHistory()) Log("whole_history: no device is connected that can send it");
+            break;
+        case "autofolder":
+            if (WireJson.Prop(o, "rule") is not { ValueKind: JsonValueKind.Object } given || AutoFolders.Read(given) is not { } folderRule || !node.SetFolderRule(folderRule))
+                Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "autofolder needs a rule with an id, and with a folder also something that has to fit"); });
+            break;
+        case "autofolders":
+            EmitFolderRules();
+            break;
+        case "sort_history":
+        {
+            var sorted = node.SortHistory(WireJson.Str(o, "id") ?? "");
+            Emit(w => { w.WriteString("ev", "sorted"); w.WriteNumber("count", sorted); });
+            break;
+        }
+        case "fill":
+        {
+            if (WireJson.Prop(o, "items") is null)
+            {
+                var (count, days) = ((int)(WireJson.Long(o, "count") ?? 0), (int)(WireJson.Long(o, "days") ?? 1));
+                node.Fill(count, days);
+                Emit(w => { w.WriteString("ev", "filled"); w.WriteNumber("count", count); });
+                break;
+            }
+            var filling = WireJson.Arr(o, "items").Select(Filling).ToList();
+            if (filling.Any(f => f.Clip.IsImage && f.Image is null)) { Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "cannot read image"); }); break; }
+            node.Fill(filling);
+            Emit(w => { w.WriteString("ev", "filled"); w.WriteNumber("count", filling.Count); WriteTexts(w, "ids", filling.Select(f => f.Clip.Id)); });
+            break;
+        }
+        case "count":
+        {
+            var history = node.Snapshot().History;
+            Emit(w =>
+            {
+                w.WriteString("ev", "count");
+                w.WriteNumber("texts", history.Count(c => !c.Pinned && !c.Clip.IsImage));
+                w.WriteNumber("images", history.Count(c => !c.Pinned && c.Clip.IsImage));
+                w.WriteNumber("pinned", history.Count(c => c.Pinned));
+                w.WriteString("x", HistoryDigest.Of(history.Select(c => (c.Id, c.Clip.Ts))).All);
+            });
+            break;
+        }
         case "auto_receive":
             node.SetAutoReceive(WireJson.Long(o, "wifi"), WireJson.Long(o, "mobile"));
             break;
@@ -508,10 +591,7 @@ void Handle(string cmd, JsonElement o)
         }
         case "send_image":
         {
-            var path = WireJson.Str(o, "path");
-            byte[]? data = null;
-            try { if (path is not null) data = File.ReadAllBytes(path); } catch (Exception) { }
-            if (data is null) { Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "cannot read image"); }); break; }
+            if (ReadFile(WireJson.Str(o, "path")) is not { } data) { Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "cannot read image"); }); break; }
             node.SendImage(data, WireJson.Str(o, "mime") ?? "image/png", id: WireJson.Str(o, "id"), recipient: WireJson.Str(o, "peer"), requestReceipt: WireJson.Bool(o, "receipt") == true);
             break;
         }
@@ -588,7 +668,7 @@ void Handle(string cmd, JsonElement o)
             if (WireJson.Str(o, "id") is { } cancelId) node.CancelImage(cancelId);
             break;
         case "delete":
-            if (WireJson.Str(o, "id") is { } did) node.Delete([did]);
+            if (WireJson.Str(o, "id") is { } did) node.Delete([did], back: WireJson.Bool(o, "back") == true);
             break;
         case "remove":
             if (WireJson.Str(o, "peer") is { } peer) node.RemoveMember(peer);
@@ -607,7 +687,7 @@ void Handle(string cmd, JsonElement o)
                 foreach (var c in clips)
                 {
                     w.WriteStartObject();
-                    WriteClip(w, c, null);
+                    WriteClip(w, node.WithFormats(c), null);
                     if (c.Delivered == true) w.WriteBoolean("delivered", true);
                     if (c.Refused is not null) w.WriteString("refused", c.Refused);
                     if (c.ImageText is not null) w.WriteString("imageText", c.ImageText);
@@ -621,7 +701,7 @@ void Handle(string cmd, JsonElement o)
         case "members":
         {
             var snap = node.Snapshot();
-            Emit(w => { w.WriteString("ev", "members"); WriteMembers(w, snap.Members, snap.Repair); });
+            Emit(w => { w.WriteString("ev", "members"); WriteMembers(w, snap.Members, snap.Repair, snap.Waiting); });
             break;
         }
         case "tailnet":
@@ -662,6 +742,25 @@ return 0;
 
 static List<string> Texts(JsonElement o, string key) =>
     WireJson.Arr(o, key).Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList();
+
+static byte[]? ReadFile(string? path)
+{
+    try { return path is null ? null : File.ReadAllBytes(path); }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+}
+
+// An item for "fill", which was copied some time ago, here or on another device.
+(Clip Clip, byte[]? Image) Filling(JsonElement item)
+{
+    var clip = new Clip(Ids.New(), WireJson.Long(item, "ts") ?? 0, WireJson.Str(item, "src") ?? node.DeviceId, "text", App: WireJson.Str(item, "app"));
+    if (WireJson.Str(item, "path") is not { } path) return (clip with { Text = WireJson.Str(item, "text") ?? "" }, null);
+    var image = ReadFile(path);
+    return (clip with
+    {
+        Kind = "image", Mime = WireJson.Str(item, "mime") ?? "image/png", Size = image?.Length, Sha = Hex.Encode(SHA256.HashData(image ?? [])), W = (int?)WireJson.Long(item, "w"),
+        H = (int?)WireJson.Long(item, "h"),
+    }, image);
+}
 
 async Task OpenAsync(string url, string peer)
 {
@@ -777,6 +876,8 @@ void RunVector(JsonElement o)
 {
     var text = WireJson.Str(o, "text") ?? "";
     int Number(string key) => (int)(WireJson.Long(o, key) ?? 0);
+    DateOnly Day(JsonElement from, string key) => DateOnly.TryParseExact(WireJson.Str(from, key), "yyyy-MM-dd", out var day) ? day : default;
+    static ItemKind[] Kinds(JsonElement item) => Texts(item, "kinds").Select(k => Enum.Parse<ItemKind>(k, ignoreCase: true)).ToArray();
     Action<Utf8JsonWriter>? result = null;
     switch (WireJson.Str(o, "fn"))
     {
@@ -823,12 +924,7 @@ void RunVector(JsonElement o)
             break;
         case "clean_keywords":
             var words = Search.CleanKeywords(Texts(o, "words"));
-            result = w =>
-            {
-                w.WriteStartArray();
-                foreach (var word in words) w.WriteStringValue(word);
-                w.WriteEndArray();
-            };
+            result = w => WriteList(w, words);
             break;
         case "find" when WireJson.Str(o, "word") is { } looked:
             result = w => w.WriteStringValue(Search.Find(looked, text));
@@ -837,9 +933,93 @@ void RunVector(JsonElement o)
             var rank = Search.Rank(query, Texts(o, "keywords"), Texts(o, "fields"));
             result = w => { if (rank is { } fits) w.WriteNumberValue(fits); else w.WriteNullValue(); };
             break;
+        // Section 16 additions.
+        case "kinds":
+            result = w => WriteList(w, ItemKinds.Of(text).Select(ItemKinds.Name));
+            break;
+        case "pieces":
+            result = w => WriteList(w, ItemKinds.Pieces(text));
+            break;
+        case "clean_autofolder" when WireJson.Prop(o, "rule") is { } given:
+            var cleaned = AutoFolders.Read(given);
+            result = w => { if (cleaned is null) w.WriteNullValue(); else WireJson.WriteFolderRule(w, cleaned with { Ts = 0 }); };
+            break;
+        case "autofolder_key" when WireJson.Prop(o, "rule") is { } given:
+            result = w => w.WriteStringValue(AutoFolders.Read(given) is { } keyed ? AutoFolders.Key(keyed) : "");
+            break;
+        case "choose_autofolder" when WireJson.Prop(o, "item") is { } item:
+            var chosen = AutoFolders.Choose(WireJson.Arr(o, "rules").Select(AutoFolders.Read).OfType<FolderRule>(),
+                new SortedItem(Kinds(item), Texts(item, "texts"), WireJson.Str(item, "app"), WireJson.Str(item, "src")));
+            result = w => w.WriteStringValue(chosen?.Id);
+            break;
+        case "terms" when WireJson.Str(o, "query") is { } query:
+            result = w =>
+            {
+                w.WriteStartArray();
+                foreach (var term in new SearchQuery(query, Day(o, "today"), Number("first")).Terms)
+                {
+                    w.WriteStartObject();
+                    WriteTexts(w, "words", term.Words);
+                    if (term.Kind is { } meant) w.WriteString("kind", ItemKinds.Name(meant));
+                    if (term.Days is var (from, to)) { w.WriteString("from", $"{from:yyyy-MM-dd}"); w.WriteString("to", $"{to:yyyy-MM-dd}"); }
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            };
+            break;
+        case "rank_item" when WireJson.Str(o, "query") is { } query && WireJson.Prop(o, "item") is { } item:
+            var place = Search.Rank(query, Texts(item, "keywords"), Texts(item, "fields"), Kinds(item), Day(item, "day"), Day(o, "today"), Number("first"));
+            result = w => { if (place is { } fits) w.WriteNumberValue(fits); else w.WriteNullValue(); };
+            break;
+        case "digests":
+            var (all, digests) = HistoryDigest.Of(WireJson.Arr(o, "clips").Select(c => (WireJson.Str(c, "id") ?? "", WireJson.Long(c, "ts") ?? 0)));
+            result = w =>
+            {
+                w.WriteStartObject();
+                w.WriteString("all", all);
+                WireJson.WriteDays(w, digests);
+                w.WriteEndObject();
+            };
+            break;
+        case "proof" when Hex.Decode(WireJson.Str(o, "private")) is { } scalar && B64u.Decode(WireJson.Str(o, "ephemeral")) is { } other && Hex.Decode(WireJson.Str(o, "transcript")) is { } transcript:
+            using (var pair = new KeyPair(scalar))
+            {
+                var proof = pair.Proof(other, transcript);
+                result = w => w.WriteStringValue(proof);
+            }
+            break;
+        case "pairing_link" when WireJson.Str(o, "uri") is { } uri:
+            result = w => w.WriteStringValue(PairingInvite.LinkTo(uri));
+            break;
+        case "read_pairing_link":
+            var fields = PairingInvite.ReadLink(text);
+            result = w =>
+            {
+                if (fields is null) { w.WriteNullValue(); return; }
+                w.WriteStartObject();
+                foreach (var (key, value) in fields) w.WriteString(key, value);
+                w.WriteEndObject();
+            };
+            break;
+        case "nearby" when Hex.Decode(WireJson.Str(o, "key")) is { } groupKey && WireJson.Long(o, "day") is { } utcDay && WireJson.Str(o, "device") is { } nearby:
+            result = w =>
+            {
+                w.WriteStartObject();
+                w.WriteString("service", NearbyNames.Service(groupKey, utcDay));
+                w.WriteString("tag", NearbyNames.Tag(groupKey, utcDay, nearby));
+                w.WriteEndObject();
+            };
+            break;
     }
     if (result is null) Emit(w => { w.WriteString("ev", "error"); w.WriteString("msg", "vector needs fn and its arguments"); });
     else Emit(w => { w.WriteString("ev", "vector"); w.WritePropertyName("out"); result(w); });
+}
+
+static void WriteList(Utf8JsonWriter w, IEnumerable<string> texts)
+{
+    w.WriteStartArray();
+    foreach (var text in texts) w.WriteStringValue(text);
+    w.WriteEndArray();
 }
 
 static void Usage()

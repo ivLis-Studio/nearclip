@@ -200,7 +200,7 @@ public sealed partial class NearclipNode
         if (!SaveFileTransfer(updated)) return;
         ClearFileWindow(id);
         DeleteTransferData(item);
-        if (_online.GetValueOrDefault(item.Peer) is { SupportsFiles: true } session) ReportFile(updated, session);
+        if (FileSession(item.Peer) is { } session) ReportFile(updated, session);
     });
 
     // ================================================================ files that arrive by themselves (§14.6)
@@ -579,7 +579,8 @@ public sealed partial class NearclipNode
         catch (CryptographicException) { return false; }
     }
 
-    string? FilePeer(PeerSession session) => !_paused && session.SupportsFiles && !session.IsClosed &&
+    /// <summary>The device whose files go over this session. Files wait for a network (PROTOCOL.md §16.10).</summary>
+    string? FilePeer(PeerSession session) => !_paused && session.SupportsFiles && !session.IsClosed && session.Route != PeerRoute.Nearby &&
         session.PeerId is { } peer && _online.GetValueOrDefault(peer) == session && IsActive(peer) ? peer : null;
 
     PeerSession? FileSession(string peer) => _online.GetValueOrDefault(peer) is { } session && FilePeer(session) is not null ? session : null;

@@ -29,6 +29,7 @@ public sealed partial class NearclipNode
     {
         if (!_readsImageText || KeepImageText(Ids.Norm(id), text) is not { } updated) return false;
         foreach (var s in _online.Values.ToList()) SendImageText([updated], s);
+        SortAgain(updated);
         return true;
     });
 
@@ -69,5 +70,6 @@ public sealed partial class NearclipNode
         if (kept.Count == 0) return;
         foreach (var other in _online.Values.ToList())
             if (other != s) SendImageText(kept, other);
+        foreach (var sc in kept) SortAgain(sc);
     }
 }

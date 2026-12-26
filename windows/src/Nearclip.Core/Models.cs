@@ -23,6 +23,14 @@ public static class Wire
     public const long MaxBatchBytes = 200_000_000;
     /// <summary>Clamp for elapsed times on the wire (PROTOCOL.md §12.1).</summary>
     public const long MaxAgeMs = 30 * DayMs;
+    /// <summary>The same between devices that compare the whole history (PROTOCOL.md §16.3).</summary>
+    public const long MaxHistoryAgeMs = 3650 * DayMs;
+    /// <summary>Deletions, the clear marker, old keys and deleted rules of folders are kept this long (PROTOCOL.md §7, §16).</summary>
+    public const long KeptMs = 365 * DayMs;
+    /// <summary>What a history can have besides pinned items (PROTOCOL.md §7): texts with links, UTF-8 bytes of text without its formats, and images.</summary>
+    public const int MaxHistoryTexts = 10_000;
+    public const long MaxHistoryBytes = 100_000_000;
+    public const int MaxHistoryImages = 1_000;
     /// <summary>The latest time of a change that counts (PROTOCOL.md §0): the largest whole number every platform reads from JSON as it is.</summary>
     public const long MaxTime = (1L << 53) - 1;
     /// <summary>Deletions that are remembered (PROTOCOL.md §6.3), and members that are taken from other devices, removed ones included. More than
@@ -44,6 +52,11 @@ public static class Wire
     /// <summary>Items per message about keywords (PROTOCOL.md §15.2), and the picture of a link in bytes (§15.3).</summary>
     public const int MaxKeywordItems = 200;
     public const int MaxLinkPicture = 100_000;
+    /// <summary>The whole history (PROTOCOL.md §16.3): days in one list, entries in one message, and days and clips that are asked for at a time.</summary>
+    public const int MaxDays = 5000;
+    public const int MaxDayEntries = 1000;
+    public const int DaysAtOnce = 14;
+    public const int ClipsAtOnce = 1000;
 
     /// <summary>Whether the time of a change counts (PROTOCOL.md §0): of a pin, a folder, keywords, a rule, a deletion or a member record.</summary>
     public static bool IsTime(long ts) => ts is > 0 and <= MaxTime;
@@ -55,7 +68,7 @@ public sealed record Endpoint(string H, int P)
     public override string ToString() => H.Contains(':') ? $"[{H}]:{P}" : $"{H}:{P}";
 }
 
-/// <summary>A member of the group (PROTOCOL.md §1.1).</summary>
+/// <summary>A member of the group (PROTOCOL.md §1.1). <see cref="Key"/> is the public key of its identity as b64u (§16.2), null for one from before 1.9.</summary>
 public sealed record MemberRecord(
     string Id,
     string Name,
@@ -65,8 +78,14 @@ public sealed record MemberRecord(
     long AddedAt,
     long UpdatedAt,
     bool Removed,
-    string? HistoryToken = null)
+    string? HistoryToken = null,
+    string? Key = null)
 {
+    /// <summary>The identity goes its own way when records are merged (PROTOCOL.md §16.2): the known one stays, unless the device was paired again since, which its
+    /// <see cref="AddedAt"/> says.</summary>
+    internal MemberRecord KnownAs(MemberRecord? known) =>
+        known?.Key is not { } key || (Key is not null && AddedAt > known.AddedAt) ? this : this with { Key = key };
+
     /// <summary>Whether the member has an older Nearclip than <paramref name="own"/>, such as 1.5 before 1.6. The third number
     /// does not count: the stores do not release on the same day.</summary>
     public bool HasOlderAppThan(string? own) =>
@@ -107,7 +126,8 @@ public sealed record Clip(
     public bool IsSnippet => IsText && Snippet == true;
     /// <summary>Verification codes and sensitive text cannot be pinned (PROTOCOL.md §12.4).</summary>
     public bool IsPinnable => !IsCode && !IsSensitive;
-    public bool HasFormats => Html is not null || Rtf is not null;
+    /// <summary>It has them with it. In the history they are only on the disk (<see cref="StoredClip.HasFormats"/>).</summary>
+    internal bool HasFormats => Html is not null || Rtf is not null;
     public bool IsAddressedTo(string device) => Recipients is null || Recipients.Contains(device) || Src == device;
     /// <summary>Sent to this one device by hand: that goes there whatever its rule says (PROTOCOL.md §14.5).</summary>
     public bool IsByHandFor(string device) => Receipt == true && Recipients is [var only] && only == device;
@@ -122,7 +142,9 @@ public sealed record Clip(
 /// changed last (0: never, §14.3), <see cref="Title"/> the title of the page behind a link (§14.4) and <see cref="RestoredAt"/>
 /// when the clip came back from a backup (§14.7). <see cref="Renewed"/>: it got a new id then, because the old one was deleted.
 /// <see cref="KeywordsTs"/> is the time <see cref="Keywords"/> changed last (0: never, §15.2) and <see cref="LinkPicture"/> the SHA-256 of
-/// the picture of the page behind a link (§15.3; empty: the page has none, null: not known). The picture is where that of an image is.</summary>
+/// the picture of the page behind a link (§15.3; empty: the page has none, null: not known). The picture is where that of an image is.
+/// <see cref="HasFormats"/>: the text has HTML or RTF. They are not in <see cref="Clip"/>, because all of them would fill the memory:
+/// <see cref="NearclipNode.WithFormats"/> reads them.</summary>
 public sealed record StoredClip(
     Clip Clip,
     string GroupId,
@@ -142,7 +164,8 @@ public sealed record StoredClip(
     long? RestoredAt = null,
     bool Renewed = false,
     long KeywordsTs = 0,
-    string? LinkPicture = null)
+    string? LinkPicture = null,
+    bool HasFormats = false)
 {
     /// <summary>The words the user gave it, so that the search finds it by them (§15.2).</summary>
     public string[] Keywords { get; init; } = [];
@@ -168,7 +191,8 @@ public sealed record StoredClip(
     public bool IsExpired(long now) => Clip.IsExpired(now) || (Clip.IsSensitive && OrderingTs + Wire.SensitiveLifetimeMs <= now);
 }
 
-public sealed record IdTs(string Id, long Ts);
+/// <param name="Back">Of a deletion: the item was taken back (PROTOCOL.md §16.8).</param>
+public sealed record IdTs(string Id, long Ts, bool Back = false);
 
 /// <summary>An entry of <c>inv.clips</c>: <see cref="AgeMs"/> for <c>clear1</c> peers (§12.2), pin state for <c>pin1</c> peers (§12.4),
 /// <see cref="Read"/> (<c>txt</c>) for <c>imgtext1</c> peers: the image was read, and whether it has a text (§13.4), <see cref="Image"/>
@@ -195,7 +219,7 @@ public enum OpenResult { Opened, Tap, Refused, Failed }
 public enum MemberState
 {
     Connected,
-    /// <summary>Follows a merge when it connects (§5.3).</summary>
+    /// <summary>Follows by itself when it connects: into another group (§5.3), or with a new key (§16.2).</summary>
     Waiting,
     /// <summary>Has to be paired again.</summary>
     Pairing,
@@ -213,9 +237,14 @@ public sealed record NearbyDevice(string Id, string Name, string Platform, bool 
 /// (PROTOCOL.md §5.3).</param>
 public sealed record PairPrompt(string PeerId, string Name, string Platform, string Code, bool Merge = false, IReadOnlyList<string>? Waiting = null);
 
-/// <summary><c>nearclip://pair?…</c> (PROTOCOL.md §5.1).</summary>
+/// <summary><c>nearclip://pair?…</c> (PROTOCOL.md §5.1), or the same behind the address of a page (§16.9).</summary>
 public sealed record PairingInvite(string InviterId, string Name, string Platform, IReadOnlyList<string> Hosts, int Port, byte[] Secret)
 {
+    /// <summary>It offers the app to a phone that has none. What stands behind the # reaches no server.</summary>
+    const string Page = "https://ivlis-studio.github.io/nearclip/pair/";
+    static readonly string[] Starts = ["nearclip://pair?", "nearclip://pair/?", Page + "#", Page[..^1] + "#"];
+    static readonly string[] Fields = ["v", "id", "nm", "pf", "h", "p", "s"];
+
     static string Enc(string s) => Uri.EscapeDataString(s);
 
     public string ToUri()
@@ -230,25 +259,28 @@ public sealed record PairingInvite(string InviterId, string Name, string Platfor
         return sb.ToString();
     }
 
+    /// <summary>The content of the QR code for a pairing address.</summary>
+    public static string LinkTo(string uri) => Page + "#" + uri[(uri.IndexOf('?') + 1)..];
+
+    /// <summary>The fields of what was scanned or opened, in either form. Null when it is no pairing address (reference: read_pairing_link in spec/devices.py).</summary>
+    public static IReadOnlyDictionary<string, string>? ReadLink(string? text)
+    {
+        var link = (text ?? "").Trim(TextTools.LineSpace);
+        if (Array.Find(Starts, s => link.StartsWith(s, StringComparison.OrdinalIgnoreCase)) is not { } start) return null;
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var part in link[start.Length..].Split('&'))
+        {
+            var equals = part.IndexOf('=');
+            var name = equals < 0 ? part : part[..equals];
+            if (Fields.Contains(name)) fields[name] = equals < 0 ? "" : Uri.UnescapeDataString(part[(equals + 1)..]);
+        }
+        return fields;
+    }
+
     /// <summary>Parses a pairing link. Returns null when it is not a valid v1 link.</summary>
     public static PairingInvite? TryParse(string? uri)
     {
-        if (string.IsNullOrWhiteSpace(uri)) return null;
-        var s = uri.Trim();
-        const string prefix = "nearclip://pair";
-        if (!s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
-        var rest = s[prefix.Length..];
-        if (rest.StartsWith('/')) rest = rest[1..];
-        if (!rest.StartsWith('?')) return null;
-        var q = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var part in rest[1..].Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var eq = part.IndexOf('=');
-            var k = eq < 0 ? part : part[..eq];
-            var v = eq < 0 ? "" : part[(eq + 1)..];
-            try { q[Uri.UnescapeDataString(k)] = Uri.UnescapeDataString(v); }
-            catch (UriFormatException) { return null; }
-        }
+        if (ReadLink(uri) is not { } q) return null;
         if (!q.TryGetValue("v", out var ver) || ver != "1") return null;
         if (!q.TryGetValue("id", out var id) || string.IsNullOrWhiteSpace(id)) return null;
         if (!q.TryGetValue("p", out var ps) || !int.TryParse(ps, out var port) || port is < 1 or > 65535) return null;
@@ -262,6 +294,8 @@ public sealed record PairingInvite(string InviterId, string Name, string Platfor
 public sealed record PairingTicket(PairingInvite Invite, DateTimeOffset ExpiresAt)
 {
     public string Uri => Invite.ToUri();
+    /// <summary>What the QR code says (PROTOCOL.md §16.9).</summary>
+    public string Link => PairingInvite.LinkTo(Uri);
 }
 
 /// <summary>Everything the engine reports. Delivered in order on the node's event thread.</summary>
@@ -292,6 +326,15 @@ public abstract record NodeEvent
     /// <summary>Progress of a live image from another device (PROTOCOL.md §6.6).</summary>
     public sealed record TransferChanged(IncomingTransfer Transfer) : NodeEvent;
     public sealed record ClipsDeleted(IReadOnlyList<string> Ids) : NodeEvent;
+    /// <summary>These items were taken back, here or on another device (PROTOCOL.md §16.8). A clipboard that still holds one of them is cleared, also when the history has it no
+    /// more.</summary>
+    public sealed record TakenBack(IReadOnlyList<string> Ids) : NodeEvent;
+    /// <summary>Clips of the history of another device (PROTOCOL.md §16.3), many at a time. They are neither new nor for the clipboard.</summary>
+    public sealed record HistoryAdded(IReadOnlyList<StoredClip> Clips) : NodeEvent;
+    /// <summary>The whole history of a device comes in (PROTOCOL.md §16.3).</summary>
+    /// <param name="Total">As far as it is known.</param>
+    /// <param name="Done">Nothing more comes now.</param>
+    public sealed record HistoryProgress(string Peer, int Received, int Total, bool Done) : NodeEvent;
     public sealed record ClipUpdated(StoredClip Clip) : NodeEvent;
     /// <summary>These clips are in another folder now, or in none, by a change here or on another device (PROTOCOL.md §14.3).</summary>
     public sealed record FoldersChanged(IReadOnlyList<StoredClip> Clips) : NodeEvent;
@@ -303,13 +346,16 @@ public abstract record NodeEvent
     public sealed record LinkPictureStored(StoredClip Clip) : NodeEvent;
     /// <summary>What the devices of the group get changed: the rules of all of them (PROTOCOL.md §14.5).</summary>
     public sealed record RulesChanged(IReadOnlyList<RuleItem> Rules) : NodeEvent;
+    /// <summary>The rules of folders that fill themselves changed (PROTOCOL.md §16.4).</summary>
+    public sealed record FolderRulesChanged(IReadOnlyList<FolderRule> Rules) : NodeEvent;
     /// <summary>A backup was restored (PROTOCOL.md §14.7). The new and newly pinned clips are not reported one by one: read the
     /// history again.</summary>
     public sealed record Restored(RestoreResult Result) : NodeEvent;
     /// <summary>A clip made on this device went out to <paramref name="Devices"/> connected devices.</summary>
     public sealed record Sent(string ClipId, int Devices) : NodeEvent;
     /// <param name="Repair">Members that need pairing again (<c>rekey</c> or <c>mismatch</c>, PROTOCOL.md §12.8).</param>
-    public sealed record MembersChanged(IReadOnlyList<MemberRecord> Members, IReadOnlyDictionary<string, string>? Repair = null) : NodeEvent;
+    /// <param name="Waiting">Members that follow by themselves when they connect (§5.3, §16.2).</param>
+    public sealed record MembersChanged(IReadOnlyList<MemberRecord> Members, IReadOnlyDictionary<string, string> Repair, IReadOnlySet<string> Waiting) : NodeEvent;
     /// <summary>Every file of a batch copied on <paramref name="From"/> arrived (PROTOCOL.md §12.7). <paramref name="Apply"/>:
     /// the copy is newer than the last clipboard action here, so a computer puts the files on its clipboard.</summary>
     public sealed record BatchCompleted(string Batch, string From, bool Apply, IReadOnlyList<FileTransfer> Files) : NodeEvent;
@@ -371,7 +417,9 @@ public sealed record NodeSnapshot(
     IReadOnlyDictionary<string, string> Repair,
     /// <summary>Battery levels of connected members (PROTOCOL.md §13.3).</summary>
     IReadOnlyDictionary<string, BatteryStatus> Batteries,
-    /// <summary>Members that follow a merge the next time they connect (PROTOCOL.md §5.3).</summary>
+    /// <summary>Members that follow into the current group, or get its current key, the next time they connect (PROTOCOL.md §5.3, §16.2).</summary>
     IReadOnlySet<string> Waiting,
     /// <summary>What the devices of the group get (PROTOCOL.md §14.5).</summary>
-    IReadOnlyList<RuleItem> Rules);
+    IReadOnlyList<RuleItem> Rules,
+    /// <summary>The rules of folders that fill themselves (PROTOCOL.md §16.4).</summary>
+    IReadOnlyList<FolderRule> FolderRules);

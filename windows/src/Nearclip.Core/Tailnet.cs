@@ -51,7 +51,13 @@ public sealed record TailnetStatus
 public sealed record TailnetOptions(string Directory, string? ControlUrl = null, string? LogPath = null, bool TestMode = false);
 
 /// <summary>How a session reaches its peer (PROTOCOL.md §10.3).</summary>
-public enum PeerRoute { Lan, Remote }
+public enum PeerRoute
+{
+    Lan,
+    Remote,
+    /// <summary>Over Bluetooth, for texts, codes and small images only (§16.10).</summary>
+    Nearby,
+}
 
 /// <summary>Tailnet addresses: 100.64.0.0/10 and fd7a:115c:a1e0::/48.</summary>
 public static class TailnetAddress

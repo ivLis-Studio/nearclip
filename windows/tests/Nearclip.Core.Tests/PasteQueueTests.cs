@@ -290,6 +290,29 @@ public sealed class PasteQueueTests
     }
 
     [Fact]
+    public void ThePiecesOfAText_AreAllThere_AsManyAsFit()
+    {
+        static IEnumerable<Item> Pieces(params string[] keys) => keys.Select(key => new Item(key));
+        var desk = new Desk("a");
+        desk.Do((q, now) => q.LeaveOut(files: false, now));
+        // Two cells next to each other can have the same number. The list goes on, also when something else was on the clipboard.
+        desk.Do((q, now) => Assert.Equal(3, q.AddPieces(Pieces("0", "0", "1"), now)));
+        Assert.Equal((">a 0 0 1", PasteQueueState.Ready, "a"), (desk.Rows, desk.Queue.State, desk.Puts[^1]));
+        desk.Paste().Paste().Paste();
+        Assert.Equal(("a+ 0+ 0+ >1", "1"), (desk.Rows, desk.Puts[^1]));
+        // Of a long text those from its beginning. What is done makes room for them.
+        var lines = Enumerable.Range(1, 60).Select(i => "line " + i).ToArray();
+        desk.Do((q, now) => Assert.Equal(PasteQueue.MaxItems - 1, q.AddPieces(Pieces(lines), now)));
+        Assert.Equal((PasteQueue.MaxItems, 0, "line 49"), (desk.Queue.Items.Count, desk.Queue.DoneCount, desk.Queue.Items[^1].Key));
+        desk.Do((q, now) => Assert.Equal(0, q.AddPieces(Pieces("too many"), now)));
+        Assert.Equal(("1", PasteQueueState.Ready), (desk.Queue.Next!.Key, desk.Queue.State));
+        // A list that is through goes on with them.
+        desk = new Desk("a").Paste();
+        desk.Do((q, now) => q.AddPieces(Pieces("b", "c"), now));
+        Assert.Equal(("a+ >b c", "b"), (desk.Rows, desk.Puts[^1]));
+    }
+
+    [Fact]
     public void SkipAndStepBack()
     {
         var desk = new Desk("a", "b", "c").Do((q, now) => q.Skip(now));
@@ -477,6 +500,10 @@ public sealed class PasteQueueTests
     [Fact]
     public void WithSuchAnApp_ThePasteKeysGoOn()
     {
+        // Nor does a late request count then.
+        var late = new Desk("a", "b").Ask(pasted: false, after: 90).Ask(pasted: false, after: 90);
+        late.Press().Queue.Asked(late.Gesture, all: true, late.After(600).Now);
+        Assert.Equal(">a b", late.Rows);
         var desk = new Desk("a", "b", "c", "d").Ask(pasted: false, after: 90).Ask(pasted: false, after: 90);
         var queue = desk.Queue;
         Assert.False(queue.Pressed(desk.Gesture, desk.Now));
@@ -767,6 +794,70 @@ public sealed class PasteQueueTests
         Assert.False(IsPaste(down, up, up, down, 6000)); // that copies
         // Tapped between two looks.
         Assert.True(IsPaste(new(false, true), new(false, true), up, up, 7000));
+    }
+
+    /// <summary>The app was held up for a moment: it saw Ctrl or Shift go down, and then both keys were up again already.</summary>
+    [Fact]
+    public void KeysThatWereLetGoBetweenTwoLooks_ArePasteKeys()
+    {
+        KeyLook up = default, down = new(true, true), wasPressed = new(false, true);
+        foreach (var isInsert in new[] { false, true })
+        {
+            var desk = new Desk("a", "b").After(1000);
+            void Look(KeyLook modifier, KeyLook key) =>
+                desk.Gesture.Look(isInsert ? up : modifier, isInsert ? up : key, isInsert ? modifier : up, isInsert ? key : up, up, up, desk.Now);
+            Look(up, up);
+            desk.After(10);
+            Look(down, up);
+            desk.After(120);
+            Look(up, wasPressed);
+            Assert.True(desk.Queue.Asked(desk.Gesture, all: true, desk.Now));
+            Assert.Equal("a+ >b", desk.Rows);
+            // V alone, long after Ctrl.
+            desk.Through().After(1000);
+            Look(up, up);
+            desk.After(120);
+            Look(up, wasPressed);
+            Assert.False(desk.Queue.Asked(desk.Gesture, all: true, desk.Now));
+            Assert.Equal("a+ >b", desk.Rows);
+        }
+    }
+
+    /// <summary>A browser that has only just been started asked 563 ms after the keys.</summary>
+    [Fact]
+    public void ALateRequest_IsAPaste_WhenTheKeysWereTheLastThing()
+    {
+        KeyLook up = default, down = new(true, false);
+        // The keys go down 1000 ms after the item was put there and are let go one after the other, and the app asks this long after that.
+        (bool Pasted, string Rows) Late(long after, Action<Desk>? meanwhile = null, long lookEvery = 10)
+        {
+            var desk = new Desk("a", "b").After(1000);
+            var pressed = desk.Now;
+            void Look(KeyLook ctrl, KeyLook v, KeyLook click = default) => desk.Gesture.Look(ctrl, v, up, up, up, click, desk.Now);
+            for (; desk.Now < pressed + 200; desk.Now += lookEvery)
+            {
+                var (ctrl, v) = (desk.Now < pressed + 150, desk.Now < pressed + 80);
+                Look(ctrl ? down : up, v ? down : up);
+                desk.Gesture.InputAt = v ? pressed : ctrl ? pressed + 80 : pressed + 150;
+            }
+            meanwhile?.Invoke(desk);
+            desk.Now = pressed + 80 + after;
+            Look(up, up);
+            return (desk.Queue.Asked(desk.Gesture, all: true, desk.Now), desk.Rows);
+        }
+        foreach (var after in new[] { 450L, 563, 1400 }) Assert.Equal((true, "a+ >b"), Late(after));
+        Assert.Equal((false, ">a b"), Late(1520));
+        // Also when a busy PC looks at the keys only now and then.
+        Assert.Equal((true, "a+ >b"), Late(700, lookEvery: 60));
+        // Not when something else was pressed, clicked or moved in between, or when somebody has asked before.
+        Assert.Equal((false, ">a b"), Late(700, desk => desk.Gesture.InputAt = desk.Now));
+        Assert.Equal((false, ">a b"), Late(700, desk =>
+        {
+            desk.Now += 200;
+            desk.Queue.Asked(new PasteGesture(), all: true, desk.Now);
+        }));
+        // Nor for keys from before the item was there. They took the one before it.
+        Assert.Equal((false, ">a b"), Late(700, desk => desk.Do((q, now) => q.Continue(now))));
     }
 
     [Fact]

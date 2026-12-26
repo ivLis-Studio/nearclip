@@ -18,27 +18,35 @@ internal sealed class ScriptedMember : IDisposable
     public string Id { get; }
 
     /// <param name="id">The device it is, to come back as the same one.</param>
-    /// <param name="app">Its Nearclip version. 1.6.0 and 1.7.0 also leave out the features that came later.</param>
-    public ScriptedMember(TestPeer node, bool features, string? id = null, string app = "test")
+    /// <param name="app">Its Nearclip version. 1.6.0 to 1.8.0 also leave out the features that came later.</param>
+    /// <param name="key">The key of the group that it uses. By default the one the node has now.</param>
+    /// <param name="identity">Who it shows that it is (PROTOCOL.md §16.2).</param>
+    /// <param name="newer">The tag of a newer key that it says it has.</param>
+    /// <param name="added">When it was added to the group, as it says.</param>
+    /// <param name="device">Changes what it says about itself.</param>
+    /// <param name="port">Where it connects when that is not the listener of the node: the port for what comes over Bluetooth (PROTOCOL.md §16.10).</param>
+    public ScriptedMember(TestPeer node, bool features, string? id = null, string app = "test", byte[]? key = null, KeyPair? identity = null, string? newer = null, long? added = null,
+        Func<MemberRecord, MemberRecord>? device = null, int? port = null)
     {
         Id = id ?? Ids.New();
-        var key = node.Node.GroupKey;
-        _tcp = new TcpClient("127.0.0.1", node.Port) { NoDelay = true };
+        key ??= node.Node.GroupKey;
+        _tcp = new TcpClient("127.0.0.1", port ?? node.Port) { NoDelay = true };
         _stream = _tcp.GetStream();
-        using var eph = new EphemeralKey();
+        using var eph = new KeyPair();
         var hello = WireJson.HelloMember(Id, NcCrypto.GroupTag(key), eph.PublicX963, NcCrypto.Random(16));
         _stream.Write(Framing.Encode(hello));
         var reply = Read(10) ?? throw new XunitException("no hello from " + node.Name);
         using var doc = JsonDocument.Parse(reply);
         if (WireJson.Str(doc.RootElement, "t") != "hello") throw new XunitException("expected hello: " + Encoding.UTF8.GetString(reply));
-        var z = eph.SharedSecret(B64u.Decode(WireJson.Str(doc.RootElement, "e")) ?? []);
-        var okm = NcCrypto.Hkdf(z, NcCrypto.AuthKey(key), [.. Encoding.UTF8.GetBytes("nearclip-session"), .. NcCrypto.Sha256(hello, reply)], 64);
+        var (peer, transcript) = (B64u.Decode(WireJson.Str(doc.RootElement, "e")) ?? [], NcCrypto.Sha256(hello, reply));
+        var okm = NcCrypto.Hkdf(eph.SharedSecret(peer), NcCrypto.AuthKey(key), [.. Encoding.UTF8.GetBytes("nearclip-session"), .. transcript], 64);
         _send = new FrameCipher(okm[..32]);
         _recv = new FrameCipher(okm[32..]);
         var now = Clock.NowMs();
-        var me = new MemberRecord(Id, features ? "Current device" : "Older device", "cli", null, app, now, now, false);
-        var welcome = Encoding.UTF8.GetString(WireJson.Welcome(me, [], [], extended: features));
-        var later = app switch { "1.6.0" => 5, "1.7.0" => 2, _ => 0 };
+        var me = new MemberRecord(Id, features ? "Current device" : "Older device", "cli", null, app, added ?? now, now, false, Key: identity is null ? null : B64u.Encode(identity.PublicX963));
+        if (device is not null) me = device(me);
+        var welcome = Encoding.UTF8.GetString(WireJson.Welcome(me, [], [], extended: features, proof: identity?.Proof(peer, transcript), groupTag: newer));
+        var later = app switch { "1.6.0" => 8, "1.7.0" => 5, "1.8.0" => 3, _ => 0 };
         foreach (var feature in WireJson.Features.TakeLast(later)) welcome = welcome.Replace($",\"{feature}\"", "");
         Send(welcome);
     }
@@ -71,8 +79,11 @@ internal sealed class ScriptedMember : IDisposable
         return ReadUntil("pong", 15);
     }
 
-    /// <summary>The messages up to and including the next one of this type.</summary>
-    List<JsonElement> ReadUntil(string type, double seconds)
+    /// <summary>Everything until the node closes the session.</summary>
+    public List<JsonElement> Rest() => ReadUntil(null, 20);
+
+    /// <summary>The messages up to and including the next one of this type. Null: all of them.</summary>
+    List<JsonElement> ReadUntil(string? type, double seconds)
     {
         var end = DateTime.UtcNow.AddSeconds(seconds);
         var messages = new List<JsonElement>();
@@ -80,14 +91,16 @@ internal sealed class ScriptedMember : IDisposable
         {
             var left = end - DateTime.UtcNow;
             if (left <= TimeSpan.Zero) throw new XunitException("timed out waiting for " + type);
-            byte[] frame;
-            try { frame = Read(left.TotalSeconds) ?? throw new XunitException("the node closed the session before " + type); }
+            byte[]? frame;
+            try { frame = Read(left.TotalSeconds); }
             catch (OperationCanceledException) { throw new XunitException("timed out waiting for " + type); }
+            catch (IOException) { frame = null; }
+            if (frame is null) return type is null ? messages : throw new XunitException("the node closed the session before " + type);
             var plain = _recv.Open(frame);
             if (plain.Length == 0 || plain[0] != Wire.TypeJson) continue;
             using var doc = JsonDocument.Parse(plain.AsMemory(1));
             messages.Add(doc.RootElement.Clone());
-            if (WireJson.Str(doc.RootElement, "t") == type) return messages;
+            if (type is not null && WireJson.Str(doc.RootElement, "t") == type) return messages;
         }
     }
 

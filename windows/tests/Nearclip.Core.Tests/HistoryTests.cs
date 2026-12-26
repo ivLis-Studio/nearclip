@@ -121,13 +121,13 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
-    public void ClearMarker_IsDroppedAfter30Days_AndOnAGroupChange()
+    public void ClearMarker_IsDroppedAfterAYear_AndOnAGroupChange()
     {
         var clock = new FakeClock();
         var a = Peer("Marker", clock);
         a.Node.ClearHistory();
         Until(() => a.Node.ClearMarkerId is not null, "marker");
-        clock.Advance(TimeSpan.FromDays(29));
+        clock.Advance(TimeSpan.FromDays(364));
         Thread.Sleep(1200);
         Assert.NotNull(a.Node.ClearMarkerId);
         clock.Advance(TimeSpan.FromDays(2));
@@ -182,8 +182,17 @@ public sealed class HistoryTests : IDisposable
             Assert.Equal(a.Node.ClearMarkerId, WireJson.Str(WireJson.Prop(inv, "clear")!.Value, "id"));
         }
 
-        // A clear tombstone goes with its tombstone after 30 days.
+        // Both are kept for a year (§16.3), but no longer listed after 30 days. Older versions would take an older marker for one of 30 days ago.
         clock.Advance(TimeSpan.FromDays(31));
+        foreach (var (app, listed) in new[] { ("1.8.0", false), ("1.9.0", true) })
+        {
+            using var member = new ScriptedMember(a, features: true, app: app);
+            var inv = member.Next("inv");
+            Assert.Empty(IdsIn(inv, "dels"));
+            Assert.Equal(listed, WireJson.Prop(inv, "clear") is not null);
+        }
+        Assert.True(a.Node.IsClearTombstone(cleared.Id));
+        clock.Advance(TimeSpan.FromDays(335));
         Until(() => !a.Node.IsTombstoned(cleared.Id), "tombstone expiry");
         Assert.False(a.Node.IsClearTombstone(cleared.Id));
     }
@@ -402,19 +411,25 @@ public sealed class HistoryTests : IDisposable
         var html = "<b>Bold</b> and <i>italic</i> · 굵게";
         var rtf = Encoding.ASCII.GetBytes(@"{\rtf1\ansi {\b Bold} and {\i italic}}");
         var sent = a.Node.SendText("Bold and italic · 굵게", html: html, rtf: rtf)!;
-        var got = b.Wait<NodeEvent.ClipAdded>("formatted text", e => e.Clip.Id == sent.Id).Clip.Clip;
+        var added = b.Wait<NodeEvent.ClipAdded>("formatted text", e => e.Clip.Id == sent.Id).Clip;
+        // In the history they are only on the disk.
+        Assert.Equal((true, null, null), (added.HasFormats, added.Clip.Html, added.Clip.Rtf));
+        var got = b.Node.WithFormats(added).Clip;
         Assert.Equal(html, got.Html);
         Assert.Equal(rtf, B64u.Decode(got.Rtf));
         b.Restart();
-        var stored = Find(b, sent.Id)!.Clip;
+        var stored = b.Node.WithFormats(Find(b, sent.Id)!).Clip;
         Assert.Equal(html, stored.Html);
         Assert.Equal(rtf, B64u.Decode(stored.Rtf));
+        // Also to a device that comes later.
+        var c = Peer("Rich C");
+        Pair(b, c);
+        Assert.Equal(html, c.Node.WithFormats(c.Wait<NodeEvent.ClipAdded>("formatted text later", e => e.Clip.Id == sent.Id).Clip).Clip.Html);
 
         // Over 2 MiB: dropped by the sender, the plain text still syncs. Codes carry none.
         var big = a.Node.SendText("plain survives", html: new string('x', Wire.MaxFormat + 1), rtf: new byte[Wire.MaxFormat + 1])!;
-        Assert.Null(big.Clip.Html);
-        Assert.Null(big.Clip.Rtf);
-        Assert.Null(a.Node.SendText("482915", otp: true, html: "<b>482915</b>")!.Clip.Html);
+        Assert.False(big.HasFormats);
+        Assert.False(a.Node.SendText("482915", otp: true, html: "<b>482915</b>")!.HasFormats);
 
         // A receiver drops malformed or oversized formats and keeps the clip.
         Clip Read(object o)
@@ -624,9 +639,12 @@ public sealed class HistoryTests : IDisposable
         a.Mark();
         c.Node.Stop();
         a.Wait<NodeEvent.PeerDown>("c offline", e => e.Id == c.Id);
+        // C has not been here since both have the version that knows identities. Otherwise it would come back by itself (§16.2).
+        a.ChangeState(TestPeer.WithoutIdentities);
         a.Node.RemoveMember(b.Id); // rotates the group key while C is away
-        var changed = a.Wait<NodeEvent.MembersChanged>("c needs pairing again", e => e.Repair?.GetValueOrDefault(c.Id) == "rekey");
-        Assert.False(changed.Repair!.ContainsKey(b.Id));
+        var changed = a.Wait<NodeEvent.MembersChanged>("c needs pairing again", e => e.Repair.GetValueOrDefault(c.Id) == "rekey");
+        Assert.False(changed.Repair.ContainsKey(b.Id));
+        Assert.Empty(changed.Waiting);
         Assert.Equal("rekey", a.Node.Snapshot().Repair[c.Id]);
 
         // Pairing again clears it.
@@ -643,6 +661,6 @@ public sealed class HistoryTests : IDisposable
         {
             ["v"] = "1", ["id"] = c.Id, ["nm"] = "Repair C", ["pf"] = "cli", ["gt"] = "0123456789abcdef",
         }, [new Endpoint("127.0.0.1", 9)]));
-        a.Wait<NodeEvent.MembersChanged>("mismatch", e => e.Repair?.GetValueOrDefault(c.Id) == "mismatch");
+        a.Wait<NodeEvent.MembersChanged>("mismatch", e => e.Repair.GetValueOrDefault(c.Id) == "mismatch");
     }
 }

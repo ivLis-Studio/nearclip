@@ -8,6 +8,7 @@ public sealed partial class NearclipNode
     /// <summary>Changes that are remembered for clips that are not here yet, and items of a message that are looked at.</summary>
     const int PendingLimit = 1000;
     Dictionary<string, string> _repair = new();
+    HashSet<string> _waiting = [];
 
     // ================================================================ clearing history (§12.2)
 
@@ -17,16 +18,15 @@ public sealed partial class NearclipNode
     {
         ApplyMarker(new ClearMarker(Ids.New(), Now(), GroupId), null);
         // Clips of earlier groups are never advertised: they only go here.
-        var old = _store.History.Where(c => c.GroupId != GroupId && !c.Pinned).Select(c => c.Id).ToList();
-        foreach (var id in old) _store.Remove(id);
+        var old = _store.Remove(_store.History.Where(c => c.GroupId != GroupId && !c.Pinned).Select(c => c.Id).ToList());
         if (old.Count > 0) Emit(new NodeEvent.ClipsDeleted(old));
     });
 
-    /// <summary>The group's clear marker, dropped after 30 days or when the group changed.</summary>
+    /// <summary>The group's clear marker, dropped after a year (§16.3) or when the group changed.</summary>
     ClearMarker? CurrentMarker()
     {
         if (_store.State.Clear is not { } marker) return null;
-        if (marker.GroupId == GroupId && Now() - marker.At <= Wire.MaxAgeMs) return marker;
+        if (marker.GroupId == GroupId && Now() - marker.At <= Wire.KeptMs) return marker;
         _store.State.Clear = null;
         _store.SaveSoon();
         return null;
@@ -44,15 +44,14 @@ public sealed partial class NearclipNode
     {
         if (!s.SupportsClear || !Guid.TryParseExact(Str(o, "id"), "D", out var guid)) return;
         var id = guid.ToString("D");
-        var at = Now() - Math.Clamp(Long(o, "ageMs") ?? 0, 0, Wire.MaxAgeMs);
+        var at = Now() - Math.Clamp(Long(o, "ageMs") ?? 0, 0, s.MaxAgeMs);
         if (CurrentMarker() is { } marker && (marker.Id == id || at <= marker.At)) return;
         ApplyMarker(new ClearMarker(id, at, GroupId), s);
     }
 
     /// <summary>Deletes every unpinned clip of the group up to the marker, a restored one when it was restored before (§14.7), stores the
-    /// marker and passes it on: as
-    /// <c>clear</c> to <c>clear1</c> peers, as the new tombstones to the others. The tombstones are clear tombstones,
-    /// which inventories for <c>clear1</c> peers leave out (§12.2).</summary>
+    /// marker and passes it on: as <c>clear</c> to <c>clear1</c> peers, as the new tombstones to the others. The tombstones are clear
+    /// tombstones, which inventories for <c>clear1</c> peers leave out (§12.2).</summary>
     void ApplyMarker(ClearMarker marker, PeerSession? from)
     {
         var now = Now();
@@ -60,13 +59,13 @@ public sealed partial class NearclipNode
             .Select(c => new IdTs(c.Id, now)).ToList();
         foreach (var it in cleared)
         {
-            _store.State.Tombstones[it.Id] = it.Ts;
-            _store.State.ClearTombstones.Add(it.Id);
-            _store.Remove(it.Id);
+            _store.Delete(new Tombstone(it.Id, it.Ts, Clear: true), now);
             _store.State.PendingPins.Remove(it.Id);
             _store.State.PendingFolders.Remove(it.Id);
             _store.State.PendingKeywords.Remove(it.Id);
         }
+        _store.Remove(cleared.Select(c => c.Id).ToList());
+        _store.LimitTombstones();
         _store.State.Clear = marker;
         _store.SaveSoon();
         foreach (var s in _online.Values.ToList())
@@ -150,7 +149,7 @@ public sealed partial class NearclipNode
     {
         if (_store.Get(id) is not { } sc)
         {
-            if (_store.State.Tombstones.ContainsKey(id)) return null;
+            if (_store.IsDeleted(id)) return null;
             var pending = _store.State.PendingPins;
             if (pending.TryGetValue(id, out var known) && !PinWins(pinned, ts, known.Pinned, known.Ts)) return null;
             pending[id] = new PendingPin(pinned, ts, Now());
@@ -197,12 +196,14 @@ public sealed partial class NearclipNode
         var rekeyedAt = _store.State.RekeyedAt;
         var grace = (long)_o.RepairGrace.TotalMilliseconds;
         var states = new Dictionary<string, string>();
+        var waiting = WaitingMembers();
         foreach (var m in _store.Members.Values)
         {
             if (m.Id == DeviceId || m.Removed || _online.ContainsKey(m.Id)) continue;
-            if (MissedRotation(m) && now - rekeyedAt >= grace)
+            // One that is waiting comes back by itself (§16.2).
+            if (MissedRotation(m) && now - rekeyedAt >= grace && !waiting.Contains(m.Id))
                 states[m.Id] = "rekey";
-            // A member that is about to be handed the new group does not need pairing again (§5.3).
+            // So does one that shows an old key (§5.3).
             else if (_discovered.TryGetValue(m.Id, out var d) && d.Gt.Length > 0 && !IsReachable(d))
                 states[m.Id] = "mismatch";
         }
@@ -217,29 +218,35 @@ public sealed partial class NearclipNode
     NodeEvent.MembersChanged MembersEvent()
     {
         DropRules();
-        _repair = RepairStates();
-        return new NodeEvent.MembersChanged(MemberList(), _repair);
+        (_repair, _waiting) = (RepairStates(), WaitingMembers());
+        return new NodeEvent.MembersChanged(MemberList(), _repair, _waiting);
     }
 
-    /// <summary>Reports members whose repair state changed (grace period over, a member connected, discovery).</summary>
+    /// <summary>Reports members that need pairing again or are waited for, when that changed (grace period over, a member connected, discovery).</summary>
     void UpdateRepair()
     {
-        var states = RepairStates();
-        if (states.Count == _repair.Count && states.All(kv => _repair.TryGetValue(kv.Key, out var v) && v == kv.Value)) return;
-        _repair = states;
-        Emit(new NodeEvent.MembersChanged(MemberList(), states));
+        var (states, waiting) = (RepairStates(), WaitingMembers());
+        if (states.Count == _repair.Count && states.All(kv => _repair.TryGetValue(kv.Key, out var v) && v == kv.Value) && waiting.SetEquals(_waiting)) return;
+        (_repair, _waiting) = (states, waiting);
+        Emit(new NodeEvent.MembersChanged(MemberList(), states, waiting));
     }
 
     // ================================================================ test hooks
 
     internal string? ClearMarkerId => Q.Invoke(() => CurrentMarker()?.Id);
-    internal bool IsTombstoned(string id) => Q.Invoke(() => _store.State.Tombstones.ContainsKey(Ids.Norm(id)));
-    internal bool IsClearTombstone(string id) => Q.Invoke(() => _store.State.ClearTombstones.Contains(Ids.Norm(id)));
+    internal bool IsTombstoned(string id) => Q.Invoke(() => _store.IsDeleted(Ids.Norm(id)));
+    internal bool IsClearTombstone(string id) => Q.Invoke(() => _store.DeletionOf(Ids.Norm(id)) is { Clear: true });
+    internal IReadOnlyList<OldKey> OldKeyList => Q.Invoke(() => _store.State.OldKeys.Select(k => k with { Waiting = [.. k.Waiting], Gone = [.. k.Gone] }).ToList());
+    internal string CurrentTag => Q.Invoke(() => GroupTag);
+    internal bool IsComparing(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer) is { } s && (s.CatchUp ?? s.NextCatchUp) is not null);
     internal int PendingPinCount => Q.Invoke(() => _store.State.PendingPins.Count);
     internal int PendingFolderCount => Q.Invoke(() => _store.State.PendingFolders.Count);
     internal int PendingKeywordCount => Q.Invoke(() => _store.State.PendingKeywords.Count);
     internal long QueuedFor(string peer) => Q.Invoke(() => _online.GetValueOrDefault(peer)?.Queued ?? 0);
     internal long LastClipboardAction => Q.Invoke(() => _newestLocalTs);
+    internal (int Port, string Token)? NearbyBridgeAt => Q.Invoke(() => _nearby);
+    /// <summary>What the sessions do at another time.</summary>
+    internal void TickSessions(DateTime now) => Q.Invoke(() => _sessions.ToList().ForEach(s => s.Tick(now)));
 
     // ================================================================ storage (§12.9)
 

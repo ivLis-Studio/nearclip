@@ -23,8 +23,8 @@ public sealed class VectorTests
     static byte[] U(string s) => Encoding.UTF8.GetBytes(s);
     static byte[] Cat(params byte[][] parts) => parts.SelectMany(p => p).ToArray();
 
-    static EphemeralKey ClientKey() => new(H(Sec("ecdh"), "client_private"), H(Sec("ecdh"), "client_public_x963"));
-    static EphemeralKey ServerKey() => new(H(Sec("ecdh"), "server_private"), H(Sec("ecdh"), "server_public_x963"));
+    static KeyPair ClientKey() => new(H(Sec("ecdh"), "client_private"), H(Sec("ecdh"), "client_public_x963"));
+    static KeyPair ServerKey() => new(H(Sec("ecdh"), "server_private"), H(Sec("ecdh"), "server_public_x963"));
     static string IdC => S(Sec("ids"), "client");
     static string IdS => S(Sec("ids"), "server");
     static byte[] NC => H(Sec("nonces"), "nc");

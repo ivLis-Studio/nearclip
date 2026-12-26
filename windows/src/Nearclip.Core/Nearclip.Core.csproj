@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Nearclip.Core.Tests" />
+    <InternalsVisibleTo Include="Nearclip.Cli" />
   </ItemGroup>
 </Project>

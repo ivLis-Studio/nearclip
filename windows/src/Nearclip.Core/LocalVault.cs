@@ -43,14 +43,18 @@ internal sealed class LocalVault
         catch (IOException) { } // in use: reading it waits
         Read(path);
     }
-    public void Write(string path, byte[] plain) {
+    /// <param name="lasting">Returns when it is on the disk, so that it is whole also after a power cut.</param>
+    public void Write(string path, byte[] plain, bool lasting = false) {
         var output = new byte[plain.Length + 32];
         "NCV1"u8.CopyTo(output);
         RandomNumberGenerator.Fill(output.AsSpan(4,12));
         using var aes = new AesGcm(_key, 16);
         aes.Encrypt(output.AsSpan(4,12), plain, output.AsSpan(16,plain.Length), output.AsSpan(output.Length-16), Encoding.UTF8.GetBytes(Path.GetFileName(path)));
         var tmp = path + ".vault.tmp";
-        File.WriteAllBytes(tmp, output);
+        using (var file = new FileStream(tmp, FileMode.Create, FileAccess.Write)) {
+            file.Write(output);
+            file.Flush(flushToDisk: lasting);
+        }
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         File.Move(tmp, path, true);
     }
