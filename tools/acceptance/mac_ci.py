@@ -2315,14 +2315,15 @@ def changing(run):
         time.sleep(0.1)
 
     shows(0)
-    # As a screen reader presses them, quicker than anybody, and with the pointer on its way over the list.
+    # As a screen reader presses them, quicker than anybody. The pointer comes to another place of the list just when the other one appears.
     seen = app.elements()
     links, everything = (next(e for e in seen if e.role == "Button" and e.name == app.text(key)) for key in ("Links", "All"))
-    for n in range(80):
-        if n % 3:
-            desktop("move", at=[history.left + random.uniform(40, history.width - 40), history.top + random.uniform(170, history.height - 60)])
+    for n in range(120):
         desktop("act", n=(everything if n % 2 else links).n, action="AXPress")
-        time.sleep(random.uniform(0.03, 0.4))
+        for _ in range(2):
+            time.sleep(random.uniform(0, 0.08))
+            desktop("move", at=[history.left + random.uniform(40, history.width - 40), history.top + random.uniform(170, history.height - 60)])
+        time.sleep(random.uniform(0, 0.25))
     shows(0)
     for _ in range(4):
         for device, count in ((pc.name, 2), (app.text("All devices"), 0)):

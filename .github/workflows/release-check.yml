@@ -124,8 +124,7 @@ jobs:
         run: |
           gh run download "$RELEASE_RUN" -n windows -D "$RUNNER_TEMP/released"
           gh run download "$NEWER" -n windows -D "$RUNNER_TEMP/newer"
-          mkdir "$RUNNER_TEMP/app"
-          unzip -q "$(find "$RUNNER_TEMP/released" -name Nearclip-Windows-x64.zip)" -d "$RUNNER_TEMP/app"
+          python -m zipfile -e "$(find "$RUNNER_TEMP/released" -name Nearclip-Windows-x64.zip)" "$RUNNER_TEMP/app"
           mv "$(find "$RUNNER_TEMP/newer" -name Nearclip-Windows-x64.zip)" "$RUNNER_TEMP/newer.zip"
       - shell: pwsh
         env:
