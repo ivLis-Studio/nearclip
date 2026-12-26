@@ -516,8 +516,12 @@ final class NearclipFlowTests: XCTestCase {
         let received = reveal("settings.filesFolder")
         let choice = app.buttons["Choose a folder…"].firstMatch
         func chooseFolder() {
-            tap(received) { choice.exists }
-            sleep(1)
+            for _ in 0..<3 {
+                tap(received, every: 15) { choice.exists }
+                sleep(1)
+                // A second touch while the menu was still opening has closed it again.
+                if choice.exists { break }
+            }
             tap(choice) { !choice.exists }
         }
         chooseFolder()
@@ -636,13 +640,19 @@ final class NearclipFlowTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
         stopWaitingForAnimations()
-        // What was just sent can be taken back, here and on the computer.
-        send("Sent by mistake")
-        let mistake = row("Sent by mistake"), takeBack = app.buttons["toast.takeBack"].firstMatch
-        XCTAssertTrue(takeBack.waitForExistence(timeout: 15), "the notice does not offer it")
-        XCTAssertTrue(mistake.exists)
-        shot("120-take-back")
-        tap(takeBack) { !mistake.exists }
+        // What was just sent can be taken back, here and on the computer. The notice stays for ten seconds, which a slow simulator can need to find it.
+        let takeBack = app.buttons["toast.takeBack"].firstMatch
+        var isBack = false
+        for attempt in ["", " again", " once more"] where !isBack {
+            send("Sent by mistake" + attempt)
+            let mistake = row("Sent by mistake" + attempt)
+            XCTAssertTrue(takeBack.waitForExistence(timeout: 15), "the notice does not offer it")
+            guard let place = try? takeBack.snapshot().frame, !place.isEmpty else { continue }
+            shot("120-take-back")
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.midX, dy: place.midY)).tap()
+            isBack = became("exists == false", mistake, timeout: 8)
+        }
+        XCTAssertTrue(isBack, "it is still there")
         shot("121-taken-back")
 
         send("testWhatIsNewIn19")
