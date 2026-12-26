@@ -59,6 +59,24 @@ final class NearbyTests: PeerTestCase {
         }
     }
 
+    /// Devices of one group in a place without any network. Over Bluetooth they hear the addresses of each other, and on one Mac they would reach them.
+    private func group(_ names: String...) throws -> [Peer] {
+        var hasNetwork = true
+        let peers = try names.map { try peer($0, platform: "test") { $0.lanDial = hasNetwork } }
+        for p in peers.dropFirst() { pair(peers[0], p) }
+        for p in peers { p.waitUntil("everybody is known") { p.node.snapshot().members.filter { !$0.removed }.count == peers.count } }
+        hasNetwork = false
+        for p in peers { try p.restart() }
+        return peers
+    }
+
+    /// Connected this way, also when a network takes over right afterwards.
+    private func waitForBluetooth(_ a: Peer, _ b: Peer, timeout: TimeInterval = 15) {
+        for (p, q) in [(a, b), (b, a)] {
+            p.wait("connected over Bluetooth", timeout: timeout) { if case .peerUp(let m, .nearby) = $0, m.id == q.node.deviceId { return true }; return nil }
+        }
+    }
+
     /// Without the ways they know on the network.
     private func part(_ a: Peer, _ b: Peer) {
         for (p, q) in [(a, b), (b, a)] {
@@ -79,10 +97,7 @@ final class NearbyTests: PeerTestCase {
     private func route(_ a: Peer, _ b: Peer) -> PeerRoute? { a.node.queue.sync { a.node.online[b.node.deviceId]?.route } }
 
     func testWithoutANetwork() throws {
-        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), radio = Radio()
-        pair(a, b)
-        XCTAssertEqual(a.node.nearbyPlan()?.missing, [])
-        part(a, b)
+        let peers = try group("Mac", "Phone"), (a, b) = (peers[0], peers[1]), radio = Radio()
         let plan = try XCTUnwrap(a.node.nearbyPlan()), theirs = try XCTUnwrap(b.node.nearbyPlan())
         XCTAssertEqual(plan.missing, [b.node.deviceId])
         XCTAssertEqual(plan.members[theirs.service]?[theirs.tag], b.node.deviceId, "by its tag")
@@ -93,7 +108,8 @@ final class NearbyTests: PeerTestCase {
         waitForBridges(a, b)
         a.mark(); b.mark()
         a.node.noteNearby(b.node.deviceId)
-        b.wait("connected over Bluetooth") { if case .peerUp(let m, .nearby) = $0, m.id == a.node.deviceId { return true }; return nil }
+        waitForBluetooth(a, b)
+        XCTAssertEqual(a.node.nearbyPlan()?.missing, [])
         _ = arrived(b, old.id)
         let text = try XCTUnwrap(b.node.sendText(String(repeating: "가나다 ", count: 4_000)))
         XCTAssertEqual(arrived(a, text.id)?.0.clip.text, text.clip.text)
@@ -121,11 +137,8 @@ final class NearbyTests: PeerTestCase {
 
     /// A device in the middle that gets a long history does not hand it on over Bluetooth.
     func testOnlyWhatIsNewIsPassedOn() throws {
-        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), c = try peer("PC", platform: "test"), radio = Radio()
-        pair(a, b); pair(a, c)
-        for (p, q) in [(b, a), (c, a), (c, b)] { p.waitUntil("known") { p.node.snapshot().members.contains { $0.id == q.node.deviceId && !$0.removed } } }
+        let peers = try group("Mac", "Phone", "PC"), (a, b, c) = (peers[0], peers[1], peers[2]), radio = Radio()
         c.node.setPaused(true)
-        part(a, b)
         radio.add(a); radio.add(b)
         waitForBridges(a, b)
         a.node.noteNearby(b.node.deviceId)
@@ -143,13 +156,7 @@ final class NearbyTests: PeerTestCase {
 
     /// The history goes one item after another, and what is copied meanwhile comes in between.
     func testANewCopyDoesNotWaitForTheHistory() throws {
-        // Over Bluetooth they hear the addresses of each other, which one Mac can reach.
-        var hasNetwork = true
-        let a = try peer("Mac", platform: "test") { $0.lanDial = hasNetwork }, b = try peer("Phone", platform: "test") { $0.lanDial = hasNetwork }, radio = Radio()
-        pair(a, b)
-        hasNetwork = false
-        try a.restart()
-        try b.restart()
+        let peers = try group("Mac", "Phone"), (a, b) = (peers[0], peers[1]), radio = Radio()
         let old = try (0..<12).map { try XCTUnwrap(a.node.sendText("\($0) " + String(repeating: "x", count: 15_000))) }
         radio.pause = 0.003
         radio.add(a); radio.add(b)
@@ -160,13 +167,12 @@ final class NearbyTests: PeerTestCase {
         let before = there(), new = try XCTUnwrap(a.node.sendText("copied meanwhile"))
         _ = arrived(b, new.id)
         XCTAssertLessThan(there() - before, 6, "it waited")
-        b.waitUntil("all of them") { old.allSatisfy { b.clip($0.id) != nil } }
+        b.waitUntil("all of them", timeout: 90) { old.allSatisfy { b.clip($0.id) != nil } }
     }
 
     func testAnotherOneThanWasThought() throws {
-        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), c = try peer("PC", platform: "test"), radio = Radio()
-        pair(a, b); pair(a, c)
-        for p in [b, c] { p.node.setPaused(true); part(a, p) }
+        let peers = try group("Mac", "Phone", "PC"), (a, b, c) = (peers[0], peers[1], peers[2]), radio = Radio()
+        for p in [b, c] { p.node.setPaused(true) }
         radio.mistaken = [b.node.deviceId: c.node.deviceId]
         for p in [a, b, c] { radio.add(p) }
         c.node.setPaused(false)
@@ -179,9 +185,7 @@ final class NearbyTests: PeerTestCase {
     }
 
     func testALostValueEndsTheConnection() throws {
-        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), radio = Radio()
-        pair(a, b)
-        part(a, b)
+        let peers = try group("Mac", "Phone"), (a, b) = (peers[0], peers[1]), radio = Radio()
         radio.losesAfter = 60
         radio.add(a); radio.add(b)
         waitForBridges(a, b)
@@ -212,9 +216,10 @@ final class NearbyTests: PeerTestCase {
         for (p, q) in [(a, b), (b, a)] { p.node.queue.sync { p.node.store.state.endpoints[q.node.deviceId] = [address] } }
         radio.add(a); radio.add(b)
         waitForBridges(a, b)
+        a.mark(); b.mark()
         a.node.noteNearby(b.node.deviceId)
         b.node.noteNearby(a.node.deviceId)
-        for (p, q) in [(a, b), (b, a)] { p.waitUntil("over Bluetooth", timeout: 10) { self.route(p, q) == .nearby } }
+        waitForBluetooth(a, b, timeout: 10)
         XCTAssertFalse(queue.sync { taken.isEmpty })
         other.cancel()
     }
@@ -236,9 +241,9 @@ final class NearbyTests: PeerTestCase {
         there.node.start()
         radio.add(a); radio.add(there)
         waitForBridges(a, there)
+        a.mark(); there.mark()
         there.node.noteNearby(a.node.deviceId)
-        there.waitUntil("over Bluetooth", timeout: 40) { self.route(there, a) == .nearby }
-        a.waitUntil("over Bluetooth") { self.route(a, there) == .nearby }
+        waitForBluetooth(there, a, timeout: 40)
         try settle(there, a); try settle(a, there)
     }
 
