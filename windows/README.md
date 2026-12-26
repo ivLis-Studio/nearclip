@@ -51,7 +51,7 @@ The 1.4 additions (PROTOCOL.md §12) are there too: `clear`, `pin`, `snippet`, `
 sensitive-text detector), the `file_batch` event (the batch is exported to `<state>/batches/<batch>/`) and the new
 fields of `clip`, `history` and `members`. Copied files are received automatically, and the repair grace is 0 so
 `members` reports `repair` at once. `--platform <name>` sets the platform the peer announces (default `cli`), `--model <name>`
-its model (default `dotnet`; an `ios` peer shows as a tablet with `iPad`) and `--app-version <version>` its Nearclip version (default 1.9.0).
+its model (default `dotnet`; an `ios` peer shows as a tablet with `iPad`) and `--app-version <version>` its Nearclip version (default 1.9.1).
 
 For 1.6 (PROTOCOL.md §13) it has `open`, `open_answer`, `open_links`, `battery`, `image_text`, `photo_location`, `check` and
 `text_tools`, and reports `open_result`, `open_request`, `peer_status`, `image_text` and `check`. It opens nothing itself: it
@@ -136,8 +136,8 @@ The Store edition is the same app packed as MSIX: identity `ivLis-STUDIO.Nearcli
 
 ```powershell
 cd windows
-scripts\package-msix.ps1 -Version 1.9.0                    # artifacts\store\Nearclip-1.9.0.msixbundle (+ one .msix per arch)
-scripts\package-msix.ps1 -Version 1.9.0 -TestCertificate   # ...plus test-signed copies and a .cer to sideload on a test PC
+scripts\package-msix.ps1 -Version 1.9.1                    # artifacts\store\Nearclip-1.9.1.msixbundle (+ one .msix per arch)
+scripts\package-msix.ps1 -Version 1.9.1 -TestCertificate   # ...plus test-signed copies and a .cer to sideload on a test PC
 ```
 
 Upload the unsigned bundle to Partner Center (the Store signs it); bump `Version` in the manifest first for every update.

@@ -348,7 +348,7 @@ fun main(args: Array<String>) {
         TailnetOptions(d, controlUrl = tailnetControl, logPath = File(d, "tailnet.log").absolutePath, testMode = tailnetControl != null)
     }
     val engine = try {
-        NearclipEngine(FileStore(dir), EngineConfig(platform = platform, defaultName = name, model = model, appVersion = "1.9.0", port = port,
+        NearclipEngine(FileStore(dir), EngineConfig(platform = platform, defaultName = name, model = model, appVersion = "1.9.1", port = port,
             retentionDays = retention.first, imageRetentionDays = retention.second,
             tailnet = tailnet, repairGraceMs = 0, liveRetryMs = liveRetry * 1000, localTime = LocalClock::at))
     } catch (e: Exception) {

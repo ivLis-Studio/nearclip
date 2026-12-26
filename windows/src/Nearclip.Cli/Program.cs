@@ -16,7 +16,7 @@ string? tailnetDir = null;
 string? tailnetControl = null;
 var platform = "cli";
 var model = "dotnet";
-var appVersion = "1.9.0";
+var appVersion = "1.9.1";
 var liveRetry = 0;
 var retention = (Text: 30, Images: 30);
 // What this device's clock is ahead of the real one, for the hours of a rule (PROTOCOL.md §14.5).

@@ -1,0 +1,15 @@
+Fixed in 1.9.1
+• Pasting in order into a browser that has just been started no longer puts the next item into a field or leaves it empty.
+• When you add a device while another one is connecting, that one shows it right away.
+
+New in 1.9
+• Search for what you remember: type “phone number” or “yesterday” and see the items that fit, with what you copied right before and after them.
+• Folders that fill themselves: set a rule, and links or colors you copy go into their folder.
+• The whole history: a new PC can get everything you copied before it was added, and there is room for 10,000 texts and links.
+• Codes in one click: a verification code from your phone goes straight into the app you are using.
+• Keep the history window open and use one item after another, or split lines and table cells and paste them in order.
+• Take back what you copied by mistake, from all your devices and their clipboards.
+• The history window lets the background shine through a little.
+• One QR code for your phone, from the install to the connection.
+• Nearby over Bluetooth (beta, turn it on in Settings).
+• When you remove a device, others that were off at that moment no longer have to be paired again.

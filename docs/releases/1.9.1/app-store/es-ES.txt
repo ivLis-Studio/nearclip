@@ -1,0 +1,10 @@
+• Busca lo que recuerdes: escribe «número de teléfono» o «ayer» y verás los elementos que encajan, con lo que copiaste justo antes y después.
+• Carpetas que se llenan solas: crea una regla y los enlaces o colores que copies irán a su carpeta.
+• Todo el historial: un dispositivo nuevo puede recibir todo lo que copiaste antes de añadirlo, y caben 10.000 textos y enlaces.
+• Retirar: lo que copiaste por error desaparece de todos tus dispositivos y también de sus portapapeles.
+• Un solo código QR: apunta con la cámara del teléfono, desde la instalación hasta la conexión.
+• Deja abierta la ventana del historial y usa un elemento tras otro, o divide varias líneas y pégalas en orden (Mac).
+• Cerca por Bluetooth (beta): textos, códigos e imágenes pequeñas llegan a dispositivos cercanos sin red. Actívalo en Ajustes.
+• Al eliminar un dispositivo, los que estaban apagados en ese momento ya no hay que volver a vincularlos.
+• Al pegar en orden en un navegador recién abierto, un campo ya no recibe el elemento siguiente ni se queda vacío (Mac).
+Actualiza todos tus dispositivos a la 1.9 para que funcione en todas partes.

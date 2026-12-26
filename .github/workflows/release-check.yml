@@ -10,7 +10,7 @@ on:
       before:
         description: The release that the APK is installed over
         required: true
-        default: v1.8.0
+        default: v1.9.0
       only:
         description: What to check, for a second run after a fix
         type: choice
