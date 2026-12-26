@@ -93,6 +93,27 @@ class ReviewDetail:
 
 
 @patch("builtins.print")
+class WhatsNewTest(unittest.TestCase):
+    def test_a_platform_can_have_news_of_its_own(self, _):
+        changes = []
+
+        class Texts:
+            def call(self, method, path, body=None, params=None):
+                if method == "GET":
+                    return {"data": [{"id": x, "attributes": {"locale": x}} for x in ("en-US", "ko", "fr-FR")]}
+                changes.append((path.rsplit("/", 1)[-1], body["data"]["attributes"]["whatsNew"]))
+        with tempfile.TemporaryDirectory() as folder:
+            os.mkdir(os.path.join(folder, "IOS"))
+            for name, text in (("en-US", "both"), ("ko", "둘 다\n"), ("IOS/en-US", "iPhone")):
+                with open(os.path.join(folder, name + ".txt"), "w", encoding="utf-8") as f:
+                    f.write(text)
+            for platform, expected in (("IOS", "iPhone"), ("MAC_OS", "both")):
+                changes.clear()
+                appstore_submit.set_whats_new(Texts(), "v", platform, folder)
+                self.assertEqual(changes, [("en-US", expected), ("ko", "둘 다")])
+
+
+@patch("builtins.print")
 class ReviewNotesTest(unittest.TestCase):
     def set(self, connect, notes):
         with tempfile.TemporaryDirectory() as folder:

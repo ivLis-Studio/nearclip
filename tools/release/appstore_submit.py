@@ -5,7 +5,8 @@
         --notes docs/releases/1.4.0/app-store --review-notes docs/store/app-store.json \
         --key AuthKey_XXXX.p8 --key-id XXXX --issuer <issuer id> [--dry-run]
 
---notes is a directory with one <locale>.txt per App Store locale (en-US.txt, ko.txt): the "What's New" text.
+--notes is a directory with one <locale>.txt per App Store locale (en-US.txt, ko.txt): the "What's New" text. The files in a folder IOS or MAC_OS in it are for
+that platform alone.
 --review-notes is the file with the notes for App Review (shared.reviewNotes). Contact details stay as they are in App Store Connect.
 The build must already be uploaded (the release workflow exports with destination upload); the script waits until
 App Store Connect has processed it. Export compliance is copied from the platform's previous build, never guessed.
@@ -165,12 +166,14 @@ def ensure_version(api, app, platform, version, replace_waiting=False):
     return created["data"]["id"]
 
 
-def set_whats_new(api, version_id, notes_dir):
+def set_whats_new(api, version_id, platform, notes_dir):
     if version_id == "dry-run":
         return
     for loc in api.call("GET", f"/appStoreVersions/{version_id}/appStoreVersionLocalizations", params={"limit": 50})["data"]:
         locale = loc["attributes"]["locale"]
-        path = os.path.join(notes_dir, f"{locale}.txt")
+        path = os.path.join(notes_dir, platform, f"{locale}.txt")
+        if not os.path.exists(path):
+            path = os.path.join(notes_dir, f"{locale}.txt")
         if not os.path.exists(path):
             print(f"  no notes for {locale} ({path}); left as is")
             continue
@@ -241,7 +244,7 @@ def main():
         version_id = ensure_version(api, args.app, platform, args.version, args.replace_waiting)
         api.call("PATCH", f"/appStoreVersions/{version_id}/relationships/build",
                  {"data": {"type": "builds", "id": build["id"]}})
-        set_whats_new(api, version_id, args.notes)
+        set_whats_new(api, version_id, platform, args.notes)
         if args.review_notes:
             set_review_notes(api, version_id, args.version, args.review_notes)
         submit(api, args.app, platform, version_id)

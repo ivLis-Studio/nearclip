@@ -1,0 +1,11 @@
+• Del número de cuenta al pago: si has copiado el número de cuenta de un banco coreano, el menú del elemento abre Toss o KakaoPay con el banco y el número ya puestos.
+• Menús más cortos: el menú de un elemento tiene lo que usas a menudo, y el resto está en «Más».
+• En el Mac, el historial empieza por lo último que copiaste, y puedes elegir elementos con el atajo pulsado.
+
+También es nuevo si vienes de la versión 1.8:
+• Busca lo que recuerdes: escribe «número de teléfono» o «ayer» y verás los elementos que encajan, con lo que copiaste justo antes y después.
+• Carpetas que se llenan solas: crea una regla y los enlaces o colores que copies irán a su carpeta.
+• Todo el historial: un dispositivo nuevo puede recibir todo lo que copiaste antes de añadirlo, y caben 10.000 textos y enlaces.
+• Retirar: lo que copiaste por error desaparece de todos tus dispositivos y también de sus portapapeles.
+• Un solo código QR: apunta con la cámara del teléfono, desde la instalación hasta la conexión.
+• Cerca por Bluetooth (beta): textos, códigos e imágenes pequeñas llegan a dispositivos cercanos sin red. Actívalo en Ajustes.

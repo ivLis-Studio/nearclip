@@ -16,7 +16,7 @@ windows/packaging/Package.appxmanifest (`1.4.0.0`). Write the notes:
 | docs/releases/<version>.md | GitHub release notes |
 | docs/releases/<version>/play/whatsnew-<locale> | Google Play "What's new" (≤ 500 characters each) |
 | docs/releases/<version>/microsoft/whatsnew-<locale> | Microsoft Store "What's new" (≤ 1,500 characters each), same locale names. Without this folder the Google Play texts are used |
-| docs/releases/<version>/app-store/<locale>.txt | App Store "What's New" for iOS and macOS. No other companies' platforms in there (guideline 2.3.10) |
+| docs/releases/<version>/app-store/<locale>.txt | App Store "What's New" for iOS and macOS. No other companies' platforms in there (guideline 2.3.10). When the news of one of them are others, they are in the folder `IOS` or `MAC_OS` beside these files |
 
 ## Before it goes to the stores
 
