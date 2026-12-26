@@ -55,8 +55,11 @@ def answer_system():
             return True
         if window.app in ("UserNotificationCenter", "CoreServicesUIAgent"):
             controls = desktop.elements(window.pid)
-            print("  the system asks:", *(e.name for e in controls if e.role in ("StaticText", "Button")), sep="\n    ", flush=True)
-            desktop("act", n=next(e.n for e in controls if e.role == "Button" and e.name in ("Allow", "OK")), action="AXPress")
+            asked = [e.name for e in controls if e.role in ("StaticText", "Button")]
+            print("  the system asks:", *asked, sep="\n    ", flush=True)
+            # A program of the system can crash on a runner. For Nearclip there is a step of its own at the end.
+            answers = ("Ignore",) if any("quit unexpectedly" in text for text in asked) else ("Allow", "OK")
+            desktop("act", n=next(e.n for e in controls if e.role == "Button" and e.name in answers), action="AXPress")
             return True
 
 
@@ -2902,18 +2905,29 @@ def services(run):
         assert sorted(f["name"] for f in batch["files"]) == ["Offer.txt", "Plan.txt"], batch
     keys("cmd+w")
     assert not app.windows(), f"it opened {app.windows()}"
-    app.start(show="settings:general")
-    # It can be further down than the window shows.
-    desktop("act", n=app.expect("settings.shareMenu").n, action="AXPress")
-    pid = wait("System Settings", lambda: next(iter(running("com.apple.systempreferences")), None), 30)
+    program = "com.apple.systempreferences"
+
+    def listed():
+        """Nearclip in the list of System Settings, or "crashed"."""
+        app.start(show="settings:general")
+        # It can be further down than the window shows.
+        desktop("act", n=app.expect("settings.shareMenu").n, action="AXPress")
+        wait("System Settings", lambda: running(program), 30)
+        return wait("list with Nearclip in System Settings",
+                    lambda: "crashed" if not running(program) else [e.name for e in desktop.elements(running(program)[0]) if e.name == "Nearclip"], 30)
     try:
-        shown = wait("list with Nearclip in System Settings", lambda: [e.name for e in desktop.elements(pid) if e.name == "Nearclip"], 30)
+        shown = listed()
+        if shown == "crashed":
+            answer_system()
+            shown = listed()
         print("  System Settings show:", shown, flush=True)
+        assert "Nearclip" in shown, shown
     finally:
+        pid = next(iter(running(program)), 0)
         time.sleep(1)
         run.screen("share-system-settings")
-        print("  System Settings:", *[e for e in desktop.elements(pid) if e.role in ("Window", "Sheet", "StaticText", "CheckBox", "Button")], sep="\n    ", flush=True)
-        end_program("com.apple.systempreferences")
+        print("  System Settings:", *[e for e in (desktop.elements(pid) if pid else ()) if e.role in ("Window", "Sheet", "StaticText", "CheckBox", "Button")], sep="\n    ", flush=True)
+        end_program(program)
 
 
 class Watch(threading.Thread):
