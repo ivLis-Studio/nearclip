@@ -227,7 +227,11 @@ jobs:
           fi
           echo "ANDROID_NDK_HOME=$sdk/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
       - run: tailnet/build.sh android
-      - run: android/gradlew -p android --no-daemon :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Test the engine
+        # By itself: some tests look at how long something takes, and the build of the app keeps all cores busy. No version of Android has a part in it.
+        if: matrix.api == 36
+        run: android/gradlew -p android --no-daemon :core:test
+      - run: android/gradlew -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
