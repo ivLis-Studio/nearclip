@@ -67,6 +67,10 @@ jobs:
           grep -q "MARKETING_VERSION: \"$version\"" apple/project.yml || { echo "::error::apple/project.yml MARKETING_VERSION is not $version"; exit 1; }
           grep -q "versionName = \"$version\"" android/app/build.gradle.kts || { echo "::error::android versionName is not $version"; exit 1; }
           grep -q "Version=\"$version.0\"" windows/packaging/Package.appxmanifest || { echo "::error::windows/packaging/Package.appxmanifest is not $version.0"; exit 1; }
+          # Google Play counts the line break at the end, too, and says so only after everything is built.
+          for notes in "docs/releases/$version/play"/whatsnew-*; do
+            [[ ! -f "$notes" ]] || (( $(LC_ALL=C.UTF-8 wc -m < "$notes") <= 500 )) || { echo "::error::$notes has more than 500 characters"; exit 1; }
+          done
           echo "version=$version" >> "$GITHUB_OUTPUT"
           stores="${INPUT_STORES:-none}"
           if [[ "$AUTO_UPLOAD" == true ]]; then
