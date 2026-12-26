@@ -66,7 +66,7 @@ the devices with their history, a script per platform takes the pictures (`apple
   places in the screenshots: the first row, the search field, the code to scan with its white plate, the button on the notice for a verification code. Words that would be cut at the edge of
   something larger are painted over, and so is the address of the computer under the code. The menu bar and the taskbar in the pictures for the website are drawn.
 - A screen of Android ends between two rows of its list. On the iPhone, the iPad and the Mac the row goes away that the edge of the picture or something enlarged would cut. What the edge of the screen itself cuts is painted over: the last filter in languages with long words, half a line at the end, and
-  under the code its clock and the address. The banners show the history of the PC next to the phone, scrolled by one card, so that both say the same about every item.
+  under the code its clock and the address. So are two oddities of the emulator in the status bar, a second sign for the network and an exclamation mark in the one for the mobile network. The banners show the history of the PC next to the phone, scrolled by one card, so that both say the same about every item.
 - Every picture is checked for its size, an alpha channel, and text that is cut, runs over or comes too near to the edge. A row of an Android list that is cut by the picture is a finding, too.
 - In the finished pictures `stores/cuts.mjs` looks for letters that touch the outline of something enlarged or an edge of the picture. It prints where, as a hint, and does not stop the script.
 

@@ -143,7 +143,8 @@ function tall(K) {
   }
   if (what === "secret") {
     // The clip is the subject: closed, on its way into the device.
-    const at = droid ? runs.filter(([a, b]) => a > 290 && b - a > 60 && b - a < 110).slice(0, 3) : [runs.slice().sort((a, b) => b[1] - b[0] - a[1] + a[0])[0]], end = at.length ? at[at.length - 1][1] + 6 : 700;
+    // On Android the devices are the three rows after the card about the phone itself. How high each of them is depends on the language, and a card about Bluetooth comes after them.
+    const at = droid ? runs.filter(([a, b]) => b - a > 60).slice(1, 4) : [runs.slice().sort((a, b) => b[1] - b[0] - a[1] + a[0])[0]], end = at.length ? at[at.length - 1][1] + 6 : 700;
     const S = droid ? { c: 0.98, cy: line + 262, top: 1290 } : { c: 1.3, cy: line + 334, top: 1636 }, small = Math.min(k, (UH - (droid ? 46 : 40) - S.top) / end), x = (UW - frame.w * small) / 2;
     K.track([[-20, line], [UW / 2, line], [UW / 2, S.top + 40]]);
     const screen = K.device(kind, x, S.top, small);

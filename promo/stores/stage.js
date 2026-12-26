@@ -114,6 +114,8 @@ window.ready = (async () => {
   // for the network. In the folders that filter is the chosen one. There the row stands as if somebody had pushed it to its end, and the chosen one is drawn again.
   function neat(it, p, d, f) {
     const c = p.chips || [], last = c[c.length - 1], k = it.k;
+    // The sign for the mobile network is a triangle 12.5 points wide and high.
+    if (p.weak) { const [z, ...color] = p.weak; it.hide(z - 13.2, 5, 14.2, 15); el("div.abs", { style: box((z - 12.6) * k, 6.25 * k, 12.5 * k, 12.5 * k, { background: "rgb(" + color.join() + ")", clipPath: "polygon(100% 0, 100% 100%, 0 100%)" }) }, it.screen); }
     if (p.twice) it.hide(p.twice[0] - 1, 5, p.twice[1] - p.twice[0] + 2, 16);
     if (p.tail) it.hide(0, p.tail - 2, 145, d.h - p.tail + 2);
     if (!last || last[1] <= d.w - 4) return;
