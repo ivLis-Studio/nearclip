@@ -146,9 +146,13 @@ jobs:
           name: Mac-screenshots-${{ matrix.os }}
           path: ${{ runner.temp }}/mac-shots
   windows-ui:
-    # The real app on the desktop of the runner, worked with mouse and keyboard and paired with peers on the same machine.
+    # The real app on the desktop of the runner, worked with mouse and keyboard and paired with peers on the same machine. In four parts beside each other, as all of it takes most of an hour.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: windows-latest
-    timeout-minutes: 80
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v5
@@ -166,11 +170,11 @@ jobs:
         shell: pwsh
         env:
           PYTHONUTF8: 1
-        run: python tools/acceptance/windows_ci.py --shots "$env:RUNNER_TEMP/windows-shots"
+        run: python tools/acceptance/windows_ci.py --part ${{ matrix.part }}/4 --shots "$env:RUNNER_TEMP/windows-shots"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: Windows-screenshots
+          name: Windows-screenshots-${{ matrix.part }}
           path: ${{ runner.temp }}/windows-shots
   windows:
     runs-on: windows-latest

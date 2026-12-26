@@ -3,9 +3,9 @@
 clipboard, and real peers on 127.0.0.1. UI Automation finds the controls; every step leaves screenshots.
 
   pip install comtypes pillow
-  python tools/acceptance/windows_ci.py [--app Nearclip.exe] [--cli Nearclip.Cli.exe] [--shots DIR] [--only prompts,toasts]
+  python tools/acceptance/windows_ci.py [--app Nearclip.exe] [--cli Nearclip.Cli.exe] [--shots DIR] [--only prompts,toasts] [--part 1/4]
 """
-import argparse, base64, contextlib, ctypes, hashlib, http.server, io, json, os, platform, re, shlex, shutil, subprocess, sys, tempfile, threading, time, traceback, uuid, zipfile
+import argparse, base64, contextlib, ctypes, hashlib, http.server, io, itertools, json, os, platform, re, shlex, shutil, subprocess, sys, tempfile, threading, time, traceback, uuid, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
@@ -4379,16 +4379,17 @@ def main():
     parser.add_argument("--cli", type=Path, default=CLI)
     parser.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "nearclip-windows-shots")
     parser.add_argument("--only", default="", help="names of steps or their beginnings, separated by commas")
+    parser.add_argument("--part", default="1/1", help="which of several runs beside each other this is: each of them takes every so many steps")
     args = parser.parse_args()
     args.shots.mkdir(parents=True, exist_ok=True)
     build(args.app, args.cli)
 
     app = App(args.app)
     run = Run(app, args.cli, args.shots)
-    only = [name for name in args.only.split(",") if name]
+    only, (part, parts), steps = [name for name in args.only.split(",") if name], map(int, args.part.split("/")), itertools.count()
 
     def step(name, function, *arguments):
-        if not only or any(name.startswith(start) for start in only):
+        if (not only or any(name.startswith(start) for start in only)) and next(steps) % parts == part - 1:
             run.step(name, lambda: function(run, *arguments))
 
     try:
