@@ -578,6 +578,11 @@ class Release:
         p.find(chip)
         assert p.has_row(theirs) and not p.has_row(mine), "the filter by device does not filter"
         p.tap(t("filter_button"))
+        # The days are at the end of the menu, below the devices.
+        x, y = p.find(PEER).middle
+        p.sh(f"input swipe {x} {y} {x} {y // 3} 500")
+        time.sleep(1)
+        p.shot("filter-menu-end")
         p.tap(t("filter_day"))
         p.find(t("ok"))
         p.shot("filter-day")
@@ -608,13 +613,18 @@ class Release:
         p.type(" 2")
         p.tap(t("save"))
         self.peer.expect("the new name", lambda e: e.get("ev") == "folder" and e.get("name") == "Release 2", timeout=30)
+
+        def is_header(n):
+            """An item has the name of its folder, too, but no menu next to it."""
+            return n.label == "Release 2" and any(m.label == t("more_actions") and abs(m.middle[1] - n.middle[1]) < 20 for m in p.nodes())
         p.history()
-        p.reach("Release 2")
-        p.tap("Release 2")
-        time.sleep(1)
-        assert not p.has_row(text), "the folder did not fold up"
-        p.tap("Release 2")
-        p.row(text)
+        p.touch(*p.reach(is_header, "the folder").middle)
+        # Closed. What is in it stands at its time now, with the name of the folder.
+        p.reach(lambda n: text in n.desc and n.desc.endswith("Release 2"), "the item below the folder")
+        p.shot("folder-closed")
+        p.history()
+        p.touch(*p.reach(is_header, "the folder").middle)
+        assert not p.row(text).desc.endswith("Release 2"), "the folder did not open again"
         p.tap(t("more_actions"))
         p.tap(t("folder_delete"))
         p.find(t("folder_deleted"))
