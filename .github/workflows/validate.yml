@@ -58,8 +58,12 @@ jobs:
           name: iPhone-iPad-test-IPA
           path: dist/Nearclip-iOS.ipa
   ios-ui:
-    # Validate UI independently on an installed stable runtime compatible with the selected SDK.
-    runs-on: macos-26
+    # Validate UI independently on an installed stable runtime compatible with the selected SDK. xcode-27 is macOS 27 with iOS 27.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -99,7 +103,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: Apple-test-results
+          name: Apple-test-results-${{ matrix.os }}
           path: |
             ${{ runner.temp }}/ios-tests/Logs/Test/*.xcresult
             ${{ runner.temp }}/ios-attachments/**
@@ -110,7 +114,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15]
+        # The first one is macOS 27.
+        os: [xcode-27, macos-26, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

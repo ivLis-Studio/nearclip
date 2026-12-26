@@ -2924,12 +2924,12 @@ def settings(run, app, prefix):
 # ---------------------------------------------------------------------- building and running
 
 def newest_xcode():
-    """The app needs the SDK of Xcode 26, and macos-15 starts with an older one."""
+    """The app needs the SDK of Xcode 26 or later, and macos-15 starts with an older one. Where there is a 26 it is that one, the others build with the newest."""
     found = []
     for path in Path("/Applications").glob("Xcode*.app"):
         version = plistlib.loads((path / "Contents/version.plist").read_bytes())["CFBundleShortVersionString"]
         found.append(([int(part) for part in version.split(".")], str(path / "Contents/Developer")))
-    return max(each for each in found if each[0][0] == 26)[1]
+    return max([each for each in found if each[0][0] == 26] or found)[1]
 
 
 def build(folder, app, cli):
