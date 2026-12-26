@@ -354,19 +354,20 @@ final class NearclipFlowTests: XCTestCase {
         sleep(1)
     }
 
-    /// Moves the settings up until all of this one can be touched, slowly, so that nothing is jumped over. A touch right at the lower edge of the screen belongs to the system.
+    /// Moves the settings up until all of this one can be touched, slowly, so that nothing is jumped over. A busy simulator does that now and then nevertheless: then
+    /// they go down again. A touch right at the lower edge of the screen belongs to the system.
     @discardableResult
     private func reveal(_ setting: String) -> XCUIElement {
         let element = app.descendants(matching: .any)[setting].firstMatch
         var last = CGRect.null
-        for _ in 0..<12 {
+        for turn in 0..<24 {
             if element.exists && element.isHittable {
                 // At the end of the list nothing moves any more.
                 let frame = element.frame
                 if frame.maxY < app.frame.maxY - 30 || frame == last { return element }
                 last = frame
             }
-            app.swipeUp(velocity: .slow)
+            if turn < 12 { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
         }
         if !element.exists { XCTFail("no \(setting) in the settings") }
         return element
