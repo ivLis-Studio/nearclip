@@ -3218,7 +3218,8 @@ def fonts(run, language):
         for text in texts:
             # The first element with it is the one in front.
             element = wait(f"'{text}'", lambda: next((e for e in app.elements() if e.kind == "Text" and e.name == text and not e.offscreen and any(e.size)), None))
-            for name, value in desktop.fonts_of(element).items():
+            # A window that has just opened is there before anything is drawn in it.
+            for name, value in wait(f"'{text}' in the picture", lambda: (drawn := desktop.fonts_of(element)) and any(drawn.values()) and drawn).items():
                 likeness[name] = likeness.get(name, 0) + value * len(text) / len("".join(texts))
         found = max(likeness, key=likeness.get)
         print(f"  {place}: {found}", {name: round(value, 2) for name, value in likeness.items()}, *texts, flush=True)

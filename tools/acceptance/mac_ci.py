@@ -1088,14 +1088,35 @@ def many(run, trusted):
 def fresh(run, trusted):
     """The first paste into a browser that has only just started is the slowest: it must not be lost either. Some pages read the text themselves first."""
     app, wrong = run.begin(trusted=trusted), []
+
+    def paste(browser, reads):
+        """Whether everything arrived, and after how many milliseconds the browser came to the first ⌘V."""
+        card = app.collect(PERSON)
+        with Page(browser, reads=reads) as form:
+            start = time.time() * 1000
+            keys("cmd+v", "tab", "cmd+v", "tab", "cmd+v", gap=0.25)
+            try:
+                app.gone(card)
+            except AssertionError as stays:  # What happened in the page tells why.
+                print(f"  {stays}", flush=True)
+            arrived = form.has(app, list(PERSON), form.fields[:3])
+            first = next((at for at, what, _ in form.state["log"] if what == "paste"), start) - start
+        if app.shows(card):
+            arrived = False
+            app.click("queue.end")
+            app.gone(card)
+        return arrived, first
+
     for reads in (False, True):
         for browser in Page.BUNDLES:
-            card = app.collect(PERSON)
-            with Page(browser, reads=reads) as form:
-                keys("cmd+v", "tab", "cmd+v", "tab", "cmd+v", gap=0.25)
-                app.gone(card)
-                if not form.has(app, list(PERSON), form.fields[:3]):
-                    wrong.append(f"{browser}{', which reads' if reads else ''}")
+            for _ in range(3):
+                arrived, first = paste(browser, reads)
+                if arrived or first < 500:
+                    break
+                # Nobody presses ⌘V again before the first text is there, but on a busy runner the keys here do.
+                print(f"  {browser} came to the first ⌘V after {first:.0f} ms, when the second one was pressed already: once more", flush=True)
+            if not arrived:
+                wrong.append(f"{browser}{', which reads' if reads else ''}")
     assert not wrong, f"not everything arrived in {wrong}"
 
 
