@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -93,13 +94,29 @@ internal sealed class TestPeer : IDisposable
         return node;
     }
 
-    /// <summary>One that nobody has on 127.0.0.1. What a node gets for all addresses can belong to another program there, which would answer in its place.</summary>
+    /// <summary>One that nobody has on 127.0.0.1. What a node gets for all addresses can belong to another program there, which would answer in its place. It is none that the system gives away,
+    /// and none twice: a device that starts again without a network would now and then be found where the others still look for it.</summary>
     static int FreePort()
     {
-        using var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        return ((IPEndPoint)probe.LocalEndpoint).Port;
+        while (true)
+        {
+            var port = Random.Shared.Next(20_000, 32_000);
+            if (!Ports.TryAdd(port, true)) continue;
+            try
+            {
+                foreach (var address in new[] { IPAddress.Any, IPAddress.Loopback })
+                {
+                    using var probe = new TcpListener(address, port);
+                    probe.Start();
+                }
+                return port;
+            }
+            catch (SocketException) { } // somebody has it
+        }
     }
+
+    /// <summary>Those that some node had.</summary>
+    static readonly ConcurrentDictionary<int, bool> Ports = new();
 
     /// <summary>Waits for an event (at or after the cursor) matching <paramref name="match"/>.</summary>
     public T Wait<T>(string what, Func<T, bool>? match = null, double seconds = 15) where T : NodeEvent

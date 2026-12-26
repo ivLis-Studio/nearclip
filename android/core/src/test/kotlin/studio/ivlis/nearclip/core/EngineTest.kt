@@ -49,6 +49,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -62,8 +63,13 @@ abstract class EngineTest {
     /** Files and directories a test made; deleted after it. */
     protected val temps = ArrayList<File>()
 
-    /** One that nobody has on 127.0.0.1. What an engine gets for all addresses can belong to another program there, which would answer in its place. */
-    private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+    /**
+     * One that nobody has on 127.0.0.1. What an engine gets for all addresses can belong to another program there, which would answer in its place. It is none that the system
+     * gives away, and none twice: a device that starts again without a network would now and then be found where the others still look for it.
+     */
+    private fun freePort(): Int = generateSequence { Random.nextInt(20_000, 32_000) }.first { port ->
+        ports.add(port) && listOf(null, InetAddress.getByName("127.0.0.1")).all { runCatching { ServerSocket(port, 1, it).close() }.isSuccess }
+    }
 
     inner class Node(
         val name: String,
@@ -374,5 +380,10 @@ abstract class EngineTest {
         (store.documents(Persistence.CLIPS) + store.documents(Persistence.DELETIONS)).forEach(store::remove)
         store.write(Persistence.HISTORY, JsonObject(mapOf("v" to JsonPrimitive(1), "clips" to JsonArray(allClips))).toString())
         store.write(Persistence.STATE, wholeState.toString())
+    }
+
+    private companion object {
+        /** Those that some device had. */
+        val ports = HashSet<Int>()
     }
 }

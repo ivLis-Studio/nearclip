@@ -26,14 +26,25 @@ final class Peer {
         return try NearclipNode(config: config)
     }
 
-    /// One that nobody uses on 127.0.0.1. A listener for all addresses can get one that another program has there, and connections to 127.0.0.1 would go to that.
+    /// One that nobody uses on 127.0.0.1. A listener for all addresses can get one that another program has there, and connections to 127.0.0.1 would go to that. It is none that the
+    /// system gives away, and none twice: a device that starts again without a network would now and then be found where the others still look for it.
     private static func freePort() -> UInt16 {
+        while true {
+            let port = UInt16.random(in: 20_000..<32_000)
+            if ports.insert(port).inserted, isFree(port, on: "0.0.0.0"), isFree(port, on: "127.0.0.1") { return port }
+        }
+    }
+
+    /// Those that some device had.
+    private static var ports = Set<UInt16>()
+
+    private static func isFree(_ port: UInt16, on host: String) -> Bool {
         let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         defer { close(socket) }
-        var address = sockaddr_in(), size = socklen_t(MemoryLayout<sockaddr_in>.size)
-        (address.sin_len, address.sin_family, address.sin_addr.s_addr) = (UInt8(size), sa_family_t(AF_INET), inet_addr("127.0.0.1"))
-        let isFree = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, size) == 0 && getsockname(socket, $0, &size) == 0 } }
-        return isFree ? UInt16(bigEndian: address.sin_port) : 0
+        var address = sockaddr_in()
+        let size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        (address.sin_len, address.sin_family, address.sin_port, address.sin_addr.s_addr) = (UInt8(size), sa_family_t(AF_INET), port.bigEndian, inet_addr(host))
+        return withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, size) == 0 } }
     }
 
     private func attach() {
