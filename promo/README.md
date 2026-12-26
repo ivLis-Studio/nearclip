@@ -55,15 +55,20 @@ How it works:
 ## The pictures of the stores
 
 `screens.json` lists the real screenshots they need: which screen of which device, in what state, with which data, in seven languages. `tools/acceptance/store_screens.py` prepares
-the devices with their history, a script per platform takes the pictures (`apple/tools/store_screens_ios.py`, `store_screens_mac.py`), and they go into `out/screens/<device>/<lang>/<state>.png`. `tools/check-screens.py` holds the data against `spec/` and says what is missing.
+the devices with their history, a script per platform takes the pictures (`apple/tools/store_screens_ios.py` and `store_screens_mac.py`, `tools/acceptance/store_screens_windows.py` and `store_screens_android.py`), and they go into `out/screens/<device>/<lang>/<state>.png`. `tools/check-screens.py` holds the data against `spec/` and says what is missing.
 
 `stores.sh` makes the pictures from them. A screenshot that is not there is drawn from the same data and the strings of the apps, and the script says so at the end. So it can run at any time.
+`--screens <an empty folder> --out <another folder>` draws everything with these stand-ins, to compare them with the real screens.
 
 - `stores/pictures.mjs` has the series of every store: which claims in which order, on which colour, with which screenshot. A new store or size is a line there.
 - `stores/copy.mjs` has the claims and the lines under them, written for each language with the line breaks set by hand.
 - `stores/layouts.js` says where things stand, `stores/stage.js` draws them. What is shown larger than in the screenshot is drawn over the place where it is, with the same words. `build.mjs` finds these
-  places in the screenshots: the first row, the search field, the code.
-- Every picture is checked for its size, an alpha channel, and text that is cut, runs over or comes too near to the edge.
+  places in the screenshots: the first row, the search field, the code to scan with its white plate, the button on the notice for a verification code. Words that would be cut at the edge of
+  something larger are painted over, and so is the address of the computer under the code. The menu bar and the taskbar in the pictures for the website are drawn.
+- A screen of Android ends between two rows of its list. On the iPhone, the iPad and the Mac the row goes away that the edge of the picture or something enlarged would cut. What the edge of the screen itself cuts is painted over: the last filter in languages with long words, half a line at the end, and
+  under the code its clock and the address. The banners show the history of the PC next to the phone, scrolled by one card, so that both say the same about every item.
+- Every picture is checked for its size, an alpha channel, and text that is cut, runs over or comes too near to the edge. A row of an Android list that is cut by the picture is a finding, too.
+- In the finished pictures `stores/cuts.mjs` looks for letters that touch the outline of something enlarged or an edge of the picture. It prints where, as a hint, and does not stop the script.
 
 The App Store never shows or names other systems (guideline 2.3.10), and the pictures of the Mac show nothing the App Store edition cannot do: it does not paste by itself and types no codes.
 

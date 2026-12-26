@@ -28,7 +28,8 @@ window.ready = (async () => {
   let UW = 1320, UH = 0;
   function floor(wide, color = field) {
     UW = wide; UH = (H / W) * wide;
-    Object.assign(stage.style, px({ width: UW, height: UH }), { transform: "scale(" + W / UW + ")" });
+    // A little higher than the picture, which cuts it: where the height is no whole number of pixels, the last row would be mixed with what is behind.
+    Object.assign(stage.style, px({ width: UW, height: UH + 2 }), { transform: "scale(" + W / UW + ")" });
     stage.className = "f-" + color;
   }
   const on = (color) => (color === "iris" ? INK : IRIS);
@@ -83,7 +84,7 @@ window.ready = (async () => {
   function track(points, { band = 112, r = 170, color = on(field) } = {}) { const p = path(points, r); el("path", { d: p.d, fill: "none", stroke: color, "stroke-width": band }, svg()); return p; }
   // The clip on its way: closed, with the three bars of the app icon.
   function clip(x, y, k = 1) {
-    const c = el("div.abs", { style: box(x - 150 * k, y - 184 * k, 300 * k, 368 * k, { borderRadius: 65 * k + "px", background: "#fff", boxShadow: "0 0 0 " + 3 * k + "px rgba(16,17,20,0.14)" }) }, stage);
+    const c = el("div.abs.own", { style: box(x - 150 * k, y - 184 * k, 300 * k, 368 * k, { borderRadius: 65 * k + "px", background: "#fff", boxShadow: "0 0 0 " + 3 * k + "px rgba(16,17,20,0.14)" }) }, stage);
     for (const [bx, by, bw, bh] of [[54.5, 88.6, 190.9, 34.1], [54.5, 156.8, 190.9, 34.1], [54.5, 224.9, 119.3, 34.1]]) el("i.abs", { style: box(bx * k, by * k, bw * k, bh * k, { borderRadius: (bh * k) / 2 + "px", background: "#c9cefc" }) }, c);
     return c;
   }
@@ -93,7 +94,7 @@ window.ready = (async () => {
     const d = 138 * k, cx = x + 150 * k - d * 0.62, cy = y + 184 * k - d * 0.62;
     el("div.abs", { style: box(cx, cy, d, d, { borderRadius: "50%", background: on(field), boxShadow: "0 0 0 " + 11 * k + "px #fff", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }) }, stage, win ? ico("f", "lock_closed_filled_16", d * 0.56) : onDroid ? ico("m", "lock", d * 0.56) : sym("lock.fill", d * 0.52));
   }
-  const FRAME = { iphone: { w: 440, h: 956, b: 11, r: 70, sr: 60 }, ipad: { w: 1032, h: 1376, b: 22, r: 50, sr: 30 }, android: { w: 411.43, h: 891.43, b: 9, r: 50, sr: 42 }, "android-tablet": { w: 1280, h: 800, b: 20, r: 40, sr: 22 } };
+  const FRAME = { iphone: { w: 440, h: 956, b: 11, r: 70, sr: 60 }, ipad: { w: 1032, h: 1376, b: 22, r: 50, sr: 30 }, android: { w: 411.43, h: 891.43, b: 9, r: 38, sr: 29 }, "android-tablet": { w: 1280, h: 800, b: 20, r: 40, sr: 22 } };
   // A device with its screenshot, seen straight from the front. k: units per point.
   function device(kind, x, y, k, f = file) {
     const d = FRAME[kind], dark = field === "ink" ? "#3b3c42" : "#17181b";
@@ -101,9 +102,32 @@ window.ready = (async () => {
     const s = el("div.abs", { style: box(x, y, d.w * k, d.h * k, { borderRadius: d.sr * k + "px", overflow: "hidden", background: "#f2f2f7" }) }, stage);
     el("img.shot", { src: shotUrl(f), style: box(0, 0, d.w * k, d.h * k) }, s);
     if (kind === "iphone") el("div.abs", { style: box((d.w / 2 - 61) * k, 13 * k, 122 * k, 36 * k, { borderRadius: 18 * k + "px", background: "#000" }) }, s);
-    if (kind === "android") el("div.abs", { style: box((d.w / 2 - 11) * k, 13 * k, 22 * k, 22 * k, { borderRadius: "50%", background: "#000" }) }, s);
-    return { x, y, k, w: d.w * k, h: d.h * k, screen: s, at: (px1, py) => [x + px1 * k, y + py * k] };
+    const it = { x, y, k, kind, w: d.w * k, h: d.h * k, screen: s, hidden: Infinity, at: (px1, py) => [x + px1 * k, y + py * k] }, p = place(f);
+    // Covers a part of the screen, in points, with the color of the page or another one. What reaches down to the end of it counts as not there.
+    it.hide = (a, b, w1, h1, color = p.page || [250, 248, 255]) => { if (b + h1 >= d.h) it.hidden = Math.min(it.hidden, a > 60 || w1 < d.w / 2 ? Infinity : b); return el("div.abs", { style: box(a * k, b * k, w1 * k, h1 * k, { background: "rgb(" + color.join() + ")" }) }, s); };
+    if (kind.startsWith("android")) { neat(it, p, d, f); drawn.push([it, p, d]); } else for (const c of p.cut || []) it.hide(...c);
+    // The status bar of Android is 24 points high, and the camera stands in the middle of it.
+    if (kind === "android") el("div.abs", { style: box((d.w / 2 - 8) * k, 4.5 * k, 16 * k, 16 * k, { borderRadius: "50%", background: "#000" }) }, s);
+    return it;
   }
+  // On Android some things are cut by the edge of the screen itself. They go away: the last filter in languages with long words, half a line at the end, and a second sign
+  // for the network. In the folders that filter is the chosen one. There the row stands as if somebody had pushed it to its end, and the chosen one is drawn again.
+  function neat(it, p, d, f) {
+    const c = p.chips || [], last = c[c.length - 1], k = it.k;
+    if (p.twice) it.hide(p.twice[0] - 1, 5, p.twice[1] - p.twice[0] + 2, 16);
+    if (p.tail) it.hide(0, p.tail - 2, 145, d.h - p.tail + 2);
+    if (!last || last[1] <= d.w - 4) return;
+    if (!/folders$/.test(f)) { it.hide(last[0] - 1, 155, d.w - last[0] + 1, 34); return; }
+    it.hide(0, 155, d.w, 34);
+    let x = 16;
+    c.slice(1, -1).forEach(([a, z], i) => { const s = el("div.abs", { style: box(x * k, 155 * k, (z - a) * k, 34 * k, { overflow: "hidden" }) }, it.screen); el("img.shot", { src: shotUrl(f), style: box(-a * k, -155 * k, d.w * k, d.h * k) }, s); x += c[i + 2][0] - a; });
+    el("div.abs", { style: { left: x * k + "px", top: 156 * k + "px", height: "32px", borderRadius: "8px", background: "#dce2f9", color: "#404659", display: "flex", alignItems: "center", gap: "8px", padding: "0 16px 0 8px", font: "500 14px/20px var(--android)", letterSpacing: "0.1px", whiteSpace: "nowrap", transformOrigin: "0 0", transform: "scale(" + k + ")" } }, it.screen, ico("m", "check", 18) + "<span>" + esc(words.android.filter_pinned) + "</span>");
+  }
+  // Whether a screen may end there: not in a row of its list, and not so that the picture in it is cut. sized: the largest size up to most at which it ends well. end: from a size to
+  // how much of the screen can be seen, in points.
+  const free = (p, end) => !(p.rows || []).some(([a, z]) => a + 6 < end && z + 3 > end);
+  const sized = (p, most, end) => { for (let v = most; v > most * 0.8; v -= most / 500) if (free(p, end(v))) return v; return most; };
+  const drawn = [];
   // A window or the row of cards out of a screenshot: the piece [x, y, w, h] of it in pixels, so large that one pixel is k units.
   function piece(f, [sx, sy, sw, sh], x, y, k, { r = 0, line = 0 } = {}) {
     const s = el("div.abs", { style: box(x, y, sw * k, sh * k, { overflow: "hidden", borderRadius: r + "px", boxShadow: line ? "0 0 0 " + line + "px rgba(16,17,20,0.18)" : "none" }) }, stage), size = place(f).size;
@@ -113,10 +137,18 @@ window.ready = (async () => {
   const pops = [];
   const pop = (x, y, w, h, k, html, { r = 20, cls = "", bg } = {}) => { const p = el("div.pop.edge3" + cls, { style: box(x, y, w, h, { borderRadius: r + "px" }) }, stage); if (bg) p.style.background = bg; const inner = el("div.abs", { style: { left: "0", top: "0", width: w / k + "px", height: h / k + "px", transformOrigin: "0 0", transform: "scale(" + k + ")" } }, p, html); pops.push(inner); return p; };
   const DEV = { mac: "laptopcomputer", work: group === "apple" ? "desktopcomputer" : "pc", phone: group === "apple" ? "iphone" : "smartphone", tablet: "ipad" };
+  // Icons as the app on this system draws them. Apple's symbols are only for what runs on Apple's systems.
+  const FLUENT = { mac: "laptop", work: "desktop", phone: "phone", tablet: "tablet" }, MATERIAL = { mac: "laptop_mac", work: "desktop_windows", phone: "smartphone", tablet: "tablet_mac" }, droidApp = (file || "").startsWith("android");
+  const deviceIcon = (d, size) => (win ? ico("f", FLUENT[d] + (size < 18 ? "_16" : ""), size * 1.12) : droidApp ? ico("m", MATERIAL[d], size * 1.12) : sym(DEV[d], size)), textIcon = (size) => (win ? ico("f", "text_align_left", size * 1.2) : droidApp ? ico("m", "notes", size * 1.2) : sym("text.alignleft", size));
+  // How long ago something was, in the words of the app on this system. The one for Android counts the days, the others say "yesterday".
+  const ago = (unit, n) => (win ? words.windows["Time_" + (!n ? "JustNow" : unit === "day" && n === 1 ? "Yesterday" : { minute: "Minutes", hour: "Hours", day: "Days" }[unit])].replace("{0}", n)
+    : droidApp ? (n ? (n === 1 && words.android[unit + "s_ago_one"]) || words.android[unit + "s_ago"] : words.android.just_now).replace("%d", n)
+    : n ? new Intl.RelativeTimeFormat(lang, { style: "short", numeric: "auto" }).format(-n, unit) : words.apple.now);
+  const TILE = droidApp ? ["#dce2f9", "#404659", "14px", "#44464f"] : ["#efeff0", "#8a8a8e", "11px", "#8a8a8e"];
   // The clip, open: a line of text with where it is from.
-  const rowOf = (id, font) => { const f = file.split("/")[0], raw = plan.items.find((i) => i.id === id), i = Object.assign({}, raw, (raw.on || {})[f]), app = i.app ? Object.assign({}, T.apps, plan.apps[group])[i.app] + " · " : "", when = i.days ? new Intl.RelativeTimeFormat(lang, { numeric: "auto" }).format(-i.days, "day") : words.apple.now; return row(T.items[id].replace(/\s+/g, " "), i.from, app + when, font); };
-  const row = (title, from, when, font = "var(--apple)", icon) => "<div style='display:flex;align-items:center;gap:14px;height:100%;padding:0 18px;font-family:" + font + "'>" + (icon || "<div style='width:48px;height:48px;border-radius:11px;background:#efeff0;color:#8a8a8e;display:flex;align-items:center;justify-content:center;flex:none'>" + sym("text.alignleft", 21) + "</div>") + "<div style='min-width:0;flex:1'><b class='cut fit' style='display:block;font-size:19.5px;font-weight:600;line-height:25px;letter-spacing:-0.2px'>" + esc(title) + "</b><span style='display:flex;align-items:center;gap:5px;font-size:14px;line-height:19px;color:#8a8a8e;margin-top:1px;white-space:nowrap'>" + sym(DEV[from], 14) + esc((from === self ? own : names[from]) + " · " + when) + "</span></div></div>";
-  function qrCode(x, y, size, mark = true) { const p = el("div.abs", { style: box(x, y, size, size, { background: "#fff", borderRadius: size * 0.08 + "px" }) }, stage, B.qrSite); p.firstChild.setAttribute("style", "position:absolute;left:0;top:0;width:100%;height:100%"); if (mark) el("div.abs", { style: { left: "40%", top: "40%", width: "20%", height: "20%", borderRadius: size * 0.045 + "px", overflow: "hidden" } }, p, B.tile); return p; }
+  const rowOf = (id, font) => { const f = file.split("/")[0], raw = plan.items.find((i) => i.id === id), i = Object.assign({}, raw, (raw.on || {})[f]), app = i.app ? Object.assign({}, T.apps, plan.apps[group])[i.app] + " · " : "", when = i.days ? ago("day", i.days) : ago("minute", 0); return row(T.items[id].replace(/\s+/g, " "), i.from, app + when, font); };
+  const row = (title, from, when, font = "var(--apple)", icon) => "<div style='display:flex;align-items:center;gap:14px;height:100%;padding:0 18px;font-family:" + font + "'>" + (icon || "<div style='width:48px;height:48px;border-radius:" + TILE[2] + ";background:" + TILE[0] + ";color:" + TILE[1] + ";display:flex;align-items:center;justify-content:center;flex:none'>" + textIcon(21) + "</div>") + "<div style='min-width:0;flex:1'><b class='cut fit' style='display:block;font-size:19.5px;font-weight:600;line-height:25px;letter-spacing:-0.2px'>" + esc(title) + "</b><span style='display:flex;align-items:center;gap:5px;font-size:14px;line-height:19px;color:" + TILE[3] + ";margin-top:1px;white-space:nowrap'>" + deviceIcon(from, 14) + esc((from === self ? own : names[from]) + " · " + when) + "</span></div></div>";
+  function qrCode(x, y, size, r = size * 0.08, mark = true) { const p = el("div.abs", { style: box(x, y, size, size, { background: "#fff", borderRadius: r + "px" }) }, stage, B.qrSite); p.firstChild.setAttribute("style", "position:absolute;left:0;top:0;width:100%;height:100%"); if (mark) el("div.abs", { style: { left: "40%", top: "40%", width: "20%", height: "20%", borderRadius: size * 0.045 + "px", overflow: "hidden" } }, p, B.tile); return p; }
   const key = (label, x, y, w, h, size) => { el("div.abs", { style: box(x, y + h * 0.07, w, h, { borderRadius: h * 0.19 + "px", background: field === "ink" ? "#000" : "#000" }) }, stage); el("div.abs", { text: label, style: box(x, y, w, h, { borderRadius: h * 0.19 + "px", background: "#26272d", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", font: "600 " + size + "px/1 " + (isWindows ? "var(--win)" : "var(--apple)") }) }, stage); };
   const claims = () => (what === "here" ? C.here[there] || C.here[there.replace("Paste", "")] : C[what]);
   // Texts that are a little too long for their place get smaller, down to 70 %, before they are cut.
@@ -126,14 +158,17 @@ window.ready = (async () => {
   const last = n === series.length - 1;
 
   Object.assign(window.STAGE = {}, { W, H });
-  const kit = { isApple: group === "apple", win, head, brand, sealed, B, C, self, own, plan, words, places, place, T, C, names, n, what, field, file, there, last, series, store, lang, el, esc, box, stage, problems, sym, ico, floor, claim, claims, track, clip, device, piece, pop, row, rowOf, qrCode, key, on, onDroid, isWindows, IRIS, INK, PAPER, FRAME, size: () => [UW, UH], shotUrl };
+  const kit = { isApple: group === "apple", win, head, brand, sealed, B, C, self, own, plan, words, places, place, T, C, names, n, what, field, file, there, last, series, store, lang, el, esc, box, stage, problems, sym, ico, deviceIcon, ago, floor, claim, claims, track, clip, device, sized, piece, pop, row, rowOf, qrCode, key, on, onDroid, isWindows, IRIS, INK, PAPER, FRAME, size: () => [UW, UH], shotUrl };
   const { LAYOUTS } = await import("./layouts.js");
   await document.fonts.ready;
   const probe = "가あ汉漢Aa"; await Promise.all(["800 40px Pretendard", "800 40px 'Pretendard JP'", "900 40px 'Noto Sans SC Variable'", "900 40px 'Noto Sans TC Variable'", "800 40px Latin"].map((f) => document.fonts.load(f, probe + [C.photo, C.code, C.table, C.search, C.folders, C.oops, C.qr, C.secret, C.line].flat().join("") + Object.values(C.here).flat().join("")).catch(() => 0)));
   LAYOUTS[store.layout](kit);
+  for (const [it, p, d] of drawn) { const end = Math.min(d.h, (UH - it.y) / it.k); if (end < d.h && it.hidden > end && !free(p, end)) problems.push(what + ": a row of the list is cut at the lower edge"); }
   // The fonts of the screens are only loaded when something uses them, and what fits depends on them.
   document.body.offsetWidth; await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await document.fonts.ready;
   fit();
+  // What does not fit into the picture as a whole goes away.
+  document.querySelectorAll(".whole").forEach((e) => { if (e.getBoundingClientRect().bottom > H + 1) e.style.visibility = "hidden"; });
   for (const i of pops) if (i.scrollWidth > i.clientWidth + 1 || i.scrollHeight > i.clientHeight + 1) problems.push(what + ": what is shown larger runs over");
   await Promise.all([...document.images].map((i) => i.decode().catch(() => problems.push(what + ": no picture " + i.src))));
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));

@@ -142,7 +142,7 @@
   const hero = Clip({
     clip: { w: 822, h: 174, r: 40, s: 3, make: (p) => UI.smallCard(p, C, { w: 274, title: C.clip, dev: "mac", when: C.now }), lines: [[150, 42, 600, 44], [150, 98, 300, 32], [150, 98, 120, 32]] },
     done: { w: 236 * TOAST, h: 60 * TOAST, r: 8 * TOAST, s: TOAST, bg: "#f3f3f3", make: (p) => UI.doneToast(p, C), lines: [[154, 60, 420, 48], [154, 60, 420, 48], [154, 60, 300, 48]] },
-    code: { w: 390 * TOAST, h: 152 * TOAST, r: 8 * TOAST, s: TOAST, bg: "#f3f3f3", make: (p) => UI.codeToast(p, C), lines: [[154, 48, 720, 40], [154, 160, 520, 72], [154, 300, 420, 72]] },
+    code: { w: UI.CODE.w * TOAST, h: UI.CODE.h * TOAST, r: 8 * TOAST, s: TOAST, bg: "#f3f3f3", make: (p) => UI.codeToast(p, C), lines: [[56, 14, 210, 14], [56, 54, 150, 25], [56, 94, 120, 25]].map((l) => l.map((n) => n * TOAST)) },
     table: { w: 542 * STRIP, h: 82 * STRIP, r: 8 * STRIP, s: STRIP, make: (p) => UI.sheet(p, C), lines: [[13, 48, 68, 15], [109, 48, 118, 15], [259, 48, 228, 15]].map((l) => l.map((n) => n * STRIP)) },
     photo: { w: 600, h: 800, r: 26, s: 1, bg: "#f2b705", make: (p) => el("div", { style: { width: "600px", height: "800px" } }, p, UI.receipt(C.receipt)), lines: row3(60, 250, 480, 74, 120) },
     pcard: { w: 242 * mac.d.s, h: 258 * mac.d.s, r: 17 * mac.d.s, s: mac.d.s, make: (p) => UI.card(p, C, C.history[0], { n: 1 }), lines: row3(60, 260, 540, 60, 110) },

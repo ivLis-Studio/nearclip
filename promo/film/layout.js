@@ -22,7 +22,8 @@
     browser: { x: 352, y: 24, w: 640, h: 540 },
     verify: { x: 30, y: 300 }, form: { x: 34, y: 4, w: 262, step: 68 },
     queue: [24, 172], strip: [283, 226, 1], menu: { x: 60, y: 274, w: 330 },
-    toastAt: [1100 - 12 - 390, 412],
+    // The notice for a code (UI.CODE is its size), at the corner of the screen above the taskbar.
+    toastAt: [1100 - 12 - 330, 564 - 175],
     add: { x: 392, y: 60, w: 620, h: 470, q: 236, col: 320 },
     signs: {
       copy: [3070, 176, 236], paste: [6500, 200, 206], code: [8463, 1848, 200], table: { on: "pc", at: [24, 26, 66] },
@@ -68,9 +69,9 @@
     note: EN ? { x: 532, y: 150, w: 412, h: 440, inset: 31 } : { x: 540, y: 150, w: 390, h: 440 },
     chat: { x: 20, y: 24, w: 340, h: 222 },
     browser: { x: 392, y: 24, w: 690, h: 540 },
-    verify: { x: 306, y: 190 }, form: { x: 34, y: 170, w: 195, step: 68, cols: 2 },
+    verify: { x: 306, y: 160 }, form: { x: 34, y: 170, w: 195, step: 68, cols: 2 },
     queue: [412, 24], strip: [622, 240, 0.82], menu: { x: 418, y: 280, w: 330 },
-    toastAt: [1100 - 12 - 390, 412],
+    toastAt: [1100 - 12 - 330, 564 - 175],
     add: { x: 24, y: 206, w: 640, h: 416, q: 220, col: 370 },
     signs: {
       copy: [1650, 1758, EN ? 196 : 214], paste: [1640, 2468, EN ? 200 : 206], code: [3400, 4668, EN ? 146 : 190], table: [2700, 2468, 190],

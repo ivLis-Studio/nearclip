@@ -131,6 +131,9 @@
 .form .field.now { box-shadow: inset 0 0 0 2.5px var(--iris); }
 
 .toast { position: absolute; border-radius: 8px; background: #f3f3f3; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.13); font-family: var(--win); color: #1b1b1b; }
+/* Windows shows semibold Korean in the regular weight, because Malgun Gothic has nothing in between. */
+@font-face { font-family: "Malgun S"; font-weight: 400 600; src: url(/winfonts/malgun-400); }
+.toast.asks { font-family: "Segoe UI W", "Malgun S", sans-serif; }
 .toast .c { position: absolute; left: 12px; width: 32px; height: 32px; border-radius: 50%; background: var(--iris); color: #fff; display: flex; align-items: center; justify-content: center; }
 .toast .t { position: absolute; left: 55px; font-size: 13px; font-weight: 600; line-height: 18px; }
 .toast .p { position: absolute; left: 55px; font-size: 12px; line-height: 16px; color: #5d5e63; white-space: nowrap; }

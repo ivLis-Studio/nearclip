@@ -19,12 +19,13 @@ window.makeCues = function (TAKE) {
   fly(T.go1, T.at1); at("arrive", T.at1, M.input);
   at("key", T.ctrl, keysAt.chat, { big: true, up: T.v + 0.16 }); at("key", T.v, keysAt.chat, { up: T.v + 0.12 });
   at("paste", T.v + 0.1, M.input); at("key", T.enter, keysAt.chat, { up: T.enter + 0.12 }); at("bubble", T.enter + 0.03, M.input);
-  // 2. The code
+  // 2. The code. The notice, the click on it and the digits are heard from where they were mixed, between the page and the notice, and not from the pointer at its right end.
+  const notice = pc.at(893, 488), page = pc.at(document.documentElement.lang === "en" ? 836 : 840, 532);
   at("buzz", T.sms, M.digits); at("mark", T.find, M.digits); at("lift", T.go2 - 0.28, M.digits); sign(T.go2 - 0.42, [M.digits[0] - 1200, 0]);
-  fly(T.go2, T.at2, { short: true }); at("arrive", T.at2, M.toast);
-  at("click", T.click, M.enter);
-  for (let i = 0; i < 6; i++) at("digit", T.click + 0.06 + i * 0.04, M.enter, { i });
-  at("ok", T.ok, M.enter);
+  fly(T.go2, T.at2, { short: true }); at("arrive", T.at2, notice);
+  at("click", T.click, page);
+  for (let i = 0; i < 6; i++) at("digit", T.click + 0.06 + i * 0.04, page, { i });
+  at("ok", T.ok, page);
   // 3. The table
   fly(T.page - 0.05, T.row, { short: true }); at("click", T.menu, M.menu, { right: true }); at("click", T.split - 0.02, M.menu); at("snip", T.split, M.strip); sign(T.split, M.strip);
   for (let i = 0; i < 4; i++) at("card", T.split + 0.42 + i * 0.07, M.strip, { i });

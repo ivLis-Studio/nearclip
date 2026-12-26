@@ -17,14 +17,16 @@ const fluent = path.join(root, "node_modules/@fluentui/svg-icons/icons");
 
 const MATERIAL = ["search", "settings", "notes", "link", "image", "laptop_mac", "phone_iphone", "smartphone", "desktop_windows", "push_pin_filled",
   "check", "devices", "content_paste_go", "more_vert", "lock", "public", "wifi", "add", "history", "arrow_back", "close", "folder", "filter_list",
-  "signal_cellular_alt", "battery_full"];
+  "signal_cellular_alt", "battery_full", "tablet_mac", "sync"];
 const FLUENT = ["search_20_regular", "more_horizontal_20_regular", "laptop_20_regular", "laptop_16_regular", "desktop_20_regular",
   "desktop_16_regular", "phone_20_regular", "phone_16_regular", "add_20_regular", "text_align_left_20_regular", "link_20_regular",
   "image_20_regular", "copy_20_regular", "clipboard_paste_20_regular", "dismiss_20_regular", "globe_20_regular", "checkmark_circle_20_filled",
   "wifi_1_20_regular", "speaker_2_20_regular", "arrow_left_20_regular", "arrow_right_20_regular", "arrow_clockwise_20_regular",
   "subtract_20_regular", "square_20_regular", "folder_20_filled", "settings_20_regular", "home_20_regular", "lock_closed_16_filled",
   "add_16_regular", "chat_20_filled", "checkmark_20_regular", "checkmark_20_filled", "play_20_filled", "filter_20_regular", "zoom_in_20_regular",
-  "text_number_list_ltr_20_regular", "pin_20_regular", "folder_20_regular"];
+  "text_number_list_ltr_20_regular", "pin_20_regular", "folder_20_regular", "tablet_20_regular", "tablet_16_regular", "chevron_up_20_regular", "chevron_down_20_regular",
+  "pause_20_regular", "arrow_minimize_20_regular", "battery_6_20_regular", "battery_8_20_regular", "history_20_regular", "info_20_regular", "window_20_regular", "lock_closed_20_regular",
+  "shield_20_regular", "phone_desktop_20_regular", "server_link_20_regular"];
 
 // Android vector drawable → SVG (groups with translate/scale, paths with fill/stroke and alphas).
 function vectorToSvg(xml) {
@@ -66,6 +68,10 @@ for (const name of FLUENT) {
   icons.f[name.replace(/_(16|20)_(regular|filled)$/, (m, s, k) => (k === "filled" ? "_filled" : "") + (s === "16" ? "_16" : ""))] =
     fs.readFileSync(file, "utf8").replace("<svg ", '<svg fill="currentColor" ').replace(/ width="\d+" height="\d+"/, "");
 }
+
+// The funnel of Segoe Fluent for the filter has no counterpart there, and its folder is of one piece.
+icons.f.folder_solid = '<svg fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path d="M2 5.2C2 4 3 3 4.2 3h3.2c.6 0 1.1.2 1.5.6L10.3 5h5.5C17 5 18 6 18 7.2v7.6c0 1.2-1 2.2-2.2 2.2H4.2C3 17 2 16 2 14.8z"/></svg>';
+icons.f.funnel = '<svg fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="M1.8 2.5h16.4v1.5L12.2 11v4.3L7.8 18V11L1.8 4zM3.3 3.7L9 10.4v5.4l2-1.2v-4.2l5.7-6.7z"/></svg>';
 
 // The Nearclip glyph (design/make-icons.mjs), parameterised by colours.
 const glyph = (fg, accent, back = 0.34, lines = true) => [

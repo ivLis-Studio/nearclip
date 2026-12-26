@@ -232,24 +232,24 @@
     return { root, fields };
   }
 
-  // The notice for a code (ToastWindow), with the button that types it into the app in front.
+  // The notice for a code (ToastWindow), and what it says when the code is in. The clip draws the edge around them.
   function doneToast(parent, C) {
-    const root = el("div.toast", { style: { left: "0", top: "0", width: "236px", height: "60px" } }, parent);
+    const root = el("div.toast.asks", { style: { left: "0", top: "0", width: "236px", height: "60px", boxShadow: "none" } }, parent);
     icon("f", "phone", 17, el("div.c", { style: { top: "14px" } }, root));
     el("div.t", { text: C.ui.entered, style: { top: "21px", whiteSpace: "nowrap" } }, root);
     return { root };
   }
-  function codeToast(parent, C, w = 390) {
-    const root = el("div.toast", { style: { left: "0", top: "0", width: w + "px", height: "152px" } }, parent);
-    icon("f", "phone", 17, el("div.c", { style: { top: "15px" } }, root));
-    const ask = el("div", {}, root);
-    el("div.t", { text: C.ui.code(C.dev.phone), style: { top: "12px", right: "14px", height: "36px", display: "flex", alignItems: "center" } }, ask);
-    el("div.n", { text: C.grouped, style: { top: "53px" } }, ask);
-    const b1 = el("div.wbtn.main", { text: C.ui.enterIn(C.browser) }, ask), b2 = el("div.wbtn", { text: C.ui.copy }, ask), b3 = el("div.wbtn", { text: C.ui.notNow }, ask);
-    const en = document.documentElement.lang === "en", ws = en ? [166, 68, 78] : [174, 62, 72];
-    let x = 55;
-    [b1, b2, b3].forEach((b, i) => { Object.assign(b.style, box(x, 104, ws[i], 32)); x += ws[i] + 8; });
-    return { root, ask, go: b1, w, h: 152 };
+  // With the measures of the screenshots of 1.9: the button that types the code into the app in front has a row of its own, the two others stand below it.
+  const CODE = { w: 330, h: 175 };
+  function codeToast(parent, C) {
+    const root = el("div.toast.asks", { style: { left: "0", top: "0", width: CODE.w + "px", height: CODE.h + "px", boxShadow: "none" } }, parent);
+    icon("f", "phone", 17, el("div.c", { style: { left: "13px", top: "10px" } }, root));
+    const ask = el("div", {}, root), button = (kind, text, x, y, w) => el(kind, { text, style: Object.assign(box(x, y, w, 31.4), { fontSize: "14px" }) }, ask);
+    el("div.t", { text: C.ui.code(C.dev.phone), style: { left: "56px", top: "11.3px", width: "236px", lineHeight: "17.5px", wordBreak: "keep-all" } }, ask);
+    el("div.n", { text: C.grouped, style: { left: "56px", top: "49px", fontSize: "26px", letterSpacing: "3.4px", webkitTextStroke: "0.5px" } }, ask);
+    const go = button("div.wbtn.main", C.ui.enterIn(C.browser), 56, 91.3, 235);
+    button("div.wbtn", C.ui.copy, 56, 131, 113.5); button("div.wbtn", C.ui.notNow, 177.5, 131, 113.5);
+    return { root, ask, go };
   }
   function arrival(parent, C, { w = 350, from, text }) {
     const root = el("div.toast", { style: { left: "0", top: "0", width: w + "px", height: "58px" } }, parent);
@@ -496,6 +496,6 @@
   }
   function finger(parent) { const root = el("div.finger", {}, parent), ring = el("i", {}, root), dot = el("b", {}, root); return { root, ring, dot }; }
 
-  window.UI = { DEV, box, receipt, ART, menubar, note, card, said, bar, smallCard, addDevice, taskbar, chat, browser, verifyPage, formPage, doneToast, codeToast, arrival, menu, queue, slide, sheet, droidStatus, headsUp, droidHome, pairAsk, paired, pairPage,
+  window.UI = { DEV, box, receipt, ART, menubar, note, card, said, bar, smallCard, addDevice, taskbar, chat, browser, verifyPage, formPage, doneToast, codeToast, CODE, arrival, menu, queue, slide, sheet, droidStatus, headsUp, droidHome, pairAsk, paired, pairPage,
     iosStatus, iosHome, iosRow, ipadHome, key, pointer, finger };
 })();

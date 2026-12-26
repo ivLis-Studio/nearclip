@@ -20,7 +20,7 @@ function windows(lang) {
 function android(lang) {
   const out = {}, text = fs.readFileSync(path.join(root, "android/app/src/main/res", VALUES[lang], "strings.xml"), "utf8"), clean = (s) => plain(s).replace(/\\(['"@?])/g, "$1").replace(/\\n/g, "\n");
   for (const m of text.matchAll(/<string name="([^"]+)"[^>]*>([\s\S]*?)<\/string>/g)) out[m[1]] = clean(m[2]);
-  for (const m of text.matchAll(/<plurals name="([^"]+)">([\s\S]*?)<\/plurals>/g)) { const other = m[2].match(/quantity="other">([\s\S]*?)<\/item>/); if (other) out[m[1]] = clean(other[1]); }
+  for (const m of text.matchAll(/<plurals name="([^"]+)">([\s\S]*?)<\/plurals>/g)) { const form = (q) => m[2].match(new RegExp('quantity="' + q + '">([\\s\\S]*?)</item>')), other = form("other"), one = form("one"); if (other) out[m[1]] = clean(other[1]); if (one) out[m[1] + "_one"] = clean(one[1]); }
   return out;
 }
 const say = (key, lang) => {

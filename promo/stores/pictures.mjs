@@ -20,10 +20,10 @@ export const STORES = {
   "store/art/poster": { size: [1440, 2160], layout: "art", langs: ["en"], series: [["poster", "iris"]], file: () => "store/art/PosterArt-1440x2160.png", half: "store/art/PosterArt-720x1080.png" },
   "store/art/hero": { size: [3840, 2160], layout: "art", langs: ["en"], series: [["hero", "iris"]], file: () => "store/art/SuperHeroArt-3840x2160.png", half: "store/art/SuperHeroArt-1920x1080.png" },
   // The banner has round corners and nothing behind them, for the light and the dark page of GitHub.
-  "github/banner": { size: [3200, 1200], layout: "banner", langs: ["ko", "en"], round: 80, more: ["mac/bar"], series: [["banner", "paper", "android/history"], ["banner", "ink", "android/history"]], file: (lang, n) => "github/banner-" + lang + "-" + ["light", "dark"][n] + ".png" },
-  "github/social": { size: [1280, 640], layout: "banner", langs: ["ko", "en"], more: ["mac/bar"], series: [["social", "iris", "android/history"]], file: (lang) => "github/social-preview-" + lang + ".png" },
+  "github/banner": { size: [3200, 1200], layout: "banner", langs: ["ko", "en"], round: 80, more: ["windows/bar"], series: [["banner", "paper", "android/history"], ["banner", "ink", "android/history"]], file: (lang, n) => "github/banner-" + lang + "-" + ["light", "dark"][n] + ".png" },
+  "github/social": { size: [1280, 640], layout: "banner", langs: ["ko", "en"], more: ["windows/bar"], series: [["social", "iris", "android/history"]], file: (lang) => "github/social-preview-" + lang + ".png" },
   // The website: what a link to it shows, and the app on each system, twice as large as the page has them and with nothing behind them.
-  "website/og": { size: [1200, 630], layout: "banner", langs: ["ko", "en"], more: ["mac/bar"], series: [["social", "iris", "android/history"]], file: (lang) => "website/og-" + lang + ".png" },
+  "website/og": { size: [1200, 630], layout: "banner", langs: ["ko", "en"], more: ["windows/bar"], series: [["social", "iris", "android/history"]], file: (lang) => "website/og-" + lang + ".png" },
   "website/app-mac": { size: [1350, 1880], layout: "site", langs: ["ko", "en"], clear: true, series: [["mac", "none", "mac/history"]], file: (lang) => "website/app-mac-" + lang + ".png" },
   "website/app-win": { size: [1288, 1880], layout: "site", langs: ["ko", "en"], clear: true, series: [["win", "none", "windows/history"]], file: (lang) => "website/app-win-" + lang + ".png" },
   "website/app-android": { size: [894, 1880], layout: "site", device: "android", langs: ["ko", "en"], clear: true, series: [["phone", "none", "android/history"]], file: (lang) => "website/app-android-" + lang + ".png" },

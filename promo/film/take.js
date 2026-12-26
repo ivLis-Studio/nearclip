@@ -55,9 +55,10 @@
     const dg = place(K.heads.digits, phone.screen);
     M.digits = phone.at(dg.cx, dg.cy);
     M.input = pc.at(L.chat.x + L.chat.w / 2, L.chat.y + L.chat.h - 28);
-    M.toast = pc.at(L.toastAt[0] + 195, L.toastAt[1] + 76);
+    M.toast = pc.at(L.toastAt[0] + UI.CODE.w / 2, L.toastAt[1] + UI.CODE.h / 2);
+    // Where the pointer clicks: right of the words on the button.
     const go = place(hero.faces.code.ui.go, hero.faces.code.ui.root);
-    M.enter = pc.at(L.toastAt[0] + go.cx, L.toastAt[1] + go.cy);
+    M.enter = pc.at(L.toastAt[0] + go.x + go.w * 0.93, L.toastAt[1] + go.y + go.h * 0.6);
     M.strip = pc.at(L.strip[0], L.strip[1]);
     const sp = place(K.menu.split, pc.screen);
     M.menu = pc.at(sp.x + 120, sp.cy + 2);
@@ -351,13 +352,14 @@
       });
       K.form.fields.forEach((f, i) => { const on2 = t >= T.paste[i] + 0.15, now = i === T.tab.filter((p) => t >= p).length; say(f.text, on2 ? C.row[i] : ""); mark(f.box, "now", now); set(f.caret, { visibility: now ? "visible" : "hidden" }); });
       // Ctrl and V, Tab to the next field, Ctrl and V …
-      const kx = L.keys.form, { step, k } = L.keys, from1 = T.page - 0.4, to1 = T.go4 + 0.6;
+      const kx = L.keys.form, { step, k } = L.keys, from1 = T.page - 0.12, to1 = T.go4 + 0.6; // not before the camera leaves: the last one would look in at the upper edge
       press(kTab, t, kx[0], kx[1], k, T.tab.map((p) => [p, p + 0.08]), from1, to1);
       press(kCtrl2, t, kx[0], kx[1] + step, k, T.paste.map((p) => [p - 0.09, p + 0.15]), from1, to1);
       press(kV2, t, kx[0], kx[1] + 2 * step, k, T.paste.map((p) => [p, p + 0.11]), from1, to1);
-      // One pointer for the click on the notice and the one in the menu.
-      const from = [M.enter[0] - 420, M.enter[1] - 330], stripP = [M.strip[0] + 160, M.strip[1] + 30], away = [M.menu[0] + 900, M.menu[1] + 500];
-      const p = keys(t, [[T.at2 + 0.15, from], [T.click - 0.1, M.enter, E.io3], [T.page - 0.1, M.enter], [T.menu - 0.08, stripP, E.io3], [T.menu + 0.02, stripP], [T.split - 0.1, M.menu, E.io3], [T.split + 0.3, M.menu], [T.split + 0.9, away, E.io3]]);
+      // One pointer for the click on the notice and the one in the menu. It comes from the page, left of the notice, and goes up after the click, so that it is not
+      // in front of what the notice says then.
+      const from = [M.enter[0] - 780, M.enter[1] + 70], rest = [M.enter[0] - 60, M.enter[1] - 210], stripP = [M.strip[0] + 160, M.strip[1] + 30], away = [M.menu[0] + 900, M.menu[1] + 500];
+      const p = keys(t, [[T.at2 + 0.15, from], [T.click - 0.1, M.enter, E.io3], [T.click + 0.16, M.enter], [T.said + 0.34, rest, E.io3], [T.page - 0.1, rest], [T.menu - 0.08, stripP, E.io3], [T.menu + 0.02, stripP], [T.split - 0.1, M.menu, E.io3], [T.split + 0.3, M.menu], [T.split + 0.9, away, E.io3]]);
       pointAt(arrowPc, t, p, 3.4 * (between(t, T.click - 0.04, T.click + 0.08) || between(t, T.split - 0.06, T.split + 0.05) ? 0.92 : 1), between(t, T.at2 + 0.15, T.paste[0] - 0.3));
     }
 
@@ -541,7 +543,7 @@
   K.runs = runs.map(([w, at, d, back]) => ({ plan: [w, T.map[0] - 0.2 + at, d, back], clip: Clip() }));
 
   window.ready = (async () => {
-    const faces = ["800 64px Pretendard", "700 64px Pretendard", "600 64px Pretendard", "500 64px Pretendard", "400 16px 'Segoe UI W'", "600 16px 'Segoe UI W'", "400 16px 'Malgun W'", "600 16px 'Malgun W'", "400 16px 'Roboto A'", "500 16px 'Roboto A'"];
+    const faces = ["800 64px Pretendard", "700 64px Pretendard", "600 64px Pretendard", "500 64px Pretendard", "400 16px 'Segoe UI W'", "600 16px 'Segoe UI W'", "400 16px 'Malgun W'", "600 16px 'Malgun W'", "600 16px 'Malgun S'", "400 16px 'Roboto A'", "500 16px 'Roboto A'"];
     await Promise.all(faces.map((f) => document.fonts.load(f, "가A1").catch(() => null)));
     await document.fonts.ready;
     const urls = new Set([...document.querySelectorAll(".sym")].map((n) => "/assets/symbols/" + n.dataset.symbol + ".png"));

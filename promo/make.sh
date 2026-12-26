@@ -24,7 +24,7 @@ has() { case " $PARTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 [ -d node_modules ] || npm install --silent
 [ -x .venv/bin/python ] || { python3 -m venv .venv && .venv/bin/pip install -q numpy scipy pyloudnorm; }
 [ -d assets/symbols ] || swift tools/export-symbols.swift assets/symbols
-[ -f film/icons.js ] || node tools/make-icons.mjs
+[ film/icons.js -nt tools/make-icons.mjs ] || node tools/make-icons.mjs
 mkdir -p out/store/trailer out/website out/sheets
 log=$(mktemp -d)
 BT709=(-color_primaries bt709 -color_trc bt709 -colorspace bt709)
