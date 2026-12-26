@@ -105,6 +105,16 @@ published, the apps from GitHub offer it within a day. A version without both fi
 Publishing that draft creates its tag. With `RELEASE_ON_TAG=true` this would start a second run that uploads the same build
 numbers again, so set the variable to `false` while publishing a release that was built by a manual run, and back afterwards.
 
+## In June 2027: the form about the local network
+
+The Android app is built for Android 17 since 1.10 and has `ACCESS_LOCAL_NETWORK`. Google Play wants to know why. The form comes to Play Console › App content in
+June 2027, and from August 25, 2027 on it has to be there ([Google](https://support.google.com/googleplay/android-developer/answer/16935362)). The answers:
+
+* Use case: *Peer-to-peer (P2P) interaction*.
+* Why a picker is not enough: "Nearclip keeps the clipboard of the user's own devices the same. Once they are paired, the devices find each other on the network by themselves (mDNS,
+  _nearclip._tcp) and hold encrypted connections to each other, in both directions, also in the background and after one of them has another address. The picker of NsdManager opens
+  one service that the user picks on the screen. It cannot connect again by itself, and it does not let the other devices connect to this phone."
+
 ## By hand
 
 * **Mac zip** — `SIGN_IDENTITY="Developer ID Application: …" SIGN_KEYCHAIN=<keychain> NOTARY_PROFILE=<profile>

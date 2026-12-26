@@ -629,7 +629,8 @@ final class AppEnvironment {
         withAnimation(.spring(duration: 0.35)) { toast = t }
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            let seconds = switch t.action { case .undo: 5.0; case .takeBack: 10.0; case nil: 2.2 }
+            // A warning has more to read.
+            let seconds = switch t.action { case .undo: 5.0; case .takeBack: 10.0; case nil: t.tint == Brand.warning ? 4 : 2.2 }
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.25)) { self?.toast = nil }

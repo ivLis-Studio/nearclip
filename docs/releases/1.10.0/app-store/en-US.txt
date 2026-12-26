@@ -3,3 +3,4 @@
 • From an account number to the payment (iPhone): for accounts at Korean banks, the menu of an item opens Toss or KakaoPay with the bank and number filled in.
 • Shorter menus: the menu of an item has what you use often, and the rest under “More”.
 • Fixed: on macOS 27, Nearclip could hang when you changed the filter in the history window.
+• Fixed: on macOS 14 and 15, the keyboard stopped working in the history window after you dragged an item.

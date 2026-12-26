@@ -1840,6 +1840,10 @@ def along_the_bottom(run):
         phone.expect("the folder of the card", phone_folder)
         app.saying("Pinned in %@", "Work")
         run.screen("bottom-dropped")
+        # The keys are still those of the row.
+        keys("cmd+right")
+        wait("the filter for texts", lambda: app.expect(name=app.text("Text"), role="Button").selected)
+        keys("cmd+left")
         card = app.clip_card("First").center
         # A hand waits until the row is out of the way, which takes a slow Mac a moment.
         desktop("drag", at=card, way=[[700, height - 520], [600, height - 100]], rest=1.2)
@@ -2289,12 +2293,24 @@ def folders(run):
     app.choose(app.text("Unpin"))
     app.row("Newest")
     assert app.expect(name=app.text("All"), role="Button").selected, "an empty folder still shows"
-    app.menu(button("Clients"))
+    # The line of folders still shows its end.
+    app.menu(button("Travel"))
     app.choose(app.text("Rename folder…"))
     app.expect("folder.save")
     keys("esc")
     keys("esc")
     app.gone(history)
+    # Into another program. The window stays, and so do its keys.
+    with TextEdit() as notes:
+        notes.spread()
+        history = app.history()
+        desktop("drag", at=app.row("Newest").center, to=[history.left - 80, history.top + 200])
+        wait("the text in TextEdit", lambda: notes.written() == "Newest")
+        keys("cmd+right")
+        wait("the filter for texts", lambda: app.expect(name=app.text("Text"), role="Button").selected)
+        keys("esc")
+        app.gone(history)
+        assert notes.in_front
 
 
 def changing(run):
@@ -2308,13 +2324,15 @@ def changing(run):
         run.receive(phone, f"Line {n + 1}")
     history = app.history()
 
-    def shows(count):
-        """The list has so many rows now, or at least more than two. The pointer goes to one of them."""
-        rows = wait(f"{count or 'all'} rows", lambda: (rows := app.rows()) and (len(rows) == count if count else len(rows) > 2) and rows)
-        desktop("move", at=rows[len(rows) // 2].center)
+    def shows(first):
+        """The list that begins with this item is there. The pointer goes to one of its rows."""
+        rows = wait(f"list from '{first}'", lambda: (rows := app.rows()) and rows[0].name.startswith(first) and rows)
+        desktop("move", at=rows[min(2, len(rows) - 1)].center)
         time.sleep(0.1)
 
-    shows(0)
+    # There can be more links from the steps before.
+    newest, newest_link = "Line 12", "example.com/2"
+    shows(newest)
     # As a screen reader presses them, quicker than anybody. The pointer comes to another place of the list just when the other one appears.
     seen = app.elements()
     links, everything = (next(e for e in seen if e.role == "Button" and e.name == app.text(key)) for key in ("Links", "All"))
@@ -2324,17 +2342,17 @@ def changing(run):
             time.sleep(random.uniform(0, 0.08))
             desktop("move", at=[history.left + random.uniform(40, history.width - 40), history.top + random.uniform(170, history.height - 60)])
         time.sleep(random.uniform(0, 0.25))
-    shows(0)
+    shows(newest)
     for _ in range(4):
-        for device, count in ((pc.name, 2), (app.text("All devices"), 0)):
+        for device, first in ((pc.name, newest_link), (app.text("All devices"), newest)):
             app.menu(app.expect("history.scope"))
             app.choose(device)
-            shows(count)
+            shows(first)
     for _ in range(4):
         keys("cmd+right", "cmd+right", gap=0.02)
-        shows(2)
+        shows(newest_link)
         keys("cmd+left", "cmd+left", gap=0.02)
-        shows(0)
+        shows(newest)
     keys("esc")
     app.gone(history)
 

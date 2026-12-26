@@ -3,3 +3,4 @@
 • Del número de cuenta al pago (iPhone): con cuentas de bancos coreanos, el menú de un elemento abre Toss o KakaoPay con el banco y el número ya puestos.
 • Menús más cortos: el menú de un elemento tiene lo que usas a menudo, y el resto está en «Más».
 • Corregido: en macOS 27, Nearclip podía bloquearse al cambiar el filtro en la ventana del historial.
+• Corregido: en macOS 14 y 15, la ventana del historial dejaba de responder al teclado después de arrastrar un elemento.

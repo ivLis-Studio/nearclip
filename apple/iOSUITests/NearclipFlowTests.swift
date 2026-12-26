@@ -769,9 +769,13 @@ final class NearclipFlowTests: XCTestCase {
         // Out of the submenu, and out of the menu: beside the title, as the status bar takes no touches for the app.
         for _ in 0..<3 where app.buttons["Select"].exists || toss.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.17)).tap(); sleep(1) }
 
-        // A simulator has no such app, so the number is on the clipboard and a notice says so.
-        choose("Send money with Toss", in: account, thenWait: 0)
-        XCTAssertTrue(became("label CONTAINS 'The account number is copied'", toast, timeout: 10), toast.label)
+        // A simulator has no such app, so the number is on the clipboard and a notice says so. It is gone after a moment, so nothing else is looked at first.
+        openMenu(of: account)
+        XCTAssertTrue(toss.waitForExistence(timeout: 8))
+        sleep(1)
+        toss.tap()
+        let notice = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'toast' AND label CONTAINS 'The account number is copied'")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 15), "nothing says that the number is copied")
         shot("142-not-there")
         XCTAssertEqual(UIPasteboard.general.string, "110234567890")
     }

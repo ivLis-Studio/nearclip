@@ -715,6 +715,7 @@ final class HistoryPanelController {
                 self.dragWatch = nil
                 // Before macOS 26 nobody says how it ended.
                 DispatchQueue.main.asyncAfter(deadline: .now() + (self.state.isBar ? 1.2 : 0.3)) { if self.dragWatch == nil, self.state.dragged != nil || self.isAside { self.endDrag(taken: nil) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.takeKeysAgain() }
             }
         }
         // Also while the system is busy with the drag.
@@ -732,6 +733,15 @@ final class HistoryPanelController {
         isAside = true
         large.close()
         slide(in: false)
+    }
+
+    /// Before macOS 26 the app in front has the keys after a drag, while this window still counts as the one that has them, so that not even a click brings them back.
+    private func takeKeysAgain() {
+        if #available(macOS 26.0, *) { return }
+        guard dragWatch == nil, state.isUp, !isAside, panel.isKeyWindow else { return }
+        giveKeysBack()
+        panel.takesKeys = true
+        panel.makeKeyAndOrderFront(nil)
     }
 
     /// Taken by another app, the card has been pasted and the window is done. Otherwise it comes back.

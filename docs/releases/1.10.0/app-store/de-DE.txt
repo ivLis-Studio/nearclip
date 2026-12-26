@@ -3,3 +3,4 @@
 • Von der Kontonummer zur Zahlung (iPhone): Bei Konten koreanischer Banken öffnet das Menü eines Eintrags Toss oder KakaoPay, Bank und Nummer schon ausgefüllt.
 • Kürzere Menüs: Im Menü eines Eintrags steht, was du oft brauchst, der Rest unter „Mehr“.
 • Behoben: Unter macOS 27 konnte Nearclip beim Wechseln des Filters im Verlaufsfenster hängen bleiben.
+• Behoben: Unter macOS 14 und 15 reagierte das Verlaufsfenster nach dem Ziehen eines Eintrags nicht mehr auf die Tastatur.
