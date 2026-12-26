@@ -647,7 +647,7 @@
     <string name="keywords_info">Die Suche findet den Eintrag auf all deinen Geräten auch über diese Wörter. Er wird fixiert, damit er mit der Zeit nicht gelöscht wird.</string>
     <string name="keywords_remove">Schlagwort %1$s entfernen</string>
     <string name="keywords_commas">Durch Kommas trennen</string>
-    <string name="search_hint">Suchen (Telefon, gestern …)</string>
+    <string name="search_hint">Text oder Schlagwörter suchen</string>
     <string name="setting_link_previews">Vorschau von Links anzeigen</string>
     <string name="setting_link_previews_info">Wenn du auf diesem Gerät einen Link kopierst, öffnet Nearclip die Seite einmal für ihren Titel und ihr Bild. Anmeldelinks und andere, die vielleicht nur einmal funktionieren, bleiben unberührt.</string>
     <string name="history_limit">Fixierte Einträge bleiben, bis du sie löst. Der Verlauf behält bis zu 10.000 Texte und Links und 1.000 Bilder.</string>
@@ -698,4 +698,12 @@
     <string name="nearby_unsupported">Dieses Gerät kann das nicht.</string>
     <string name="connected_nearby">Verbunden · Bluetooth</string>
     <string name="beta">Beta</string>
+    <string name="pay_with">Geld senden mit %1$s</string>
+    <string name="pay_toss">Toss</string>
+    <string name="pay_kakao">KakaoPay</string>
+    <string name="pay_failed">%1$s ließ sich nicht öffnen. Die Kontonummer ist kopiert.</string>
+    <string name="network_allow">Zugriff auf das lokale Netzwerk erlauben</string>
+    <string name="network_allow_info">Android fragt seit Version 17 danach. Ohne diese Erlaubnis erreicht Nearclip deine Geräte im selben WLAN nicht.</string>
+    <string name="network_notification">Tippe, um das lokale Netzwerk zu erlauben</string>
+    <string name="check_local_network">Nearclip darf das lokale Netzwerk nicht verwenden</string>
 </resources>

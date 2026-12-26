@@ -559,7 +559,7 @@ Paste there.</value></data>
   <data name="KeywordsInfo" xml:space="preserve"><value>Search finds the item by these words too, on all your devices. It gets pinned so that it isn’t deleted over time.</value></data>
   <data name="KeywordsRemove" xml:space="preserve"><value>Remove keyword {0}</value></data>
   <data name="KeywordsCommas" xml:space="preserve"><value>Separate them with commas</value></data>
-  <data name="SearchHint" xml:space="preserve"><value>Search (phone, yesterday…)</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>Search text or keywords</value></data>
   <data name="SettingLinkPreviews" xml:space="preserve"><value>Show previews of links</value></data>
   <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>When you copy a link on this device, Nearclip opens the page once for its title and picture. Sign-in links and others that may work only once are left alone.</value></data>
   <data name="WindowPage" xml:space="preserve"><value>History window</value></data>
@@ -638,4 +638,51 @@ Paste there.</value></data>
   <data name="NearbyUnsupported" xml:space="preserve"><value>This device can’t do that.</value></data>
   <data name="ConnectedNearby" xml:space="preserve"><value>Connected · Bluetooth</value></data>
   <data name="Beta" xml:space="preserve"><value>Beta</value></data>
+  <data name="SettingsSearch" xml:space="preserve"><value>Search settings</value></data>
+  <data name="SettingsNone" xml:space="preserve"><value>No setting found for “{0}”</value></data>
+  <data name="SettingsNoneInfo" xml:space="preserve"><value>Try another word.</value></data>
+  <data name="PageDevicesInfo" xml:space="preserve"><value>The devices that share your clipboard.</value></data>
+  <data name="PageExchange" xml:space="preserve"><value>Send and receive</value></data>
+  <data name="PageExchangeInfo" xml:space="preserve"><value>What goes to your other devices, and what happens when something arrives.</value></data>
+  <data name="PageKeeping" xml:space="preserve"><value>Storage and backup</value></data>
+  <data name="PageKeepingInfo" xml:space="preserve"><value>How long the history stays, and a copy of it.</value></data>
+  <data name="PagePrivacyInfo" xml:space="preserve"><value>What stays out of the history, and what is hidden.</value></data>
+  <data name="PageKeys" xml:space="preserve"><value>Shortcuts</value></data>
+  <data name="PageKeysInfo" xml:space="preserve"><value>Keys that work anywhere, and keys in the history window.</value></data>
+  <data name="GroupConnection" xml:space="preserve"><value>Connection</value></data>
+  <data name="CheckInfo" xml:space="preserve"><value>If a device doesn’t connect, this finds out why.</value></data>
+  <data name="GroupSending" xml:space="preserve"><value>When you copy something</value></data>
+  <data name="GroupArriving" xml:space="preserve"><value>When something arrives</value></data>
+  <data name="GroupKeep" xml:space="preserve"><value>How long to keep it</value></data>
+  <data name="GroupSearch" xml:space="preserve"><value>Search</value></data>
+  <data name="GroupSensitive" xml:space="preserve"><value>Sensitive content</value></data>
+  <data name="StorageUsed" xml:space="preserve"><value>{0} used</value></data>
+  <data name="KeysAnywhere" xml:space="preserve"><value>Anywhere</value></data>
+  <data name="KeysAnywhereInfo" xml:space="preserve"><value>To change one, click it and press the new keys. Esc cancels.</value></data>
+  <data name="KeysInWindow" xml:space="preserve"><value>In the history window</value></data>
+  <data name="KeysItems" xml:space="preserve"><value>Pinned items</value></data>
+  <data name="KeysChoose" xml:space="preserve"><value>Move to an item</value></data>
+  <data name="KeysNumber" xml:space="preserve"><value>Take an item by its number</value></data>
+  <data name="HoldCopy" xml:space="preserve"><value>Let go to copy</value></data>
+  <data name="HoldPaste" xml:space="preserve"><value>Let go to paste</value></data>
+  <data name="HoldInfo" xml:space="preserve"><value>Hold {0} and press {1} again to go to the next item. Let go to choose it.</value></data>
+  <data name="UpdateAvailable" xml:space="preserve"><value>Nearclip {0} is available</value></data>
+  <data name="UpdateInfo" xml:space="preserve"><value>Nearclip downloads and checks it, then starts again.</value></data>
+  <data name="UpdateNow" xml:space="preserve"><value>Update</value></data>
+  <data name="UpdateTo" xml:space="preserve"><value>Update to {0}</value></data>
+  <data name="UpdateNotes" xml:space="preserve"><value>What’s new</value></data>
+  <data name="UpdateLoading" xml:space="preserve"><value>Downloading… {0}</value></data>
+  <data name="UpdateInstalling" xml:space="preserve"><value>Installing…</value></data>
+  <data name="UpdateWaits" xml:space="preserve"><value>Waiting until a file has arrived…</value></data>
+  <data name="UpdateFailed" xml:space="preserve"><value>The update didn’t work. This version stays as it is.</value></data>
+  <data name="UpdateUntrusted" xml:space="preserve"><value>The download couldn’t be verified, so it was deleted.</value></data>
+  <data name="UpdateFolder" xml:space="preserve"><value>Nearclip can’t write to the folder it is in. Move it to another one and try again.</value></data>
+  <data name="UpdateByHand" xml:space="preserve"><value>Download it yourself</value></data>
+  <data name="UpdateDone" xml:space="preserve"><value>Updated to {0}</value></data>
+  <data name="UpdateAuto" xml:space="preserve"><value>Look for updates once a day</value></data>
+  <data name="UpdateAutoInfo" xml:space="preserve"><value>Nearclip only asks GitHub for the newest version. It never installs anything by itself.</value></data>
+  <data name="UpdateCheck" xml:space="preserve"><value>Check for updates</value></data>
+  <data name="UpdateCurrent" xml:space="preserve"><value>You’re up to date</value></data>
+  <data name="UpdateUnknown" xml:space="preserve"><value>Couldn’t check for updates. Try again later.</value></data>
+  <data name="PageGeneralInfo" xml:space="preserve"><value>Opening at sign-in, colors, language and updates.</value></data>
 </root>

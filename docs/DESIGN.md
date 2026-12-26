@@ -906,3 +906,90 @@ its ids. Every new control has an accessibility label, works with the keyboard o
   for light and dark. It stays like that while the window does not have the focus. Cards and rows are a little more solid than the window, so that every text keeps a contrast of 4.5:1 over a white and
   over a black background.
 * With "Transparency effects" off, in battery saver, with high contrast, in a remote session and on systems without it, the windows have a solid color as before. They follow a change while they are open.
+
+## 12. Additions in 1.10
+
+Protocol: PROTOCOL.md section 17. **No new notifications.** All strings, in every language, are in `tools/l10n/strings-1.10.json`; the names in `code` are
+its ids. Every new control has an accessibility label, works with the keyboard on computers and keeps its place when text is larger.
+
+### 12.1 The popup begins with what was copied last (computers)
+
+* The list of the popup (4.4) begins with today. Pinned items stand at their time with the pin or the name of their folder, like the cards along the bottom of the screen (10.4), so that ⌘1 / Ctrl+1 is
+  what was copied last.
+* Under the filters stands one line with a button per folder and its number of items, the same buttons as in 10.4, when there are folders. It scrolls sideways when there are more than there is room
+  for, also with the wheel, and the chosen one comes into view. A click shows what is in the folder, another one ends that. A right click has the menu of the folder. An item dragged onto a button is pinned
+  there (`folder_pinned`).
+* ⌘← ⌘→ (Ctrl+PageUp and Ctrl+PageDown on Windows) go through the filters and the folders, as in 10.4.
+* The filter Pinned is as before: what is in no folder first, with the button for a new snippet, then a group per folder that can be closed.
+* Phones keep the pinned items at the top.
+
+### 12.2 The settings of Windows
+
+They have the pages of 10.6 with the same names, sentences and order, the search above the pages, and rows on cards as in the settings of Windows 11. A gear in the history window opens them. What only Windows has:
+
+| Page | Rows of Windows |
+|---|---|
+| Devices | the firewall, next to the connection check |
+| Privacy | — |
+| General | opening at sign-in, colors, language, version, updates (12.3), licenses |
+
+* The search finds rows by their name and by other words for them (10.2), also with a syllable that is still being put together. A click or Enter on a result opens its page, brings the row into view and lights it up
+  for a moment. Esc empties the field. Without a result: `settings_none` with `settings_none_info`.
+* Ctrl+F and Ctrl+E put the cursor into the search. The window remembers its size and place. A link from elsewhere in the app opens the page it is about, and old names of pages in it still work.
+
+### 12.3 Updates of direct downloads (computers, PROTOCOL 17.2)
+
+* Only for the Mac app and the Windows ZIP from GitHub. The editions from a store say nothing about updates, because the store installs them.
+* Nearclip looks for a new version a minute after it was started and then once a day, and when the page General opens. `update_auto` with `update_auto_info` turns the daily look off.
+* When there is one, the gear in the history window has a dot in the accent color, in both looks, with `update_available` as its tip and for screen readers. The menu of the menu bar or tray icon has
+  `update_to`. The page General has a dot in the list of pages and begins with a card: `update_available`, `update_info`, the button `update_now` and a link `update_notes` to the page of the version.
+* **One button.** It downloads (`update_loading` with "12 / 26 MB", a bar and Cancel), checks and installs (`update_installing`). While a file is being sent or received it waits first (`update_waits`). Then
+  Nearclip starts again, with the settings open at General when the update was started there, and says `update_done` in place of the card.
+* When something goes wrong, nothing has changed and the version that was there goes on running. The card says `update_failed`, `update_untrusted`, or that Nearclip cannot be replaced where it is (Mac: move it to
+  the Applications folder, Windows: `update_folder`), and offers "Try again" and `update_by_hand`, which opens the page of the version.
+* Pasting in order, a search, an editor that is open: nothing of that is lost without a click on the button, because nothing happens by itself.
+
+### 12.4 Shorter menus
+
+The menu of an item (8.1) shows what is used often. The rest stands under `menu_more` before the last line. This order replaces the one of 8.1; what does not apply is left out as before.
+
+| First level | More |
+|---|---|
+| 1. Copy, `choose_paste` (10.5) | 1. `view_large` (computers; they have Space for it) |
+| 2. `view_large` (phones) | 2. `copy_plain` · `copy_clean` |
+| 3. Show / Hide (sensitive) · Edit (snippets) · Copy text, `qr_copy` and `qr_open` (images) | 3. `show_qr` |
+| 4. What the content is for: `copy_as` ▸ (colors), Open link and `open_on` ▸ (links), or up to three of `pay_with` (12.6), `action_call`, `action_email`, `action_maps`, `action_open`, `action_calendar` | 4. `folder_move` ▸ · `keywords_add` · the shortcut of a pinned item (9.2) |
+| 5. Send to device ▸ · Retry | 5. `select` · `split_queue` · `show_around` |
+| 6. Pin / Unpin | 6. Save image (phones) |
+| 7. Share (phones) | 7. `take_back` |
+| 8. `menu_more` ▸ | |
+| 9. Delete from all devices | |
+
+* In a menu of the system `menu_more` is a submenu. In the sheet of Android it opens in place, under its line, and the sheet grows.
+* A plain text has five or six lines this way, and seven with the Mac's and the Windows ZIP's `choose_paste`. The large view and the menu of several items stay as they are.
+
+### 12.5 Choosing with the keys held (computers)
+
+* The history shortcut opens the window as before. While its modifier keys stay down, pressing the letter again selects the next item, with Shift the one before, and the arrow keys work too. Letting go chooses the selected item
+  like Enter: it is copied or pasted as set in 10.5. Quick users press ⌃⌘V V and let go: that is the copy before the last one.
+* Letting go without having pressed anything again leaves the window open, as before. So does the shortcut in an open window once its keys were up: that closes it.
+* While an item is about to be chosen, the last line of the popup, and the place for news in the row at the bottom of the screen, say `hold_copy` or `hold_paste`. Esc closes the window without choosing. A click ends it
+  too.
+* A key that stays down and repeats counts once. Nothing happens while App lock is locked. When nothing is in the list, the window stays open.
+* The row of the history shortcut in the settings says `hold_info` with the modifier keys and the letter of the shortcut the user has.
+
+### 12.6 Sending money (phones, PROTOCOL 17.1)
+
+* The menu of a text with the number of an account at a Korean bank has `pay_with` for each app of the list in PROTOCOL 17.1 that is installed, with the bank and the number as a second line. It opens the app with both filled
+  in. The amount and everything after it are up to the user and the app.
+* Before that the number is put on the clipboard of this device, so that it can be pasted should the app change its links. When the app does not open, the notice says `pay_failed`.
+* A text with several accounts has an entry for each, three at most.
+
+### 12.7 Android 17
+
+* An app for Android 17 needs the permission `ACCESS_LOCAL_NETWORK` to reach devices on the same network. Android asks for it with the words of its group "Nearby devices", and gives it without asking to
+  somebody who has allowed Bluetooth before.
+* The first start asks for it on the page of permissions with `network_allow` and `network_allow_info`. After an update the history begins with a card with the same words and "Allow", until it is allowed. When Android does
+  not ask any more, the button opens the settings of the app.
+* While it is missing, the notification for the background connection says `network_notification`, and the connection check says `check_local_network` with `fix_allow`.
+* As soon as it is allowed the devices connect, without a restart. Older versions of Android show none of this.

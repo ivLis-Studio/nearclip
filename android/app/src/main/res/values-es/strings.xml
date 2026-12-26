@@ -657,7 +657,7 @@
     <string name="keywords_info">La búsqueda también encuentra el elemento por estas palabras en todos tus dispositivos. Queda fijado para que no se borre con el tiempo.</string>
     <string name="keywords_remove">Quitar la palabra clave %1$s</string>
     <string name="keywords_commas">Sepáralas con comas</string>
-    <string name="search_hint">Buscar (teléfono, ayer…)</string>
+    <string name="search_hint">Buscar texto o palabras clave</string>
     <string name="setting_link_previews">Mostrar vista previa de los enlaces</string>
     <string name="setting_link_previews_info">Cuando copias un enlace en este dispositivo, Nearclip abre la página una vez para obtener su título y su imagen. No abre enlaces de inicio de sesión ni otros que quizá solo funcionen una vez.</string>
     <string name="history_limit">Los elementos fijados se quedan hasta que los sueltes. El historial guarda hasta 10 000 textos y enlaces y 1000 imágenes.</string>
@@ -708,4 +708,12 @@
     <string name="nearby_unsupported">Este dispositivo no puede hacerlo.</string>
     <string name="connected_nearby">Conectado · Bluetooth</string>
     <string name="beta">Beta</string>
+    <string name="pay_with">Enviar dinero con %1$s</string>
+    <string name="pay_toss">Toss</string>
+    <string name="pay_kakao">KakaoPay</string>
+    <string name="pay_failed">No se pudo abrir %1$s. El número de cuenta está copiado.</string>
+    <string name="network_allow">Permitir el acceso a la red local</string>
+    <string name="network_allow_info">Android lo pide desde la versión 17. Sin él, Nearclip no llega a tus dispositivos en la misma Wi-Fi.</string>
+    <string name="network_notification">Toca para permitir la red local</string>
+    <string name="check_local_network">Nearclip no tiene permiso para usar la red local</string>
 </resources>

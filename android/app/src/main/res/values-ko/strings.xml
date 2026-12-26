@@ -639,7 +639,7 @@
     <string name="keywords_info">이 키워드로 검색해도 찾을 수 있어요. 오래돼도 지워지지 않게 고정되고, 내 모든 기기에 적용돼요.</string>
     <string name="keywords_remove">‘%1$s’ 키워드 빼기</string>
     <string name="keywords_commas">쉼표로 나눠 쓰세요</string>
-    <string name="search_hint">검색 (전화번호, 어제…)</string>
+    <string name="search_hint">내용이나 키워드 검색</string>
     <string name="setting_link_previews">링크 미리보기</string>
     <string name="setting_link_previews_info">이 기기에서 링크를 복사하면 그 페이지를 한 번 열어 제목과 사진을 가져와요. 로그인 링크처럼 한 번만 열릴 수 있는 링크는 열지 않아요.</string>
     <string name="history_limit">고정한 항목은 고정을 풀 때까지 남아요. 기록은 텍스트와 링크 10,000개, 이미지 1,000장까지 보관해요.</string>
@@ -690,4 +690,12 @@
     <string name="nearby_unsupported">이 기기에서는 쓸 수 없어요.</string>
     <string name="connected_nearby">연결됨 · 블루투스</string>
     <string name="beta">베타</string>
+    <string name="pay_with">%1$s로 송금</string>
+    <string name="pay_toss">토스</string>
+    <string name="pay_kakao">카카오페이</string>
+    <string name="pay_failed">%1$s를 열지 못했어요. 계좌번호를 복사해 두었어요.</string>
+    <string name="network_allow">로컬 네트워크 접근 허용</string>
+    <string name="network_allow_info">Android 17부터 필요한 권한이에요. 허용하지 않으면 같은 Wi-Fi에 있는 내 기기와 연결할 수 없어요.</string>
+    <string name="network_notification">눌러서 로컬 네트워크를 허용하세요</string>
+    <string name="check_local_network">Nearclip의 로컬 네트워크 사용이 꺼져 있어요</string>
 </resources>

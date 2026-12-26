@@ -639,7 +639,7 @@
     <string name="keywords_info">このキーワードで検索しても見つかります。時間がたっても消えないようにピン留めされ、すべてのデバイスに反映されます。</string>
     <string name="keywords_remove">キーワード「%1$s」を外す</string>
     <string name="keywords_commas">カンマで区切ってください</string>
-    <string name="search_hint">検索（電話番号、昨日…）</string>
+    <string name="search_hint">内容やキーワードを検索</string>
     <string name="setting_link_previews">リンクのプレビューを表示</string>
     <string name="setting_link_previews_info">このデバイスでリンクをコピーすると、タイトルと画像を取得するためにページを一度だけ開きます。ログイン用など、一度しか使えない可能性のあるリンクは開きません。</string>
     <string name="history_limit">ピン留めした項目は、解除するまで残ります。履歴にはテキストとリンクを10,000件、画像を1,000枚まで保存します。</string>
@@ -690,4 +690,12 @@
     <string name="nearby_unsupported">このデバイスでは使えません。</string>
     <string name="connected_nearby">接続済み · Bluetooth</string>
     <string name="beta">ベータ</string>
+    <string name="pay_with">%1$sで送金</string>
+    <string name="pay_toss">Toss</string>
+    <string name="pay_kakao">KakaoPay</string>
+    <string name="pay_failed">%1$sを開けませんでした。口座番号をコピーしました。</string>
+    <string name="network_allow">ローカルネットワークへのアクセスを許可</string>
+    <string name="network_allow_info">Android 17から必要になった権限です。許可しないと、同じWi-Fiにあるデバイスに接続できません。</string>
+    <string name="network_notification">タップしてローカルネットワークを許可</string>
+    <string name="check_local_network">Nearclipにローカルネットワークの使用が許可されていません</string>
 </resources>

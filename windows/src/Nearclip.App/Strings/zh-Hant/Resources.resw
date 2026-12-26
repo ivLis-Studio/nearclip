@@ -559,7 +559,7 @@
   <data name="KeywordsInfo" xml:space="preserve"><value>用這些字也能搜尋到此項目，在你的所有裝置上都有效。它會被釘選，不會隨時間刪除。</value></data>
   <data name="KeywordsRemove" xml:space="preserve"><value>移除關鍵字「{0}」</value></data>
   <data name="KeywordsCommas" xml:space="preserve"><value>以逗號分隔</value></data>
-  <data name="SearchHint" xml:space="preserve"><value>搜尋（電話、昨天…）</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>搜尋內容或關鍵字</value></data>
   <data name="SettingLinkPreviews" xml:space="preserve"><value>顯示連結預覽</value></data>
   <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>在此裝置上複製連結時，Nearclip 會開啟一次網頁以取得標題和圖片。登入連結等可能只能使用一次的連結不會被開啟。</value></data>
   <data name="WindowPage" xml:space="preserve"><value>記錄視窗</value></data>
@@ -638,4 +638,51 @@
   <data name="NearbyUnsupported" xml:space="preserve"><value>此裝置不支援。</value></data>
   <data name="ConnectedNearby" xml:space="preserve"><value>已連線 · 藍牙</value></data>
   <data name="Beta" xml:space="preserve"><value>測試版</value></data>
+  <data name="SettingsSearch" xml:space="preserve"><value>搜尋設定</value></data>
+  <data name="SettingsNone" xml:space="preserve"><value>沒有與「{0}」相關的設定</value></data>
+  <data name="SettingsNoneInfo" xml:space="preserve"><value>換個詞試試。</value></data>
+  <data name="PageDevicesInfo" xml:space="preserve"><value>共用剪貼簿的裝置。</value></data>
+  <data name="PageExchange" xml:space="preserve"><value>傳送與接收</value></data>
+  <data name="PageExchangeInfo" xml:space="preserve"><value>哪些內容傳送到其他裝置，以及收到時如何處理。</value></data>
+  <data name="PageKeeping" xml:space="preserve"><value>儲存與備份</value></data>
+  <data name="PageKeepingInfo" xml:space="preserve"><value>記錄保留多久，以及備份。</value></data>
+  <data name="PagePrivacyInfo" xml:space="preserve"><value>哪些內容不記錄，哪些內容隱藏。</value></data>
+  <data name="PageKeys" xml:space="preserve"><value>快速鍵</value></data>
+  <data name="PageKeysInfo" xml:space="preserve"><value>隨處可用的快速鍵，以及記錄視窗中的按鍵。</value></data>
+  <data name="GroupConnection" xml:space="preserve"><value>連線</value></data>
+  <data name="CheckInfo" xml:space="preserve"><value>如果裝置無法連線，可以找出原因。</value></data>
+  <data name="GroupSending" xml:space="preserve"><value>複製時</value></data>
+  <data name="GroupArriving" xml:space="preserve"><value>收到內容時</value></data>
+  <data name="GroupKeep" xml:space="preserve"><value>保留時間</value></data>
+  <data name="GroupSearch" xml:space="preserve"><value>搜尋</value></data>
+  <data name="GroupSensitive" xml:space="preserve"><value>敏感內容</value></data>
+  <data name="StorageUsed" xml:space="preserve"><value>已使用 {0}</value></data>
+  <data name="KeysAnywhere" xml:space="preserve"><value>隨處可用</value></data>
+  <data name="KeysAnywhereInfo" xml:space="preserve"><value>若要更改，請按一下後按下新的按鍵。按 Esc 取消。</value></data>
+  <data name="KeysInWindow" xml:space="preserve"><value>在記錄視窗中</value></data>
+  <data name="KeysItems" xml:space="preserve"><value>已釘選的項目</value></data>
+  <data name="KeysChoose" xml:space="preserve"><value>選擇項目</value></data>
+  <data name="KeysNumber" xml:space="preserve"><value>依編號選取</value></data>
+  <data name="HoldCopy" xml:space="preserve"><value>放開即可複製</value></data>
+  <data name="HoldPaste" xml:space="preserve"><value>放開即可貼上</value></data>
+  <data name="HoldInfo" xml:space="preserve"><value>按住 {0}，再按一次 {1} 可移到下一項，放開即選取。</value></data>
+  <data name="UpdateAvailable" xml:space="preserve"><value>Nearclip {0} 已推出</value></data>
+  <data name="UpdateInfo" xml:space="preserve"><value>下載並檢查後，Nearclip 會重新啟動。</value></data>
+  <data name="UpdateNow" xml:space="preserve"><value>更新</value></data>
+  <data name="UpdateTo" xml:space="preserve"><value>更新到 {0}</value></data>
+  <data name="UpdateNotes" xml:space="preserve"><value>新功能</value></data>
+  <data name="UpdateLoading" xml:space="preserve"><value>正在下載… {0}</value></data>
+  <data name="UpdateInstalling" xml:space="preserve"><value>正在安裝…</value></data>
+  <data name="UpdateWaits" xml:space="preserve"><value>正在等待檔案傳輸完成…</value></data>
+  <data name="UpdateFailed" xml:space="preserve"><value>更新未成功，目前版本維持不變。</value></data>
+  <data name="UpdateUntrusted" xml:space="preserve"><value>無法驗證下載的檔案，已將其刪除。</value></data>
+  <data name="UpdateFolder" xml:space="preserve"><value>無法寫入 Nearclip 所在的資料夾。請移到其他資料夾後再試一次。</value></data>
+  <data name="UpdateByHand" xml:space="preserve"><value>自行下載</value></data>
+  <data name="UpdateDone" xml:space="preserve"><value>已更新到 {0}</value></data>
+  <data name="UpdateAuto" xml:space="preserve"><value>每天檢查一次更新</value></data>
+  <data name="UpdateAutoInfo" xml:space="preserve"><value>只向 GitHub 查詢是否有新版本，不會自行安裝。</value></data>
+  <data name="UpdateCheck" xml:space="preserve"><value>檢查更新</value></data>
+  <data name="UpdateCurrent" xml:space="preserve"><value>已是最新版本</value></data>
+  <data name="UpdateUnknown" xml:space="preserve"><value>無法檢查更新，請稍後再試。</value></data>
+  <data name="PageGeneralInfo" xml:space="preserve"><value>登入時開啟、色彩、語言和更新。</value></data>
 </root>

@@ -639,7 +639,7 @@
     <string name="keywords_info">用這些字也能搜尋到此項目，在你的所有裝置上都有效。它會被釘選，不會隨時間刪除。</string>
     <string name="keywords_remove">移除關鍵字「%1$s」</string>
     <string name="keywords_commas">以逗號分隔</string>
-    <string name="search_hint">搜尋（電話、昨天…）</string>
+    <string name="search_hint">搜尋內容或關鍵字</string>
     <string name="setting_link_previews">顯示連結預覽</string>
     <string name="setting_link_previews_info">在此裝置上複製連結時，Nearclip 會開啟一次網頁以取得標題和圖片。登入連結等可能只能使用一次的連結不會被開啟。</string>
     <string name="history_limit">釘選的項目會一直保留到取消釘選。記錄最多保留 10,000 則文字和連結以及 1,000 張圖片。</string>
@@ -690,4 +690,12 @@
     <string name="nearby_unsupported">此裝置不支援。</string>
     <string name="connected_nearby">已連線 · 藍牙</string>
     <string name="beta">測試版</string>
+    <string name="pay_with">用 %1$s 轉帳</string>
+    <string name="pay_toss">Toss</string>
+    <string name="pay_kakao">KakaoPay</string>
+    <string name="pay_failed">無法開啟 %1$s。帳號已複製。</string>
+    <string name="network_allow">允許存取區域網路</string>
+    <string name="network_allow_info">從 Android 17 開始需要此權限。如果不允許，Nearclip 無法連接同一 Wi-Fi 中的裝置。</string>
+    <string name="network_notification">點一下以允許存取區域網路</string>
+    <string name="check_local_network">Nearclip 未獲准使用區域網路</string>
 </resources>

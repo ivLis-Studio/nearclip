@@ -1575,3 +1575,33 @@ meanwhile does not wait behind all of it. The chunks of an image have 16 KiB. A 
 
 **Between Apple devices** the listener, the browser and the connections also use the peer-to-peer Wi-Fi of the system (`includePeerToPeer`) for 60 s after an Apple member was found over Bluetooth, and
 while a session uses it. Everything goes over such a session as on any network.
+
+## 17. Additions in 1.10
+
+No message changes and `welcome.features` has nothing new.
+
+### 17.1 Accounts in a text
+
+`accounts` in `spec/kinds.py` finds the numbers of accounts at Korean banks in a short text, each with the code that the banks use among themselves ("088" for 신한), at most three. The bank is the one whose name stands right
+before or after the number, or else the only one that the text names. A number without a bank does not count. The phones offer to send money with it (DESIGN 12.6):
+
+| App | Installed when | Opens |
+|---|---|---|
+| Toss | `viva.republica.toss` · `supertoss:` | `supertoss://send?bank=<name>&accountNo=<digits>&origin=qr` with the names of `TOSS` in `spec/kinds.py` |
+
+These links are the ones of the QR codes that the app makes itself for receiving money. They are not documented, so the number is on the clipboard as well.
+
+### 17.2 Updates of direct downloads
+
+The Mac app and the Windows ZIP from GitHub can replace themselves (DESIGN 12.3). They ask `https://api.github.com/repos/ivLis-Studio/nearclip/releases/latest`, without anything about the device or its user. The answer counts when it is
+neither a draft nor a prerelease and `tag_name` is `v` and three numbers. It is newer when the numbers are greater, compared one by one: 1.10.0 is newer than 1.9.1.
+
+The files are `Nearclip-macOS.zip`, `Nearclip-Windows-x64.zip` and `Nearclip-Windows-arm64.zip` of that release. Only `https` addresses are followed. Nothing in the answer is trusted, and nothing of a download runs before all of
+this holds:
+
+* **Mac:** the app in the ZIP has a valid signature, down to every file in it, with a Developer ID of the team 7NT8ZLSW2P and the identifier `studio.ivlis.nearclip`.
+* **Windows:** `SHA256SUMS.txt` of the release has a valid signature in `SHA256SUMS.txt.sig` (ECDSA P-256 with SHA-256, DER in Base64) by the key whose public half is in the app, and the ZIP has the SHA-256 that stands there next to its name.
+  No path in the ZIP leaves its folder.
+* **Both:** the version in the app that was downloaded is the one of the release and newer than the one that runs. So nobody can pass off an old version, which has a valid signature too, as a new one.
+
+The old version is moved aside first and comes back when the new one cannot take its place.

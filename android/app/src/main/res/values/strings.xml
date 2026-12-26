@@ -649,7 +649,7 @@
     <string name="keywords_info">Search finds the item by these words too, on all your devices. It gets pinned so that it isn’t deleted over time.</string>
     <string name="keywords_remove">Remove keyword %1$s</string>
     <string name="keywords_commas">Separate them with commas</string>
-    <string name="search_hint">Search (phone, yesterday…)</string>
+    <string name="search_hint">Search text or keywords</string>
     <string name="setting_link_previews">Show previews of links</string>
     <string name="setting_link_previews_info">When you copy a link on this device, Nearclip opens the page once for its title and picture. Sign-in links and others that may work only once are left alone.</string>
     <string name="history_limit">Pinned items stay until you unpin them. The history keeps up to 10,000 texts and links and 1,000 images.</string>
@@ -700,4 +700,12 @@
     <string name="nearby_unsupported">This device can’t do that.</string>
     <string name="connected_nearby">Connected · Bluetooth</string>
     <string name="beta">Beta</string>
+    <string name="pay_with">Send money with %1$s</string>
+    <string name="pay_toss">Toss</string>
+    <string name="pay_kakao">KakaoPay</string>
+    <string name="pay_failed">Couldn’t open %1$s. The account number is copied.</string>
+    <string name="network_allow">Allow access to the local network</string>
+    <string name="network_allow_info">Android asks for it since version 17. Without it, Nearclip can’t reach your devices on the same Wi-Fi.</string>
+    <string name="network_notification">Tap to allow the local network</string>
+    <string name="check_local_network">Nearclip isn’t allowed to use the local network</string>
 </resources>

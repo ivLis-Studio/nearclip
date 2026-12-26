@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Reference implementation of what a text is (PROTOCOL.md 16.5), of the pieces it is pasted in (16.6) and of the folders that fill
-themselves (16.4), and generator of spec/kinds.json.
+"""Reference implementation of what a text is (PROTOCOL.md 16.5), of the pieces it is pasted in (16.6), of the folders that fill
+themselves (16.4) and of the accounts in a text (17.1), and generator of spec/kinds.json.
 
     python3 spec/kinds.py            # check the vectors in spec/kinds.json
     python3 spec/kinds.py --write    # regenerate them
 
 kinds() says what a text is, for the search and for the rules of folders. pieces() takes a text apart into lines or cells. clean_autofolder()
 makes a rule of a folder as it is stored and sent, and choose_autofolder() finds the one that an item follows. Every engine has the same
-functions and runs the same vectors.
+functions and runs the same vectors. accounts() is only for phones.
 """
 import datetime, json, os, re, sys
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from group_rules import SPACES, app_name, folder_name, is_link, one_line
@@ -72,6 +73,66 @@ def kinds(text):
     if is_account(t):
         out.append("account")
     return out
+
+
+# ---- accounts to send money to -----------------------------------------------------------------------------------
+
+# Banks of Korea by the code they use among themselves. The first names mean the bank wherever they stand. The second ones are everyday words, too, and only count
+# right before or after the number.
+BANKS = {
+    "002": ("KDB산업(?:은행)?|산업은행", "산업|KDB"), "003": ("IBK기업(?:은행)?|기업은행", "기업|IBK"), "004": ("KB국민(?:은행)?|국민은행", "국민|KB"), "007": ("(?:Sh)?수협(?:은행)?", ""),
+    "011": ("(?:NH)?농협(?:은행)?", "NH"), "020": ("우리은행", "우리"), "023": ("SC제일(?:은행)?|제일은행", "제일|SC"), "027": ("한국씨티(?:은행)?|씨티은행", "씨티"),
+    "031": ("iM뱅크|아이엠뱅크|DGB대구(?:은행)?|대구은행", "대구|iM"), "032": ("BNK부산(?:은행)?|부산은행", "부산"), "034": ("광주은행", "광주"), "035": ("제주은행", "제주"), "037": ("전북은행", "전북"),
+    "039": ("BNK경남(?:은행)?|경남은행", "경남"), "045": ("새마을금고", "새마을|MG"), "048": ("신협", ""), "071": ("우체국(?! ?(?:택배|등기|소포|쇼핑))", ""), "081": ("KEB하나(?:은행)?|하나은행", "하나|KEB"),
+    "088": ("신한은행", "신한"), "089": ("케이뱅크|K뱅크|케뱅", ""), "090": ("카카오뱅크|카뱅", "카카오"), "092": ("토스뱅크|토뱅", "토스"),
+}
+# What Toss calls them. With "국민은행" or "K뱅크" its page stays empty.
+TOSS = {"002": "산업", "003": "기업", "004": "국민", "007": "수협", "011": "농협", "020": "우리", "023": "SC제일", "027": "씨티", "031": "대구", "032": "부산", "034": "광주", "035": "제주",
+        "037": "전북", "039": "경남", "045": "새마을", "048": "신협", "071": "우체국", "081": "하나", "088": "신한", "089": "케이뱅크", "090": "카카오뱅크", "092": "토스뱅크"}
+# "신한은행 110-234-567890", "[신한] 110-234-567890", "110-234-567890 (신한)"
+GAP = "[ \t\r\n:;,.()|/\\[\\]-]{0,4}"
+
+
+def _next_to_number(clear, short):
+    return clear + ("|(?<![가-힣A-Za-z])(?:" + short + ")(?![가-힣A-Za-z])" if short else "")
+
+
+BANK_BEFORE = {code: re.compile("(?:" + _next_to_number(*names) + ")" + GAP + r"\Z") for code, names in BANKS.items()}
+BANK_AFTER = {code: re.compile(GAP + "(?:" + _next_to_number(*names) + ")") for code, names in BANKS.items()}
+BANK_ANYWHERE = {code: re.compile(clear) for code, (clear, _) in BANKS.items()}
+
+
+def accounts(text):
+    """The accounts at Korean banks in a short text, in reading order and at most three: {"bank", "number"} with the code of the bank and the number as it
+    is written. The bank is the one right before or after the number, or else the only one that the text names."""
+    t = text.strip(" \t\r\n")
+    if len(t) > SHORT:
+        return []
+    rest = PHONE.sub(lambda m: "." * len(m.group()), t)
+    named = [code for code, name in BANK_ANYWHERE.items() if name.search(rest)]
+    out, taken = [], 0
+    for m in NUMBER.finditer(rest):
+        if not 10 <= sum(c != "-" for c in m.group()) <= 16:
+            continue
+        # The name behind a number belongs to it, and not to the next one. Of two names the one closer to the number counts.
+        before = [(b.start(), code) for code, name in BANK_BEFORE.items() if (b := name.search(rest, taken, m.start()))]
+        after = [(a.end(), code) for code, name in BANK_AFTER.items() if (a := name.match(rest, m.end()))]
+        if before:
+            bank = max(before)[1]
+        elif after:
+            taken, bank = min(after)
+        elif len(named) == 1:
+            bank = named[0]
+        else:
+            continue
+        if {"bank": bank, "number": m.group()} not in out:
+            out.append({"bank": bank, "number": m.group()})
+    return out[:3]
+
+
+def toss_link(account):
+    """The page of Toss for sending money, with the bank and the number filled in."""
+    return "supertoss://send?bank=" + quote(TOSS[account["bank"]], safe="") + "&accountNo=" + account["number"].replace("-", "") + "&origin=qr"
 
 
 # ---- pieces to paste one after another ---------------------------------------------------------------------------
@@ -164,6 +225,12 @@ TEXTS = ["안녕하세요", "https://github.com/ivLis-Studio/nearclip", " https:
          "DE89 3704 0044 0532 0130 01", "GB82 WEST 1234 5698 7654 32", "ES91 2100 0418 4502 0005 1332", "de89 3704 0044 0532 0130 00", "계좌번호 알려 주세요", "", " ", "x" * 301 + " 010-1234-5678", " " * 400 + "010-1234-5678",
          "가" * 280 + " 010-1234-5678", "주문번호 20261225-0001234", "은행 업무 02-123-4567", "NH농협 302-1234-5678-91", "Order 1234567890123", "국민은행 010-1234-5678", "우리 주문번호 20261225-0001234",
          "110-234-567890 (신한) 홍길동", "3333-01-1234567 하나 둘", "우리: 1002-123-456789, 010-1234-5678", "입금 부탁드려요 1002123456789"]
+ACCOUNTS = ["신한은행 110-234-567890", "국민은행 123456-78-901234 홍길동", "카카오뱅크 3333-01-1234567", "토스뱅크 1000-1234-5678", "토스 1000-1234-5678", "110-234-567890 (신한) 홍길동", "[신한] 110-234-567890",
+            "입금 계좌: 우리은행 홍길동 1002-123-456789", "입금 부탁드려요 1002123456789", "우리 집 앞 하나로마트 1002-123-456789", "계좌번호 110-234-567890", "국민은행 010-1234-5678", "은행: 농협\n계좌: 302-1234-5678-91\n예금주: 홍길동",
+            "신랑 측 국민은행 123456-78-901234\n신부 측 신한은행 110-234-567890", "123456-78-901234 국민은행, 110-234-567890 신한은행", "국민 123456-78-901234 / 하나 123-456789-01234 / 농협 302-1234-5678-91 / 기업 010-123456-01-011",
+            "신한은행 110-234-567890 신한은행 110-234-567890", "국민은행이나 신한은행으로 보내 주세요. 110-234-567890", "NH농협은행 3021234567891", "KB국민 12345678901234", "iM뱅크 508-12-345678-9", "K뱅크 100-123-456789", "케이뱅크: 100123456789",
+            "우체국택배 6864012345678", "우체국 700123-01-001234", "새마을금고 1234-12-123456-7", "MG 1234-12-123456-7", "두산업 123-1234-1234-12", "우리집 1002-123-456789", "SC제일은행 123-20-123456", "부산 112-1234-5678-90", "DE89 3704 0044 0532 0130 00",
+            "신한은행 02-123-4567", "신한은행 110-234-56789012345678", "x" * 301 + " 신한은행 110-234-567890", "", "하나은행 123-456789-01234 예금주 김우리", "토스뱅크 1000-1234-5678 카카오뱅크로는 안 돼요", "카뱅 3333011234567", "기업은행 010-1234-5678 말고 010-123456-01-011"]
 PIECES = ["하나\n둘\n셋", "one line", "", " \n\t\n ", "a\r\nb\rc\n", "  a  \n\n\n b b ", "이름\t전화번호\t주소\n홍길동\t010-1234-5678\t서울", "a\t\tb\n\tc", "a\t\"b\nc\"\td", 'a\t"say ""hi"""\tb', '"a"\tb', '"a" b\tc', '"open\tb',
           '"quoted"\nline', "\ta", "a\t", 'a\t"b"', "\u00a0a\u3000\nb", "a\tb\n", '""\ta', "a\u2028b"]
 UUID1, UUID2 = "3f2b8c1e-9a4d-4c47-b0d2-6c1f5e8a9b10", "0c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
@@ -194,8 +261,9 @@ CHOICES = [
 
 def build():
     return {
-        "about": "PROTOCOL.md 16.4 to 16.6. Generated by spec/kinds.py. clean: null for a malformed rule, {id} for a removed one. key: of the clean rule. choose: the id of the rule that the item follows, null for none.",
+        "about": "PROTOCOL.md 16.4 to 16.6 and 17.1. Generated by spec/kinds.py. accounts: toss is the link for it. clean: null for a malformed rule, {id} for a removed one. key: of the clean rule. choose: the id of the rule that the item follows, null for none.",
         "kinds": [{"in": t, "out": kinds(t)} for t in TEXTS],
+        "accounts": [{"in": t, "out": [{**a, "toss": toss_link(a)} for a in accounts(t)]} for t in ACCOUNTS],
         "pieces": [{"in": t, "out": pieces(t)} for t in PIECES],
         "clean": [{"in": r, "out": clean_autofolder(r), "key": autofolder_key(clean_autofolder(r) or {})} for r in RULES],
         "fits": [{"rule": r, "item": i, "out": fits_autofolder(r, i)} for r, i in FITS],

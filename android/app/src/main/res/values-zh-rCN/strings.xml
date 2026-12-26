@@ -639,7 +639,7 @@
     <string name="keywords_info">用这些词也能搜索到此项内容，在你的所有设备上都有效。它会被固定，不会随时间删除。</string>
     <string name="keywords_remove">移除关键词“%1$s”</string>
     <string name="keywords_commas">用逗号分隔</string>
-    <string name="search_hint">搜索（电话、昨天…）</string>
+    <string name="search_hint">搜索内容或关键词</string>
     <string name="setting_link_previews">显示链接预览</string>
     <string name="setting_link_previews_info">在此设备上复制链接时，Nearclip 会打开一次网页以获取标题和图片。登录链接等可能只能使用一次的链接不会被打开。</string>
     <string name="history_limit">固定的内容会一直保留到取消固定。历史记录最多保留 10,000 条文本和链接以及 1,000 张图片。</string>
@@ -690,4 +690,12 @@
     <string name="nearby_unsupported">此设备不支持。</string>
     <string name="connected_nearby">已连接 · 蓝牙</string>
     <string name="beta">测试版</string>
+    <string name="pay_with">用 %1$s 转账</string>
+    <string name="pay_toss">Toss</string>
+    <string name="pay_kakao">KakaoPay</string>
+    <string name="pay_failed">无法打开 %1$s。账号已复制。</string>
+    <string name="network_allow">允许访问本地网络</string>
+    <string name="network_allow_info">从 Android 17 开始需要此权限。如果不允许，Nearclip 无法连接同一 Wi-Fi 中的设备。</string>
+    <string name="network_notification">点按以允许访问本地网络</string>
+    <string name="check_local_network">Nearclip 未获准使用本地网络</string>
 </resources>

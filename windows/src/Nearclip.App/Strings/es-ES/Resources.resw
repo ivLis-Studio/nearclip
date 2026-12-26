@@ -559,7 +559,7 @@ Pega allí.</value></data>
   <data name="KeywordsInfo" xml:space="preserve"><value>La búsqueda también encuentra el elemento por estas palabras en todos tus dispositivos. Queda fijado para que no se borre con el tiempo.</value></data>
   <data name="KeywordsRemove" xml:space="preserve"><value>Quitar la palabra clave {0}</value></data>
   <data name="KeywordsCommas" xml:space="preserve"><value>Sepáralas con comas</value></data>
-  <data name="SearchHint" xml:space="preserve"><value>Buscar (teléfono, ayer…)</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>Buscar texto o palabras clave</value></data>
   <data name="SettingLinkPreviews" xml:space="preserve"><value>Mostrar vista previa de los enlaces</value></data>
   <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>Cuando copias un enlace en este dispositivo, Nearclip abre la página una vez para obtener su título y su imagen. No abre enlaces de inicio de sesión ni otros que quizá solo funcionen una vez.</value></data>
   <data name="WindowPage" xml:space="preserve"><value>Ventana del historial</value></data>
@@ -638,4 +638,51 @@ Pega allí.</value></data>
   <data name="NearbyUnsupported" xml:space="preserve"><value>Este dispositivo no puede hacerlo.</value></data>
   <data name="ConnectedNearby" xml:space="preserve"><value>Conectado · Bluetooth</value></data>
   <data name="Beta" xml:space="preserve"><value>Beta</value></data>
+  <data name="SettingsSearch" xml:space="preserve"><value>Buscar en los ajustes</value></data>
+  <data name="SettingsNone" xml:space="preserve"><value>No hay ningún ajuste para “{0}”</value></data>
+  <data name="SettingsNoneInfo" xml:space="preserve"><value>Prueba con otra palabra.</value></data>
+  <data name="PageDevicesInfo" xml:space="preserve"><value>Los dispositivos que comparten tu portapapeles.</value></data>
+  <data name="PageExchange" xml:space="preserve"><value>Enviar y recibir</value></data>
+  <data name="PageExchangeInfo" xml:space="preserve"><value>Qué va a tus otros dispositivos y qué pasa cuando llega algo.</value></data>
+  <data name="PageKeeping" xml:space="preserve"><value>Almacenamiento y copias</value></data>
+  <data name="PageKeepingInfo" xml:space="preserve"><value>Cuánto tiempo se guarda el historial y sus copias de seguridad.</value></data>
+  <data name="PagePrivacyInfo" xml:space="preserve"><value>Lo que no entra en el historial y lo que se oculta.</value></data>
+  <data name="PageKeys" xml:space="preserve"><value>Atajos de teclado</value></data>
+  <data name="PageKeysInfo" xml:space="preserve"><value>Teclas que funcionan en cualquier lugar y teclas de la ventana del historial.</value></data>
+  <data name="GroupConnection" xml:space="preserve"><value>Conexión</value></data>
+  <data name="CheckInfo" xml:space="preserve"><value>Si un dispositivo no se conecta, averigua por qué.</value></data>
+  <data name="GroupSending" xml:space="preserve"><value>Al copiar algo</value></data>
+  <data name="GroupArriving" xml:space="preserve"><value>Al recibir algo</value></data>
+  <data name="GroupKeep" xml:space="preserve"><value>Cuánto tiempo guardarlo</value></data>
+  <data name="GroupSearch" xml:space="preserve"><value>Búsqueda</value></data>
+  <data name="GroupSensitive" xml:space="preserve"><value>Contenido delicado</value></data>
+  <data name="StorageUsed" xml:space="preserve"><value>{0} en uso</value></data>
+  <data name="KeysAnywhere" xml:space="preserve"><value>En cualquier lugar</value></data>
+  <data name="KeysAnywhereInfo" xml:space="preserve"><value>Para cambiar uno, haz clic en él y pulsa las teclas nuevas. Esc cancela.</value></data>
+  <data name="KeysInWindow" xml:space="preserve"><value>En la ventana del historial</value></data>
+  <data name="KeysItems" xml:space="preserve"><value>Elementos fijados</value></data>
+  <data name="KeysChoose" xml:space="preserve"><value>Ir a un elemento</value></data>
+  <data name="KeysNumber" xml:space="preserve"><value>Tomar un elemento por su número</value></data>
+  <data name="HoldCopy" xml:space="preserve"><value>Suelta para copiar</value></data>
+  <data name="HoldPaste" xml:space="preserve"><value>Suelta para pegar</value></data>
+  <data name="HoldInfo" xml:space="preserve"><value>Mantén pulsado {0} y pulsa {1} otra vez para pasar al siguiente elemento. Suelta para elegirlo.</value></data>
+  <data name="UpdateAvailable" xml:space="preserve"><value>Ya está disponible Nearclip {0}</value></data>
+  <data name="UpdateInfo" xml:space="preserve"><value>Nearclip la descarga, la comprueba y se reinicia.</value></data>
+  <data name="UpdateNow" xml:space="preserve"><value>Actualizar</value></data>
+  <data name="UpdateTo" xml:space="preserve"><value>Actualizar a la {0}</value></data>
+  <data name="UpdateNotes" xml:space="preserve"><value>Novedades</value></data>
+  <data name="UpdateLoading" xml:space="preserve"><value>Descargando… {0}</value></data>
+  <data name="UpdateInstalling" xml:space="preserve"><value>Instalando…</value></data>
+  <data name="UpdateWaits" xml:space="preserve"><value>Esperando a que termine una transferencia…</value></data>
+  <data name="UpdateFailed" xml:space="preserve"><value>No se pudo actualizar. Esta versión sigue como estaba.</value></data>
+  <data name="UpdateUntrusted" xml:space="preserve"><value>No se pudo verificar la descarga, así que se eliminó.</value></data>
+  <data name="UpdateFolder" xml:space="preserve"><value>Nearclip no puede escribir en su carpeta. Muévelo a otra y vuelve a intentarlo.</value></data>
+  <data name="UpdateByHand" xml:space="preserve"><value>Descargarla a mano</value></data>
+  <data name="UpdateDone" xml:space="preserve"><value>Actualizado a la {0}</value></data>
+  <data name="UpdateAuto" xml:space="preserve"><value>Buscar actualizaciones una vez al día</value></data>
+  <data name="UpdateAutoInfo" xml:space="preserve"><value>Nearclip solo pregunta a GitHub por la última versión. Nunca instala nada por su cuenta.</value></data>
+  <data name="UpdateCheck" xml:space="preserve"><value>Buscar actualizaciones</value></data>
+  <data name="UpdateCurrent" xml:space="preserve"><value>Tienes la última versión</value></data>
+  <data name="UpdateUnknown" xml:space="preserve"><value>No se pudo comprobar si hay actualizaciones. Vuelve a intentarlo más tarde.</value></data>
+  <data name="PageGeneralInfo" xml:space="preserve"><value>Abrir al iniciar sesión, colores, idioma y actualizaciones.</value></data>
 </root>
