@@ -32,6 +32,8 @@ final class PasteQueueController {
     @ObservationIgnored private var asked: PastePromise? { didSet { look(often: asked != nil) } }
     @ObservationIgnored private var last: PastePromise?
     @ObservationIgnored private var looking: Timer?
+    /// The apps that were in front when somebody asked: since when they run, if they are browsers.
+    @ObservationIgnored private var fronts: [pid_t: Date?] = [:]
     /// When Nearclip pressed ⌘V itself.
     @ObservationIgnored private var ownPaste = -Double.infinity
     @ObservationIgnored private var closing: DispatchWorkItem?
@@ -102,6 +104,7 @@ final class PasteQueueController {
         (closing, idle, expiry) = (nil, nil, nil)
         (promise, asked, last, offered, earlier) = (nil, nil, nil, nil, nil)
         (isRead, needsSkip, firstPieces) = (false, false, nil)
+        fronts = [:]
         spoken = ""
         onEnd?()
     }
@@ -238,11 +241,19 @@ final class PasteQueueController {
 
     private func requested(_ format: String, of promise: ClipboardPromise) {
         let now = ProcessInfo.processInfo.systemUptime, signal = PasteSignal.now
-        log("was asked for \(format)\(promise === self.promise ? "" : " of an earlier item"), \(signal.words)")
+        let front = NSWorkspace.shared.frontmostApplication.map(kind) ?? .other
+        log("was asked for \(format)\(promise === self.promise ? "" : " of an earlier item") by \(front), \(signal.words)")
         guard isOpen, promise === self.promise else { return }
-        asked?.requested(format, signal, isPaste: now - ownPaste < 1, at: now)
+        asked?.requested(format, signal, isPaste: now - ownPaste < 1, by: front, at: now)
         // The card shows it right away.
         if asked?.outcome == .pasted, countPaste() { changed() }
+    }
+
+    private func kind(of app: NSRunningApplication) -> PastePromise.Front {
+        let id = app.processIdentifier, known = fronts[id] ?? (app.isBrowser ? app.started ?? .distantPast : nil)
+        fronts[id] = .some(known)
+        // A browser has a lot to do in its first minute, and what it does for the first time takes longer.
+        return known.map { .browser(isNew: $0.timeIntervalSinceNow > -60) } ?? .other
     }
 
     /// Looks at the keyboard and the mouse 100 times a second while an item is there: whether ⌘ and V are down, and how long ago the
@@ -377,6 +388,7 @@ extension PasteSignal {
                            pasteKeyDown: MacSystem.isAccessibilityTrusted ? CGEventSource.keyState(.combinedSessionState, key: MacSystem.pasteKey) : nil,
                            keysHidden: IsSecureEventInputEnabled(), sinceKey: since(.keyDown), sinceKeyUp: since(.keyUp), sinceModifier: since(.flagsChanged),
                            sinceClick: since(.leftMouseUp), sinceOtherClick: min(since(.rightMouseUp), since(.otherMouseUp)),
+                           sinceButtonDown: min(since(.leftMouseDown), since(.rightMouseDown), since(.otherMouseDown)),
                            keyPresses: keyPresses, modifierChanges: count(.flagsChanged))
     }
 
@@ -384,6 +396,26 @@ extension PasteSignal {
     var words: String {
         func ms(_ since: TimeInterval) -> Int { Int(min(since, 99) * 1000) }
         return "⌘ \(commandDown ? "down" : "up"), V \(pasteKeyDown.map { $0 ? "down" : "up" } ?? "unknown"), key \(keyPresses) \(ms(sinceKey)) ms ago, up \(ms(sinceKeyUp)), modifier \(modifierChanges) \(ms(sinceModifier))\(keysHidden ? ", keys hidden" : "")"
+    }
+}
+
+extension NSRunningApplication {
+    /// It shows web pages: it opens links, or there is a Chrome in it, as in everything made with Electron.
+    var isBrowser: Bool {
+        guard let app = bundleURL?.standardizedFileURL else { return false }
+        if NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!).contains(where: { $0.standardizedFileURL == app }) { return true }
+        // "Electron Framework.framework", "Google Chrome Framework.framework" and so on. Those of other apps have no space in their names.
+        let frameworks = try? FileManager.default.contentsOfDirectory(atPath: app.appending(path: "Contents/Frameworks").path)
+        return frameworks?.contains { $0.hasSuffix(" Framework.framework") } == true
+    }
+
+    /// Since when it runs.
+    var started: Date? {
+        if let launchDate { return launchDate }
+        // The system only knows that of apps that it has started itself.
+        var process = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, processIdentifier]
+        guard sysctl(&name, UInt32(name.count), &process, &size, nil, 0) == 0, size > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(process.kp_proc.p_starttime.tv_sec))
     }
 }
 

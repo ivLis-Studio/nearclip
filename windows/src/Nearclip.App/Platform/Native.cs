@@ -101,6 +101,15 @@ internal static partial class Native
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct GUITHREADINFO
+    {
+        public int cbSize;
+        public uint flags;
+        public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
+        public RECT rcCaret;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct MONITORINFO
     {
         public int cbSize;
@@ -254,6 +263,7 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern IntPtr GetOpenClipboardWindow();
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string lpString);
@@ -369,6 +379,7 @@ internal static partial class Native
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern bool QueryFullProcessImageName(IntPtr hProcess, uint flags, [Out] char[] exeName, ref uint size);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] public static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
     [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
     [DllImport("advapi32.dll")] public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
     [DllImport("advapi32.dll")] public static extern bool GetTokenInformation(IntPtr token, int kind, IntPtr info, int size, out int needed);
@@ -444,6 +455,23 @@ internal static partial class Native
     {
         GetWindowThreadProcessId(hWnd, out var process);
         return process;
+    }
+
+    /// <summary>How many milliseconds ago the program of a window was started, if Windows says so.</summary>
+    public static long? AgeOf(IntPtr hWnd)
+    {
+        var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, ProcessOf(hWnd));
+        if (process == IntPtr.Zero) return null;
+        try { return GetProcessTimes(process, out var created, out _, out _, out _) ? (DateTime.UtcNow.ToFileTimeUtc() - created) / TimeSpan.TicksPerMillisecond : null; }
+        finally { CloseHandle(process); }
+    }
+
+    /// <summary>Whether a window shows web pages: one of Chrome, Edge, Firefox or a program made with Electron, or one with a page in it that has the focus (WebView2).</summary>
+    public static bool IsBrowser(IntPtr hWnd)
+    {
+        static bool ShowsPages(IntPtr window) => ClassOf(window) is var name && (name.StartsWith("Chrome_", StringComparison.Ordinal) || name == "MozillaWindowClass");
+        var info = new GUITHREADINFO { cbSize = Marshal.SizeOf<GUITHREADINFO>() };
+        return ShowsPages(hWnd) || (GetGUIThreadInfo(GetWindowThreadProcessId(hWnd, out _), ref info) && ShowsPages(info.hwndFocus));
     }
 
     public static string ClassOf(IntPtr hWnd)

@@ -153,6 +153,19 @@ public sealed class PasteQueueTests
         queue.Asked(desk.Gesture, all: true, desk.Now);
         Assert.Equal((false, true), (queue.IsThrough(desk.Gesture, desk.After(79).Now), queue.IsThrough(desk.Gesture, desk.After(1).Now)));
 
+        // A browser that was slow to ask is slow with the page, too. So is one that has only just been started, however quickly it asks, and also with the mouse. Other apps have what
+        // they want once they have asked.
+        foreach (var (isBrowser, isNew, isClick, asks, stays) in new[]
+        {
+            (true, false, false, 101, 1500), (true, false, false, 100, 500), (true, true, false, 10, 1500), (true, true, true, 10, 1500), (false, true, false, 101, 500),
+        })
+        {
+            desk = new Desk("a", "b").After(500);
+            (desk.Gesture.IsBrowser, desk.Gesture.IsNew) = (isBrowser, isNew);
+            Assert.True(desk.Queue.Asked((isClick ? desk.Click() : desk.Press()).Gesture, all: true, desk.After(asks).Now));
+            Assert.Equal((false, true), (desk.Queue.IsThrough(desk.Gesture, desk.After(stays - 1).Now), desk.Queue.IsThrough(desk.Gesture, desk.After(1).Now)));
+        }
+
         // The last item stays just as long. The clipboard does not get back what it held before that.
         desk = new Desk("a").After(500).Press();
         Assert.True(desk.Queue.Asked(desk.Gesture, all: true, desk.Now));
@@ -170,6 +183,7 @@ public sealed class PasteQueueTests
             for (var offset = 0; offset < every; offset++)
             {
                 var desk = new Desk("1", "2", "3", "4");
+                desk.Gesture.IsBrowser = true;
                 var (start, asked) = (desk.Now, 0);
                 HashSet<char> down = [], pressed = [];
                 var got = pastes.Select(_ => "").ToArray();
@@ -208,8 +222,8 @@ public sealed class PasteQueueTests
     }
 
     /// <summary>The modifier goes down this long before the key, and both are let go like people do.</summary>
-    static (int, char, bool)[] Chord(int at, int lead, char modifier = 'C', char key = 'V') =>
-        [(at - lead, modifier, true), (at, key, true), (at + 80, key, false), (at + 110, modifier, false)];
+    static (int, char, bool)[] Chord(int at, int lead, char modifier = 'C', char key = 'V', int release = 110) =>
+        [(at - lead, modifier, true), (at, key, true), (at + 80, key, false), (at + release, modifier, false)];
 
     static (int, char, bool)[] Tap(int at, char key) => [(at, key, true), (at + 60, key, false)];
 
@@ -227,6 +241,9 @@ public sealed class PasteQueueTests
         Assert.Equal("11 22", Reads([.. Tap(1000, 'M'), .. Tap(1300, 'M'), .. Tap(1600, 'M'), .. Tap(1900, 'M')], [1300, 1900], first: 100, later: 40));
         // The first paste in a browser that has just started, on a slow PC: Ctrl is up when it asks, and the page follows 0.3 s later.
         Assert.Equal("11 22 33", Reads([.. Chord(1000, 60), .. Chord(1700, 60), .. Chord(2400, 60)], [1000, 1700, 2400], first: 260, later: 300));
+        // Slower still: 0.6 s. Nobody goes on with Ctrl before the text is there, but some have not let go of it yet.
+        foreach (var release in new[] { 110, 700 })
+            Assert.Equal("11 22 33", Reads([.. new[] { 1000, 2100, 3200 }.SelectMany(at => Chord(at, 60, release: release))], [1000, 2100, 3200], first: 205, later: 600));
         // After Ctrl+V a capital letter does not need the next item.
         Assert.Equal("11 22", Reads([.. Chord(1000, 60), .. Tap(1250, 'S'), .. Chord(1700, 60)], [1000, 1700], first: 100, later: 300));
     }

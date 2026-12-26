@@ -753,7 +753,7 @@ while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
 
 class Form(Program):
     """A page in Edge with three fields and one for longer texts, which tells what is in them. One has the focus, also after a click anywhere.
-    reads: it looks at what is pasted itself, before the browser puts it into the field, as many pages do."""
+    reads: it looks at what is pasted itself, before the browser puts it into the field, as many pages do. busy: it takes its time, before that and with it."""
 
     PAGE = """<!doctype html><meta charset=utf-8><title>Nearclip form</title>
 <style>body{font:22px sans-serif;margin:40px} input,textarea{display:block;width:80%;margin:12px 0 28px;padding:8px;font-size:22px}</style>
@@ -764,12 +764,17 @@ const pasted = [], tell = () => fetch("/", {method: "POST", body: JSON.stringify
 onmousedown = e => { e.preventDefault(); FIRST.focus(); };
 oninput = tell;
 if (READS) addEventListener("paste", e => { pasted.push(e.clipboardData.getData("text/plain")); tell(); });
+const work = ms => { for (const end = Date.now() + ms; Date.now() < end;); };
+if (BUSY) {
+  addEventListener("keydown", e => { if (e.ctrlKey && e.key == "v") work(200); });
+  addEventListener("paste", () => work(700));
+}
 FIRST.focus();
 tell();
 </script>"""
 
-    def __init__(self, first="a", reads=False, settled=True):
-        self.first, self.reads, self.settled = first, reads, settled
+    def __init__(self, first="a", reads=False, settled=True, busy=False):
+        self.first, self.reads, self.settled, self.busy = first, reads, settled, busy
 
     def __enter__(self):
         self.state = None
@@ -783,7 +788,7 @@ tell();
                 self.send_response(200)
                 self.send_header("content-type", "text/html")
                 self.end_headers()
-                self.wfile.write(form.PAGE.replace("FIRST", form.first).replace("READS", str(form.reads).lower()).encode())
+                self.wfile.write(form.PAGE.replace("FIRST", form.first).replace("READS", str(form.reads).lower()).replace("BUSY", str(form.busy).lower()).encode())
 
             def do_POST(self):
                 state = json.loads(self.rfile.read(int(self.headers["content-length"])))

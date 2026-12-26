@@ -234,9 +234,9 @@ final class PasteQueueTests: XCTestCase {
     // MARK: Noticing a paste
 
     private func signal(command: Bool = false, v: Bool? = nil, hidden: Bool = false, key: TimeInterval = 100, up: TimeInterval = 100, modifier: TimeInterval = 100,
-                        keys: Int = 0, changes: Int = 0, click: TimeInterval = 100) -> PasteSignal {
+                        keys: Int = 0, changes: Int = 0, click: TimeInterval = 100, button: TimeInterval = 100) -> PasteSignal {
         PasteSignal(commandDown: command, pasteKeyDown: v, keysHidden: hidden, sinceKey: key, sinceKeyUp: up, sinceModifier: modifier, sinceClick: click,
-                    keyPresses: keys, modifierChanges: changes)
+                    sinceButtonDown: button, keyPresses: keys, modifierChanges: changes)
     }
 
     /// Whether an app that asks for an item that has been there for `age` seconds pastes it.
@@ -466,6 +466,33 @@ final class PasteQueueTests: XCTestCase {
         // And a click may open the menu with Paste.
         XCTAssertTrue(pasted(then: (signal(key: 0.2, click: 0.01), 15.19)).isThrough(at: 15.19))
         XCTAssertFalse(pasted(then: (signal(key: 0.2, click: 0.3), 15.19)).isThrough(at: 15.4))
+        // A button that pastes does so as soon as the one of the mouse is up again, so that counts from when it goes down.
+        XCTAssertTrue(pasted(then: (signal(key: 0.2, button: 0.01), 15.19)).isThrough(at: 15.19))
+        // A browser that was slow to ask is slow with the page, too, until ⌘ is down again. That it still is down says nothing then.
+        for isHeld in [false, true] {
+            var slow = PastePromise(formats: ["text"], at: 10)
+            slow.requested("text", signal(command: isHeld, key: 0.2, up: 0.12, modifier: isHeld ? 0.3 : 0.1), by: .browser(isNew: false), at: 15)
+            XCTAssertEqual(slow.outcome, .pasted)
+            slow.look(signal(command: isHeld, key: 1, up: 0.92, modifier: isHeld ? 1.1 : 0.9), at: 15.8)
+            XCTAssertFalse(slow.isThrough(at: 16.49))
+            XCTAssertTrue(slow.isThrough(at: 16.51))
+            slow.look(signal(key: 1.1, up: 1.02, modifier: 0.05), at: 15.9)
+            slow.look(signal(command: true, key: 1.2, up: 1.12, modifier: 0.01), at: 16)
+            XCTAssertTrue(slow.isThrough(at: 16))
+        }
+        // So is one that has only just been started, however quickly it asks, and also with the mouse.
+        for paste in [signal(command: true, key: 0.01), signal(click: 0.1)] {
+            var new = PastePromise(formats: ["text"], at: 10)
+            new.requested("text", paste, by: .browser(isNew: true), at: 15)
+            XCTAssertEqual(new.outcome, .pasted)
+            XCTAssertFalse(new.isThrough(at: 16.49))
+            XCTAssertTrue(new.isThrough(at: 16.51))
+        }
+        // Other apps do not read the item again, however late they ask for it. Then ⌘ held down counts like always.
+        var other = PastePromise(formats: ["text"], at: 10)
+        other.requested("text", signal(command: true, key: 0.2, up: 0.12, modifier: 0.3), at: 15)
+        other.look(signal(command: true, key: 0.33, up: 0.25, modifier: 0.43), at: 15.13)
+        XCTAssertTrue(other.isThrough(at: 15.13))
         // An app that wants more formats is not through before its last request.
         var some = pasted(["text", "html", "rtf"], then: (signal(key: 0.11, modifier: 0.05), 15.1))
         some.requested("html", signal(key: 0.41, modifier: 0.35), at: 15.4)
@@ -542,7 +569,7 @@ final class PasteQueueTests: XCTestCase {
                 }
                 for (n, paste) in pastes.enumerated() where ms == paste + first || ms == paste + first + later {
                     got[n].append(item)
-                    if !promise.isAsked { promise.requested("text", signal, at: now) }
+                    if !promise.isAsked { promise.requested("text", signal, by: .browser(isNew: false), at: now) }
                 }
             }
             return got
@@ -552,8 +579,8 @@ final class PasteQueueTests: XCTestCase {
     }
 
     /// ⌘ this long before V, both let go like people do.
-    private func paste(at v: Int, lead: Int) -> [(at: Int, Input)] {
-        [(v - lead, .command(true)), (v, .v(true)), (v + 80, .v(false)), (v + 110, .command(false))]
+    private func paste(at v: Int, lead: Int, release: Int = 110) -> [(at: Int, Input)] {
+        [(v - lead, .command(true)), (v, .v(true)), (v + 80, .v(false)), (v + release, .command(false))]
     }
 
     private func tab(at ms: Int) -> [(at: Int, Input)] { [(ms, .tab(true)), (ms + 60, .tab(false))] }
@@ -574,6 +601,11 @@ final class PasteQueueTests: XCTestCase {
         // The first paste in a Chrome that has just started, on a slow Mac: ⌘ is up and Tab pressed when it asks, and the page follows 300 ms later.
         let slow = paste(at: 1000, lead: 60) + tab(at: 1200) + paste(at: 1700, lead: 60) + tab(at: 1900) + paste(at: 2400, lead: 60)
         XCTAssertEqual(items(slow, pastes: [1000, 1700, 2400], first: 260, later: 300), all)
+        // Slower still: 600 ms. Nobody goes on with ⌘ before the text is there, but some have not let go of it yet.
+        for release in [110, 700] {
+            let slower = [1000, 2100, 3200].flatMap { paste(at: $0, lead: 60, release: release) }
+            XCTAssertEqual(items(slower, pastes: [1000, 2100, 3200], first: 205, later: 600), all)
+        }
     }
 
     func testOnePasteMayAskForSeveralFormats() {

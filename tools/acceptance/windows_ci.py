@@ -5,7 +5,7 @@ clipboard, and real peers on 127.0.0.1. UI Automation finds the controls; every 
   pip install comtypes pillow
   python tools/acceptance/windows_ci.py [--app Nearclip.exe] [--cli Nearclip.Cli.exe] [--shots DIR] [--only prompts,toasts]
 """
-import argparse, base64, ctypes, io, json, os, platform, re, shlex, shutil, socket, subprocess, sys, tempfile, time, traceback, uuid
+import argparse, base64, ctypes, io, json, os, platform, re, shlex, shutil, subprocess, sys, tempfile, time, traceback, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.acceptance import windows_desktop as desktop
 from tools.acceptance.windows_desktop import keys, wait
-from tools.interop.run import Peer, history_ids, is_clip, local_uri, pair_qr, query
+from tools.interop.run import Peer, free_port, history_ids, is_clip, local_uri, pair_qr, query
 
 APP = ROOT / "windows/src/Nearclip.App/bin/x64/Debug/net10.0-windows10.0.22621.0/win-x64/Nearclip.exe"
 CLI = ROOT / "windows/src/Nearclip.Cli/bin/Release/net10.0/Nearclip.Cli.exe"
@@ -58,12 +58,6 @@ def deletions(peer, *texts):
     """Says which of these texts have been deleted on a peer from now on. A code that an earlier step left there goes by itself after three minutes."""
     ids = {c["id"]: c["text"] for c in history_ids(peer) if c.get("text") in texts}
     return lambda: sorted(ids[e["id"]] for e in peer.events[peer.cursor:] if e.get("ev") == "deleted" and e["id"] in ids)
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class App:
@@ -1223,6 +1217,23 @@ def fresh(run):
             if form.fields[:3] != list(PERSON) or reads and form.pasted != list(PERSON):
                 wrong.append(form.state)
     assert not wrong, f"not everything arrived: {wrong}"
+
+
+def busy(run):
+    """A page that takes its time: the browser is late to ask for the text, and puts it into the field another 0.7 s later. Until then the next item must not be there. The one who
+    pastes waits for each text."""
+    run.begin()
+    card = collect(run, PERSON)
+    with desktop.Timeline() as timeline, desktop.Form(reads=True, busy=True) as form:
+        for n in range(3):
+            keys(*["tab"][:n], "ctrl+v")
+            try:
+                wait(f"text in field {n + 1}", lambda: all(form.fields[:n + 1]), 5)
+            except AssertionError:
+                break
+        print(f"  {form.fields[:3]} {form.pasted}\n   ", timeline, flush=True)
+        assert form.fields[:3] == form.pasted == list(PERSON), f"not everything arrived: {form.state}"
+        wait("end of the card", lambda: not card.visible)
 
 
 def rapid(run):
@@ -3645,7 +3656,7 @@ def main():
         step("windows", windows)
         step("flashes", flashes)
         step("pairing", pairing)
-        for function in (toasts, pasting, filling, many, fresh, rapid, interrupted, administrator, arranging, steering, shortcuts, history, selecting, keyboard,
+        for function in (toasts, pasting, filling, many, fresh, busy, rapid, interrupted, administrator, arranging, steering, shortcuts, history, selecting, keyboard,
                          viewing, filtering, folders, undoing, ending, scrolling, titles, keywords, previews, choosing, codes, calendar, pausing, settings, expiring,
                          rules, receiving, backups, sharing, checking, snippets, searching, capturing, locked, along_the_bottom, meaning, around, staying, splitting,
                          entering, sorting, taking_back, whole_history, through, largest_text):

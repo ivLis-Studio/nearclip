@@ -35,6 +35,9 @@ public sealed class PasteQueue
     /// is read, and a browser reads it again for the page, up to 0.3 s later on a slow PC. It would get the next item then, or nothing
     /// while that is being put there.</summary>
     const int PastedMs = 500;
+    /// <summary>A browser that has only just been started, or needs longer than this until it asks, which takes others 20 ms, is slow with the page, too: that has come 0.6 s after the first
+    /// request. When the clipboard changes in between, Chrome and Edge paste nothing at all.</summary>
+    const int SlowMs = 100, SlowPastedMs = 1500;
     /// <summary>When the user is about to paste again, the next item is needed. An app still has this long.</summary>
     const int LeastMs = 120;
     /// <summary>With an app that reads every change nobody says when the app in front takes the item. It has this long after the paste keys.</summary>
@@ -42,7 +45,7 @@ public sealed class PasteQueue
     /// <summary>After a request that was no paste: every format was taken, or only some.</summary>
     const int AllTakenMs = 80, SomeTakenMs = 200;
     /// <summary>What is put on the clipboard this soon after a paste follows it directly.</summary>
-    const long FollowsMs = 600;
+    const long FollowsMs = PastedMs + 100, SlowFollowsMs = SlowPastedMs + 100;
     /// <summary>A click may have been a paste when no paste keys follow it within this time.</summary>
     const long ClickMs = 1500;
     /// <summary>An app that reads every change asks within this time.</summary>
@@ -65,6 +68,8 @@ public sealed class PasteQueue
     long _askedAt, _lastAskedAt, _takenAt = long.MinValue / 2;
     /// <summary>The app is still at it. And it was pasted: the list has gone on, but the item stays there until the app is through.</summary>
     bool _busy, _pasted;
+    /// <summary>And that in a slow browser (<see cref="SlowMs"/>).</summary>
+    bool _isSlow;
     long _lastUsed, _pressedAt = long.MinValue / 2, _clickedAt = long.MinValue / 2;
     int _reads;
     /// <summary>The app in front hides the keys (<see cref="PasteGesture.IsHidden"/>).</summary>
@@ -209,8 +214,8 @@ public sealed class PasteQueue
         (_there, _wanted) = (_wanted, null);
         _putAt = now;
         // The paste keys that made room for this item can be down already.
-        _keysFrom = now - _takenAt <= FollowsMs ? _takenAt : now;
-        _asked = _busy = _pasted = false;
+        _keysFrom = now - _takenAt <= (_isSlow ? SlowFollowsMs : FollowsMs) ? _takenAt : now;
+        _asked = _busy = _pasted = _isSlow = false;
     }
 
     /// <summary>An app asks for a format of the item on the clipboard.</summary>
@@ -221,7 +226,8 @@ public sealed class PasteQueue
         if (_there is null) return false;
         // A slow app asks late. What reads every change was there before it, or is known already.
         var isPaste = _pasted || gesture.IsPaste(_keysFrom, _putAt, now) || (!_asked && _reads == 0 && gesture.IsLatePaste(_putAt, now));
-        if (!_asked) _askedAt = now;
+        var isFirst = !_asked;
+        if (isFirst) _askedAt = now;
         (_asked, _busy, _all, _lastAskedAt) = (true, true, all, now);
         if (HasReader || !isPaste)
         {
@@ -231,6 +237,7 @@ public sealed class PasteQueue
         }
         // One paste can ask for several formats.
         if (_pasted || Next != _there) return false;
+        _isSlow = gesture.IsBrowser && (gesture.IsNew || (isFirst && gesture.KeysAt > _keysFrom && now - gesture.KeysAt > SlowMs));
         Pasted(now);
         return true;
     }
@@ -262,7 +269,7 @@ public sealed class PasteQueue
         if (!_pasted) return now - _lastAskedAt >= (_all ? AllTakenMs : SomeTakenMs);
         // Requests say nothing about the app in front when another one reads everything. The keys do.
         var (since, least) = HasReader ? (_pressedAt, LeastKeysMs) : (_lastAskedAt, LeastMs);
-        return now - since >= (gesture.IsComing(since, now) ? least : PastedMs);
+        return now - since >= (gesture.IsComing(since, now, _isSlow) ? least : _isSlow ? SlowPastedMs : PastedMs);
     }
 
     /// <summary>The app is through. After a paste the next item takes its place. Anything else was an app that looks at every change: the item
@@ -451,6 +458,12 @@ public sealed class PasteGesture
     /// there, and only says when the user did something last (<see cref="Acted"/>).</summary>
     public bool IsHidden { get; set; }
 
+    /// <summary>The app in front shows web pages. It asks in one process and pastes in another, which reads the item again. Others are through once they have asked.</summary>
+    public bool IsBrowser { get; set; }
+
+    /// <summary>The app in front has only just been started.</summary>
+    public bool IsNew { get; set; }
+
     /// <summary>When the user did something last: pressed a key or let go of it, clicked or moved the mouse. Windows does not say what it was.</summary>
     public long InputAt { get; set; } = long.MinValue / 2;
 
@@ -500,6 +513,7 @@ public sealed class PasteGesture
     /// <summary>Whether the user is about to paste again: Ctrl is down again a moment before V, or still down although V is up, or there was
     /// a click, which may open the menu with Paste. Or the keys were down already. Where they are hidden the next paste can come at any time.</summary>
     /// <param name="since">When the last paste was.</param>
-    public bool IsComing(long since, long now) =>
-        IsHidden || KeysAt > since || _click.Since > since || (_aloneSince is { } alone && (!_isHeld || now - alone >= HeldMs));
+    /// <param name="isSlow">The browser is slow with that. Ctrl can still be down because the text is not there yet.</param>
+    public bool IsComing(long since, long now, bool isSlow = false) =>
+        IsHidden || KeysAt > since || _click.Since > since || (_aloneSince is { } alone && (!_isHeld || (!isSlow && now - alone >= HeldMs)));
 }

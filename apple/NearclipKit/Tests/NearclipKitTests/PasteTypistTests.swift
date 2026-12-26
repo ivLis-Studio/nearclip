@@ -19,14 +19,16 @@ final class PasteTypistTests: XCTestCase {
 
     /// How many of the six pastes of a form got the wrong item. All times are in ms.
     private func wrongPastes(form seed: UInt64, tellsV: Bool) -> Int {
-        var r = Random(state: seed &* 7919 &+ 17), events: [Event] = [], pastes: [(v: Double, late: Double)] = [], t = 1000.0
+        var r = Random(state: seed &* 7919 &+ 17), events: [Event] = [], pastes: [(v: Double, late: Double, page: Double)] = [], t = 1000.0
         for _ in 0..<6 {
             t += r.between(5, 500)
             let v = t + r.between(20, 150), up = v + r.between(20, 130), command = max(v + 8, up + r.between(-10, 90))
             // How long the app needs until it asks for the item.
             let late = r.chance(0.1) ? r.between(60, 280) : r.between(1, 40)
+            // An app like Chrome reads the item again a little later. One that was slow to ask may need much longer, and then the typist waits for the text.
+            let isSlow = late > 110 && r.chance(0.5), page = isSlow ? r.between(200, 1100) : r.between(3, 60)
             events += [(t, .command, true), (v, .v, true), (up, .v, false), (command, .command, false)]
-            pastes.append((v, late))
+            pastes.append((v, late, page))
             t = max(up, command)
             if r.chance(0.6) {
                 let tab = t + r.between(10, 250), off = tab + r.between(15, 90)
@@ -39,7 +41,7 @@ final class PasteTypistTests: XCTestCase {
                 t = end
             }
             // The next item takes 0.12 s from the last request.
-            t = max(t, v + late + 170)
+            t = max(t, v + late + (isSlow ? page : 170))
         }
         events.sort { $0.at < $1.at }
 
@@ -59,7 +61,6 @@ final class PasteTypistTests: XCTestCase {
         }
 
         var item = 0, promise = PastePromise(formats: ["text"], at: clock / 1000), next = clock, pasted = 0, wrong = Set<Int>()
-        // An app like Chrome reads the item again a little later.
         var again: [(at: Double, paste: Int, item: Int)] = []
         while pasted < pastes.count || !again.isEmpty || clock < t + 700 {
             let request = pasted < pastes.count ? pastes[pasted].v + pastes[pasted].late : .infinity
@@ -67,8 +68,8 @@ final class PasteTypistTests: XCTestCase {
                 clock = max(clock, request)
                 let now = clock / 1000
                 if item != pasted { wrong.insert(pasted) }
-                again.append((clock + r.between(3, 60), pasted, item))
-                if !promise.isAsked { promise.requested("text", read(), at: now) }
+                again.append((clock + pastes[pasted].page, pasted, item))
+                if !promise.isAsked { promise.requested("text", read(), by: .browser(isNew: false), at: now) }
                 pasted += 1
                 continue
             }

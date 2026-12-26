@@ -389,13 +389,17 @@ if (reads) document.addEventListener("paste", async e => {
   if (file) { const picture = await createImageBitmap(file); pasted[place] = picture.width + "×" + picture.height; }
   tell();
 });
+const work = ms => { for (const end = Date.now() + ms; Date.now() < end;); };
+// Chrome looks at the clipboard once the page has seen the key, and tells the page to paste when that is through with other things.
+if (BUSY) addEventListener("keydown", e => { if (e.metaKey && e.key == "v") { setTimeout(() => work(700)); work(200); } });
 tell();
 </script>"""
     BUNDLES = {"Google Chrome": "com.google.Chrome", "Safari": "com.apple.Safari"}
 
-    def __init__(self, browser, values=(), first="a", reads=True, secret=False):
-        """reads: it looks at what is pasted itself, before the browser puts it into the field, as many pages do. secret: its second field is one for a password."""
-        self.browser, self.values, self.first, self.reads, self.secret, self.state = browser, values, first, reads, secret, None
+    def __init__(self, browser, values=(), first="a", reads=True, secret=False, busy=False):
+        """reads: it looks at what is pasted itself, before the browser puts it into the field, as many pages do. secret: its second field is one for a password.
+        busy: it always has something else to do first when something is pasted."""
+        self.browser, self.values, self.first, self.reads, self.secret, self.busy, self.state = browser, values, first, reads, secret, busy, None
         self.bundle = self.BUNDLES[browser]
 
     def __enter__(self):
@@ -409,7 +413,7 @@ tell();
                 self.send_response(200)
                 self.send_header("content-type", "text/html")
                 self.end_headers()
-                self.wfile.write(page.HTML.replace("VALUES", json.dumps(page.values)).replace("KIND", "type=password" if page.secret else "").encode())
+                self.wfile.write(page.HTML.replace("VALUES", json.dumps(page.values)).replace("KIND", "type=password" if page.secret else "").replace("BUSY", str(page.busy).lower()).encode())
 
             def do_POST(self):
                 state = json.loads(self.rfile.read(int(self.headers["content-length"])))
@@ -455,6 +459,13 @@ tell();
 
     fields = property(lambda self: self.state["fields"])
     pasted = property(lambda self: self.state["pasted"])
+
+    def filled(self, count):
+        """Whether there is a text in each of the first fields. A person looks at that before going on."""
+        try:
+            return wait(f"text in field {count}", lambda: all(self.fields[:count]), 5)
+        except AssertionError:
+            return False
 
     def has(self, app, wanted, found):
         """Whether everything arrived. If not, it prints what happened in the page and what Nearclip was asked for, by the clock. Otherwise how much time there was
@@ -1035,6 +1046,7 @@ def pasting(run):
                 for n in range(3):
                     keys("cmd+v")
                     app.expect(name=app.text("%@ of %@ pasted", n + 1, 3))
+                    form.filled(n + 1)
                     keys("tab")
             app.saying("All pasted", timeout=4)
             app.shot("queue-done", card)
@@ -1117,6 +1129,28 @@ def fresh(run, trusted):
                 print(f"  {browser} came to the first ⌘V after {first:.0f} ms, when the second one was pressed already: once more", flush=True)
             if not arrived:
                 wrong.append(f"{browser}{', which reads' if reads else ''}")
+    assert not wrong, f"not everything arrived in {wrong}"
+
+
+def busy(run, trusted):
+    """A page that is busy when ⌘V comes: the browser is late to ask for the text, and the page has it another 0.7 s later. Until then the next item must not be there. The one who
+    pastes waits for each text."""
+    app, wrong = run.begin(trusted=trusted), []
+    for browser in Page.BUNDLES:
+        card = app.collect(PERSON)
+        with Page(browser, busy=True) as form:
+            for n in range(3):
+                keys(*["tab"][:n], "cmd+v")
+                if not form.filled(n + 1):
+                    break
+            if not form.has(app, list(PERSON), form.fields[:3]):
+                wrong.append(browser)
+        try:
+            app.gone(card, 5)
+        except AssertionError:
+            # Not every paste has counted.
+            app.click("queue.end")
+            app.gone(card)
     assert not wrong, f"not everything arrived in {wrong}"
 
 
@@ -2921,6 +2955,7 @@ STEPS = {
     # Without the permission to control the computer, as in the edition of the App Store, the system does not say that V is down.
     "many": lambda run: many(run, True), "many-untrusted": lambda run: many(run, False),
     "fresh": lambda run: fresh(run, True), "fresh-untrusted": lambda run: fresh(run, False),
+    "busy": lambda run: busy(run, True), "busy-untrusted": lambda run: busy(run, False),
     "rapid": lambda run: rapid(run, True), "rapid-untrusted": lambda run: rapid(run, False),
     "clicking": clicking, "arranging": arranging, "pictures": pictures, "interrupted": interrupted,
     "secret": lambda run: secret(run, True), "secret-untrusted": lambda run: secret(run, False),

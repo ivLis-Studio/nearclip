@@ -206,6 +206,8 @@ internal sealed class PasteInOrder : ICopyList
         Look();
         _gesture.InputAt = Now - Native.SinceInput();
         if (_gesture.IsHidden) _gesture.Acted(_gesture.InputAt, inFront: Native.ProcessOf(Native.GetOpenClipboardWindow()) == Native.ProcessOf(_front));
+        // A browser has a lot to do in its first minute, and what it does for the first time takes longer.
+        (_gesture.IsBrowser, _gesture.IsNew) = (Native.IsBrowser(_front), Native.AgeOf(_front) < 60_000);
         // The app is waiting for the content. The card can show the paste a moment later.
         if (queue.Asked(_gesture, all, Now)) _ui.TryEnqueue(Update);
     }

@@ -566,6 +566,11 @@ at that moment, the paste keys were just pressed or the mouse was just clicked, 
   goes down again, when it stays down although the letter has been up for 60 ms, or when a mouse button is clicked, never before 120 ms after the last request, and after 500 ms in
   any case. The system reports a format only the first time it is read. Chrome and everything made with it read it again for the same paste, up to 0.3 s later, and would
   find the next item, or nothing at all.
+* Some browsers need more time than that: the page of a Chrome that was just starting came 0.6 s after the first request. When the clipboard changes while Chrome or Edge paste, they
+  paste nothing at all. So the item stays for 1.5 s in a browser that was started less than a minute ago, or that asked more than 0.1 s after the paste keys (others need 0.02 s; on a Mac
+  Chrome asks once its page has seen the key, so that shows a busy page as well). A click, or the modifier going down again, still brings the next item at once. That the modifier has
+  not come up yet says nothing then, because people wait for the text. Browsers are the programs that open links and everything made with Electron (macOS: `… Framework.framework` in
+  them; Windows: the window class `Chrome_…` or `MozillaWindowClass`, also of the control with the focus). Other programs are through once they have asked.
 * After a request that was no paste the item is promised again after 80 ms, or 200 ms when the app takes only some of the formats.
 * On a Mac a key is new when its time or the count of pressed keys says so. The times alone miss one now and then: the clock is read a moment before the keys, and a busy Mac takes a break in
   between. After a password field the count has caught up with what was typed there, so there only the time counts.

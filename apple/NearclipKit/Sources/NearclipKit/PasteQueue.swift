@@ -151,17 +151,17 @@ public struct PasteSignal: Equatable, Sendable {
     /// The app in front has the keyboard to itself, as every password field does: the times of the keys stand still.
     public var keysHidden: Bool
     /// Seconds since the last key was pressed and since one was let go, since a modifier key last went down or up, since the last
-    /// left click and since the last one with another button.
-    public var sinceKey, sinceKeyUp, sinceModifier, sinceClick, sinceOtherClick: TimeInterval
+    /// left click and since the last one with another button, which both end with the button up, and since any of them went down.
+    public var sinceKey, sinceKeyUp, sinceModifier, sinceClick, sinceOtherClick, sinceButtonDown: TimeInterval
     /// How often a key was pressed, and how often a modifier key has gone down or up, counted by the system.
     public var keyPresses, modifierChanges: Int
 
     public init(commandDown: Bool, pasteKeyDown: Bool? = nil, keysHidden: Bool = false, sinceKey: TimeInterval, sinceKeyUp: TimeInterval = .infinity,
-                sinceModifier: TimeInterval = .infinity, sinceClick: TimeInterval, sinceOtherClick: TimeInterval = .infinity, keyPresses: Int = 0,
-                modifierChanges: Int = 0) {
+                sinceModifier: TimeInterval = .infinity, sinceClick: TimeInterval, sinceOtherClick: TimeInterval = .infinity, sinceButtonDown: TimeInterval = .infinity,
+                keyPresses: Int = 0, modifierChanges: Int = 0) {
         self.commandDown = commandDown; self.pasteKeyDown = pasteKeyDown; self.keysHidden = keysHidden
         self.sinceKey = sinceKey; self.sinceKeyUp = sinceKeyUp; self.sinceModifier = sinceModifier
-        self.sinceClick = sinceClick; self.sinceOtherClick = sinceOtherClick
+        self.sinceClick = sinceClick; self.sinceOtherClick = sinceOtherClick; self.sinceButtonDown = sinceButtonDown
         self.keyPresses = keyPresses; self.modifierChanges = modifierChanges
     }
 
@@ -184,6 +184,10 @@ public struct PasteSignal: Equatable, Sendable {
 
 /// One item on the clipboard as a promise: collects who asks for its formats and says when they are through and what follows.
 public struct PastePromise {
+    /// The app in front when somebody asks. One like TextEdit is through with the item when it has asked for it. A browser, or an app made with one, asks
+    /// in one process and pastes in another, which reads the item again when its page gets to that.
+    public enum Front: Equatable, Sendable { case browser(isNew: Bool), other }
+
     public enum Outcome: Equatable, Sendable {
         /// It was pasted.
         case pasted
@@ -208,6 +212,8 @@ public struct PastePromise {
     private var releasedCommand = false
     private var needsNext = false
     private var isPasted = false
+    /// It was pasted in a browser that has only just been started or is busy: that one took more than 0.1 s from ⌘V until it asked, and others need 0.02 s.
+    private var isSlow = false
     private var quickRead = false
     /// How many promises in a row another app read right away, without a paste in between.
     private let reads: Int
@@ -223,7 +229,7 @@ public struct PastePromise {
         seen = previous?.seen
         // ⌘V pressed again right after a paste may be what made room for this item (look).
         let taken = previous.flatMap { $0.isPasted ? $0.asked : nil } ?? -.infinity
-        keysFrom = now - taken <= 0.6 ? taken : now
+        keysFrom = now - taken <= (previous?.isSlow == true ? 1.6 : 0.6) ? taken : now
     }
 
     /// The keyboard and the mouse now, many times a second. An app that is busy asks for the item when ⌘ is up again, or after the
@@ -240,16 +246,16 @@ public struct PastePromise {
         guard let asked else { return }
         if !signal.commandDown {
             releasedCommand = true
-        } else if releasedCommand || signal.sinceKey < now - asked || signal.sinceKeyUp < signal.sinceKey && signal.sinceKeyUp >= 0.06 {
+        } else if releasedCommand || signal.sinceKey < now - asked || !isSlow && signal.sinceKeyUp < signal.sinceKey && signal.sinceKeyUp >= 0.06 {
             needsNext = true
         }
-        if min(signal.sinceClick, signal.sinceOtherClick) < now - asked { needsNext = true }
+        if min(signal.sinceClick, signal.sinceOtherClick, signal.sinceButtonDown) < now - asked { needsNext = true }
     }
 
     /// An app asks for a format. Keys and clicks from before do not count: they belong to the copy or the paste that brought the
     /// item there. A right click opens a menu, for which some apps already look at the clipboard.
     /// `isPaste`: that is known already, because Nearclip pressed the keys itself or saw them.
-    public mutating func requested(_ format: String, _ signal: PasteSignal, isPaste: Bool = false, at now: TimeInterval) {
+    public mutating func requested(_ format: String, _ signal: PasteSignal, isPaste: Bool = false, by front: Front = .other, at now: TimeInterval) {
         look(signal, at: now)
         left.remove(format)
         let isFirst = asked == nil
@@ -257,6 +263,7 @@ public struct PastePromise {
         // Programs that read every change do so at once. What comes later, while the keys are hidden, is a paste.
         let isLate = signal.keysHidden && signal.pasteKeyDown == nil && now - since > 0.5
         if isPressed && now - pressed <= 0.5 || isPaste || isLate || isFirst && isSlowPaste(signal, at: now) || signal.sinceClick <= 1 && signal.sinceClick < now - since {
+            if isFirst, case .browser(let isNew) = front, isNew || isPressed && now - pressed > 0.1 { isSlow = true }
             isPasted = true
         } else {
             read(at: now)
@@ -288,11 +295,12 @@ public struct PastePromise {
 
     /// Whether the next item can take the place of this one. The system only tells of the first time a format is read, and Chrome
     /// reads it again for the page, up to 0.3 s later on a slow Mac. It would get the next item then, or nothing at all while that
-    /// is being put there. So this one stays until somebody needs the next one. Where nobody asks, all of it counts from ⌘V, and an
-    /// app may need 0.3 s until it looks at the clipboard at all.
+    /// is being put there. So this one stays until somebody needs the next one, and longer in a browser that is slow: the page of
+    /// a Chrome that was just starting came 0.6 s after the first request. Where nobody asks, all of it counts from ⌘V, and an app
+    /// may need 0.3 s until it looks at the clipboard at all.
     public func isThrough(at now: TimeInterval) -> Bool {
         guard let asked else { return false }
-        return now - asked >= (isPasted ? (!needsNext ? 0.5 : isRead ? 0.3 : 0.12) : (left.isEmpty ? 0.08 : 0.2))
+        return now - asked >= (isPasted ? (!needsNext ? (isSlow ? 1.5 : 0.5) : isRead ? 0.3 : 0.12) : (left.isEmpty ? 0.08 : 0.2))
     }
 
     public var outcome: Outcome { isPasted ? .pasted : (quickRead && reads >= 1 ? .unnoticed : .again) }
