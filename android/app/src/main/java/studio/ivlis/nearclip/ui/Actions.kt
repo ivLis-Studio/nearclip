@@ -1,5 +1,6 @@
 package studio.ivlis.nearclip.ui
 
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -29,6 +30,8 @@ object Actions {
             val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
             Intent(Intent.ACTION_SEND).setType(clip.mime ?: "image/png").putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // With this the permission to read it also goes to the share sheet, which shows the image.
+                .apply { clipData = ClipData.newRawUri(null, uri) }
         } else {
             Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, clip.text ?: "")
         }

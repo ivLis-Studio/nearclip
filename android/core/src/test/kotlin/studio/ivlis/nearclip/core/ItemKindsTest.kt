@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import studio.ivlis.nearclip.core.model.AutoFolder
 import studio.ivlis.nearclip.core.model.AutoFolderItem
+import studio.ivlis.nearclip.core.model.BankAccount
 import studio.ivlis.nearclip.core.model.ItemKind
 import studio.ivlis.nearclip.core.model.TextKinds
 import studio.ivlis.nearclip.core.model.newId
@@ -24,7 +25,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Every case in spec/kinds.json (PROTOCOL §16.4 to §16.6; spec/kinds.py is the reference), and texts that are meant to hurt. */
+/** Every case in spec/kinds.json (PROTOCOL §16.4 to §16.6 and §17.1; spec/kinds.py is the reference), and texts that are meant to hurt. */
 class ItemKindsTest {
     private val vectors = Wire.parseObject(File(System.getProperty("nearclip.kinds") ?: "../../spec/kinds.json").readText())
 
@@ -48,6 +49,13 @@ class ItemKindsTest {
 
     @Test
     fun pieces() = check("pieces", 21) { strings(TextKinds.pieces(it.str("in")!!)) }
+
+    @Test
+    fun accounts() = check("accounts", 40) { case ->
+        JsonArray(BankAccount.find(case.str("in")!!).map {
+            JsonObject(mapOf("bank" to it.bank, "number" to it.number, "toss" to it.tossLink, "kakaopay" to it.kakaoPayLink).mapValues { (_, value) -> JsonPrimitive(value) })
+        })
+    }
 
     @Test
     fun cleanRules() {
@@ -88,6 +96,7 @@ class ItemKindsTest {
             val started = System.nanoTime()
             TextKinds.pieces(text)
             TextKinds.of(text)
+            BankAccount.find(text)
             assertTrue((System.nanoTime() - started) / 1_000_000 < 2_000, "${text.take(8)} took ${(System.nanoTime() - started) / 1_000_000} ms")
         }
         val started = System.nanoTime()

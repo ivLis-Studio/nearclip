@@ -708,4 +708,5 @@
     <string name="network_allow_info">Android asks for it since version 17. Without it, Nearclip can’t reach your devices on the same Wi-Fi.</string>
     <string name="network_notification">Tap to allow the local network</string>
     <string name="check_local_network">Nearclip isn’t allowed to use the local network</string>
+    <string name="menu_more">More</string>
 </resources>

@@ -621,6 +621,8 @@ class NearbyEngineTest : EngineTest() {
         val bridge = b.bridge()
         a.engine.noteNearby(b.id)
         areOn(PeerRoute.NEARBY, a, b)
+        // The one that called has nothing more to say by itself, or it would hear of the end with that.
+        settle(a, b)
         a.mark()
         bridge.left(a.id)
         b.await<EngineEvent.PeerDown>("over for the one that was called") { it is EngineEvent.PeerDown && it.id == a.id }

@@ -2107,7 +2107,11 @@ class NearclipEngine(
             return@call null
         }
         when (t) {
-            "ping" -> { s.sendJson(Msg.PONG); null }
+            "ping" -> {
+                s.sendJson(Msg.PONG)
+                askOthers(s)
+                null
+            }
             "pong" -> { s.pong(); null }
             "bye" -> {
                 handleBye(s, obj.str("reason") ?: "shutdown")
@@ -2335,6 +2339,15 @@ class NearclipEngine(
             log("session ${s.shortPeer}: no answer, closing")
             s.close()
         }
+    }
+
+    /**
+     * Each device counts the time until its next ping by itself (PROTOCOL §3), and each ping wakes a phone that sleeps. The time starts again with the answer to a ping from
+     * here. So when one device pings, the others are asked right away, and after that all of them need the phone at the same moment.
+     */
+    private fun askOthers(s: MemberSession) {
+        val wall = System.currentTimeMillis()
+        for (other in online.values) if (other !== s && wall - other.lastReceived >= config.keepAliveMs / 3) other.sendJson(Msg.PING)
     }
 
     /**

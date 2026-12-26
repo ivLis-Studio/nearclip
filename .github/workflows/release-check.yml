@@ -10,7 +10,7 @@ on:
       before:
         description: The release that the APK is installed over
         required: true
-        default: v1.9.0
+        default: v1.9.1
       newer:
         description: A run of release.yml that made a higher version, to try the update to it (optional)
       only:
@@ -24,11 +24,11 @@ permissions:
 jobs:
   android:
     if: inputs.only == 'all' || inputs.only == 'android'
-    # Android 10 is the last one with the old dialogs for files and folders, 14 the first with the limits of today.
+    # Android 10 is the last one with the old dialogs for files and folders, 14 the first with the limits of today, 17 the first that asks about the local network.
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 29]
+        api: ['37.0', 34, 29]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

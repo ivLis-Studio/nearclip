@@ -3,7 +3,7 @@ agp = "9.4.1"
 kotlin = "2.4.21"
 coroutines = "1.11.0"
 serialization = "1.12.0"
-# Compose BOM 2026.06.01 = Compose UI 1.11.4 / Material3 1.4.0. Newer BOMs require compileSdk 37.
+# Compose BOM 2026.06.01 = Compose UI 1.11.4 / Material3 1.4.0.
 composeBom = "2026.06.01"
 coreKtx = "1.18.0"
 activityCompose = "1.13.0"
@@ -14,8 +14,7 @@ splashscreen = "1.2.0"
 zxing = "3.5.4"
 # Optional instant capture uses Shizuku UserService (MIT).
 shizuku = "13.1.5"
-# App lock (BiometricPrompt: biometrics or the device screen lock). 1.4.0 needs compileSdk 36.1; 1.1.0 is the newest
-# stable release that compiles against SDK 36.
+# App lock (BiometricPrompt: biometrics or the device screen lock).
 biometric = "1.1.0"
 # Copy text on image clips: Tesseract OCR for Android (Apache-2.0), standard (single-threaded) flavor.
 tesseract4android = "4.9.0"

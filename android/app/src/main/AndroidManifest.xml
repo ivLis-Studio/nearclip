@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- Android 17: without it nothing on the same network can be reached, and nobody there reaches Nearclip (runtime/LocalNetwork) -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Foreground service of type connectedDevice (needs one of CHANGE_WIFI_MULTICAST_STATE / CHANGE_NETWORK_STATE) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -40,9 +42,12 @@
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
 
-    <!-- Opt-in instant capture: is Shizuku installed, and open it from the setup sheet -->
     <queries>
+        <!-- Opt-in instant capture: is Shizuku installed, and open it from the setup sheet -->
         <package android:name="moe.shizuku.privileged.api" />
+        <!-- Sending money to an account in a text: is the app installed (ui/PayApp) -->
+        <package android:name="viva.republica.toss" />
+        <package android:name="com.kakao.talk" />
     </queries>
 
     <application

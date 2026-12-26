@@ -384,3 +384,41 @@ welcome + member LWW merge before deciding on bye removed.
 - Open: when both call at the same moment, and the other one uses one address for everything, both calls share a link. The phone ends its own, and the other one goes with it. After 8 s they are connected again.
 - Not verified: real phones, with their status 133, full lists of advertisers and savings of the makers, Android 12, a real Mac, iPhone or PC, how fast and how far it is on the air, and what it takes from
   the battery.
+
+## Nearclip 1.10: the menu of an item, sending money, Android 17 and what wakes a phone (2026-12-27, PROTOCOL §17.1, DESIGN §12.4, §12.6, §12.7)
+
+- The menu of an item was a dropdown at its row. With "More" opening in place it covered the row and changed its width, so it is a sheet now, on tablets as well. It begins with the item, because it can
+  cover the row. menuOf has the order for the sheet and for TalkBack, which gets every entry as an action of the row. A submenu takes the place of the first level, and Back leads back.
+- Accounts: BankAccount is the port of spec/kinds.py. Toss has a scheme of its own, so its link goes to its package only. The link of KakaoPay is a page on the web and opens without a package: the app
+  takes it, or the browser where somebody has turned that off. Both packages stand in <queries>, or Android says that they are not installed.
+- Without ACCESS_LOCAL_NETWORK, seen on the emulator: a TCP connection ends after its time, a UDP packet gives EPERM, and a listener hears nothing. NsdManager opens a dialog of the system instead of
+  searching, so nothing may search then. Only the network the phone is on is closed and not what lies behind its router, so dialing goes on with its back-off. The same listener works as soon as it is
+  allowed. When it is taken away in the settings, Android ends the app and starts the service again after a second. Five minutes without it take 0.3 s of CPU.
+- Asking: after the second no Android answers by itself and at once. That is how rememberNetworkRequest knows that a button has to lead to the settings. Back on the question is no answer. Whoever had
+  refused Bluetooth for good in 1.9.1 is asked again, because the update brings a new permission into the group. Whoever had allowed it gets the new one without a question, but only when Nearclip
+  asks. So it does that when it opens, and the card waits for the answer.
+- What else of Android 17 touches Nearclip: the letters of a password that is typed on a keyboard do not show, which the fields of Compose do not do yet (BackupSheets). Static final fields cannot be
+  changed, so StoreScreensTest needs an older emulator.
+- The share sheet had no access to an image and showed no preview, on Android 16 either. With clip data it has.
+- What wakes a phone: Nearclip holds no wake lock, and its only alarm is for the end of a pause. The others ping every 15 to 20 s, each by its own clock, so three devices woke a sleeping phone 721 times
+  per hour. Now the first ping makes the phone ask the others too (askOthers), and it is 242 times. That was the real engine with a timer that stands still, like the one of a phone that sleeps, because
+  an emulator never sleeps. With one device it stays at 240, which only another interval in the protocol could change.
+- NsdManager asks the network every 20 s as long as something searches. 1.9.1 searched all the time once there was another device. Now it does so in the background only while one is missing.
+- The clock behind "2 min ago" (rememberNow) went on behind other apps. Now it stops with the page, and is right again when the page comes back.
+- One CLI peer, screen off, no charger, release builds on Android 16, per hour. "Doze" is the deep one, forced. mDNS was blocked in the emulator, so those are attempts:
+
+                                  1.9.1   1.10    1.9.1 doze   1.10 doze   1.9.1 Bluetooth   1.10 Bluetooth
+      minutes measured               60     60            30           8                40               40
+      CPU, seconds                  4.3    1.7           4.1         1.9               5.1              2.1
+      threads woken                3913   2029          3815        1959              4428             2987
+      of these the main thread      964      0           961           0               971                0
+      packets in / out          481/481 481/243      491/429     482/241           480/480          484/409
+      mDNS packets sent             369      6           359           0               366               21
+      wake locks, alarms              0      0             0           0                 0                0
+
+- In Korean "More" and the ⋮ buttons have the same name. A test that waits for the sheet has to look for something else in it. A test that answers a question of Android within half a second is taken for
+  Android itself (LocalNetworkTest waits a moment).
+- Verified: :core:test 299/299, :app:testDebugUnitTest 60/60, lint 0 errors, interop 46/46 alone. All device tests but InstantCaptureTest on Android 8, 16 and 17 (google_apis arm64). An update over 1.9.1
+  and a new installation of the R8 build on 16 and 17, with everything used once. The remote connection against a test server without the permission. Two emulators, Android 17 and 16, over their virtual
+  Bluetooth: connected 6 to 16 s after the Wi-Fi went, 41 s with the other one in the background, a text and a code each way, and back on the network after 7 to 9 s.
+- Not verified: a real phone, Toss and KakaoPay themselves (apps of our own stood in for them), interop with Swift and C# since askOthers, deep Doze with Bluetooth on, TalkBack by ear.

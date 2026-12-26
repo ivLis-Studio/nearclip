@@ -141,6 +141,14 @@ abstract class OnScreen {
         instrumentation.runOnMainSync { clipboard.setPrimaryClip(clip) }
     }
 
+    /** What the clipboard holds while the app is in front. */
+    protected fun copied(): String? {
+        val clipboard = systemClipboard()
+        var text: String? = null
+        instrumentation.runOnMainSync { text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() }
+        return text?.ifEmpty { null }
+    }
+
     /** As with the button of the system. */
     protected fun goHome() {
         context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -149,6 +157,10 @@ abstract class OnScreen {
 
     /** What TalkBack stops at is around the node that says it. */
     protected fun around(node: AccessibilityNodeInfo?, has: (AccessibilityNodeInfo) -> Boolean) = generateSequence(node) { it.parent }.firstOrNull(has)
+
+    /** For a switch or a box. Since Android 16 there is a call that also knows a state in between, which nothing here has. */
+    @Suppress("DEPRECATION")
+    protected fun isChecked(node: AccessibilityNodeInfo) = node.isChecked
 
     /** What takes the taps for this text, or would take them. */
     protected fun button(label: String): AccessibilityNodeInfo? {
@@ -167,6 +179,15 @@ abstract class OnScreen {
 
     /** Chooses it. */
     protected fun choose(part: String, entry: Int) = waitUntil("no row with $part offers " + context.getString(entry)) { entry(part, entry)?.let { (node, action) -> node.performAction(action) } == true }
+
+    /** Opens the menu of an item as a long press does, and with [more] what stands under "More" as well (DESIGN §12.4). */
+    protected fun hold(part: String, more: Boolean = false) {
+        waitUntil("no row with $part can be held") { around(row(part)) { it.isLongClickable }?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true }
+        waitUntil("no menu opens") { shows(text(R.string.action_delete)) }
+        if (more) tap(text(R.string.menu_more))
+        // The sheet comes up, and grows.
+        Thread.sleep(700)
+    }
 
     /** Opens the menu that stands in one line with this title. */
     protected fun openMenu(title: String) = waitUntil("$title has no menu") {

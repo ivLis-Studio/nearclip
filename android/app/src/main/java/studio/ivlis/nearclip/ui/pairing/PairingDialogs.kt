@@ -123,6 +123,8 @@ fun PairingFlowDialogs(
     onRetry: () -> Unit,
     onRescan: () -> Unit,
     onConnectByAddress: () -> Unit,
+    mayUseNetwork: Boolean,
+    onAllowNetwork: () -> Unit,
 ) {
     val fallback = stringResource(R.string.the_other_device)
     when (state) {
@@ -228,7 +230,9 @@ fun PairingFlowDialogs(
         }
         is PairingUi.Failed -> {
             val name = state.peerName.ifBlank { fallback }
-            val message = when (state.reason) {
+            // Android does not say that it was the reason (DESIGN §12.7). Once it is allowed, Nearclip tries again by itself.
+            val isBlocked = !mayUseNetwork && state.reason in setOf("unreachable", "io", "timeout")
+            val message = if (isBlocked) stringResource(R.string.check_local_network) else when (state.reason) {
                 "no_ticket" -> stringResource(R.string.pair_error_no_ticket, name)
                 "invite_here" -> stringResource(R.string.pair_error_invite_here)
                 "group_conflict" -> stringResource(R.string.pair_error_group_conflict)
@@ -249,20 +253,21 @@ fun PairingFlowDialogs(
                 text = {
                     Column {
                         Text(message)
-                        if (state.offerAddress) TextButton(onClick = onConnectByAddress) {
+                        if (state.offerAddress && !isBlocked) TextButton(onClick = onConnectByAddress) {
                             Text(stringResource(R.string.connect_by_address))
                         }
                     }
                 },
                 confirmButton = {
                     when {
+                        isBlocked -> TextButton(onClick = onAllowNetwork) { Text(stringResource(R.string.allow)) }
                         state.canScan -> TextButton(onClick = onRescan) { Text(stringResource(R.string.pair_rescan)) }
                         state.canRetry -> TextButton(onClick = onRetry) { Text(stringResource(R.string.pair_retry)) }
                         else -> TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) }
                     }
                 },
                 dismissButton = {
-                    if (state.canScan || state.canRetry) TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                    if (isBlocked || state.canScan || state.canRetry) TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                 },
             )
         }

@@ -53,7 +53,7 @@ class FolderRulesTest : OnScreen() {
             val existing = text(R.string.sorting_existing, "1")
             scrollTo(existing)
             val box = checkNotNull(around(find { it.text?.toString() == existing }) { it.isCheckable })
-            assertFalse("what is here already is sorted without a question", box.isChecked)
+            assertFalse("what is here already is sorted without a question", isChecked(box))
             tap(existing)
             tap(text(R.string.save))
             waitUntil("the rule is not there") { rule() != null }

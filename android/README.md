@@ -8,7 +8,7 @@ docs/DESIGN.md). Native Kotlin + Jetpack Compose / Material 3; no Nearclip serve
 |---|---|
 | `:core` | Pure Kotlin/JVM library (no Android APIs): P-256 / HKDF / AES-GCM over JCA, framing, member / QR / code handshakes, encrypted sessions, the sync engine, persistence, pairing URIs. JUnit 5 tests. |
 | `:cli` | Headless peer implementing PROTOCOL §9 for `tools/interop/run.py`. |
-| `:app` | The phone app (`studio.ivlis.nearclip`, minSdk 26, compile/target SDK 36). |
+| `:app` | The phone app (`studio.ivlis.nearclip`, minSdk 26, compile/target SDK 37). |
 
 ## Build
 
@@ -25,11 +25,11 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ./gradlew :cli:installDist           # → android/cli/build/install/cli/bin/cli
 ./gradlew :app:assembleDebug         # → android/app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:assembleRelease       # R8-minified, unsigned → app/build/outputs/apk/release/
-./gradlew :app:lintDebug             # "No issues found."
+./gradlew :app:lintDebug             # 0 errors, three known warnings
 ```
 
-`local.properties` points `sdk.dir` at `~/Library/Android/sdk`. The Gradle wrapper (9.7.1) is checked in;
-AGP 9.4.1 with built-in Kotlin 2.4.21, Compose BOM 2026.06.01 (the newest BOM that still compiles against SDK 36).
+`local.properties` points `sdk.dir` at `~/Library/Android/sdk`, which needs `platforms;android-37.0`. The Gradle wrapper (9.7.1) is
+checked in; AGP 9.4.1 with built-in Kotlin 2.4.21, Compose BOM 2026.06.01.
 
 ### Interop CLI
 
@@ -61,6 +61,9 @@ side, finds QR codes and makes the pictures of links small, and `ClipboardSweepe
 themselves, and measures the picture of a link in its row. `HistorySearchTest` types in a history of 1,000 items.
 `NearbySectionTest` turns "Nearby over Bluetooth" on and reads what stands under it: without the permission, with Bluetooth off, and while it looks. The
 permission is only asked for when it is not there, so leave out `-g` when you install the app for it. Before Android 12 the switch must not turn on.
+`LocalNetworkTest` walks through everything that asks for the local network, which Android 17 has a permission for, and allows it. That one is in the same group as
+the ones for Bluetooth, and Android gives the others without a question once it has one of them. So both tests need a phone where none of the group is allowed.
+`ItemMenuTest` reads the menu of an item, and `ScreensTest` takes pictures of what the last two versions changed.
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -121,6 +124,7 @@ core  ─ crypto/      Crypto.kt (P-256 ECDH, X9.63, HKDF-SHA256, AES-256-GCM, S
                      TextTools, ImageLocation, ImageText (PROTOCOL §13; spec/ has the cases)
                      GroupRules, LinkTitles (PROTOCOL §14; spec/ has the cases)
                      Search, LinkPicture (PROTOCOL §15; spec/ has the cases), Composed (NFC without its traps)
+                     TextKinds, BankAccount (PROTOCOL §16.5, §17.1; spec/ has the cases)
       ─ pairing/     PairingUri (nearclip://pair build/parse)
       ─ store/       Store abstraction, FileStore (atomic writes), KeyProtector (group-key wrapping hook)
       ─ engine/      NearclipEngine (single engine thread owns all state), MemberSession (reader/writer threads,
@@ -135,13 +139,13 @@ app   ─ runtime/     Nearclip (process-wide runtime), SettingsStore, KeystoreK
                      MulticastLock), NetInfo (interfaces + default network for the tailnet node), ImageTools,
                      PhotoOrientation, Notifications, DeviceInfo, PauseTimer, BatteryMonitor, ConnectionCheck,
                      ReceivedFiles, Backups, ImageReader with Ocr and QrCodes, LinkTitleReader with PageReader,
-                     ClipboardSweeper, Removals (what can still be undone), BluetoothRadio
+                     ClipboardSweeper, Removals (what can still be undone), BluetoothRadio, LocalNetwork (its permission)
       ─ service/     SyncService (FGS type connectedDevice), SendClipboardTileService, receivers (notification
                      actions, boot)
       ─ ui/          MainActivity + NavHost (onboarding, history, devices, settings, licenses, scan, my QR),
                      SendActivity (transparent, focus-taking: share target, PROCESS_TEXT, tile/notification sends),
-                     PauseActivity (the notification's "Pause"), home/, view/ (one item on the whole screen), devices/,
-                     pairing/, settings/, onboarding/, components/, theme/
+                     PauseActivity (the notification's "Pause"), PayApp (the apps that send money), home/, view/ (one
+                     item on the whole screen), devices/, pairing/, settings/, onboarding/, components/, theme/
 ```
 
 **Engine.** One thread owns groups, members, history, tombstones and sessions; sockets use blocking I/O on
@@ -161,6 +165,10 @@ notification action, share sheet, text-selection menu "Send to my devices").
 "Connected to N devices" with **Send clipboard** and **Pause**. When it is off, the engine stops 20 s after
 the app leaves the screen.
 
+**What wakes a phone that sleeps.** Nearclip holds no wake lock and sets no alarm, except for the end of a pause. The other devices ping every 15 to 20 s when nothing else happens
+(PROTOCOL §3), and each ping wakes the phone. When the first one does, Nearclip pings the others in the same moment (`askOthers`), so that several devices need the phone only once.
+In the background it searches only while a device is missing, because Android asks the whole network every 20 s for that.
+
 **Large images.** Sharing or sending an image announces it before it is read and encoded (PROTOCOL §6.6), so the
 computers show "Receiving an image from …" right away. A large image on its way here shows a card with its progress
 on top of the history; when Nearclip is not open, a quiet banner (channel "Incoming images", no sound) with the
@@ -179,6 +187,17 @@ without asking depends on the size and on whether Android reports the network as
 `runtime/BluetoothRadio.kt` has every call of `android.bluetooth`. One loop starts and ends everything, and what does not work is tried
 again after 30 s. The connections go to the engine through a bridge like the one of the tailnet. To save power a phone looks only while
 Nearclip is open and a member is missing. In the background it advertises once a second, and only while a member is missing.
+
+**Local network.** Since Android 17 an app needs `ACCESS_LOCAL_NETWORK` to reach devices on the same network. Without it Android drops what is sent there and what comes from there,
+and says nothing. So Nearclip neither advertises nor searches then, a search would even open a dialog of the system, and the history, the first start, the notification, the
+connection check and a pairing that did not work say what is missing (`ui/NetworkRequest.kt`). `runtime/LocalNetwork.kt` hears at once when it is allowed, also in the settings of the
+system, and everybody is called again. When it is taken away, Android ends Nearclip and starts its service anew. Somebody who has allowed Bluetooth gets it without a question.
+
+**The menu of an item.** `ui/home/ClipMenu.kt` has the one order of DESIGN §12.4. A long press opens it as a sheet, on tablets too, with the rest under "More". TalkBack gets all of it
+as actions of the row, without a way through the sheet.
+
+**Sending money.** `model/BankAccount.kt` finds the accounts at Korean banks in a text, and `ui/PayApp.kt` is the list of the apps that take one from a link. An app also needs its package in the
+`<queries>` of the manifest, or it does not count as installed. The number goes onto the clipboard of this phone first, so it can be pasted when an app changes its links.
 
 **Backup.** `runtime/Backups.kt` holds the steps of a backup or a restore, so they go on through a rotation and the system's dialogs.
 The dialog only gives access to the one file, so a backup is written under its final name, and deleted when it stays incomplete.

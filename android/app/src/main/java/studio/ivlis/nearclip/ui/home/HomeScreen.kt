@@ -99,11 +99,15 @@ import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.engine.IncomingTransfer
+import studio.ivlis.nearclip.core.model.BankAccount
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.TextAction
 import studio.ivlis.nearclip.runtime.AppSettings
@@ -112,6 +116,8 @@ import studio.ivlis.nearclip.runtime.Notifications
 import studio.ivlis.nearclip.runtime.Replaced
 import studio.ivlis.nearclip.ui.ClipLook
 import studio.ivlis.nearclip.ui.Format
+import studio.ivlis.nearclip.ui.NetworkCard
+import studio.ivlis.nearclip.ui.PayApp
 import studio.ivlis.nearclip.ui.components.AvatarStack
 import studio.ivlis.nearclip.ui.components.EmptyState
 import studio.ivlis.nearclip.ui.components.Form
@@ -148,7 +154,7 @@ private sealed interface Place {
 }
 
 /** What stands above the list as long as nothing is looked for. */
-private enum class Card { PAUSED, EARLIER, REPLACED, NO_DEVICES, INCOMING, NEW_SNIPPET }
+private enum class Card { NETWORK, PAUSED, EARLIER, REPLACED, NO_DEVICES, INCOMING, NEW_SNIPPET }
 
 /** The snippet editor: a new snippet, or the row of the snippet to edit. */
 private class SnippetEdit(val row: Clip?)
@@ -156,12 +162,16 @@ private class SnippetEdit(val row: Clip?)
 /** Asks for the name of a folder, now [initial]. */
 private class FolderNaming(val initial: String, val onName: (String) -> Unit)
 
+/** The time, as long as somebody looks at it: a page that was left open does not count on behind other apps. */
 @Composable
 fun rememberNow(periodMs: Long = 30_000): Long {
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(periodMs)
-            value = System.currentTimeMillis()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val now by produceState(System.currentTimeMillis(), lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = System.currentTimeMillis()
+                delay(periodMs)
+            }
         }
     }
     return now
@@ -210,6 +220,9 @@ fun HomeScreen(
     onViewLarge: (Clip) -> Unit,
     incoming: IncomingTransfer? = null,
     incomingName: String = "",
+    /** The permission to reach devices on the same network (DESIGN §12.7). */
+    mayUseNetwork: Boolean = true,
+    onAllowNetwork: () -> Unit = {},
     /** The history of the others from before this device was added (DESIGN §11.3). */
     earlier: EarlierHistory = EarlierHistory(),
     onGetHistory: () -> Unit = {},
@@ -228,6 +241,8 @@ fun HomeScreen(
     /** Copies a text made from the item, such as a color in another format. */
     onCopyMade: (Clip, String) -> Boolean = { _, _ -> false },
     onPerform: (TextAction, Clip) -> Unit = { _, _ -> },
+    /** Sends money to an account in the text of an item (DESIGN §12.6). */
+    onPay: (PayApp, BankAccount, Clip) -> Unit = { _, _, _ -> },
     onOpenOn: (url: String, peer: String) -> Unit = { _, _ -> },
     /** In the order they were selected (DESIGN §8.2). */
     onCopyTogether: (List<Clip>) -> Unit = {},
@@ -416,6 +431,7 @@ fun HomeScreen(
     val sendLabel = stringResource(R.string.send_clipboard)
     // The results get the room of everything that is none (DESIGN §10.2), and so does what was copied around an item.
     val cards = if (isSearching || before != null) emptyList() else listOfNotNull(
+        Card.NETWORK.takeIf { !mayUseNetwork },
         Card.PAUSED.takeIf { settings.paused },
         Card.EARLIER.takeIf { earlier.shows },
         Card.REPLACED.takeIf { replaced != null && shown?.groups?.rowOf(replaced.earlier) != null },
@@ -424,8 +440,8 @@ fun HomeScreen(
         Card.NEW_SNIPPET.takeIf { filter == HistoryFilter.Pinned },
     )
     // A new card on top of the list sits above the viewport while the list keeps its first item: bring it in.
-    LaunchedEffect(incoming?.id, replaced, settings.paused, earlier.shows) {
-        val isNew = incoming != null || replaced != null || settings.paused || earlier.shows
+    LaunchedEffect(incoming?.id, replaced, settings.paused, earlier.shows, mayUseNetwork) {
+        val isNew = incoming != null || replaced != null || settings.paused || earlier.shows || !mayUseNetwork
         if (cards.isNotEmpty() && isNew && listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
     }
 
@@ -512,9 +528,10 @@ fun HomeScreen(
                 onClick = onSendClipboard,
                 expanded = fabExpanded,
                 icon = { Sym(R.drawable.ic_content_paste_go, null) },
-                text = { Text(sendLabel) },
+                // With large text it takes two lines and stays on the screen.
+                text = { Text(sendLabel, Modifier.padding(vertical = 8.dp)) },
                 // The collapsible FAB hides its label from accessibility; give the button its name explicitly.
-                modifier = Modifier.semantics { contentDescription = sendLabel },
+                modifier = Modifier.padding(start = 32.dp).semantics { contentDescription = sendLabel },
             )
         },
         // Nobody would see behind the keyboard that a deletion can be undone.
@@ -540,6 +557,7 @@ fun HomeScreen(
             items(cards, key = { it.name }, contentType = { it }) { card ->
                 val place = Modifier.animateItem()
                 when (card) {
+                    Card.NETWORK -> NetworkCard(onAllowNetwork, place.padding(horizontal = 16.dp, vertical = 8.dp))
                     Card.PAUSED -> PausedBanner(Format.paused(context, settings), endsByItself = settings.pausedUntil > 0, onResume, place)
                     Card.EARLIER -> EarlierHistoryCard(earlier, onGetHistory, onCloseHistoryOffer, place)
                     Card.REPLACED -> ReplacedBanner(replaced?.by.orEmpty(), onUndoReplaced, place)
@@ -624,6 +642,7 @@ fun HomeScreen(
                             copyPlain = { onCopyPlain(clip) },
                             copyMade = { onCopyMade(clip, it) },
                             perform = { onPerform(it, clip) },
+                            pay = { app, account -> onPay(app, account, clip) },
                             openLink = onOpenLink,
                             openTargets = snapshot.otherMembers.filter { it.id in snapshot.openPeers },
                             openOn = { url, device -> onOpenOn(url, device.id) },

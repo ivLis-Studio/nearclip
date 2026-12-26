@@ -62,7 +62,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -178,6 +177,9 @@ fun ClipRow(
     val entries = menuOf(clip, look, masked, open = menuOpen, receipts, actions, copied = ::confirm)
     val light by animateFloatAsState(if (isLit) 1f else 0f, tween(if (isLit) 200 else 600), label = "light")
 
+    @Composable
+    fun Sign(checked: Boolean) = if (masked) Leading(ClipLook.Text(""), checked, null, glyph = R.drawable.ic_lock) else Leading(look, checked, image, pagePicture)
+
     SwipeToDismissBox(
         state = dismissState,
         enableDismissFromStartToEnd = false,
@@ -227,10 +229,7 @@ fun ClipRow(
                             contentDescription = description
                             onClick(copyLabel) { confirm(actions.copy()); true }
                             // The menu, without Copy (a tap) and without looking for numbers and dates in the text.
-                            customActions = entries.drop(1).flatMap { entry ->
-                                if (entry.children.isEmpty()) listOf(CustomAccessibilityAction(entry.label) { entry.onClick(); true })
-                                else entry.children.map { CustomAccessibilityAction(entry.label + " " + it.label) { it.onClick(); true } }
-                            }
+                            customActions = entries.drop(1).spoken()
                         }
                         .then(
                             if (onDragStart == null) Modifier else Modifier.pointerInput(clip.id) {
@@ -253,8 +252,7 @@ fun ClipRow(
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val checked = copied || marked
-                    if (masked) Leading(ClipLook.Text(""), checked, null, glyph = R.drawable.ic_lock) else Leading(look, checked, image, pagePicture)
+                    Sign(checked = copied || marked)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         if (masked) {
@@ -285,7 +283,17 @@ fun ClipRow(
                         Sym(R.drawable.ic_push_pin_filled, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-                ClipMenu(entries, expanded = menuOpen, onDismiss = { menuOpen = false }, picture = image, onPicture = actions.viewLarge)
+                if (menuOpen) ItemSheet(entries, onDismiss = { menuOpen = false }, picture = image, onPicture = actions.viewLarge) {
+                    Row(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+                        Sign(checked = false)
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            if (masked) Text(maskedTitle ?: "", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) else Title(look, clip, image)
+                            Spacer(Modifier.height(4.dp))
+                            Caption(clip, false, sourceName, sourcePlatform, relative, status = null, marked = false, folder)
+                        }
+                    }
+                }
             }
         }
     }

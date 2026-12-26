@@ -1,5 +1,8 @@
 package studio.ivlis.nearclip.ui.settings
 
+import android.content.res.Configuration
+import android.os.Build
+import android.text.ShowSecretsSetting
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,6 +54,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -292,6 +296,15 @@ private fun CancelButton(onCancel: () -> Unit) {
     ) { Text(stringResource(R.string.cancel)) }
 }
 
+/** The last letter shows for a moment. Android 17 hides that one, too, when it comes from a keyboard, unless the user has set it otherwise. Compose does not ask for that yet. */
+@Composable
+private fun hidden(): TextObfuscationMode {
+    val context = LocalContext.current
+    val hasKeyboard = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    val showsLast = Build.VERSION.SDK_INT < 37 || if (hasKeyboard) ShowSecretsSetting.shouldShowPhysicalInput(context) else ShowSecretsSetting.shouldShowTouchInput(context)
+    return if (showsLast) TextObfuscationMode.RevealLastTyped else TextObfuscationMode.Hidden
+}
+
 /** [hint] stands under the field and says what is [wrong]. [onDone]: the key at the end of the last field. */
 @Composable
 private fun PasswordField(
@@ -320,7 +333,7 @@ private fun PasswordField(
         },
         supportingText = if (hint == null) null else ({ Text(hint) }),
         isError = wrong,
-        textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+        textObfuscationMode = if (visible) TextObfuscationMode.Visible else hidden(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (onDone != null) ImeAction.Done else ImeAction.Next),
         onKeyboardAction = { next -> if (onDone != null) onDone() else next() },
     )

@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace = "studio.ivlis.nearclip"
-    compileSdk = 36
+    compileSdk = 37
     // Strips the native libraries for the APKs and extracts their symbol tables for the bundle (see release below).
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "studio.ivlis.nearclip"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 15
         versionName = "1.9.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

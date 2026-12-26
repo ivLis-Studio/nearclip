@@ -42,12 +42,4 @@ abstract class WithComputer : OnScreen() {
     }
 
     protected fun has(engine: NearclipEngine, text: String) = engine.state.value.history.any { it.text == text }
-
-    /** What the clipboard holds while the app is in front. */
-    protected fun copied(): String? {
-        val clipboard = systemClipboard()
-        var text: String? = null
-        instrumentation.runOnMainSync { text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() }
-        return text?.ifEmpty { null }
-    }
 }

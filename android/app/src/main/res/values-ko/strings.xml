@@ -698,4 +698,5 @@
     <string name="network_allow_info">Android 17부터 필요한 권한이에요. 허용하지 않으면 같은 Wi-Fi에 있는 내 기기와 연결할 수 없어요.</string>
     <string name="network_notification">눌러서 로컬 네트워크를 허용하세요</string>
     <string name="check_local_network">Nearclip의 로컬 네트워크 사용이 꺼져 있어요</string>
+    <string name="menu_more">더 보기</string>
 </resources>

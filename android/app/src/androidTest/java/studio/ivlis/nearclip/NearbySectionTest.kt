@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import studio.ivlis.nearclip.runtime.AppSettings
 import studio.ivlis.nearclip.runtime.BluetoothRadio
+import studio.ivlis.nearclip.runtime.LocalNetwork
 import studio.ivlis.nearclip.ui.MainActivity
 import studio.ivlis.nearclip.ui.Routes
 
@@ -62,7 +63,7 @@ class NearbySectionTest : WithComputer() {
         waitUntil("the computer is still there") { runtime.engine.state.value.onlineCount == 0 }
         open(MainActivity.routeIntent(context, Routes.DEVICES)) {
             scrollTo(title)
-            assertFalse(switch().isChecked)
+            assertFalse(isChecked(switch()))
             saysNothing()
             if (works) turnOnAndOff() else cannotBeTurnedOn()
         }
@@ -92,7 +93,7 @@ class NearbySectionTest : WithComputer() {
         }
         tap(title)
         saysNothing()
-        assertFalse("it stays on", switch().isChecked)
+        assertFalse("it stays on", isChecked(switch()))
     }
 
     private fun refuseAndAllow() {
@@ -103,8 +104,8 @@ class NearbySectionTest : WithComputer() {
         says(R.string.nearby_denied)
         waitUntil("nothing leads to the settings") { button(text(R.string.fix_open_settings)) != null }
         shot("nearby/denied")
-        // As in the settings of the app.
-        for (permission in BluetoothRadio.PERMISSIONS) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, permission)
+        // As in the settings of the app, which have one switch for the group of these permissions.
+        for (permission in BluetoothRadio.PERMISSIONS + LocalNetwork.missing(context)) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, permission)
     }
 
     private companion object {

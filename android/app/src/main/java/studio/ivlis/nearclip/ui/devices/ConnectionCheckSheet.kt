@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.tailnet.PeerRoute
 import studio.ivlis.nearclip.runtime.Finding
@@ -45,12 +46,13 @@ import studio.ivlis.nearclip.runtime.checkConnection
 import studio.ivlis.nearclip.ui.components.Sym
 import studio.ivlis.nearclip.ui.theme.Brand
 
-/** "Check connection" (DESIGN §8.7): what stands between this phone and the other devices, with a button where one helps. */
+/** "Check connection" (DESIGN §8.7): what stands between this phone and the other devices, with a button where one helps. When the local network is allowed, it checks again. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConnectionCheckSheet(runtime: Nearclip, onPairAgain: () -> Unit, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
+fun ConnectionCheckSheet(runtime: Nearclip, onAllowNetwork: () -> Unit, onPairAgain: () -> Unit, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
     var run by remember { mutableIntStateOf(0) }
-    val findings by produceState<List<Finding>?>(null, run) {
+    val mayUseNetwork by runtime.localNetwork.isAllowed.collectAsStateWithLifecycle()
+    val findings by produceState<List<Finding>?>(null, run, mayUseNetwork) {
         value = null
         value = runtime.checkConnection()
     }
@@ -89,6 +91,7 @@ fun ConnectionCheckSheet(runtime: Nearclip, onPairAgain: () -> Unit, onOpenSetti
                             onFix = {
                                 when (finding.kind) {
                                     Finding.Kind.PAUSED -> { runtime.setPaused(false); run++ }
+                                    Finding.Kind.NO_PERMISSION -> onAllowNetwork()
                                     Finding.Kind.BACKGROUND_OFF -> { runtime.setStayConnected(true); run++ }
                                     Finding.Kind.PAIRING -> { onDismiss(); onPairAgain() }
                                     // It needs a sign-in, which is in Settings.
@@ -129,6 +132,10 @@ private fun FindingRow(finding: Finding, suggestRemote: Boolean, onFix: () -> Un
             title = stringResource(R.string.check_no_network)
             fix = R.string.fix_open_settings
             fixAction = { runCatching { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } }
+        }
+        Finding.Kind.NO_PERMISSION -> {
+            title = stringResource(R.string.check_local_network)
+            fix = R.string.allow
         }
         Finding.Kind.BACKGROUND_OFF -> {
             title = stringResource(R.string.check_background)

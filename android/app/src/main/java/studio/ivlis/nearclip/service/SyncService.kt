@@ -23,13 +23,15 @@ class SyncService : Service() {
     private var runtime: Nearclip? = null
     private var job: Job? = null
 
-    private data class Key(val paused: Boolean, val pausedUntil: Long, val members: List<String>, val online: List<String>, val shizukuStopped: Boolean, val justSent: String?)
+    private data class Key(
+        val paused: Boolean, val pausedUntil: Long, val members: List<String>, val online: List<String>, val shizukuStopped: Boolean, val justSent: String?, val mayUseNetwork: Boolean,
+    )
 
     @SuppressLint("MissingPermission")
     override fun onCreate() {
         super.onCreate()
         val rt = Nearclip.get(this)
-        val initial = Notifications.sync(this, rt.engine.state.value, rt.settings.value, rt.capture.status.value)
+        val initial = Notifications.sync(this, rt.engine.state.value, rt.settings.value, rt.capture.status.value, mayUseNetwork = rt.localNetwork.isAllowed.value)
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         try {
             ServiceCompat.startForeground(this, Notifications.ID_SYNC, initial, type)
@@ -41,13 +43,13 @@ class SyncService : Service() {
         runtime = rt
         rt.onServiceStarted()
         job = rt.scope.launch {
-            combine(rt.engine.state, rt.settings.state, rt.capture.status, rt.justSent) { snap, st, cap, sent ->
+            combine(rt.engine.state, rt.settings.state, rt.capture.status, rt.justSent, rt.localNetwork.isAllowed) { snap, st, cap, sent, mayUseNetwork ->
                 Key(
                     st.paused, st.pausedUntil, snap.otherMembers.map { it.id + it.name }, snap.otherMembers.filter { it.id in snap.online }.map { it.name },
-                    Notifications.shizukuStopped(st, cap), sent,
+                    Notifications.shizukuStopped(st, cap), sent, mayUseNetwork,
                 )
             }.distinctUntilChanged().collect {
-                val n = Notifications.sync(this@SyncService, rt.engine.state.value, rt.settings.value, rt.capture.status.value, it.justSent)
+                val n = Notifications.sync(this@SyncService, rt.engine.state.value, rt.settings.value, rt.capture.status.value, it.justSent, it.mayUseNetwork)
                 try { NotificationManagerCompat.from(this@SyncService).notify(Notifications.ID_SYNC, n) } catch (_: SecurityException) {}
             }
         }

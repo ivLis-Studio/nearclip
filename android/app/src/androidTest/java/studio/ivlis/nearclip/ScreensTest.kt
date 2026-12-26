@@ -7,7 +7,6 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.LocaleList
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
 import org.junit.Assume.assumeTrue
@@ -31,7 +30,7 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Pictures of every screen that 1.9 changes (DESIGN §11), in Korean and English, light and dark, for somebody to look at. They are in the folder of
+ * Pictures of every screen that 1.9 and 1.10 change (DESIGN §11, §12), in Korean and English, light and dark, for somebody to look at. They are in the folder of
  * [shot]. It is also a walk through all of these screens. Before Android 13 an app has the language of the phone, so there it is one.
  */
 @RunWith(AndroidJUnit4::class)
@@ -104,6 +103,7 @@ class ScreensTest : WithComputer() {
         devices(words)
         joining()
         history(words)
+        menus(words)
         rules(words)
         takingBack(words)
         others()
@@ -192,13 +192,30 @@ class ScreensTest : WithComputer() {
             type(words.search)
             waitUntil("the search finds nothing") { row(words.driver) != null && row(words.meeting) == null }
             picture("16-search")
-            row(words.driver)!!.let { row -> around(row) { it.isLongClickable }!!.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) }
+            hold(words.driver)
             picture("17-item-menu")
-            scroll()
-            picture("18-item-menu-below")
+            tap(text(R.string.menu_more))
+            picture("18-item-menu-more")
+            scrollTo(text(R.string.show_around))
             tap(text(R.string.show_around))
             waitUntil("nothing leads back") { shows(text(R.string.around_back)) }
             shot("$folder/19-around")
+        }
+    }
+
+    /** The menus of a link and of a pinned color, and one that takes the place of the first (§12.4). */
+    private fun menus(words: Words) {
+        open {
+            hold(words.link.substringAfter("//"))
+            picture("26-menu-of-a-link")
+            back()
+            tap(words.colors)
+            hold("#F2B705", more = true)
+            picture("27-menu-of-a-color")
+            tap(text(R.string.copy_as))
+            picture("28-copy-as")
+            tap("rgb(242, 183, 5)")
+            tap(words.colors)
         }
     }
 
@@ -235,9 +252,8 @@ class ScreensTest : WithComputer() {
             if (happens { shows(text(R.string.transfer_all_devices)) }) tap(text(R.string.transfer_all_devices))
             waitUntil("it cannot be taken back") { shows(text(R.string.take_back_short)) }
             picture("30-sent")
-            row(words.slip)?.let { row -> around(row) { it.isLongClickable }!!.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) }
-            Thread.sleep(500)
-            scroll()
+            hold(words.slip, more = true)
+            scrollTo(text(R.string.take_back))
             picture("31-take-back-in-the-menu")
             tap(text(R.string.take_back))
             waitUntil("nothing says that it worked") { shows(text(R.string.taken_back_old, words.office)) }

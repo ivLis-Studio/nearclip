@@ -87,6 +87,8 @@ fun DevicesScreen(
     onLeave: () -> Unit,
     suggestRemote: Boolean = false,
     onOpenSettings: () -> Unit = {},
+    /** Asks for the permission to use the local network (DESIGN §12.7). */
+    onAllowNetwork: () -> Unit = {},
     /** A device that needs pairing again (PROTOCOL §12.8): opens Add device. */
     onPairAgain: () -> Unit = {},
     /** App lock engaged: nothing opens over the lock screen. */
@@ -195,7 +197,7 @@ fun DevicesScreen(
         }
     }
 
-    if (checking && !locked) ConnectionCheckSheet(rt, onPairAgain = onPairAgain, onOpenSettings = onOpenSettings, onDismiss = { checking = false })
+    if (checking && !locked) ConnectionCheckSheet(rt, onAllowNetwork, onPairAgain = onPairAgain, onOpenSettings = onOpenSettings, onDismiss = { checking = false })
     // It goes when the device leaves the group.
     snapshot.members.firstOrNull { it.id == syncId && !it.removed && !locked }?.let { device ->
         DeviceSyncSheet(device, snapshot, rt.engine, onDismiss = { syncId = null })

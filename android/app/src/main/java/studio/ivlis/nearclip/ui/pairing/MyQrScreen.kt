@@ -29,7 +29,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +43,7 @@ import studio.ivlis.nearclip.core.engine.TicketInfo
 import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.components.QrCode
 import studio.ivlis.nearclip.ui.components.Sym
+import studio.ivlis.nearclip.ui.home.rememberNow
 import studio.ivlis.nearclip.ui.theme.Brand
 
 /** "Show my QR code": a fresh ticket that refreshes itself before it expires (DESIGN §4.2). */
@@ -67,12 +67,7 @@ fun MyQrScreen(
             delay((t.expiresAt - System.currentTimeMillis()).coerceAtLeast(5_000))
         }
     }
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(1_000)
-            value = System.currentTimeMillis()
-        }
-    }
+    val now = rememberNow(1_000)
     Scaffold(
         topBar = {
             TopAppBar(

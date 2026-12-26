@@ -23,8 +23,7 @@ object TextKinds {
     /** A link is nothing else. Every other text is a text, and what it says besides. */
     fun of(text: String): Set<ItemKind> {
         if (GroupRules.isLink(text)) return setOf(ItemKind.LINK)
-        val t = text.trim(' ', '\t', '\r', '\n')
-        if (t.length > 2 * SHORT || t.codePointCount(0, t.length) > SHORT) return PLAIN
+        val t = short(text) ?: return PLAIN
         if (TextTools.color(t) != null) return setOf(ItemKind.TEXT, ItemKind.COLOR)
         val found = TextTools.actions(t, SOME_DAY).mapNotNullTo(HashSet()) { action ->
             when (action.kind) {
@@ -42,6 +41,9 @@ object TextKinds {
     /** What an item of the history is. */
     fun of(clip: Clip): Set<ItemKind> = if (clip.isImage) setOf(ItemKind.IMAGE) else if (clip.body?.isLong != false) PLAIN else of(clip.body.start)
 
+    /** [text] without the white space around it, or null when it is longer than that. */
+    internal fun short(text: String): String? = text.trim(' ', '\t', '\r', '\n').takeIf { it.length <= 2 * SHORT && it.codePointCount(0, it.length) <= SHORT }
+
     // ---- numbers of bank accounts ----
 
     /** Banks of Korea write their numbers with hyphens in many ways, so the text has to say that it is about an account. */
@@ -57,14 +59,15 @@ object TextKinds {
 
     private fun hasAccount(text: String): Boolean {
         if (IBAN.findAll(text).any { isIban(it.value) }) return true
-        // A phone number stays one, also next to the name of a bank.
-        val rest = TextTools.PHONE.replace(text) { ".".repeat(it.value.length) }
+        val rest = withoutPhoneNumbers(text)
         val said = BANK.containsMatchIn(rest)
-        return NUMBER.findAll(rest).any { m ->
-            m.value.count { it != '-' } in 10..16 &&
-                (said || NAME_BEFORE.containsMatchIn(rest.substring(0, m.range.first)) || NAME_AFTER.matchAt(rest, m.range.last + 1) != null)
-        }
+        return accountNumbers(rest).any { m -> said || NAME_BEFORE.containsMatchIn(rest.substring(0, m.range.first)) || NAME_AFTER.matchAt(rest, m.range.last + 1) != null }
     }
+
+    /** A phone number stays one, also next to the name of a bank. Dots take its place. */
+    internal fun withoutPhoneNumbers(text: String): String = TextTools.PHONE.replace(text) { ".".repeat(it.value.length) }
+
+    internal fun accountNumbers(text: String): Sequence<MatchResult> = NUMBER.findAll(text).filter { m -> m.value.count { it != '-' } in 10..16 }
 
     private fun isIban(text: String): Boolean {
         val s = text.replace(" ", "")

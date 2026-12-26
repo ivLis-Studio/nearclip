@@ -15,6 +15,7 @@ data class Finding(val kind: Kind, val device: MemberRecord? = null, val route: 
     enum class Kind(val tone: Tone) {
         PAUSED(Tone.PROBLEM),
         NO_NETWORK(Tone.PROBLEM),
+        NO_PERMISSION(Tone.PROBLEM),
         PAIRING(Tone.PROBLEM),
         BLOCKED(Tone.PROBLEM),
         BACKGROUND_OFF(Tone.HINT),
@@ -27,12 +28,16 @@ data class Finding(val kind: Kind, val device: MemberRecord? = null, val route: 
 
 /** Dials every device and says what stands between it and this one (PROTOCOL §13.6). */
 suspend fun Nearclip.checkConnection(): List<Finding> {
-    // Either of these explains every missing device.
+    // Each of these explains every missing device.
     if (settings.value.paused) return listOf(Finding(Finding.Kind.PAUSED))
-    if (!NetInfo.isConnected(app) && engine.state.value.onlineCount == 0) return listOf(Finding(Finding.Kind.NO_NETWORK))
+    val isAlone = engine.state.value.onlineCount == 0
+    if (isAlone && !NetInfo.isConnected(app)) return listOf(Finding(Finding.Kind.NO_NETWORK))
+    val mayUseNetwork = localNetwork.isAllowed.value
+    if (isAlone && !mayUseNetwork) return listOf(Finding(Finding.Kind.NO_PERMISSION))
     val checked = suspendCancellableCoroutine { done -> engine.checkConnections { done.resume(it) } }
     val devices = engine.state.value.otherMembers.associateBy { it.id }
     val out = ArrayList<Finding>()
+    if (!mayUseNetwork) out.add(Finding(Finding.Kind.NO_PERMISSION))
     if (!settings.value.stayConnected) out.add(Finding(Finding.Kind.BACKGROUND_OFF))
     for (member in checked) {
         val device = devices[member.id] ?: continue

@@ -706,4 +706,5 @@
     <string name="network_allow_info">Android fragt seit Version 17 danach. Ohne diese Erlaubnis erreicht Nearclip deine Geräte im selben WLAN nicht.</string>
     <string name="network_notification">Tippe, um das lokale Netzwerk zu erlauben</string>
     <string name="check_local_network">Nearclip darf das lokale Netzwerk nicht verwenden</string>
+    <string name="menu_more">Mehr</string>
 </resources>

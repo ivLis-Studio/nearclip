@@ -64,8 +64,8 @@ def says(what):
 
 
 def is_search(n):
-    """The search field of the history. It had another name in 1.8, and another one before."""
-    return any(name in (n.text, n.desc) for name in (t("search_hint"), "Search text or keywords", "Search history"))
+    """The search field of the history. It had another name in 1.9, and another one before 1.8."""
+    return any(name in (n.text, n.desc) for name in (t("search_hint"), "Search (phone, yesterday…)", "Search history"))
 
 
 class Phone:
@@ -262,7 +262,7 @@ class Phone:
         return any(text in n.desc and n.width > self.size[0] * 0.7 for n in self.nodes())
 
     def menu(self, text, *entries):
-        """Holds an item and goes through its menu."""
+        """Holds an item and goes through its menu. What is needed less often stands under "More" since 1.10."""
         node = self.row(text)
         if self.hide_keyboard():
             node = self.row(text)
@@ -272,7 +272,16 @@ class Phone:
         time.sleep(1)
         self.find(t("action_copy"), "the menu of the item")
         for entry in entries:
+            if not self.look(entry, 1) and self.look(t("menu_more"), 1):
+                self.tap(t("menu_more"))
             self.tap(entry)
+
+    def allow(self):
+        """Since version 17 Android asks whether an app may reach the devices on its network. For a release before 1.10 it does not."""
+        def question(n): return n.label == "Allow" and n.package != PKG
+
+        if self.sdk >= 37 and self.look(question, 5):
+            self.tap(question)
 
     def settings(self, label):
         """Opens the settings and brings a row in reach."""
@@ -387,8 +396,10 @@ class Release:
 
     def first_start(self):
         self.phone.open()
-        for label in ("get_started", "continue_label", "skip_for_now"):
+        for label in ("get_started", "continue_label"):
             self.phone.tap(t(label), timeout=40)
+        self.phone.allow()
+        self.phone.tap(t("skip_for_now"), timeout=40)
         self.phone.find(is_search, "the history")
 
     def from_peer(self, text, shown=None):
@@ -479,6 +490,12 @@ class Release:
         p.install(self.args.new)
         print("  now", p.version(), flush=True)
         assert p.version() != self.before, "both APKs have the same version"
+        if p.sdk >= 37:
+            p.open()
+            p.shot("updated-asks")
+            p.tap(t("allow"))
+            p.allow()
+            p.leave()
         started = time.time()
         # The peer only talks to members of its group, so this is the same device in the same group.
         self.peer.expect("the phone after the update, without opening it", lambda e: e.get("ev") == "peer_up" and e.get("id") == self.id, timeout=120)

@@ -84,19 +84,24 @@ object Notifications {
     /**
      * "Nearclip · Connected to 2 devices" with Send clipboard + Pause/Resume (DESIGN §5 Android). With instant
      * capture on and Shizuku stopped (it does when the phone restarts), the header says so. [justSent]: a clip that was sent in the
-     * background a moment ago, with "Take back" (DESIGN §11.11).
+     * background a moment ago, with "Take back" (DESIGN §11.11). Without [mayUseNetwork] a tap asks for the permission (DESIGN §12.7).
      */
-    fun sync(context: Context, snap: EngineSnapshot, settings: AppSettings, capture: CaptureStatus? = null, justSent: String? = null): Notification {
+    fun sync(
+        context: Context, snap: EngineSnapshot, settings: AppSettings, capture: CaptureStatus? = null, justSent: String? = null, mayUseNetwork: Boolean = true,
+    ): Notification {
         val others = snap.otherMembers
         val online = others.filter { it.id in snap.online }
+        val needsNetwork = !mayUseNetwork && !settings.paused
         val title = when {
             settings.paused -> Format.paused(context, settings)
             others.isEmpty() -> context.getString(R.string.notification_no_devices)
+            online.isEmpty() && needsNetwork -> context.getString(R.string.status_not_connected)
             online.isEmpty() -> context.getString(R.string.notification_looking)
             else -> context.resources.getQuantityString(R.plurals.connected_to_devices, online.size, online.size)
         }
         val text = when {
             settings.paused -> context.getString(R.string.notification_paused_text)
+            needsNetwork -> context.getString(R.string.network_notification)
             online.isNotEmpty() -> online.joinToString(", ") { it.name }
             others.isNotEmpty() -> context.getString(R.string.notification_looking_text)
             else -> null
@@ -113,6 +118,8 @@ object Notifications {
             PendingIntent.getBroadcast(context, 9, Intent(context, NotificationActionReceiver::class.java)
                 .setAction(NotificationActionReceiver.ACTION_TAKE_BACK).putExtra(NotificationActionReceiver.EXTRA_CLIP_ID, it), flags)
         }
+        val open = if (needsNetwork) PendingIntent.getActivity(context, 10, MainActivity.routeIntent(context, Routes.ALLOW_NETWORK).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), flags)
+            else openApp(context, 0)
         return NotificationCompat.Builder(context, CHANNEL_SYNC)
             .setSmallIcon(R.drawable.ic_stat_nearclip)
             .setColor(IRIS)
@@ -126,7 +133,7 @@ object Notifications {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentIntent(openApp(context, 0))
+            .setContentIntent(open)
             .apply {
                 if (takeBack != null) addAction(R.drawable.ic_undo, context.getString(R.string.take_back_short), takeBack)
                 if (!settings.paused) addAction(R.drawable.ic_content_paste_go, context.getString(R.string.send_clipboard), send)

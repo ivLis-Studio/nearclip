@@ -53,6 +53,7 @@ import studio.ivlis.nearclip.core.engine.OpenResult
 import studio.ivlis.nearclip.core.engine.StorageUsage
 import studio.ivlis.nearclip.core.model.AutoFolder
 import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.runtime.BluetoothRadio
 import studio.ivlis.nearclip.runtime.CodeForwarding
 import studio.ivlis.nearclip.runtime.Nearclip
 import studio.ivlis.nearclip.runtime.PairingUi
@@ -103,6 +104,8 @@ object Routes {
     fun newRule(folder: String = "") = "rule?folder=" + Uri.encode(folder)
     /** Not a destination: opens the Add-device sheet. */
     const val ADD_DEVICE = "add_device"
+    /** Not one either: asks for the local network (DESIGN §12.7). */
+    const val ALLOW_NETWORK = "allow_network"
 }
 
 @Composable
@@ -121,6 +124,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     val incoming by runtime.incoming.collectAsStateWithLifecycle()
     val replaced by runtime.replaced.collectAsStateWithLifecycle()
     val lockState by runtime.lock.locked.collectAsStateWithLifecycle()
+    val mayUseNetwork by runtime.localNetwork.isAllowed.collectAsStateWithLifecycle()
     // App lock covers history, devices and settings (DESIGN §7.3); onboarding comes first.
     val locked = lockState && settings.onboardingDone
     val nav = rememberNavController()
@@ -137,6 +141,11 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     var codeOffer by remember { mutableStateOf<UiMessage.CodeArrived?>(null) }
     /** Files dropped on the history wait for a device to be picked (DESIGN §7.1). */
     var droppedFiles by remember { mutableStateOf<Dropped?>(null) }
+    val allowNetwork = rememberNetworkRequest(runtime)
+    /** The notification was tapped that asks for it. */
+    var networkWanted by remember { mutableStateOf(false) }
+    /** Android gives it without a question to somebody who has allowed Bluetooth (DESIGN §12.7). Until then nothing says that it is missing. */
+    var networkComes by remember { mutableStateOf(!mayUseNetwork && !BluetoothRadio.needsPermission(context)) }
     val backup = rememberBackupDialogs(runtime, covers = locked || !settings.onboardingDone)
     val start = remember { if (runtime.settings.value.onboardingDone) Routes.HOME else Routes.ONBOARDING }
 
@@ -179,6 +188,8 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
         routeRequests.collect { route ->
             if (route == Routes.ADD_DEVICE) {
                 addDeviceOpen = true
+            } else if (route == Routes.ALLOW_NETWORK) {
+                networkWanted = true
             } else if (nav.currentDestination?.route != route) {
                 // Any app can send this intent, also with a place that does not exist.
                 runCatching { nav.navigate(route) { launchSingleTop = true } }
@@ -190,6 +201,14 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     LaunchedEffect(locked) {
         if (locked) (context.findActivity() as? FragmentActivity)?.let { runtime.lock.autoAuthenticate(it) }
     }
+
+    LaunchedEffect(networkWanted, locked) {
+        if (!networkWanted || locked) return@LaunchedEffect
+        networkWanted = false
+        allowNetwork(null)
+    }
+
+    LaunchedEffect(Unit) { if (networkComes) allowNetwork { networkComes = false } }
 
     LaunchedEffect(Unit) {
         runtime.messages.collect { m ->
@@ -298,11 +317,13 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             OnboardingScreen(
                 snapshot = snapshot,
                 onScan = { nav.navigate(Routes.SCAN) },
-                onShowQr = { nav.navigate(Routes.MY_QR) },
+                onShowQr = { allowNetwork { nav.navigate(Routes.MY_QR) } },
                 onPairNearby = { nearbyToPair = it },
                 onConnectByAddress = { addressOpen = true },
                 onPairingMode = { runtime.engine.setPairingMode(it) },
                 onRename = { runtime.engine.rename(it) },
+                mayUseNetwork = mayUseNetwork,
+                onAllowNetwork = allowNetwork,
                 onFinish = {
                     runtime.completeOnboarding()
                     nav.navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true } }
@@ -357,6 +378,8 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 incomingName = incoming?.let { t ->
                     snapshot.members.firstOrNull { it.id == t.from }?.name?.takeIf { it.isNotBlank() }
                 } ?: resources.getString(R.string.unknown_device),
+                mayUseNetwork = mayUseNetwork || networkComes,
+                onAllowNetwork = { allowNetwork(null) },
                 earlier = EarlierHistory(snapshot.lacksHistory && !settings.historyOfferClosed, historyProgress, historyIsHere),
                 onGetHistory = runtime::getWholeHistory,
                 onCloseHistoryOffer = { runtime.settings.update { it.copy(historyOfferClosed = true) } },
@@ -385,6 +408,11 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 onCopyPlain = { runtime.applyToClipboard(it, announce = false, plain = true) },
                 onCopyMade = { clip, text -> runtime.copyMade(text, clip) },
                 onPerform = { action, clip -> Actions.perform(context, action, clip.text.orEmpty()) },
+                onPay = { app, account, clip ->
+                    // On this phone only. Should the app change its links, the number can still be pasted (DESIGN §12.6).
+                    runtime.copyMade(account.digits, clip)
+                    if (!app.open(context, account)) show(resources.getString(R.string.pay_failed, resources.getString(app.label)))
+                },
                 onOpenOn = { url, peer -> runtime.openOn(url, peer) },
                 onCopyTogether = { runtime.copyTogether(it) },
                 replaced = replaced,
@@ -435,6 +463,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
                 onLeave = { runtime.engine.leaveGroup() },
                 suggestRemote = runtime.remoteAvailable && !settings.remoteEnabled,
                 onOpenSettings = { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } },
+                onAllowNetwork = { allowNetwork(null) },
                 onPairAgain = { addDeviceOpen = true },
                 locked = locked,
             )
@@ -561,10 +590,12 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             onDismiss = { addDeviceOpen = false },
             onPairingMode = { runtime.engine.setPairingMode(it) },
             onScan = { addDeviceOpen = false; nav.navigate(Routes.SCAN) },
-            onShowQr = { addDeviceOpen = false; nav.navigate(Routes.MY_QR) },
+            onShowQr = { addDeviceOpen = false; allowNetwork { nav.navigate(Routes.MY_QR) } },
             onPairNearby = { addDeviceOpen = false; nearbyToPair = it },
             onConnectByAddress = { addressOpen = true },
             onRename = { runtime.engine.rename(it) },
+            mayUseNetwork = mayUseNetwork,
+            onAllowNetwork = { allowNetwork(null) },
         )
     }
     if (addressOpen && !locked) {
@@ -573,7 +604,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             onConnect = { endpoint, includeHistory ->
                 addressOpen = false
                 addDeviceOpen = false
-                runtime.pairWithAddress(endpoint, includeHistory)
+                allowNetwork { runtime.pairWithAddress(endpoint, includeHistory) }
             },
         )
     }
@@ -593,7 +624,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
     }
     PairingFlowDialogs(
         state = if (locked) PairingUi.Idle else pairing,
-        onJoinLink = { includeHistory -> (pairing as? PairingUi.ConfirmLink)?.let { runtime.joinWithUri(it.uri, includeHistory) } },
+        onJoinLink = { includeHistory -> (pairing as? PairingUi.ConfirmLink)?.let { link -> allowNetwork { runtime.joinWithUri(link.uri, includeHistory) } } },
         onConfirmOffer = { runtime.engine.confirmOffer(it) },
         onCancel = { runtime.cancelPairing() },
         onDismiss = { runtime.dismissPairing() },
@@ -605,5 +636,7 @@ fun NearclipRoot(runtime: Nearclip, routeRequests: Flow<String>) {
             nav.navigate(Routes.SCAN) { launchSingleTop = true }
         },
         onConnectByAddress = { runtime.dismissPairing(); addressOpen = true },
+        mayUseNetwork = mayUseNetwork,
+        onAllowNetwork = { allowNetwork(null) },
     )
 }

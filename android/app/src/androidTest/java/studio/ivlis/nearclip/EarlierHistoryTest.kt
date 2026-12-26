@@ -83,7 +83,7 @@ class EarlierHistoryTest : WithComputer() {
             waitUntil("the button of the page asks nothing") { shows(question) }
             // Off at first. With it the whole history comes along.
             val switch = checkNotNull(find { it.isCheckable })
-            assertFalse(switch.isChecked)
+            assertFalse(isChecked(switch))
             assertTrue(shows(text(R.string.pair_import_info)))
             switch.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             tap(text(R.string.pair))

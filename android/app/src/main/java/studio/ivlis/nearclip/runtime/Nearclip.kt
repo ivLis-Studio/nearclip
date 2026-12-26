@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -136,6 +137,8 @@ class Nearclip private constructor(val app: Application) {
     val clipboard = ClipboardBridge(app)
     /** App lock (DESIGN §7.3). */
     val lock = AppLock(app, settings)
+    /** The permission to reach devices on the same network (DESIGN §12.7). */
+    val localNetwork = LocalNetwork(app)
     val engine: NearclipEngine
     private val discovery: Discovery
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -305,11 +308,17 @@ class Nearclip private constructor(val app: Application) {
             ClipGroups.of(shown, snap.groupId, snap.deviceId)
         }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
         scope.launch {
-            engine.state.combine(processVisible) { snap, visible ->
-                val peers = snap.otherMembers
-                DiscoveryState(advert(snap), visible, peers.isNotEmpty(), peers.any { it.id !in snap.online })
+            combine(engine.state, processVisible, localNetwork.isAllowed) { snap, visible, isAllowed ->
+                DiscoveryState(if (isAllowed) advert(snap) else null, visible, snap.otherMembers.any { it.id !in snap.online })
             }.distinctUntilChanged().collect { state ->
-                discovery.update(state.advert, state.visible, state.hasPeers, state.missingPeer)
+                discovery.update(state.advert, state.visible, state.missingPeer)
+            }
+        }
+        // Allowed just now: everybody is called at once, and so is the device that could not be reached a moment ago.
+        scope.launch {
+            localNetwork.isAllowed.drop(1).filter { it }.collect {
+                engine.networkChanged()
+                retryPairing()
             }
         }
         scope.launch { settings.state.map { it.retentionDays to it.retentionImageDays }.distinctUntilChanged().collect { (text, images) -> engine.setRetention(text, images) } }
@@ -381,7 +390,6 @@ class Nearclip private constructor(val app: Application) {
     private data class DiscoveryState(
         val advert: Discovery.Advert?,
         val visible: Boolean,
-        val hasPeers: Boolean,
         val missingPeer: Boolean,
     )
 
@@ -394,6 +402,7 @@ class Nearclip private constructor(val app: Application) {
     private fun setProcessVisible(visible: Boolean) {
         processVisible.value = visible
         if (visible) {
+            localNetwork.look()
             resumeIfDue()
             receivedFiles.retry()
         }

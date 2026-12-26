@@ -40,7 +40,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** PROTOCOL §13 between in-process engines over 127.0.0.1, with fake clocks where time matters. */
+/** PROTOCOL §13, and what keeps a connection alive (§3), between in-process engines over 127.0.0.1, with fake clocks where time matters. */
 class DeviceFeaturesTest : EngineTest() {
     private val link = "https://example.com/article?id=1#part"
 
@@ -441,6 +441,23 @@ class DeviceFeaturesTest : EngineTest() {
         a.engine.setRemovesPhotoLocation(false)
         assertEquals(Hex.encode(Crypto.sha256(photo.input)), a.engine.sendImage(photo.input, "image/jpeg").clip?.sha)
         assertContentEquals(photo.input, received(image = true))
+    }
+
+    // ---- keep-alive (§3) ----
+
+    @Test
+    fun whenOneDevicePingsTheOthersAreAsked() {
+        // It says nothing by itself, like a phone that sleeps.
+        val a = Node("Sleeping phone", tune = { it.copy(keepAliveMs = 3_000, tickMs = 600_000) })
+        val (first, second) = List(2) { RawPeer(a, Msg.FEATURES).connected() }
+        Thread.sleep(1_100)
+        first.send(Msg.PING)
+        first.next("pong")
+        second.next("ping")
+        second.send(Msg.PONG)
+        // Now both have just been heard of.
+        assertEquals(emptyList(), second.drain())
+        assertEquals(emptyList(), first.drain())
     }
 
     // ---- connection check (§13.6) ----

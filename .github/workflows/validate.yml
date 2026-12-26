@@ -195,13 +195,15 @@ jobs:
           name: Microsoft-Store-MSIX
           path: ${{ runner.temp }}/store/*.msixbundle
   android:
-    # The oldest Android that Nearclip runs on, and the newest.
+    # The oldest Android that Nearclip runs on, the last one without a permission for the local network, and the newest.
     strategy:
       fail-fast: false
       matrix:
         include:
           - { api: 26, target: default }
           - { api: 36, target: google_apis }
+          # In quotes: the packages of the SDK are called android-37.0.
+          - { api: '37.0', target: google_apis }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

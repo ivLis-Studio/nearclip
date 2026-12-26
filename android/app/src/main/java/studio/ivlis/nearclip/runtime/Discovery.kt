@@ -40,36 +40,31 @@ class Discovery(private val context: Context, private val engine: NearclipEngine
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
     private var resolving = false
     private var foreground = false
-    private var reconnecting = false
     private val closeReconnectWindow = Runnable {
         setMulticastHeld(false)
         main.postDelayed(openReconnectWindow, RECONNECT_INTERVAL_MS - RECONNECT_WINDOW_MS)
     }
     private val openReconnectWindow = Runnable { refreshMulticast() }
 
-    /** Avoid scanning for nearby devices on an idle, unpaired installation. */
-    fun update(desired: Advert?, foreground: Boolean, hasPeers: Boolean, missingPeer: Boolean) {
+    /** In the background only a missing device is worth a search: while one runs, Android asks the whole network every 20 seconds. */
+    fun update(desired: Advert?, foreground: Boolean, missingPeer: Boolean) {
         if (desired != advert) {
             unregister()
             advert = desired
             if (desired != null) register(desired)
         }
-        val needsBrowse = desired != null && (foreground || hasPeers)
+        val needsBrowse = desired != null && (foreground || missingPeer)
         val wasBrowsing = browsing != null
         val wasForeground = this.foreground
-        val wasReconnecting = reconnecting
         this.foreground = foreground
-        reconnecting = needsBrowse && !foreground && missingPeer
         if (needsBrowse && browsing == null) startBrowsing()
         if (!needsBrowse && browsing != null) stopBrowsing()
-        if (wasBrowsing != (browsing != null) || wasForeground != foreground || wasReconnecting != reconnecting) {
-            refreshMulticast()
-        }
+        if (wasBrowsing != (browsing != null) || wasForeground != foreground) refreshMulticast()
     }
 
     /** Give saved devices a fresh discovery window when the phone changes networks. */
     fun networkChanged() {
-        if (reconnecting) refreshMulticast()
+        if (!foreground) refreshMulticast()
     }
 
     private fun refreshMulticast() {
@@ -78,12 +73,11 @@ class Discovery(private val context: Context, private val engine: NearclipEngine
         when {
             browsing == null -> setMulticastHeld(false)
             foreground -> setMulticastHeld(!systemManagesForegroundMulticast)
-            reconnecting -> {
+            else -> {
                 // An offline device must not leave the Wi-Fi receive filter disabled indefinitely.
                 setMulticastHeld(true)
                 main.postDelayed(closeReconnectWindow, RECONNECT_WINDOW_MS)
             }
-            else -> setMulticastHeld(false)
         }
     }
 

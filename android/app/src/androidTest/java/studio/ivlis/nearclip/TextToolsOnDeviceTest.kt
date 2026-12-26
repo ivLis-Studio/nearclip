@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import studio.ivlis.nearclip.core.model.BankAccount
 import studio.ivlis.nearclip.core.model.ImageLocation
 import studio.ivlis.nearclip.core.model.TextTools
 import studio.ivlis.nearclip.ui.Actions
@@ -22,7 +23,7 @@ import java.time.ZoneOffset
 import java.util.TimeZone
 
 /**
- * The cases of spec/ (PROTOCOL §13.5, §13.7) on a device: Android's regular expressions are not the JVM's, which the unit tests in
+ * The cases of spec/ (PROTOCOL §13.5, §13.7, §17.1) on a device: Android's regular expressions are not the JVM's, which the unit tests in
  * core run on. They fold case for all of Unicode and give up on a text that takes too much backtracking.
  */
 @RunWith(AndroidJUnit4::class)
@@ -53,6 +54,14 @@ class TextToolsOnDeviceTest {
         assertEquals(emptyList<Any>(), TextTools.actions("ſep 5, 5 ſep, auguſt 5", today))
     }
 
+    @Test
+    fun accountsAreTheOnesOfTheReference() {
+        for (case in spec("kinds.json").getJSONArray("accounts").objects()) {
+            val want = case.getJSONArray("out").objects().map { listOf(it.getString("bank"), it.getString("number"), it.getString("toss"), it.getString("kakaopay")) }
+            assertEquals(case.getString("in"), want, BankAccount.find(case.getString("in")).map { listOf(it.bank, it.number, it.tossLink, it.kakaoPayLink) })
+        }
+    }
+
     /** A clip from another device must not freeze or crash the app that looks at it. */
     @Test
     fun hostileTextsAreHandledQuickly() {
@@ -66,6 +75,8 @@ class TextToolsOnDeviceTest {
             "1".repeat(9_900), "a.".repeat(4_900) + "@",
         )
         val today = LocalDate.of(2026, 12, 24)
+        // The patterns are made with the first text, and on a busy emulator that takes a while.
+        TextTools.actions("Friday", today)
         for (text in all + short) {
             val started = System.nanoTime()
             TextTools.color(text)

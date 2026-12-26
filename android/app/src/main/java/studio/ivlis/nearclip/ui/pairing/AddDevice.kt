@@ -48,6 +48,7 @@ import studio.ivlis.nearclip.core.engine.EngineConfig
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.ui.Format
+import studio.ivlis.nearclip.ui.NetworkCard
 import studio.ivlis.nearclip.ui.components.DeviceAvatar
 import studio.ivlis.nearclip.ui.components.Sym
 import studio.ivlis.nearclip.ui.devices.RenameDialog
@@ -64,6 +65,9 @@ fun AddDeviceContent(
     onPairNearby: (DiscoveredService) -> Unit,
     onConnectByAddress: () -> Unit,
     onRename: (String) -> Unit,
+    /** Without the local network nobody can be found, and nobody finds this phone (DESIGN §12.7). */
+    mayUseNetwork: Boolean,
+    onAllowNetwork: () -> Unit,
     modifier: Modifier = Modifier,
     showTitle: Boolean = true,
 ) {
@@ -78,6 +82,10 @@ fun AddDeviceContent(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(20.dp))
+        }
+        if (!mayUseNetwork) {
+            NetworkCard(onAllowNetwork)
             Spacer(Modifier.height(20.dp))
         }
         Button(
@@ -101,32 +109,7 @@ fun AddDeviceContent(
             Spacer(Modifier.width(10.dp))
             Text(stringResource(R.string.show_my_qr), style = MaterialTheme.typography.titleSmall)
         }
-        Spacer(Modifier.height(28.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.nearby), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(10.dp))
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-        }
-        Spacer(Modifier.height(10.dp))
-        if (snapshot.nearby.isEmpty()) {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Sym(R.drawable.ic_wifi_tethering, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        stringResource(R.string.nearby_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
-                for ((i, d) in snapshot.nearby.withIndex()) {
-                    NearbyRow(d, first = i == 0, last = i == snapshot.nearby.lastIndex, onPair = { onPairNearby(d) })
-                }
-            }
-        }
+        if (mayUseNetwork) NearbyDevices(snapshot.nearby, onPairNearby)
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = onConnectByAddress, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text(stringResource(R.string.connect_by_address))
@@ -148,6 +131,36 @@ fun AddDeviceContent(
     }
     if (renaming) {
         RenameDialog(myName, onDismiss = { renaming = false }, onSave = { onRename(it); renaming = false })
+    }
+}
+
+@Composable
+private fun NearbyDevices(nearby: List<DiscoveredService>, onPair: (DiscoveredService) -> Unit) {
+    Spacer(Modifier.height(28.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.nearby), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(10.dp))
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+    }
+    Spacer(Modifier.height(10.dp))
+    if (nearby.isEmpty()) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Sym(R.drawable.ic_wifi_tethering, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    stringResource(R.string.nearby_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+            for ((i, d) in nearby.withIndex()) {
+                NearbyRow(d, first = i == 0, last = i == nearby.lastIndex, onPair = { onPair(d) })
+            }
+        }
     }
 }
 
@@ -189,6 +202,8 @@ fun AddDeviceSheet(
     onPairNearby: (DiscoveredService) -> Unit,
     onConnectByAddress: () -> Unit,
     onRename: (String) -> Unit,
+    mayUseNetwork: Boolean,
+    onAllowNetwork: () -> Unit,
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     DisposableEffect(Unit) {
@@ -203,6 +218,8 @@ fun AddDeviceSheet(
             onPairNearby = onPairNearby,
             onConnectByAddress = onConnectByAddress,
             onRename = onRename,
+            mayUseNetwork = mayUseNetwork,
+            onAllowNetwork = onAllowNetwork,
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()

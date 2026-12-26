@@ -32,6 +32,7 @@ import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.runtime.BluetoothProblem
 import studio.ivlis.nearclip.runtime.BluetoothRadio
 import studio.ivlis.nearclip.runtime.CodeForwarding
+import studio.ivlis.nearclip.runtime.LocalNetwork
 import studio.ivlis.nearclip.runtime.Nearclip
 import studio.ivlis.nearclip.ui.components.SettingsGroup
 import studio.ivlis.nearclip.ui.components.SettingsRow
@@ -53,6 +54,7 @@ fun NearbySection(runtime: Nearclip, isMissing: Boolean, modifier: Modifier = Mo
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         isAsking = false
         runtime.bluetooth.wake()
+        runtime.localNetwork.look()
     }
     val line = when {
         !isOn || isAsking -> null
@@ -81,7 +83,8 @@ fun NearbySection(runtime: Nearclip, isMissing: Boolean, modifier: Modifier = Mo
                 isNew = !isOn
                 if (!isOn && BluetoothRadio.needsPermission(context)) {
                     isAsking = true
-                    ask.launch(BluetoothRadio.PERMISSIONS)
+                    // Android has one question for both (DESIGN §12.7).
+                    ask.launch(BluetoothRadio.PERMISSIONS + LocalNetwork.missing(context))
                 }
             }) else null,
             checked = isOn,

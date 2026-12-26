@@ -120,6 +120,7 @@ class StoreScreensTest : OnScreen() {
         assumeTrue("only for the pictures of the stores", arguments.getString("store") == "true")
         val wanted = given("pictures").split(',')
         instrumentation.setInTouchMode(true)
+        // Since Android 17 nobody can change this any more, so the pictures need an emulator with an older version.
         Build::class.java.getField("MODEL").apply { isAccessible = true }.set(null, given("model"))
         runtime.engine.start()
         runtime.engine.rename(given("name"))

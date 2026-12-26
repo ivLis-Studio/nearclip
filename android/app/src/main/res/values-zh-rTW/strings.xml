@@ -698,4 +698,5 @@
     <string name="network_allow_info">從 Android 17 開始需要此權限。如果不允許，Nearclip 無法連接同一 Wi-Fi 中的裝置。</string>
     <string name="network_notification">點一下以允許存取區域網路</string>
     <string name="check_local_network">Nearclip 未獲准使用區域網路</string>
+    <string name="menu_more">更多</string>
 </resources>

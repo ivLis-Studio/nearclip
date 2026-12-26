@@ -17,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -52,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -80,6 +82,9 @@ fun OnboardingScreen(
     onConnectByAddress: () -> Unit,
     onPairingMode: (Boolean) -> Unit,
     onRename: (String) -> Unit,
+    mayUseNetwork: Boolean,
+    /** Asks for the local network, and then goes on (DESIGN §12.7). */
+    onAllowNetwork: (then: (() -> Unit)?) -> Unit,
     onFinish: () -> Unit,
 ) {
     var step by rememberSaveable { mutableIntStateOf(initialStep) }
@@ -116,8 +121,8 @@ fun OnboardingScreen(
         ) { s ->
             when (s) {
                 0 -> WelcomeStep(onNext = { step = 1 })
-                1 -> PermissionsStep(onNext = { step = 2 })
-                else -> AddDevicesStep(snapshot, onScan, onShowQr, onPairNearby, onConnectByAddress, onPairingMode, onRename, onFinish)
+                1 -> PermissionsStep(mayUseNetwork, onAllowNetwork, onNext = { step = 2 })
+                else -> AddDevicesStep(snapshot, onScan, onShowQr, onPairNearby, onConnectByAddress, onPairingMode, onRename, mayUseNetwork, { onAllowNetwork(null) }, onFinish)
             }
         }
     }
@@ -204,11 +209,12 @@ private fun Pills() {
 }
 
 @Composable
-private fun PermissionsStep(onNext: () -> Unit) {
+private fun PermissionsStep(mayUseNetwork: Boolean, onAllowNetwork: (then: (() -> Unit)?) -> Unit, onNext: () -> Unit) {
     val context = LocalContext.current
     var notifications by rememberSaveable { mutableStateOf(false) }
     var codes by rememberSaveable { mutableStateOf(false) }
     var codesAsked by rememberSaveable { mutableStateOf(false) }
+    var networkAsked by rememberSaveable { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         notifications = NotificationManagerCompat.from(context).areNotificationsEnabled()
         codes = CodeForwarding.hasAccess(context)
@@ -228,6 +234,19 @@ private fun PermissionsStep(onNext: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(stringResource(R.string.permissions_body), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(28.dp))
+        if (Build.VERSION.SDK_INT >= 37) {
+            PermissionCard(
+                icon = R.drawable.ic_wifi,
+                title = stringResource(R.string.network_allow),
+                reason = stringResource(R.string.network_allow_info),
+                granted = mayUseNetwork,
+                onAllow = {
+                    networkAsked = true
+                    onAllowNetwork(null)
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+        }
         PermissionCard(
             icon = R.drawable.ic_notifications,
             title = stringResource(R.string.perm_notifications),
@@ -268,7 +287,13 @@ private fun PermissionsStep(onNext: () -> Unit) {
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.height(24.dp))
         Button(
-            onClick = onNext,
+            // The next page looks for devices. Who has not decided about the network by then is asked now.
+            onClick = {
+                if (networkAsked) onNext() else {
+                    networkAsked = true
+                    onAllowNetwork(onNext)
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp),
@@ -280,28 +305,39 @@ private fun PermissionsStep(onNext: () -> Unit) {
 @Composable
 private fun PermissionCard(icon: Int, title: String, reason: String, granted: Boolean, onAllow: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 20.dp, top = 18.dp, bottom = 18.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                contentAlignment = Alignment.Center,
-            ) { Sym(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.width(12.dp))
-            if (granted) {
-                Sym(R.drawable.ic_check_circle_filled, stringResource(R.string.allowed), Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
-            } else {
-                FilledTonalButton(onClick = onAllow) { Text(stringResource(R.string.allow)) }
+        BoxWithConstraints {
+            // On a narrow phone, and with large letters, the button would leave the text beside it a few letters per line.
+            val isBelow = !granted && maxWidth < 340.dp * LocalDensity.current.fontScale
+            Row(
+                Modifier.padding(start = 20.dp, top = 18.dp, bottom = 18.dp, end = 16.dp),
+                verticalAlignment = if (isBelow) Alignment.Top else Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) { Sym(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (isBelow) AllowButton(onAllow, Modifier.padding(top = 8.dp))
+                }
+                if (!isBelow) Spacer(Modifier.width(12.dp))
+                if (granted) {
+                    Sym(R.drawable.ic_check_circle_filled, stringResource(R.string.allowed), Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+                } else if (!isBelow) {
+                    AllowButton(onAllow)
+                }
             }
         }
     }
 }
+
+@Composable
+private fun AllowButton(onClick: () -> Unit, modifier: Modifier = Modifier) = FilledTonalButton(onClick, modifier) { Text(stringResource(R.string.allow)) }
 
 @Composable
 private fun AddDevicesStep(
@@ -312,6 +348,8 @@ private fun AddDevicesStep(
     onConnectByAddress: () -> Unit,
     onPairingMode: (Boolean) -> Unit,
     onRename: (String) -> Unit,
+    mayUseNetwork: Boolean,
+    onAllowNetwork: () -> Unit,
     onFinish: () -> Unit,
 ) {
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -341,7 +379,7 @@ private fun AddDevicesStep(
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
             Spacer(Modifier.height(24.dp))
-            AddDeviceContent(snapshot, onScan, onShowQr, onPairNearby, onConnectByAddress, onRename, showTitle = false)
+            AddDeviceContent(snapshot, onScan, onShowQr, onPairNearby, onConnectByAddress, onRename, mayUseNetwork, onAllowNetwork, showTitle = false)
         }
         Box(Modifier.padding(24.dp)) {
             if (paired) {
