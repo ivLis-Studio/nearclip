@@ -35,6 +35,13 @@ public sealed class IdentityTests : IDisposable
 
     static bool AreConnected(TestPeer a, TestPeer b) => a.Node.Snapshot().Online.Contains(b.Id) && b.Node.Snapshot().Online.Contains(a.Id);
 
+    /// <summary>Both have the key that came after this one and are connected with it. For a moment the sessions with the old one still count as connected.</summary>
+    static void Reconnected(TestPeer a, TestPeer b, string old)
+    {
+        static bool IsBack(TestPeer p, TestPeer at) => at.Node.OldKeyList.All(k => !k.Waiting.Contains(p.Id));
+        Until(() => b.Node.CurrentTag != old && b.Node.CurrentTag == a.Node.CurrentTag && AreConnected(a, b) && IsBack(a, b) && IsBack(b, a), "connected with the new key");
+    }
+
     /// <summary>A group of the first one with the others, who all know who the others are.</summary>
     static void Group(TestPeer first, params TestPeer[] others)
     {
@@ -128,7 +135,7 @@ public sealed class IdentityTests : IDisposable
         GoOffline(c, a);
         var old = a.Node.CurrentTag;
         a.Node.RemoveMember(lost.Id);
-        Until(() => a.Node.CurrentTag != old && d.Node.CurrentTag == a.Node.CurrentTag && AreConnected(a, d), "the others have the new key");
+        Reconnected(a, d, old);
         GoOffline(a, d);
         Meet(c, d);
         Assert.Equal([c.Id], a.Node.Snapshot().Waiting);
@@ -159,7 +166,7 @@ public sealed class IdentityTests : IDisposable
         GoOffline(c, a);
         var old = a.Node.CurrentTag;
         a.Node.RemoveMember(lost.Id);
-        Until(() => a.Node.CurrentTag != old && d.Node.CurrentTag == a.Node.CurrentTag, "the others have the new key");
+        Reconnected(a, d, old);
         foreach (var p in new[] { a, d })
         {
             Until(() => p.Node.Snapshot().Waiting.SetEquals([c.Id]), "only the phone is waited for");

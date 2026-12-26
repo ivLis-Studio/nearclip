@@ -66,6 +66,12 @@ class IdentityTest : EngineTest() {
         assertEquals(a.tag, b.tag)
     }
 
+    /** Both have the key that came after [old] and are connected with it. For a moment the sessions with the old one still count as connected. */
+    private fun reconnected(a: Node, b: Node, old: String) {
+        b.until("the new key") { b.tag != old && b.tag == a.tag }
+        for ((n, other) in listOf(a to b, b to a)) n.until("connected with it") { n isUp other && n.saved().oldKeys.none { other.id in it.waiting } }
+    }
+
     private fun delivers(from: Node, to: Node) {
         val text = "from ${from.name} ${newId()}"
         from.engine.sendText(text)
@@ -111,7 +117,7 @@ class IdentityTest : EngineTest() {
                 RawPeer(a, Msg.FEATURES, id = id).connected().close()
             }
             a.engine.removeMember(removed)
-            d.until("the new key") { d.tag != old && d isUp a }
+            reconnected(a, d, old)
             assertNotEquals(old, a.tag)
             for (n in listOf(a, d)) {
                 assertTrue(c.id in n.waiting, "it comes back by itself")
@@ -151,7 +157,7 @@ class IdentityTest : EngineTest() {
         c.leaves(a)
         val old = a.tag
         a.engine.removeMember(lost.id)
-        d.until("the new key") { d.tag != old && d isUp a }
+        reconnected(a, d, old)
         a.leaves(d)
         c.start()
         meet(c, d)
@@ -619,7 +625,7 @@ class IdentityTest : EngineTest() {
             val old = a.tag
             a.engine.removeMember(lost.id)
             for (session in sessions) assertFalse(session.untilClosed().hasKey())
-            b.until("the new key") { b.tag != old && b isUp a }
+            reconnected(a, b, old)
             for (n in listOf(a, b)) {
                 assertFalse(thief.hears(n, c.id, planted) { it.planted() }.hasKey())
                 assertFalse(thief.hears(n, c.id, planted, tag = "ffffffffffffffff") { it.planted() }.hasKey())

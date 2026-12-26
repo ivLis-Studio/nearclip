@@ -19,6 +19,14 @@ final class IdentityTests: PeerTestCase {
 
     private func isUp(_ a: Peer, _ b: Peer) -> Bool { a.node.snapshot().online.contains(b.node.deviceId) }
 
+    /// Both have the key that came after this one and are connected with it. For a moment the sessions with the old one still count as connected.
+    private func reconnected(_ a: Peer, _ b: Peer, after old: String) {
+        b.waitUntil("the new key") { self.tag(b) != old && self.tag(b) == self.tag(a) }
+        for (p, other) in [(a, b), (b, a)] {
+            p.waitUntil("connected with it") { self.isUp(p, other) && !self.previous(p).contains { $0.waiting.contains(other.node.deviceId) } }
+        }
+    }
+
     /// It is away for these, whether they were connected or not.
     private func leaves(_ p: Peer, _ others: Peer...) {
         p.node.setPaused(true)
@@ -97,9 +105,8 @@ final class IdentityTests: PeerTestCase {
             _ = arrived(a, before.id)
             c.goOffline(from: a)
             let old = tag(a)
-            a.mark(); d.mark()
             a.node.removeMember(lost.node.deviceId)
-            a.wait("Windows with the new key") { if case .peerUp(let m, _) = $0, m.id == d.node.deviceId { return true }; return nil }
+            reconnected(a, d, after: old)
             XCTAssertNotEqual(tag(a), old)
             for p in [a, d] {
                 XCTAssertEqual(p.node.snapshot().waiting, [c.node.deviceId], "it comes back by itself")
@@ -143,7 +150,7 @@ final class IdentityTests: PeerTestCase {
         c.goOffline(from: a)
         let old = tag(a), id = c.node.deviceId
         a.node.removeMember(lost.node.deviceId)
-        d.waitUntil("the new key") { self.tag(d) != old && self.isUp(d, a) }
+        reconnected(a, d, after: old)
         leaves(a, d)
         meet(c, d)
         XCTAssertEqual(tag(c), tag(a))
