@@ -192,6 +192,10 @@ struct SnippetEditor: View {
                 TextEditor(text: $text)
                     .font(.body)
                     .scrollContentBackground(.hidden)
+                    #if os(macOS)
+                    // With a mouse, macOS 27 draws a bar as high as the field although there is nothing to scroll.
+                    .scrollIndicators(.never)
+                    #endif
                     .focused($focused)
                     .accessibilityIdentifier("snippet.text")
                 if text.isEmpty {

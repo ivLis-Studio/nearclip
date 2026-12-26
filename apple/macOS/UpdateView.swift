@@ -72,7 +72,7 @@ struct UpdateCard: View {
     }
 }
 
-/// Looks for a new version when the user asks for it.
+/// Looks for a new version when the page opens and when the user asks for it.
 struct UpdateStatus: View {
     let updater: Updater
 
@@ -85,6 +85,8 @@ struct UpdateStatus: View {
                 Text("You’re up to date").font(.caption).foregroundStyle(.secondary)
             }
         }
+        // Here and not at the card, which is not there before something is found.
+        .onAppear(perform: updater.lookAgain)
     }
 }
 #endif

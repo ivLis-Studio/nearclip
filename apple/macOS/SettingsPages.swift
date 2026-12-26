@@ -688,7 +688,7 @@ struct GeneralPage: View {
 
     var body: some View {
         #if !APPSTORE
-        UpdateCard(updater: windows.updater).onAppear(perform: windows.updater.lookAgain)
+        UpdateCard(updater: windows.updater)
         #endif
         Block {
             SwitchRow(.atLogin, isOn: Binding(get: { opensAtLogin }, set: { on in if MacSystem.setOpensAtLogin(on) { opensAtLogin = on } else { loginError = true } }))

@@ -340,7 +340,7 @@ struct PanelDialogs: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
             .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
             .padding(10)
-            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            .transition(.opacity)
     }
 
     private func snippetEditor(_ editing: PanelState.SnippetEditing) -> some View {

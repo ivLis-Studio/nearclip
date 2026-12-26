@@ -218,7 +218,8 @@ struct HistoryView: View {
             .scrollIndicators(.automatic)
             .onChange(of: state.selection) { _, sel in
                 guard let sel, state.glowing == nil else { return }
-                withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(sel) }
+                // Only from one item to the next. Another list is there at once: moving to its first item while it takes the place of the last one has hung SwiftUI of macOS 27.
+                withAnimation(state.isBrowsing ? .easeOut(duration: 0.12) : nil) { proxy.scrollTo(sel) }
             }
             // Into the middle, once the other list is there.
             .onChange(of: state.around) {
