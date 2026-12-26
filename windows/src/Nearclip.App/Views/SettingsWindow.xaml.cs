@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Shapes;
 using Nearclip.App.Controls;
 using Nearclip.App.Model;
 using Nearclip.App.Platform;
@@ -154,6 +155,7 @@ public sealed partial class SettingsWindow : Window
         {
             _query = "";
             _typing?.Empty(comesBack: false);
+            ShowBar(true);
         }
         Nav.SelectedItem = ItemOf(page);
         _pages.Look(page);
@@ -201,9 +203,17 @@ public sealed partial class SettingsWindow : Window
         }
         _query = query;
         Nav.SelectedItem = null;
+        ShowBar(false);
         _pages.Look(null);
         PageHost.Content = _pages.Find(query);
         PageScroll.ChangeView(null, 0, null, true);
+    }
+
+    /// <summary>The bar beside the chosen page. The control leaves it where it was when no page is chosen any more.</summary>
+    void ShowBar(bool shows)
+    {
+        foreach (var bar in Nav.MenuItems.OfType<NavigationViewItem>().SelectMany(Tree.In).OfType<Rectangle>().Where(bar => bar.Name == "SelectionIndicator"))
+            bar.Visibility = shows ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal void FocusSearch() => SearchBox.Focus(FocusState.Keyboard);
@@ -211,10 +221,11 @@ public sealed partial class SettingsWindow : Window
     /// <summary>For screen readers, while the focus stays in the search box.</summary>
     internal void Say(string text) => Narration.Say(SearchBox, text);
 
-    /// <summary>Ctrl+F and Ctrl+E, as in the settings of Windows. AltGr types a character, and comes as Ctrl and Alt.</summary>
+    /// <summary>Ctrl+F and Ctrl+E, as in the settings of Windows. AltGr types a character, and comes as Ctrl and Alt. Esc ends a search from everywhere.</summary>
     void Root_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key is not (VirtualKey.F or VirtualKey.E) || !Keyboard.IsDown(VirtualKey.Control) || Keyboard.IsDown(VirtualKey.Menu)) return;
+        if (e.Key == VirtualKey.Escape && IsSearching) _typing?.Empty();
+        else if (e.Key is not (VirtualKey.F or VirtualKey.E) || !Keyboard.IsDown(VirtualKey.Control) || Keyboard.IsDown(VirtualKey.Menu)) return;
         FocusSearch();
         e.Handled = true;
     }
@@ -234,9 +245,10 @@ public sealed partial class SettingsWindow : Window
                 typing.Empty();
                 break;
             case VirtualKey.Enter or VirtualKey.Down:
-                // What can be read in the box counts, also a letter that was typed just now.
+                // What can be read in the box counts, also a letter that was typed just now. When nothing was found, the cursor stays.
                 Find(typing.Text);
-                if (!IsSearching || !_pages.TakeFirst(opens: e.Key == VirtualKey.Enter)) return;
+                if (!IsSearching) return;
+                _pages.TakeFirst(opens: e.Key == VirtualKey.Enter);
                 break;
             default:
                 return;

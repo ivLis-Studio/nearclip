@@ -17,14 +17,9 @@ internal sealed partial class SettingsPages
     void AddNearby(StackPanel p)
     {
         _nearby = new StackPanel { Spacing = 4 };
-        var (_, toggle) = AddSwitch(_nearby, SettingsItem.Nearby, S.Nearby, Model.SetNearby);
+        var (_, toggle) = AddSwitch(_nearby, SettingsItem.Nearby, S.Nearby, Model.SetNearby, tag: Loc.S("Beta"));
         AutomationProperties.SetName(toggle, Loc.Plain(SettingsItem.Nearby.Title + ", " + Loc.S("Beta")));
         AutomationProperties.SetAutomationId(toggle, "nearby.toggle");
-        ((StackPanel)toggle.Parent).Children.Insert(0, new Border
-        {
-            Style = St("TileIris"), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2), VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = Loc.S("Beta"), FontSize = 11, FontWeight = Loc.Strong, Style = St("TextIris") },
-        });
         _nearbyLine = null;
         p.Children.Add(_nearby);
     }

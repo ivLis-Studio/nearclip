@@ -110,9 +110,15 @@ internal sealed partial class SettingsPages
     }
 
     /// <summary>The card of a setting that is on or off.</summary>
-    (SettingsCard Card, ToggleSwitch Switch) AddSwitch(StackPanel page, SettingsItem item, bool value, Action<bool> changed, bool enabled = true)
+    /// <param name="tag">What stands before the switch, in a frame.</param>
+    (SettingsCard Card, ToggleSwitch Switch) AddSwitch(StackPanel page, SettingsItem item, bool value, Action<bool> changed, bool enabled = true, string? tag = null)
     {
         var toggle = Toggle(value, changed, item.Title, enabled);
+        if (tag is not null) toggle.Children.Insert(0, new Border
+        {
+            Style = St("TileIris"), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2), VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = tag, FontSize = 11, FontWeight = Loc.Strong, Style = St("TextIris") },
+        });
         return (Add(page, item, toggle), toggle.Children.OfType<ToggleSwitch>().First());
     }
 

@@ -1057,14 +1057,15 @@ def tray_menu(run):
 def tray_icon(run):
     """Where the icon in the notification area is, once it can be clicked."""
     taskbar = next(x for x in desktop.windows() if x.kind == "Shell_TrayWnd")
-    icons = {e.name: e for e in desktop.elements(taskbar) if e.kind == "Button"}
+    # Without the buttons of open windows, such as that of the settings.
+    icons = {e.name: e for e in desktop.elements(taskbar) if e.kind == "Button" and not e.id.startswith("Appid")}
     print("  taskbar", list(icons), flush=True)
     if not any(name.startswith("Nearclip") for name in icons):
         desktop.click(*next(e for name, e in icons.items() if "Hidden" in name).center)
 
     def icon():
         return next((e for x in desktop.windows() if "Overflow" in x.kind or x.kind == "Shell_TrayWnd" for e in desktop.elements(x)
-                     if e.name.startswith("Nearclip")), None)
+                     if e.name.startswith("Nearclip") and not e.id.startswith("Appid")), None)
     wait("icon in the notification area", icon)
     time.sleep(0.5)
     desktop.picture().save(run.shots / "tray.png")
@@ -4388,8 +4389,8 @@ def main():
     run = Run(app, args.cli, args.shots)
     only, (part, parts), steps = [name for name in args.only.split(",") if name], map(int, args.part.split("/")), itertools.count()
 
-    def step(name, function, *arguments):
-        if (not only or any(name.startswith(start) for start in only)) and next(steps) % parts == part - 1:
+    def step(name, function, *arguments, everywhere=False):
+        if (not only or any(name.startswith(start) for start in only)) and (everywhere or next(steps) % parts == part - 1):
             run.step(name, lambda: function(run, *arguments))
 
     try:
@@ -4402,7 +4403,8 @@ def main():
         desktop.set_text_size(100)
         step("windows", windows)
         step("flashes", flashes)
-        step("pairing", pairing)
+        # The steps after it need these devices.
+        step("pairing", pairing, everywhere=True)
         for function in (toasts, pasting, filling, many, fresh, busy, rapid, interrupted, administrator, arranging, steering, shortcuts, history, selecting, keyboard,
                          viewing, filtering, folders, folder_line, undoing, ending, scrolling, titles, keywords, previews, choosing, holding, codes, calendar, pausing, settings, looking_up,
                          expiring, rules, receiving, backups, sharing, checking, snippets, searching, capturing, locked, along_the_bottom, meaning, around, staying, splitting,

@@ -56,12 +56,11 @@ internal sealed partial class SettingsPages
         return (item, card, button);
     }
 
-    /// <summary>The first setting that was found opens, or gets the keys. False: there is none.</summary>
-    public bool TakeFirst(bool opens)
+    /// <summary>The first setting that was found, if there is one, opens or gets the keys.</summary>
+    public void TakeFirst(bool opens)
     {
-        if (_found.Count == 0) return false;
+        if (_found.Count == 0) return;
         if (opens) _window.Lead(_found[0].Item);
         else _found[0].Button.Focus(FocusState.Keyboard);
-        return true;
     }
 }
