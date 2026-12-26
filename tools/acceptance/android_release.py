@@ -165,6 +165,15 @@ class Phone:
         self.sh("input text " + shlex.quote(text.replace(" ", "%s")))
         time.sleep(0.8)
 
+    def write(self, text):
+        """Types a text until all of it is there. A slow emulator still types when the command is done, and now and then it loses some letters."""
+        for _ in range(3):
+            self.type(text)
+            if self.look(lambda n: text in n.text, 12):
+                return
+            self.sh("input keyevent KEYCODE_MOVE_END" + " KEYCODE_DEL" * (len(text) + 5))
+        raise AssertionError(f"not all of it was typed: {text!r}")
+
     def hide_keyboard(self):
         """Puts the keyboard away and says whether it was there. It covers what is behind it, which uiautomator does not show, and a finger
         that moves over it types words. The search field gets it back whenever a menu or a dialog closes."""
@@ -459,8 +468,7 @@ class Release:
         wait_until("the pin on the peer", lambda: history_by_text(self.peer)[self.pinned].get("pinned"))
         p.tap(t("new_snippet"))
         self.snippet = "Kind regards from the release test"
-        p.type(self.snippet)
-        p.find(lambda n: self.snippet in n.text, "all of the snippet")  # A slow emulator still types when the command is done.
+        p.write(self.snippet)
         self.peer.mark()
         p.tap(t("save"))
         self.peer.expect("the snippet", is_clip(text=self.snippet), timeout=30)
