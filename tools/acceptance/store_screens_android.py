@@ -103,10 +103,10 @@ class Emulator:
     def own_look(self, zone, locale):
         """As it was before, and Nearclip without the history of the pictures."""
         self.shell("am broadcast -a com.android.systemui.demo -e command exit")
-        self.shell(f"pm clear {APP}; wm size reset; wm density reset; cmd alarm set-timezone {zone}")
+        self.shell(f"pm clear {APP}; cmd alarm set-timezone {zone}")
         self.speak(locale)
         # Android writes these down a little later, and the last ones from before a restart can be lost.
-        self.shell("settings put global sysui_demo_allowed 0; settings delete global hide_error_dialogs")
+        self.shell("wm size reset; wm density reset; settings put global sysui_demo_allowed 0; settings delete global hide_error_dialogs")
 
 
 class Answers(threading.Thread):
