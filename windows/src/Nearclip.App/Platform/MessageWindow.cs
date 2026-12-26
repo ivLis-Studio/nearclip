@@ -26,6 +26,8 @@ internal sealed class MessageWindow : IDisposable
     public event Action? PowerChanged;
     /// <summary>The PC woke from sleep.</summary>
     public event Action? Woke;
+    /// <summary>The user is at the PC itself now, or comes from another one (Remote Desktop).</summary>
+    public event Action? SessionMoved;
     /// <summary>The user logs off, or the PC shuts down. Windows ends the process soon after.</summary>
     public event Action? SessionEnds;
     public event Action<uint, IntPtr, IntPtr>? Message;
@@ -48,6 +50,7 @@ internal sealed class MessageWindow : IDisposable
             IntPtr.Zero, IntPtr.Zero, cls.hInstance, IntPtr.Zero);
         TaskbarCreatedMessage = Native.RegisterWindowMessage("TaskbarCreated");
         Native.AddClipboardFormatListener(Handle);
+        Native.WTSRegisterSessionNotification(Handle, 0); // only this session
     }
 
     IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -79,6 +82,9 @@ internal sealed class MessageWindow : IDisposable
                     if (wParam == Native.PBT_APMPOWERSTATUSCHANGE) PowerChanged?.Invoke();
                     else if (wParam == Native.PBT_APMRESUMEAUTOMATIC) Woke?.Invoke();
                     break;
+                case Native.WM_WTSSESSION_CHANGE:
+                    if (wParam == Native.WTS_CONSOLE_CONNECT || wParam == Native.WTS_REMOTE_CONNECT) SessionMoved?.Invoke();
+                    break;
                 case Native.WM_ENDSESSION:
                     if (wParam != IntPtr.Zero) SessionEnds?.Invoke();
                     return IntPtr.Zero;
@@ -104,6 +110,7 @@ internal sealed class MessageWindow : IDisposable
     public void Dispose()
     {
         Native.RemoveClipboardFormatListener(Handle);
+        Native.WTSUnRegisterSessionNotification(Handle);
         Native.DestroyWindow(Handle);
     }
 }

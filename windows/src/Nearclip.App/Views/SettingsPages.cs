@@ -57,6 +57,8 @@ internal sealed partial class SettingsPages
             RefreshFolder();
         }
         if (page == "history" && (change & (ModelChange.History | ModelChange.Transfers)) != 0) RefreshCounts();
+        if (page == "history" && (change & (ModelChange.Members | ModelChange.Online | ModelChange.Earlier)) != 0) RefreshEarlier();
+        if (page == "history" && (change & (ModelChange.Members | ModelChange.Settings | ModelChange.FolderRules)) != 0) RefreshRules();
         if (page == "window" && change.HasFlag(ModelChange.Settings)) RefreshCardSize();
     }
 
@@ -65,11 +67,11 @@ internal sealed partial class SettingsPages
     static StackPanel Page(string title)
     {
         var p = new StackPanel { Spacing = 4 };
-        p.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["PageTitleStyle"] });
+        p.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["PageTitleStyle"], FontWeight = Loc.Strong });
         return p;
     }
 
-    static TextBlock Section(string title) => new() { Text = title, Style = (Style)Application.Current.Resources["SectionHeaderStyle"] };
+    static TextBlock Section(string title) => new() { Text = title, Style = (Style)Application.Current.Resources["SectionHeaderStyle"], FontWeight = Loc.Strong };
 
     static SettingsCard Card(string glyph, string header, string description = "", object? content = null) =>
         new() { Glyph = glyph, Header = header, Description = description, Content = content };
@@ -98,7 +100,8 @@ internal sealed partial class SettingsPages
         {
             XamlRoot = _window.DialogRoot,
             RequestedTheme = ((FrameworkElement)_window.Content).ActualTheme,
-            Title = title,
+            Language = Loc.FontLanguage,
+            Title = Emphasis.Title(title),
             Content = new TextBlock { Text = body, TextWrapping = TextWrapping.WrapWholeWords },
             PrimaryButtonText = primary,
             CloseButtonText = Loc.S("Cancel"),
@@ -112,7 +115,7 @@ internal sealed partial class SettingsPages
     {
         var p = Page(Loc.S("Page_General"));
         p.Children.Add(Section(Loc.S("ThisPC")));
-        var name = new TextBox { Text = Model.DeviceName, Width = 260, MaxLength = 64 };
+        var name = new TextBox { Text = Model.DeviceName, Width = 260, MaxLength = 64, IsSpellCheckEnabled = false };
         AutomationProperties.SetName(name, Loc.S("Gen_Name"));
         name.LostFocus += (_, _) => Model.Rename(name.Text);
         name.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) Model.Rename(name.Text); };
@@ -181,7 +184,7 @@ internal sealed partial class SettingsPages
             ("en-US", "English"), ("ko-KR", "한국어"), ("ja-JP", "日本語"), ("zh-Hans", "简体中文"),
             ("zh-Hant", "繁體中文"), ("es-ES", "Español"), ("de-DE", "Deutsch"),
         ];
-        foreach (var (_, label) in languages) lang.Items.Add(label);
+        foreach (var (code, label) in languages) lang.Items.Add(new ComboBoxItem { Content = label, Language = code });
         lang.SelectedIndex = Array.FindIndex(languages, l => l.Code == S.Language) + 1;
         AutomationProperties.SetName(lang, Loc.S("Gen_Language"));
         _restartBar = new InfoBar { IsClosable = false, IsOpen = false, Severity = InfoBarSeverity.Informational, Message = Loc.S("Gen_RestartNeeded"), Margin = new Thickness(0, 4, 0, 0) };
@@ -343,7 +346,7 @@ internal sealed partial class SettingsPages
         var rename = new Button { Content = Loc.S("Rename_Ellipsis") };
         rename.Click += async (_, _) =>
         {
-            var box = new TextBox { Text = Model.DeviceName, MaxLength = 64, SelectionStart = 0, SelectionLength = Model.DeviceName.Length };
+            var box = new TextBox { Text = Model.DeviceName, MaxLength = 64, SelectionStart = 0, SelectionLength = Model.DeviceName.Length, IsSpellCheckEnabled = false };
             var d = Dialog(Loc.S("Rename_Title"), "", Loc.S("Rename"));
             d.Content = box;
             d.DefaultButton = ContentDialogButton.Primary;
@@ -353,7 +356,7 @@ internal sealed partial class SettingsPages
         p.Children.Add(_selfCard);
         _address = new TextBlock { IsTextSelectionEnabled = true, Style = St("TextSecondary"), VerticalAlignment = VerticalAlignment.Center };
         p.Children.Add(Card("\uE968", Loc.S("Dev_Address"), Loc.S("Dev_AddressBody"), _address));
-        _firewallState = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
+        _firewallState = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = Loc.Strong };
         _firewallButton = new Button { Content = Loc.S("Firewall_Allow"), Visibility = Visibility.Collapsed };
         _firewallButton.Click += async (_, _) =>
         {
@@ -370,7 +373,11 @@ internal sealed partial class SettingsPages
         p.Children.Add(RuleCard());
 
         var header = new Grid { Margin = new Thickness(0, 22, 0, 6) };
-        header.Children.Add(new TextBlock { Text = Loc.S("MyDevices"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1, 0, 0, 0) });
+        header.Children.Add(new TextBlock
+        {
+            Text = Loc.S("MyDevices"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], FontWeight = Loc.Strong,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1, 0, 0, 0),
+        });
         var add = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Right };
         var addContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         addContent.Children.Add(new FontIcon { Glyph = "\uE710", FontSize = 12 });
@@ -381,6 +388,7 @@ internal sealed partial class SettingsPages
         p.Children.Add(header);
         _members = new StackPanel { Spacing = 4 };
         p.Children.Add(_members);
+        p.Children.Add(NearbyCards());
         _checkButton = new Button { Content = Loc.S("CheckTitle"), Margin = new Thickness(0, 8, 0, 0) };
         _checkButton.Click += (_, _) => _ = CheckConnectionAsync();
         p.Children.Add(_checkButton);
@@ -408,6 +416,7 @@ internal sealed partial class SettingsPages
             _selfCard.Description = "Windows PC" + (me?.Model is { Length: > 0 } m ? " · " + m : "");
         }
         RefreshRuleCard();
+        RefreshNearby();
         if (_address is not null)
         {
             var addr = Model.Addresses.FirstOrDefault();
@@ -454,7 +463,7 @@ internal sealed partial class SettingsPages
         // A member that missed a key change or uses another key (PROTOCOL.md §12.8, DESIGN.md §7.2).
         var repair = Model.Repair.GetValueOrDefault(m.Id);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-        text.Children.Add(new TextBlock { Text = m.Name.Length > 0 ? m.Name : Format.PlatformName(m.Platform, m.Model), FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = m.Name.Length > 0 ? m.Name : Format.PlatformName(m.Platform, m.Model), FontWeight = Loc.Strong, TextTrimming = TextTrimming.CharacterEllipsis });
         var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         status.Children.Add(new Ellipse { Width = 7, Height = 7, Style = St(repair is not null ? "DotWarning" : online ? "DotOnline" : "DotOffline"), VerticalAlignment = VerticalAlignment.Center });
         var statusText = repair is not null ? Loc.S("Repair_Title")
@@ -541,13 +550,14 @@ internal sealed partial class SettingsPages
         if (_firewallState is null || _firewallButton is null || _firewallCard is null) return;
         var (text, style, showButton) = status.State switch
         {
-            Firewall.State.Allowed => ("✓ " + Loc.S("Allowed"), "TextOnline", false),
-            Firewall.State.Off => ("✓ " + Loc.S("Firewall_Off"), "TextOnline", false),
+            Firewall.State.Allowed => (Loc.S("Allowed"), "TextOnline", false),
+            Firewall.State.Off => (Loc.S("Firewall_Off"), "TextOnline", false),
             Firewall.State.Blocked => (Loc.S("Firewall_Blocked"), "TextWarning", true),
             Firewall.State.NotAllowedYet => (Loc.S("Firewall_NotYet"), "TextWarning", true),
             _ => (Loc.S("Firewall_AskedWhenNeeded"), "TextSecondary", false),
         };
-        _firewallState.Text = text;
+        if (style == "TextOnline") Emphasis.Check(_firewallState, text);
+        else _firewallState.Text = text;
         _firewallState.Style = St(style);
         _firewallButton.Visibility = showButton ? Visibility.Visible : Visibility.Collapsed;
         _firewallCard.Description = Firewall.Describe(status);
@@ -676,6 +686,7 @@ internal sealed partial class SettingsPages
     FrameworkElement History()
     {
         var p = Page(Loc.S("Page_History"));
+        p.Children.Add(EarlierCard());
         p.Children.Add(Section(Loc.S("Page_History")));
         p.Children.Add(Card("\uE81C", Loc.S("RetentionText"), Loc.S("Hist_KeepBody"),
             Retention(Loc.S("RetentionText"), Model.RetentionText, days => Model.SetRetention(days, Model.RetentionImages))));
@@ -687,6 +698,7 @@ internal sealed partial class SettingsPages
         _pinCount = new TextBlock { Style = St("TextSecondary") };
         p.Children.Add(Card("\uE8C8", Loc.S("Hist_Clips"), "", _clipCount));
         p.Children.Add(Card("\uE840", Loc.S("Section_Pinned"), "", _pinCount));
+        AddRules(p);
         AddBackup(p);
         p.Children.Add(Section(Loc.S("Hist_ClearSection")));
         _clearButton = new Button { Content = Loc.S("Hist_ClearButton") };
@@ -735,7 +747,7 @@ internal sealed partial class SettingsPages
     {
         if (_clipCount is null || _pinCount is null || _clearButton is null) return;
         _clipCount.Text = Model.Items.Count.ToString("N0");
-        _pinCount.Text = Model.Items.Count(i => i.Pinned).ToString("N0");
+        _pinCount.Text = Model.History.PinnedCount.ToString("N0");
         _clearButton.IsEnabled = Model.Items.Count > 0;
         if (_storageFiles is null || _storageImages is null || _deleteFiles is null) return;
         var usage = Model.Usage();
@@ -763,7 +775,10 @@ internal sealed partial class SettingsPages
         }
         p.Children.Add(chips);
         var licenses = new StackPanel { Spacing = 4, MinWidth = 420 };
-        licenses.Children.Add(new TextBlock { Text = Loc.S("About_OpenSource"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(1, 12, 0, 4) });
+        licenses.Children.Add(new TextBlock
+        {
+            Text = Loc.S("About_OpenSource"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], FontWeight = Loc.Strong, Margin = new Thickness(1, 12, 0, 4),
+        });
         foreach (var (name, license) in new[] { ("Windows App SDK / WinUI 3", "MIT"), (".NET", "MIT"), ("QRCoder", "MIT"),
                      ("ZXing.Net", "Apache-2.0"), ("Tailscale (tsnet)", "BSD-3-Clause"), ("wireguard-go", "MIT"), ("gVisor", "Apache-2.0"), ("Go, golang.org/x", "BSD-3-Clause") })
             licenses.Children.Add(Card("", name, "", new TextBlock { Text = license, Style = St("TextSecondary") }));

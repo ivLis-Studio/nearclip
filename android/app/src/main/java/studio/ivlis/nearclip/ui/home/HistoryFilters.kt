@@ -1,16 +1,18 @@
 package studio.ivlis.nearclip.ui.home
 
 import android.os.SystemClock
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +33,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -41,8 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import studio.ivlis.nearclip.R
-import studio.ivlis.nearclip.core.model.Clip
+import studio.ivlis.nearclip.core.model.ItemKind
 import studio.ivlis.nearclip.ui.Format
+import studio.ivlis.nearclip.ui.components.LongMenu
 import studio.ivlis.nearclip.ui.components.RemovableChip
 import studio.ivlis.nearclip.ui.components.Sym
 import studio.ivlis.nearclip.ui.components.platformIcon
@@ -74,19 +79,60 @@ sealed class Days(val key: String) {
 /** A device with items in the history. */
 data class Source(val id: String, val name: String, val platform: String)
 
+/** What a text can be besides a text, in the order in which it is shown (DESIGN §11.5). */
+val SPECIAL_KINDS = listOf(ItemKind.PHONE, ItemKind.EMAIL, ItemKind.ADDRESS, ItemKind.ACCOUNT, ItemKind.DATE, ItemKind.COLOR)
+
+@get:StringRes
+val ItemKind.label: Int get() = when (this) {
+    ItemKind.TEXT -> R.string.filter_text
+    ItemKind.LINK -> R.string.filter_links
+    ItemKind.IMAGE -> R.string.filter_images
+    ItemKind.PHONE -> R.string.kind_phone
+    ItemKind.EMAIL -> R.string.kind_email
+    ItemKind.ADDRESS -> R.string.kind_address
+    ItemKind.ACCOUNT -> R.string.kind_account
+    ItemKind.DATE -> R.string.kind_date
+    ItemKind.COLOR -> R.string.kind_color
+}
+
+@get:DrawableRes
+val ItemKind.icon: Int get() = when (this) {
+    ItemKind.TEXT -> R.drawable.ic_notes
+    ItemKind.LINK -> R.drawable.ic_link
+    ItemKind.IMAGE -> R.drawable.ic_image
+    ItemKind.PHONE -> R.drawable.ic_call
+    ItemKind.EMAIL -> R.drawable.ic_mail
+    ItemKind.ADDRESS -> R.drawable.ic_location_on
+    ItemKind.ACCOUNT -> R.drawable.ic_account_balance
+    ItemKind.DATE -> R.drawable.ic_event
+    ItemKind.COLOR -> R.drawable.ic_palette
+}
+
 /**
- * The filters by device and date (DESIGN §9.4). They stay while other screens of Nearclip are open, and end when it was left for 10
+ * The filters by kind, device and date (DESIGN §9.4, §11.5). They stay while other screens of Nearclip are open, and end when it was left for 10
  * minutes: nobody should look for a new item in a list that hides it.
  */
 @Stable
-class HistoryFilters(source: Source? = null, days: Days? = null, private var leftAt: Long = 0) {
+class HistoryFilters(source: Source? = null, days: Days? = null, kind: ItemKind? = null, private var leftAt: Long = 0) {
     var source by mutableStateOf(source)
     var days by mutableStateOf(days)
-    val areOn: Boolean get() = source != null || days != null
+    var kind by mutableStateOf(kind)
+    val areOn: Boolean get() = source != null || days != null || kind != null
 
     fun clear() {
         source = null
         days = null
+        kind = null
+    }
+
+    /** What is chosen, to be kept until [choose] brings it back. */
+    fun chosen(): List<String> = listOf(source?.id.orEmpty(), source?.name.orEmpty(), source?.platform.orEmpty(), days?.key.orEmpty(), kind?.wire.orEmpty())
+
+    fun choose(kept: List<String>) {
+        val (id, name, platform, day, what) = kept
+        source = if (id.isEmpty()) null else Source(id, name, platform)
+        days = Days.of(day)
+        kind = ItemKind.entries.firstOrNull { it.wire == what }
     }
 
     fun onLeave(now: Long) {
@@ -98,17 +144,12 @@ class HistoryFilters(source: Source? = null, days: Days? = null, private var lef
         leftAt = 0
     }
 
-    fun shows(clip: Clip, today: LocalDate): Boolean =
-        (source == null || clip.src == source?.id) && days?.has(Format.dayKey(clip.orderingTs), today) != false
-
     companion object {
         const val AWAY_MS = 10 * 60_000L
 
         val Saver = listSaver<HistoryFilters, String>(
-            save = { f -> listOf(f.source?.id.orEmpty(), f.source?.name.orEmpty(), f.source?.platform.orEmpty(), f.days?.key.orEmpty(), f.leftAt.toString()) },
-            restore = { (id, name, platform, days, leftAt) ->
-                HistoryFilters(if (id.isEmpty()) null else Source(id, name, platform), Days.of(days), leftAt.toLong())
-            },
+            save = { it.chosen() + it.leftAt.toString() },
+            restore = { saved -> HistoryFilters(leftAt = saved.last().toLong()).apply { choose(saved) } },
         )
     }
 }
@@ -135,14 +176,15 @@ private fun label(days: Days): String {
     }
 }
 
-/** "Filter by device and date" at the end of the search field; filled while a filter is on. [calendar]: the days that have items. */
+/** "Filter by kind, device and date" at the end of the search field; filled while a filter is on. [calendar]: the days that have items. */
 @Composable
-fun FilterButton(sources: List<Source>, source: Source?, days: Days?, calendar: Set<LocalDate>, onSource: (Source?) -> Unit, onDays: (Days?) -> Unit) {
+fun FilterButton(filters: HistoryFilters, sources: List<Source>, calendar: Set<LocalDate>, onChange: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
+    val (kind, source, days) = Triple(filters.kind, filters.source, filters.days)
 
     @Composable
-    fun choice(text: String, chosen: Boolean, icon: Int? = null, onClick: () -> Unit) = DropdownMenuItem(
+    fun choice(text: String, chosen: Boolean, icon: Int? = null, changes: Boolean = true, onClick: () -> Unit) = DropdownMenuItem(
         text = { Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         leadingIcon = icon?.let { { Sym(it, null) } },
         trailingIcon = if (chosen) ({ Sym(R.drawable.ic_check, null, tint = MaterialTheme.colorScheme.primary) }) else null,
@@ -150,28 +192,35 @@ fun FilterButton(sources: List<Source>, source: Source?, days: Days?, calendar: 
         onClick = {
             open = false
             onClick()
+            if (changes) onChange()
         },
     )
 
     Box {
         IconButton(
             onClick = { open = true },
-            colors = if (source == null && days == null) IconButtonDefaults.iconButtonColors() else IconButtonDefaults.filledIconButtonColors(),
+            colors = if (filters.areOn) IconButtonDefaults.filledIconButtonColors() else IconButtonDefaults.iconButtonColors(),
         ) {
             Sym(R.drawable.ic_filter_list, stringResource(R.string.filter_button))
         }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
+        // It is longer than most phones. Under its button it leaves the rest of the screen alone.
+        val room = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } - 248.dp
+        LongMenu(open, onDismissRequest = { open = false }, Modifier.heightIn(max = room.coerceAtLeast(240.dp))) {
+            MenuTitle(stringResource(R.string.filter_kind))
+            choice(stringResource(R.string.filter_any_kind), kind == null, R.drawable.ic_category) { filters.kind = null }
+            for (k in SPECIAL_KINDS) choice(stringResource(k.label), k == kind, k.icon) { filters.kind = k }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             MenuTitle(stringResource(R.string.filter_device))
-            choice(stringResource(R.string.filter_all_devices), source == null, R.drawable.ic_devices) { onSource(null) }
-            for (s in sources) choice(s.name, s.id == source?.id, platformIcon(s.platform)) { onSource(s) }
+            choice(stringResource(R.string.filter_all_devices), source == null, R.drawable.ic_devices) { filters.source = null }
+            for (s in sources) choice(s.name, s.id == source?.id, platformIcon(s.platform)) { filters.source = s }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             MenuTitle(stringResource(R.string.filter_date))
-            choice(stringResource(R.string.filter_any_time), days == null) { onDays(null) }
-            for (d in listOf(Days.Today, Days.Yesterday, Days.Week)) choice(label(d), days == d) { onDays(d) }
-            choice(stringResource(R.string.filter_day), days is Days.One) { picking = true }
+            choice(stringResource(R.string.filter_any_time), days == null) { filters.days = null }
+            for (d in listOf(Days.Today, Days.Yesterday, Days.Week)) choice(label(d), days == d) { filters.days = d }
+            choice(stringResource(R.string.filter_day), days is Days.One, changes = false) { picking = true }
         }
     }
-    if (picking) DayDialog(calendar, (days as? Days.One)?.date, onPick = { picking = false; onDays(Days.One(it)) }, onDismiss = { picking = false })
+    if (picking) DayDialog(calendar, (days as? Days.One)?.date, onPick = { picking = false; filters.days = Days.One(it); onChange() }, onDismiss = { picking = false })
 }
 
 @Composable
@@ -186,13 +235,14 @@ private fun MenuTitle(text: String) {
     )
 }
 
-/** The filters that are on, under the search field. A tap takes one off. */
+/** The filters that are on, under the search field. A tap takes one off. [source]: with the name that the device has now. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FilterChips(source: Source?, days: Days?, onSource: (Source?) -> Unit, onDays: (Days?) -> Unit, modifier: Modifier = Modifier) {
+fun FilterChips(filters: HistoryFilters, source: Source?, modifier: Modifier = Modifier) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (source != null) RemovableChip(source.name, stringResource(R.string.filter_remove, source.name), platformIcon(source.platform)) { onSource(null) }
-        if (days != null) label(days).let { RemovableChip(it, stringResource(R.string.filter_remove, it), R.drawable.ic_calendar_month) { onDays(null) } }
+        filters.kind?.let { kind -> stringResource(kind.label).let { RemovableChip(it, stringResource(R.string.filter_remove, it), kind.icon) { filters.kind = null } } }
+        if (source != null) RemovableChip(source.name, stringResource(R.string.filter_remove, source.name), platformIcon(source.platform)) { filters.source = null }
+        filters.days?.let { days -> label(days).let { RemovableChip(it, stringResource(R.string.filter_remove, it), R.drawable.ic_calendar_month) { filters.days = null } } }
     }
 }
 

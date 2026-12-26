@@ -9,19 +9,19 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * A code or sensitive text on the clipboard that has to go at [due] (PROTOCOL §14.8). Nearclip's own [mark] or the [stamp] tells
- * later whether the clipboard still holds it; what was written in the background has no known timestamp.
+ * A code or sensitive text on the clipboard that has to go at [due] (PROTOCOL §14.8), or something that was taken back ([isBack], §16.8). Nearclip's own [mark]
+ * or the [stamp] tells later whether the clipboard still holds it; what was written in the background has no known timestamp.
  */
-data class Secret(val mark: String?, val stamp: Long?, val due: Long, val isCode: Boolean) {
+data class Secret(val mark: String?, val stamp: Long?, val due: Long, val isCode: Boolean, val isBack: Boolean = false) {
     /** Whether nothing was copied since. */
     fun isIn(clipboard: ClipboardBridge.Seen): Boolean = if (stamp != null) stamp == clipboard.stamp else mark != null && mark == clipboard.mark
 
-    fun toJson(): String = JSONObject().put("mark", mark).put("stamp", stamp).put("due", due).put("isCode", isCode).toString()
+    fun toJson(): String = JSONObject().put("mark", mark).put("stamp", stamp).put("due", due).put("isCode", isCode).put("isBack", isBack).toString()
 
     companion object {
         fun fromJson(json: String): Secret? = runCatching {
             val o = JSONObject(json)
-            Secret(o.optString("mark").ifEmpty { null }, if (o.has("stamp")) o.getLong("stamp") else null, o.getLong("due"), o.getBoolean("isCode"))
+            Secret(o.optString("mark").ifEmpty { null }, if (o.has("stamp")) o.getLong("stamp") else null, o.getLong("due"), o.getBoolean("isCode"), o.optBoolean("isBack"))
         }.getOrNull()
     }
 }
@@ -55,7 +55,7 @@ class ClipboardSweeper(
     /** The same was copied again, or another app put it back: its time starts over. */
     fun copiedAgain(stamp: Long) {
         scope.launch {
-            secret?.let { keep(it.copy(mark = null, stamp = stamp, due = if (it.isCode) it.due else stamp + SENSITIVE_MS)) }
+            secret?.let { keep(it.copy(mark = null, stamp = stamp, due = if (it.isCode || it.isBack) it.due else stamp + SENSITIVE_MS)) }
         }
     }
 
@@ -85,7 +85,7 @@ class ClipboardSweeper(
 
     /** False while Nearclip cannot see the clipboard. */
     private suspend fun sweep(due: Secret): Boolean {
-        if (due.isCode || settings.value.clearsSensitive) {
+        if (due.isCode || due.isBack || settings.value.clearsSensitive) {
             val seen = clipboard.seen() ?: capture.seen() ?: return false
             if (due.isIn(seen)) {
                 clipboard.clear()

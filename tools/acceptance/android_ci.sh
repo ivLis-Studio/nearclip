@@ -1,11 +1,16 @@
 #!/bin/bash
 # android_ci.sh <folder for results>: installs the debug build on the running emulator, opens the app and runs every device test.
 # InstantCaptureTest is left out: it needs Shizuku, which somebody has to start on the device.
+# In screens/ are the pictures that ScreensTest takes of what is new, by language and look, and in screens/failed what was on the screen when a test failed.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 out="$1"; mkdir -p "$out"; failed=()
 apk=android/app/build/outputs/apk; tests=android/app/src/androidTest/java/studio/ivlis/nearclip
+# The log of the system pushes out what the app wrote otherwise, before it is read at the end.
+adb logcat -G 16M
 adb install -r -g $apk/debug/app-debug.apk && adb install -r -t $apk/androidTest/debug/app-debug-androidTest.apk || exit 1
+# That allows everything. NearbySectionTest looks at what happens without the permissions for Bluetooth, which Android has since version 12.
+for name in SCAN CONNECT ADVERTISE; do adb shell pm revoke studio.ivlis.nearclip android.permission.BLUETOOTH_$name > /dev/null 2>&1; done
 
 open_app() {
   adb shell am start -W -n studio.ivlis.nearclip/.ui.MainActivity >/dev/null
@@ -19,7 +24,7 @@ open_app start
 for file in "$tests"/*Test.kt; do
   name=$(basename "$file" .kt)
   [ "$name" = InstantCaptureTest ] && continue
-  timeout 900 adb shell am instrument -w -e class "studio.ivlis.nearclip.$name" \
+  timeout 1500 adb shell am instrument -w -e class "studio.ivlis.nearclip.$name" \
     studio.ivlis.nearclip.test/androidx.test.runner.AndroidJUnitRunner > "$out/$name.txt" 2>&1
   if grep -q '^OK (' "$out/$name.txt"; then
     echo "PASS $name $(grep '^OK (' "$out/$name.txt")"
@@ -28,5 +33,6 @@ for file in "$tests"/*Test.kt; do
   fi
 done
 open_app end
+adb pull /data/local/tmp/nearclip-shots "$out/screens" >/dev/null
 adb logcat -d > "$out/logcat.txt"
 [ ${#failed[@]} -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }

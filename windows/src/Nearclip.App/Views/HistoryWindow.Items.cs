@@ -32,7 +32,7 @@ public abstract partial class HistoryWindow
             // The large view can have it from before a change.
             item = _flat.Find(i => i.Ids.Contains(item.Id)) ?? item;
             SelectRow(item);
-            await Host.TakeAsync(copy ?? (() => Model.CopyAsync(item)), pastes, _front, () => view = SayCopied(item), Hide);
+            await Host.TakeAsync(copy ?? (() => Model.CopyAsync(item)), pastes, () => view = SayCopied(item), StepAside);
         }
         finally { _busy = false; }
         await _going;
@@ -102,6 +102,9 @@ public abstract partial class HistoryWindow
 
     public bool Picking => _picks is not null;
 
+    /// <summary>1 to 9 for the first items, which are chosen with Ctrl and that number; 0 for the others.</summary>
+    internal int NumberOf(ClipItem item) => _flat.FindIndex(0, Math.Min(9, _flat.Count), i => i == item) + 1;
+
     /// <summary>1 for the item that was selected first; 0: it is not selected.</summary>
     public int PickNumber(ClipItem item) => (_picks?.FindIndex(item.Ids.Contains) ?? -1) + 1;
 
@@ -145,24 +148,18 @@ public abstract partial class HistoryWindow
         var from = _picks is { Count: > 0 } ? _flat.FindIndex(i => i.Ids.Contains(_picks[^1])) : _list.SelectedItem is ClipItem current ? _flat.IndexOf(current) : to;
         if (Model.IsLocked || to < 0) return;
         if (from < 0) from = to;
-        for (var i = from; ; i += Math.Sign(to - from))
-        {
-            AddPick(_flat[i]);
-            if (i == to) break;
-        }
-        UpdatePicks();
+        AddPicks(from <= to ? _flat[from..(to + 1)] : Enumerable.Reverse(_flat[to..(from + 1)]));
     }
 
-    void PickAll()
-    {
-        foreach (var item in _flat) AddPick(item);
-        UpdatePicks();
-    }
+    /// <summary>Also the items that have no row yet.</summary>
+    void PickAll() => AddPicks(Arrange(_items, int.MaxValue).Items);
 
-    void AddPick(ClipItem item)
+    void AddPicks(IEnumerable<ClipItem> items)
     {
-        if (!Model.CanSelect(item) || PickNumber(item) > 0) return;
-        (_picks ??= []).Add(item.Id);
+        var known = (_picks ?? []).ToHashSet();
+        var added = items.Where(i => Model.CanSelect(i) && !i.Ids.Any(known.Contains)).Select(i => i.Id).ToList();
+        if (added.Count > 0) (_picks ??= []).AddRange(added);
+        UpdatePicks();
     }
 
     void EndPicking()
@@ -179,13 +176,7 @@ public abstract partial class HistoryWindow
     }
 
     /// <summary>The selected items in the order they were chosen, without those that are gone or hidden again.</summary>
-    internal List<ClipItem> Picked()
-    {
-        var items = new Dictionary<string, ClipItem>();
-        foreach (var item in Model.Items)
-            foreach (var id in item.Ids) items[id] = item;
-        return (_picks ?? []).Select(items.GetValueOrDefault).OfType<ClipItem>().Distinct().Where(Model.CanSelect).ToList();
-    }
+    internal List<ClipItem> Picked() => (_picks ?? []).Select(Model.History.ItemOf).OfType<ClipItem>().Distinct().Where(Model.CanSelect).ToList();
 
     /// <summary>The bar with what can be done with them, and the marks of the rows that are built.</summary>
     void UpdatePicks()
@@ -201,7 +192,15 @@ public abstract partial class HistoryWindow
         var items = Picked();
         if (_busy || Model.IsLocked || items.Count == 0) return;
         Host.InOrder.Start(items);
-        Hide();
+        StepAside();
+    }
+
+    /// <summary>The lines or cells of a text are pasted one after another (DESIGN.md §11.8).</summary>
+    internal void Split(ClipItem item)
+    {
+        if (_busy || Model.IsLocked) return;
+        Host.InOrder.StartSplit(item);
+        StepAside();
     }
 
     internal async void CopyPicked(bool other)
@@ -212,7 +211,7 @@ public abstract partial class HistoryWindow
         {
             if (Model.Settings.PasteAfterChoosing != other && !Host.InOrder.IsCollecting)
             {
-                await Host.TakeAsync(() => Model.CopyTogetherAsync(Picked()), pastes: true, _front, () => { }, Hide);
+                await Host.TakeAsync(() => Model.CopyTogetherAsync(Picked()), pastes: true, () => { }, StepAside);
                 return;
             }
             // It stays open to say how many were copied.

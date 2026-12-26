@@ -76,8 +76,7 @@ All commands run from android/ with JAVA_HOME="/Applications/Android Studio.app/
 - Clear history from Settings: Swift and Kotlin peers emitted deleted for all 11 clips (incl. pinned), Swift list = [].
 - Leave my devices: peers got members with Pixel 9 removed:true + peer_down; phone shows a fresh solo group.
   Re-joined through a fresh Swift QR link; the Kotlin peer converged on the record after connecting (LWW).
-- Screenshots: docs/screenshots/android/{en,ko}-{light,dark}/ 00–14 (+15 license text in en-light/ko-dark),
-  flows/01–37. All contact sheets inspected.
+- Screenshots of every screen (in the repository until 1.8, docs/screenshots/android). All contact sheets inspected.
 
 ### Emulator / peers
 - Peers in /tmp/nc-peers.ENAfv8 (mac = Swift :47000, pc = Kotlin :47001, imac = Swift :47002, solo group).
@@ -135,7 +134,7 @@ welcome + member LWW merge before deciding on bye removed.
   Contacts formats names during input, so compare the actual field contents with the peer payload.
 - Release 1.0.1 installed in place on emulator; same signer as the previous APK (SHA-256 fecc2790…759cb46).
   Tested Shizuku server termination → settings + notification update, then restart → ready again, on the release.
-  Screenshots in docs/screenshots/android/instant-capture/. Galaxy S25 and other Android/OEM versions remain untested.
+  Galaxy S25 and other Android/OEM versions remain untested.
 - `dist/Nearclip-Android.apk` replaced with the signed release. Prior APK is recoverable from
   ~/.Trash/Nearclip-Android-previous.Nm6hF0/Nearclip-Android.apk. macOS installed app and pairing window left untouched.
 
@@ -350,3 +349,38 @@ welcome + member LWW merge before deciding on bye removed.
   keyboard: "계좌" is found at every key, and a comma or Enter in the middle of a syllable ends a keyword. With App lock nothing of an open editor shows, and it comes back
   after unlocking. Addresses show their letters in rows, the editor, the QR sheet, the card under a finger and the widget, and the clipboard keeps the codes.
 - Not verified: the release build with R8, a real phone, TalkBack by ear, keyboards other than Gboard.
+
+## Nearclip 1.9: Nearby over Bluetooth (2026-12-26, PROTOCOL §16.10, DESIGN §11.12)
+
+- core/nearby is what needs no Android, with NearbyTest. NearbyBridge is to the engine what the bridge of the tailnet is. core/engine/Nearby knows who is close and what fits, and NearbyEngineTest
+  lets two engines talk over a link in memory that can lose a value. In the app, runtime/BluetoothRadio has every call of android.bluetooth, and ui/devices/NearbySection the switch.
+- BluetoothRadio has one loop, which starts and ends everything. It looks whenever something changes, and every 3 s while Nearclip is open or 30 s otherwise. When Bluetooth goes off or on, everything
+  starts again, because Android does not end all of it by itself. That broadcast comes from the app for Bluetooth, so its receiver has to be exported.
+- Android does one thing at a time for a connection and drops the next one without a word, so Steps waits for each answer. Three calls and one callback have another form on Android 12 than later.
+- Before Android 12 the switch cannot be turned on and its row says so, like App lock without a screen lock. Nothing there may ask whether Bluetooth is on, not even a test: up to Android 11 that takes the
+  permission BLUETOOTH, which Nearclip does not have.
+- For the battery it looks only while Nearclip is open and a member is missing, for 30 s with all it has and then less. It advertises every 250 ms then, and once a second while Nearclip is open and
+  everybody is connected. In the background it advertises once a second while a member is missing, and otherwise not at all, which is less than §16.10 allows.
+- When one of two devices loses the network, the other one only notices after 45 s of silence, and until then it turned the calls over Bluetooth away as duplicates. Now such a call makes it ask on the old
+  connection (prove), which is over when nobody answers for 5 s. The one that has lost the network has to find the other one for that, so an open Nearclip goes on advertising.
+- Two things made a new connection slow. Android takes another address whenever it starts to advertise, and calling the old one takes 12 s, so only a device that was heard in the last two seconds is
+  called (whereIs). And Android refuses the sixth search within 30 s, so the one that runs only stops for a call that is really made.
+- When two phones call each other, the slower one gives up once the other connection stands. Before, it went on for 12 s while that one was in use.
+- Bluetooth has a dial of its own (dialMember). In the race on the networks the first address that takes the connection wins, and somebody else can be there by now: another device after the router was
+  restarted, this phone itself, or an app for a VPN that takes every connection. Bluetooth was never tried then. The networks among themselves still have that problem, as before.
+- Nobody can pair over it. The engine answers such a hello with bad_request when it comes over the bridge.
+- For tests: `pm revoke` ends the app, so NearbySectionTest can only allow the permission, and tools/acceptance/android_ci.sh takes it away before. When the computer is busy, the virtual radio can be too
+  slow for Android 16, which then restarts its Bluetooth. Nearclip came back after that. The circle next to "Looking for your devices…" never stands still, and ActivityScenario waits for that when it opens
+  the app, so the switch has to be off then.
+- Verified with two emulators (Android 14 and 16) and their virtual Bluetooth and Wi-Fi. Without the Wi-Fi they are connected after 4 to 6 s, a text takes 0.25 s, 200,000 bytes take 5 to 15 s on a
+  busy Mac, and with the Wi-Fi back the session moves there without a gap. Also either one in the background, the switch, a pause, Bluetooth off and on, Nearclip ended by force, midnight in UTC, clocks on
+  two days, a network that comes or goes in the middle of a long text, three minutes of silence, and the calls of Android 12 in a copy of the app that uses them on 14 and 16. The release build with R8,
+  used through its screens, connects and shares a text each way. NearbySectionTest passes on Android 8, 10, 11, 13, 14 and 16.
+- Verified with the engines of the others: the app on Android 14 against a headless peer in C# with the real BluetoothRadio.cs, and one in Swift with the real Bluetooth.swift. Windows and CoreBluetooth were
+  stand-ins, and Bumble, a Bluetooth host in Python, gave them adapters in the virtual radio of the emulator. None of that is in the repository. Whoever calls first, and also without tags: a text takes 0.1 s,
+  200,000 bytes 4 to 12 s, and small images, what is too large, a new copy while much waits, the network that comes and goes, and the switch do what they should. When the phone loses the Wi-Fi, both agree on
+  Bluetooth after 8 to 24 s. When the computer loses its network it is 14 s with Nearclip open on the phone, and 41 s in the background. The Swift peer had a copy of the engine with the same check as prove.
+- :core:test 296/296, :app:testDebugUnitTest 59/59. Interop 46/46 alone, and 336/336 with Swift and C# before prove was added.
+- Open: when both call at the same moment, and the other one uses one address for everything, both calls share a link. The phone ends its own, and the other one goes with it. After 8 s they are connected again.
+- Not verified: real phones, with their status 133, full lists of advertisers and savings of the makers, Android 12, a real Mac, iPhone or PC, how fast and how far it is on the air, and what it takes from
+  the battery.

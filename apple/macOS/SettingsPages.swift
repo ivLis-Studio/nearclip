@@ -53,6 +53,25 @@ struct DevicesPage: View {
         .anchored(.tiles, margin: 9, radius: 22)
         Block(title: "Connection") {
             if model.remoteAvailable { RemoteRows(model: model) }
+            SettingRow(.nearby) {
+                HStack(spacing: 8) {
+                    BetaMark()
+                    Toggle(isOn: Binding(get: { model.settings.nearby }, set: { model.setNearby($0) })) { Text("Nearby over Bluetooth") }
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .tint(Brand.irisFill)
+                        .accessibilityIdentifier("nearby.toggle")
+                }
+            }
+            if NearbyStatus.isNeeded(model) {
+                NearbyStatus(model: model) { MacSystem.openPrivacyPane("Privacy_Bluetooth") }
+                    .font(.system(size: 12.5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .overlay(alignment: .bottom) { RowLine() }
+            }
             SettingRow(.check) {
                 Button("Check connection") { checking = true }
                     .disabled(model.otherMembers.isEmpty)
@@ -86,7 +105,7 @@ struct DevicesPage: View {
         }
         .alert(item: $confirmRemove) { m in
             Alert(title: Text("Remove ‘\(m.name)’?"),
-                  message: Text("It will stop syncing. Encryption keys will change. Devices that are offline or running an older version must be paired again."),
+                  message: Text("It stops syncing, and the encryption keys change. Your other devices get the new ones by themselves, even if they are off right now. Only versions before 1.9 have to be paired again."),
                   primaryButton: .destructive(Text("Remove")) { model.remove(m) },
                   secondaryButton: .cancel())
         }
@@ -358,10 +377,18 @@ struct KeepingPage: View {
 
     var body: some View {
         StorageCard(model: model).anchored(.storage, margin: 7, radius: 21)
-        Block(title: "How long to keep it", footer: "Pinned clips are kept until you unpin them. History keeps at most 1,000 clips.") {
+        if EarlierHistoryNote.isNeeded(model, isInSettings: true) {
+            EarlierHistoryNote(model: model, isInSettings: true).font(.system(size: 13)).padding(16).frame(maxWidth: .infinity, alignment: .leading).settingsCard()
+        }
+        Block(title: "How long to keep it", footer: "Pinned items stay until you unpin them. The history keeps up to 10,000 texts and links and 1,000 images.") {
             SettingRow(.retentionText) { RetentionPicker(model: model, isForImages: false).labelsHidden().fixedSize() }
             SettingRow(.retentionImages) { RetentionPicker(model: model, isForImages: true).labelsHidden().fixedSize() }
         }
+        Block(title: "Automatic folders", footer: "What you copy goes into a folder by itself when it fits a rule. It gets pinned, so it stays until you delete it.") {
+            AutoFolderRows(model: model) { nav.rule = $0 }
+        }
+        .anchored(.sorting, margin: 7, radius: 21)
+        .sheet(item: $nav.rule) { AutoFolderEditor(model: model, draft: $0) }
         Block(title: "Search") {
             SwitchRow(.searchImages, isOn: Binding(get: { model.settings.searchImages }, set: { model.setSearchImages($0) }))
         }
@@ -399,11 +426,9 @@ private struct StorageCard: View {
     }
 
     private var parts: [Part] {
-        var texts: Int64 = 0
-        for sc in model.history { for text in [sc.clip.text, sc.clip.html, sc.clip.rtf] { texts += Int64(text?.utf8.count ?? 0) } }
         return [Part(id: String(localized: "Images in history"), bytes: model.storage?.imageBytes ?? 0, color: Brand.iris),
                 Part(id: String(localized: "Received files"), bytes: model.storage?.fileBytes ?? 0, color: Brand.online),
-                Part(id: String(localized: "Text"), bytes: texts, color: Brand.warning)]
+                Part(id: String(localized: "Text"), bytes: model.storage?.textBytes ?? 0, color: Brand.warning)]
     }
 
     var body: some View {
@@ -570,7 +595,7 @@ struct AppIconView: View {
 
     var body: some View {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.resolvingSymlinksInPath().path))
                 .resizable()
                 .frame(width: 22, height: 22)
         } else {

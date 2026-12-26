@@ -96,7 +96,8 @@ class PicturesOnDeviceTest {
             val file = photo(orientation)
             assertEquals(orientation, ImageTools.orientation(file))
             assertEquals(320 to 480, ImageTools.bounds(file))
-            assertSeen("thumbnail of $orientation", ImageTools.thumbnail(file, 120)!!)
+            assertEquals(320 to 480, ImageTools.bounds(file.readBytes()))
+            assertSeen("thumbnail of $orientation", ImageTools.thumbnail("photo-$orientation", 120, file::readBytes)!!)
             assertSeen("decoded $orientation", ImageTools.decode(file, 240)!!.also { assertEquals(240, maxOf(it.width, it.height)) })
             val picture = Picture.open(file, Size(200f, 200f))!!
             assertEquals(Size(320f, 480f), picture.size)
@@ -137,7 +138,9 @@ class PicturesOnDeviceTest {
         // Cut off in the middle, as after a full disk: whatever Android makes of it, it does not crash.
         val cut = File(folder, "cut.jpg").apply { writeBytes(photo(6).readBytes().let { it.copyOf(it.size / 2) }) }
         Picture.open(cut, Size(100f, 100f))?.part(RectF(0f, 0f, 100f, 400f), 1)
-        ImageTools.thumbnail(cut, 100)
+        ImageTools.thumbnail("cut", 100, cut::readBytes)
+        assertNull(ImageTools.thumbnail("text", 100, file::readBytes))
+        assertNull(ImageTools.thumbnail("missing", 100) { null })
     }
 
     // ---- pictures of links (PROTOCOL §15.3) ----

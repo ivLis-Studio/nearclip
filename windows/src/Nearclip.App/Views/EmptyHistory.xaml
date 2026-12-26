@@ -2,13 +2,14 @@
     x:Class="Nearclip.App.Views.EmptyHistory"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Nearclip.App.Controls"
     xmlns:m="using:Nearclip.App.Model"
     HorizontalAlignment="Center"
     VerticalAlignment="Center"
     IsTabStop="False">
     <StackPanel x:Name="Parts" Spacing="6">
         <FontIcon x:Name="EmptyGlyph" Margin="0,0,0,6" FontFamily="{StaticResource Icons}" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-        <TextBlock x:Name="EmptyTitle" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" />
+        <TextBlock x:Name="EmptyTitle" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" c:Emphasis.IsStrong="True" />
         <TextBlock x:Name="EmptyBody"
                    HorizontalAlignment="Center"
                    FontSize="12"

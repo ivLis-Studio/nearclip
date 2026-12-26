@@ -8,6 +8,7 @@ struct FolderRow: View {
     let folder: PinnedFolder
     /// Its place in the selection.
     let id: String
+    let fill: (RuleDraft) -> Void
     @State private var hovering = false
 
     var body: some View {
@@ -58,7 +59,7 @@ struct FolderRow: View {
         .accessibilityIdentifier("folder.header")
     }
 
-    private var menu: some View { FolderActions(model: model, name: folder.name) { state.naming = .rename(folder.name) } }
+    private var menu: some View { FolderActions(model: model, name: folder.name, fill: fill) { state.naming = .rename(folder.name) } }
 
     private func toggle() {
         state.selection = id

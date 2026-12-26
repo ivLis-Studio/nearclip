@@ -5,7 +5,7 @@ clipboard, and real peers on 127.0.0.1. UI Automation finds the controls; every 
   pip install comtypes pillow
   python tools/acceptance/windows_ci.py [--app Nearclip.exe] [--cli Nearclip.Cli.exe] [--shots DIR] [--only prompts,toasts]
 """
-import argparse, base64, ctypes, io, json, os, platform, shlex, shutil, socket, subprocess, sys, tempfile, time, traceback, uuid
+import argparse, base64, ctypes, io, json, os, platform, re, shlex, shutil, socket, subprocess, sys, tempfile, time, traceback, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.acceptance import windows_desktop as desktop
 from tools.acceptance.windows_desktop import keys, wait
-from tools.interop.run import Peer, history_ids, is_clip, local_uri, pair_qr
+from tools.interop.run import Peer, history_ids, is_clip, local_uri, pair_qr, query
 
 APP = ROOT / "windows/src/Nearclip.App/bin/x64/Debug/net10.0-windows10.0.22621.0/win-x64/Nearclip.exe"
 CLI = ROOT / "windows/src/Nearclip.Cli/bin/Release/net10.0/Nearclip.Cli.exe"
@@ -37,6 +37,7 @@ BEFORE = "Copied before the list"
 PERSON = ("Seo Namjun", "415-555-0132", "175 Sejong-daero, Seoul")
 COMPANY = ("Rosa Garden Ltd", "030 901820", "17 Heidestrasse, Cologne")
 ACCOUNT = "110-482-930174"
+CODE = "482913"
 # Counts for three seconds how often V goes down.
 WATCH_V = """import ctypes, sys, time
 seen, end = 0, time.time() + 3
@@ -76,8 +77,9 @@ class App:
         self.process = None
 
     def settings(self, **values):
-        """All settings for the next start. The others are those of a new user."""
-        (self.data / "settings.json").write_text(json.dumps({"onboardingDone": True, "loginItemInitialized": True} | values), "utf-8")
+        """All settings for the next start. The others are those of a new user, who has closed what stands above the history at first."""
+        first = {"onboardingDone": True, "loginItemInitialized": True, "historyOfferClosed": True}
+        (self.data / "settings.json").write_text(json.dumps(first | values), "utf-8")
 
     def start(self, language="en-US", as_user=False):
         self.stop()
@@ -143,6 +145,14 @@ class App:
                     return window
         return wait(f"window '{title or holding}'", look, timeout)
 
+    def scroll_to(self, id=None, name=None, kind=None):
+        """The control, which can be further down on its page."""
+        found = wait(f"control {id or name or kind}", lambda: self.find(id, name, kind, anywhere=True))
+        if found.offscreen:
+            found.pattern("ScrollItem").ScrollIntoView()
+            time.sleep(0.4)
+        return self.expect(id, name, kind)
+
     def click(self, element, button="left", holding=""):
         """Clicks the middle of a control, which has to be in view for that."""
         if isinstance(element, str):
@@ -153,16 +163,16 @@ class App:
 
     def press(self, key, *arguments):
         """Clicks the button with this text."""
-        name = self.text(key, *arguments)
-        button = wait(f"button {name}", lambda: self.find(name=name, kind="Button", anywhere=True))
-        if button.offscreen:
-            button.pattern("ScrollItem").ScrollIntoView()
-            time.sleep(0.4)
-        self.click(self.expect(name=name, kind="Button"))
+        self.click(self.scroll_to(name=self.text(key, *arguments), kind="Button"))
 
     def close(self, window):
         desktop.user32.PostMessageW(window.handle, 0x10, 0, 0)
         wait(f"end of {window}", lambda: not window.visible)
+
+    def chosen(self, name):
+        """What is chosen in a closed box, as a screen reader hears it. The words that show in it are no control of their own."""
+        found = self.expect(name=name, kind="ComboBox").pattern("Selection").GetCurrentSelection()
+        return [found.GetElement(i).CurrentName for i in range(found.Length)]
 
     def gone(self, timeout=10):
         wait("end of all windows", lambda: not self.windows(), timeout)
@@ -190,6 +200,10 @@ class App:
                     time.sleep(0.3)
                     return None
         return wait(f"item '{text}'", look)
+
+    def items(self):
+        """The names of the items in the history that are built, in their order."""
+        return [e.name for e in self.elements() if e.kind == "ListItem" and not e.id]
 
     def search(self, text):
         """Types into the search, in place of what is there. The list follows a moment later."""
@@ -240,7 +254,8 @@ class App:
             if not self.entries():
                 break
             keys("esc", pause=0.4)
-        assert self.find("Search"), "Esc in a menu closed the history"
+        # For a moment while the menu goes, Windows can have no controls to tell of.
+        wait("history after Esc in a menu", lambda: self.find("Search"), 3)
 
     # The card for pasting in order
 
@@ -266,6 +281,7 @@ class Run:
         self.app, self.cli, self.shots = app, cli, shots
         self.clipboard = desktop.Clipboard()
         self.peers, self.failures = [], []
+        self.looked = set()
         self.saved = None
 
     def peer(self, name, kind, version=VERSION):
@@ -357,8 +373,28 @@ class Run:
             for window in windows:
                 print(window, *desktop.elements(window), sep="\n  ", file=file)
 
+    def evidence(self, name):
+        """What there was to see when a step failed. The first look counts: later the programs are gone."""
+        if name in self.looked:
+            return
+        self.looked.add(name)
+        try:
+            process = self.app.process
+            print("  the app", "is off" if process is None else "runs" if process.poll() is None else f"ended with {process.poll() & 0xFFFFFFFF:#x}", flush=True)
+            window = desktop.user32.FindWindowW("NearclipMessageWindow", None)
+            if window and not desktop.user32.SendMessageTimeoutW(window, 0, 0, None, 2, 2000, None):
+                print("  it does not answer", flush=True)
+            print("  in front:", desktop.Window(desktop.user32.GetForegroundWindow()), flush=True)
+            desktop.picture().save(self.shots / f"FAIL-{name}.png")
+            with open(self.shots / f"FAIL-{name}.txt", "w", encoding="utf-8") as file:
+                for window in self.app.windows():
+                    print(window, *desktop.elements(window), sep="\n  ", file=file)
+        except Exception:
+            traceback.print_exc()
+
     def step(self, name, function):
         started = time.monotonic()
+        desktop.Program.witness = lambda: self.evidence(name)
         try:
             function()
             self.app.stop()
@@ -367,16 +403,7 @@ class Run:
             self.failures.append(name)
             print(f"FAIL {name} ({time.monotonic() - started:.0f} s): {e}", flush=True)
             traceback.print_exc()
-            try:
-                process = self.app.process
-                print("  the app", "is off" if process is None else "runs" if process.poll() is None else f"ended with {process.poll() & 0xFFFFFFFF:#x}", flush=True)
-                print("  in front:", desktop.Window(desktop.user32.GetForegroundWindow()), flush=True)
-                desktop.picture().save(self.shots / f"FAIL-{name}.png")
-                with open(self.shots / f"FAIL-{name}.txt", "w", encoding="utf-8") as file:
-                    for window in self.app.windows():
-                        print(window, *desktop.elements(window), sep="\n  ", file=file)
-            except Exception:
-                traceback.print_exc()
+            self.evidence(name)
             # Nothing it left open gets in the way of the next one.
             self.app.kill()
             for program in ("notepad.exe", "msedge.exe", "OpenWith.exe"):
@@ -414,10 +441,10 @@ def park():
     desktop.move(960, 40)
 
 
-def nothing_sent(peer, seconds=1.5):
-    """No clip reached the peer since its last mark."""
+def nothing_sent(peer, seconds=1.5, what="clip"):
+    """No clip, or nothing else of this kind, reached the peer since its last mark."""
     time.sleep(seconds)
-    sent = [e for e in peer.events[peer.cursor:] if e.get("ev") == "clip"]
+    sent = [e for e in peer.events[peer.cursor:] if e.get("ev") == what]
     assert not sent, f"sent to {peer.name}: {sent}"
 
 
@@ -649,14 +676,14 @@ def toasts(run):
     keys("esc")
     app.gone()
 
-    phone.send(cmd="send_text", text="482913", otp=True)
+    phone.send(cmd="send_text", text=CODE, otp=True)
     app.expect("CopyButton")
     toast = app.window(holding="TitleText")
     run.shot("toast-code", toast, margin=12)
     check_buttons(toast, "CopyButton", "NotNowButton")
     app.click("CopyButton")
     park()
-    wait("code on the clipboard", lambda: clipboard.text() == "482913")
+    wait("code on the clipboard", lambda: clipboard.text() == CODE)
     app.gone()
 
     phone.send(cmd="open", peer=run.id, url="https://example.com/")
@@ -697,19 +724,21 @@ def history(run):
     desktop.scroll(*center(window), -30)
     run.shot("history-end")
     desktop.scroll(*center(window), 30)
-    delete, select, qr, send, pin = (app.text(key) for key in ("DeleteEverywhere", "Select", "ShowQr", "Files_SendToDevice", "Pin"))
+    select, qr, send, pin = (app.text(key) for key in ("Select", "ShowQr", "Files_SendToDevice", "Pin"))
+    # All of them were copied within the last hour.
+    last = [app.text("DeleteEverywhere"), app.text("TakeBack")]
     first, call = [app.text(key) for key in ("Copy", "ChoosePaste", "ViewLarge")], [app.text("ActionCallOn", name) for name in ("Pixel 9", LONG_NAME)]
     word = app.text("KeywordsAdd")
     pinned = [app.text("Unpin"), app.text("FolderMove"), word, app.text("ShortcutSet")]
     for name, text, wanted in (
-            ("snippet", "Hello, see you", [app.text("Edit"), qr, send, *pinned, select, delete]),
-            ("card", "Card number", [app.text("Show"), send, delete]),
-            ("rich", RICH, [app.text("CopyPlain"), qr, send, pin, word, select, delete]),
-            ("image", "Image, from", [app.text("CopyText"), send, pin, word, select, delete]),
-            ("color", COLOR, [app.text("CopyAs"), qr, send, pin, word, select, delete]),
-            ("link", "example.com", [app.text("CopyClean"), app.text("OpenLink"), app.text("OpenOn"), qr, send, pin, word, select, delete]),
-            ("place", PLACE[:4], [app.text("ActionMaps"), qr, send, pin, word, select, delete]),
-            ("dinner", DINNER[:20], [app.text("ActionCalendar", "Dec 31, 2027 7:30 PM"), *call, qr, send, pin, word, select, delete])):
+            ("snippet", "Hello, see you", [app.text("Edit"), qr, send, *pinned, select, *last]),
+            ("card", "Card number", [app.text("Show"), send, *last]),
+            ("rich", RICH, [app.text("CopyPlain"), qr, send, pin, word, select, *last]),
+            ("image", "Image, from", [app.text("CopyText"), send, pin, word, select, *last]),
+            ("color", COLOR, [app.text("CopyAs"), qr, send, pin, word, select, *last]),
+            ("link", "example.com", [app.text("CopyClean"), app.text("OpenLink"), app.text("OpenOn"), qr, send, pin, word, select, *last]),
+            ("place", PLACE[:4], [app.text("ActionMaps"), qr, send, pin, word, select, *last]),
+            ("dinner", DINNER[:20], [app.text("ActionCalendar", "Dec 31, 2027 7:30 PM"), *call, qr, send, pin, word, select, *last])):
         entries = app.menu(app.row(text))
         run.shot(f"menu-{name}")
         assert [entry.replace("\u202f", " ") for entry in entries] == first + wanted, f"the menu of {name} has {list(entries)}"
@@ -1099,7 +1128,9 @@ def pasting(run):
         app.click("BackButton")
         app.listed(f"✓ {name}", f"> {number}", street, mail)
         assert notepad.in_front, "the card took the focus"
-        keys("enter", "ctrl+v")
+        keys("enter")
+        # The app stands still just then. It has seen Ctrl go down, and everything is up again when it goes on.
+        keys("ctrl+v", meanwhile=desktop.Standstill(app.process.pid))
         app.listed(f"✓ {name}", f"✓ {number}", f"> {street}", mail)
         app.click("SkipButton")
         app.listed(f"✓ {name}", f"✓ {number}", f"✓ {street}", f"> {mail}")
@@ -1277,10 +1308,10 @@ def interrupted(run):
             app.listed("✓ Apple", "✓ Banana", "> Cherry", "Damson", "Elder")
             time.sleep(1)
             app.listed("✓ Apple", "✓ Banana", "> Cherry", "Damson", "Elder")
-            assert not app.find("ReaderHint"), "the hint shows although the keys are enough"
+            assert not app.find("Hint"), "the hint shows although the keys are enough"
             # A paste with the mouse cannot be told.
             notepad.paste_from_menu()
-            app.expect("ReaderHint")
+            app.expect("Hint")
             run.shot("queue-reader", card, margin=12)
             check_buttons(card, "BackButton", "SkipButton", "EndButton")
             app.listed("✓ Apple", "✓ Banana", "> Cherry", "Damson", "Elder")
@@ -1288,7 +1319,7 @@ def interrupted(run):
             app.listed("✓ Apple", "✓ Banana", "✓ Cherry", "> Damson", "Elder")
         keys("end", "enter", "ctrl+v", "enter")
         app.listed("✓ Apple", "✓ Banana", "✓ Cherry", "✓ Damson", "> Elder")
-        wait("end of the hint", lambda: not app.find("ReaderHint"), 6)
+        wait("end of the hint", lambda: not app.find("Hint"), 6)
         # That program is gone, so requests tell it again.
         time.sleep(2.5)
         app.listed("✓ Apple", "✓ Banana", "✓ Cherry", "✓ Damson", "> Elder")
@@ -1348,7 +1379,7 @@ def administrator(run):
         # With a program that reads every change nothing is left to tell a paste by.
         with desktop.ClipboardReader():
             card = collect(run, ("One", "Two"))
-            app.expect("ReaderHint")
+            app.expect("Hint")
             run.shot("queue-administrator", card, margin=12)
             for _ in range(2):
                 keys("ctrl+v", "enter")
@@ -1813,6 +1844,23 @@ def scrolling(run):
     keys("ctrl+z")
     time.sleep(0.5)
     stays(first, second, third)
+    keys("esc")
+    app.gone()
+
+    # Along the bottom the selected card can be so far away that it is not there any more. The keys go on from it all the same.
+    app.stop()
+    app.settings(look="bar")
+    app.start()
+    row = app.history()
+    app.starting("Something new", "ListItem")
+
+    def far_away():
+        desktop.scroll(*center(row), -5)
+        return not any(name.startswith(("Something new", "Line 23")) for name in app.items())
+    wait("the other end of the row", far_away)
+    keys("right")
+    assert app.starting("Line 23", "ListItem").pattern("SelectionItem").CurrentIsSelected, "it is not selected"
+    run.shot("scrolled-back", row)
 
 
 def titles(run):
@@ -2320,6 +2368,9 @@ def capturing(run):
 
 def locked(run):
     """With App lock on, nothing of the history shows (Debug builds only)."""
+    if "Debug" not in Path(run.app.exe).parts:
+        print("  without Windows Hello only Debug builds can be locked", flush=True)
+        return
     app, phone = run.begin(), run.phone
     app.run("--debug-lock")
     app.run("--show", "flyout")
@@ -2327,6 +2378,14 @@ def locked(run):
     run.shot("locked-history")
     keys("esc")
     app.gone()
+    # The rules say what is in the folders.
+    phone.send(cmd="autofolder", rule={"id": str(uuid.uuid4()), "folder": "Other eyes", "words": ["github.com"]})
+    time.sleep(1)
+    app.run("--show", "settings:history")
+    app.scroll_to(name=app.text("Unlock"), kind="Button")
+    run.shot("locked-rules")
+    assert not any("ther eyes" in e.name for e in app.elements())
+    app.close(app.window(holding="NavGeneral"))
     phone.send(cmd="send_text", text="Nothing for other eyes")
     app.expect(name=app.text("Toast_NewItemFrom", "Pixel 9"))
     run.shot("locked-toast", app.window(holding="TitleText"), margin=12)
@@ -2425,10 +2484,23 @@ def along_the_bottom(run):
         phone.expect("the folder of the card", named("folder", name="Work"))
         app.expect("NoticeText", app.text("FolderPinned", "Work"))
         run.shot("bottom-pinned", row)
-        # Out of the row and let go where nobody takes it: it comes back with the keys.
+        # With Esc over the folder the card goes back, and nothing else happens.
+        phone.mark()
+        folder = app.expect("Folder").center
+        desktop.drag(app.row("First").center, folder, lambda: keys("esc"))
+        assert is_up(), "Esc while a card was dragged closed the row"
+        # Out of the row and let go on something that does not take it, where the folder was before: the row comes back with the keys.
         above = (left + right) // 2, row.rect[1] - 200
-        desktop.drag(app.row("First").center, paper.button, lambda: screen("bottom-aside"), by=[above])
+
+        def refuse():
+            paper.put_button(*folder)
+            screen("bottom-aside")
+            desktop.move(folder[0] + 2, folder[1])
+            time.sleep(0.2)
+        desktop.drag(app.row("First").center, folder, refuse, by=[above])
+        paper.put_button(right - 190, top + 90)
         wait("the row again", is_up)
+        nothing_sent(phone, what="folder")
         desktop.type_text("sec")
         wait("the search", lambda: app.searched() == "sec")
         app.row("Second")
@@ -2539,6 +2611,683 @@ def along_the_bottom(run):
         assert paper.window.rect == desktop.screen(), paper.window
 
 
+def meaning(run):
+    """A word in the search can stand for a kind or for a day (DESIGN.md §11.5). The kinds are in the menu with the filters as well."""
+    app, phone, number = run.begin(), run.phone, "010-9876-5432"
+    for text in ("Nothing special", number):
+        run.receive(phone, text)
+    app.gone()
+    window = app.history()
+
+    def shown(*texts):
+        wait(f"items {texts}", lambda: len(names := app.items()) == len(texts) and all(name.startswith(text) for name, text in zip(names, texts)))
+    both = number, "Nothing special"
+    shown(*both)
+    for query, texts in (("phone number", [number]), ("today", both), ("phone number today", [number])):
+        app.search(query)
+        shown(*texts)
+    park()
+    run.shot("meaning-search", window)
+    app.search("phone number yesterday")
+    app.expect(name=app.text("Empty_NoMatches"))
+    keys("ctrl+a", "delete")
+    shown(*both)
+    app.click("FilterButton")
+    app.expect(name=app.text("FilterKind"), kind="MenuItem")
+    time.sleep(0.4)
+    run.shot("meaning-menu")
+    app.choose("FilterKind")
+    app.expect(name=app.text("KindColor"), kind="MenuItem")
+    run.shot("meaning-kinds")
+    app.choose("KindPhone")
+    shown(number)
+    app.click("FilterButton")
+    app.choose("FilterDate")
+    app.choose("Section_Today")
+    chips = [app.expect(name=app.text("FilterRemove", app.text(key)), kind="Button") for key in ("KindPhone", "Section_Today")]
+    shown(number)
+    park()
+    run.shot("meaning-filters", window)
+    app.click(chips[0])
+    shown(*both)
+
+
+def around(run):
+    """What was copied around an item that was found (DESIGN.md §11.7): the whole history with it in the middle, and the way back to the search. In both looks."""
+    app, phone = run.begin(), run.phone
+    for n in range(1, 25):
+        run.receive(phone, f"Stop {n} of the tour")
+    app.gone()
+
+    def alone():
+        return [name.startswith("Stop 12 of") for name in app.items()] == [True]
+
+    def in_the_middle(across):
+        # The list goes on making rows for a moment, and it has to stay where it is meanwhile.
+        time.sleep(1.2)
+        row = next((e for e in app.elements() if e.kind == "ListItem" and e.name.startswith("Stop 12 of")), None)
+        area = app.expect("List")
+        assert row and abs(row.center[across] - area.center[across]) < 12, f"it is not in the middle: {row} of {area}"
+        assert row.pattern("SelectionItem").CurrentIsSelected, "it is not selected"
+        assert app.find("TextBox").focused, "the search does not have the cursor"
+
+    def look(name, across):
+        window = app.history()
+        app.search("Stop 12 of")
+        wait("the stop alone", alone)
+        app.menu(app.row("Stop 12 of"))
+        run.shot(f"{name}-menu")
+        app.choose("ShowAround")
+        app.expect("AroundBackButton")
+        in_the_middle(across)
+        for n in (11, 13):
+            assert any(name.startswith(f"Stop {n} of") for name in app.items()), f"stop {n} is not there"
+        assert app.searched() == ""
+        park()
+        run.shot(name, window)
+        app.click("AroundBackButton")
+        wait("the stop alone again", alone)
+        assert app.searched() == "Stop 12 of", "the search has not come back"
+        # The keys do the same.
+        app.menu(app.row("Stop 12 of"))
+        app.choose("ShowAround")
+        app.expect("AroundBackButton")
+        in_the_middle(across)
+        keys("esc")
+        wait("the stop alone once more", alone)
+        assert window.visible, "Esc closed the history"
+        keys("esc")
+        wait("end of the history", lambda: not window.visible)
+    look("around", 1)
+    app.stop()
+    app.settings(look="bar")
+    app.start()
+    look("around-bottom", 0)
+
+
+def staying(run):
+    """A window that is kept open (DESIGN.md §11.6). What is clicked goes into the program in front, one item after another, and the keys stay there. The window can be moved, its
+    shortcut brings it the keys, and pressed again it closes."""
+    app, phone = run.begin(pasteAfterChoosing=True), run.phone
+    for text in ("First", "Second", "Third"):
+        run.receive(phone, text)
+    app.gone()
+
+    def pinned():
+        return app.expect("KeepOpenButton").pattern("Toggle").CurrentToggleState == 1
+    with desktop.Notepad() as notepad:
+        def written(text):
+            wait(f"'{text}' in Notepad", lambda: notepad.text() == text)
+            wait("Notepad in front", lambda: notepad.in_front)
+            assert window.visible, "choosing something has closed the window"
+        window = app.history()
+        app.click("KeepOpenButton")
+        wait("the pin", pinned)
+        title, before = app.expect(name="Nearclip", kind="Text"), window.rect
+        desktop.drag(title.center, (title.center[0] - 280, title.center[1] - 30))
+        moved = [now - then for now, then in zip(window.rect, before)]
+        assert all(abs(way - wanted) < 12 for way, wanted in zip(moved, (-280, -30) * 2)), f"it was moved by {moved}"
+        text = ""
+        for item in ("Second", "Third", "First"):
+            app.click(app.row(item))
+            text += item
+            written(text)
+        park()
+        run.shot("staying", window)
+        desktop.picture().save(run.shots / "staying-desktop.png")
+        notepad.focus()
+        time.sleep(0.8)
+        assert window.visible, "a click elsewhere has closed it"
+        desktop.type_text("!")
+        written(text + "!")
+        keys("win+alt+v")
+        wait("the keys", lambda: desktop.in_front().handle == window.handle)
+        desktop.type_text("sec")
+        wait("the search", lambda: [name.startswith("Second") for name in app.items()] == [True])
+        keys("enter")
+        written(text + "!Second")
+        keys("win+alt+v")
+        wait("the keys", lambda: desktop.in_front().handle == window.handle)
+        keys("win+alt+v")
+        app.gone()
+        wait("Notepad in front", lambda: notepad.in_front)
+        window = app.history()
+        assert not pinned(), "it stays open the next time, too"
+        # Without the pin a click elsewhere closes it, as always.
+        notepad.focus()
+        app.gone()
+
+
+def splitting(run):
+    """The lines of a text pasted one after another, and of a long one the first fifty (DESIGN.md §11.8). From the row of cards, which stays open, too: the card for the list stands
+    above it, and comes down when it goes."""
+    app, phone, names = run.begin(), run.phone, ("Kim Minji", "Lee Jiho", "Park Seoyeon")
+    with desktop.Notepad() as notepad:
+        run.receive(phone, "\n".join(names))
+        app.gone()
+        app.history()
+        app.menu(app.row(names[0]))
+        run.shot("split-menu")
+        app.choose("SplitQueue", 3)
+        app.listed("> " + names[0], *names[1:])
+        card = app.card()
+        park()
+        run.shot("split", card, margin=12)
+        wait("Notepad in front", lambda: notepad.in_front)
+        keys(*["ctrl+v", "enter"] * 3, pause=0.25)
+        wait("end of the card", lambda: not card.visible)
+        assert notepad.text() == "\n".join((*names, "")), notepad.text()
+        run.receive(phone, "\n".join(f"Line {n}" for n in range(1, 61)))
+        app.gone()
+        app.history()
+        app.menu(app.row("Line 1"))
+        app.choose("SplitQueue", 60)
+        note = app.text("SplitFirst", 50)
+        app.expect("Hint", note)
+        park()
+        run.shot("split-long", card, margin=12)
+        keys("ctrl+v")
+        wait("end of the note", lambda: not app.find("Hint"))
+        app.expect("Counter", app.text("QueueProgress", 1, 50))
+        app.click("EndButton")
+        app.gone()
+    app = run.begin(look="bar")
+    run.receive(phone, "\n".join(names))
+    app.gone()
+    with desktop.Paper() as paper:
+        row = app.shortcut()
+        app.click("KeepOpenButton")
+        app.menu(app.row(names[0]))
+        app.choose("SplitQueue", 3)
+        app.listed("> " + names[0], *names[1:])
+        card, top = app.card(), row.rect[1]
+        wait("the card above the row", lambda: card.rect[3] <= top)
+        assert row.visible, "the row has closed"
+        wait("the program in front", lambda: paper.in_front)
+        park()
+        time.sleep(0.5)
+        desktop.picture().save(run.shots / "split-bottom.png")
+        keys("ctrl+v", "enter")
+        app.listed("✓ " + names[0], "> " + names[1], names[2])
+        keys("win+alt+v")
+        wait("the keys for the row", lambda: desktop.in_front().handle == row.handle)
+        keys("win+alt+v")
+        wait("end of the row", lambda: not row.visible)
+        wait("the card in its corner", lambda: card.rect[3] > top)
+        wait("the program in front", lambda: paper.in_front)
+        keys("ctrl+v", "enter", "ctrl+v", pause=0.25)
+        wait("end of the card", lambda: not card.visible)
+        assert paper.text() == "\n".join(names), paper.text()
+
+
+def entering(run):
+    """A verification code goes into the page in front with one click, by the keys of the number pad (DESIGN.md §11.9). The clipboard keeps what it has, and the card never takes the
+    focus. For Nearclip itself there is no such button."""
+    app, phone = run.begin(), run.phone
+    run.copy(BEFORE)
+    with desktop.Form() as form:
+        phone.send(cmd="send_text", text=CODE, otp=True)
+        button = app.expect("EnterButton")
+        assert button.name == app.text("CodeEnter", "Microsoft Edge"), button.name
+        toast = app.window(holding="EnterButton")
+        run.shot("code-enter", toast, margin=12)
+        check_buttons(toast, "EnterButton", "CopyButton", "NotNowButton")
+        app.click("EnterButton")
+        wait("the code in the page", lambda: form.fields[0] == CODE)
+        app.expect(name=app.text("CodeEntered"))
+        run.shot("code-entered", toast, margin=12)
+        assert form.in_front, "the card took the focus"
+        assert run.clipboard.text() == BEFORE, "the clipboard has changed"
+        park()
+        app.gone()
+        phone.send(cmd="send_text", text="135791", otp=True)
+        app.expect("EnterButton")
+        app.history()
+        wait("a card without that button", lambda: app.find("CopyButton") and not app.find("EnterButton"))
+        run.shot("code-history")
+        keys("esc")
+        app.expect("EnterButton")
+        app.click("NotNowButton")
+        app.gone()
+        assert form.fields[0] == CODE, form.fields
+
+
+def sorting(run):
+    """A rule for a folder (DESIGN.md §11.4). What is copied goes there when it fits, and what was there already when that is wanted. The folder is closed at first, and what is in it
+    also stands at its time. The menu of the folder leads to its rule."""
+    app, phone = run.begin(), run.phone
+    old, new = "https://github.com/ivLis-Studio/nearclip", "https://github.com/dotnet/runtime"
+
+    def folder_of(link):
+        return next((clip.get("folder") for clip in history_ids(phone) if clip.get("text") == link), None)
+
+    def editor(is_new):
+        app.expect("PrimaryButton")
+        time.sleep(0.6)
+        assert bool(app.find("SortingDelete", anywhere=True)) != is_new, "it is a new rule" if not is_new else "it is no new rule"
+
+    def closed():
+        wait("end of the editor", lambda: not app.find("PrimaryButton"))
+    run.receive(phone, old)
+    app.gone()
+    app.run("--show", "settings:history")
+    window = app.window(holding="NavGeneral")
+    app.expect(name=app.text("HistoryGet"))
+    new_rule = app.scroll_to("SortingNew")
+    app.expect(name=app.text("SortingNone"))
+    park()
+    run.shot("sorting-none", window)
+    app.click(new_rule)
+    editor(is_new=True)
+    app.expect(name=app.text("SortingNeeds"))
+    assert not app.expect("PrimaryButton").enabled, "a rule without anything in it"
+    run.shot("sorting-empty", window)
+    # The first folder needs a name right away.
+    desktop.type_text("Code")
+    assert app.expect(name=app.text("FolderName"), kind="Edit").pattern("Value").CurrentValue == "Code"
+    app.press("Filter_Links")
+    words = app.expect("SortingWords")
+    app.expect(name=app.text("SortingExisting", 1), kind="CheckBox")
+    assert app.expect("SortingWords").rect == words.rect, "the editor has moved under the pointer"
+    app.click(words)
+    desktop.type_text("github.com")
+    wait("the word in the field", lambda: app.expect("SortingWords").pattern("Value").CurrentValue == "github.com")
+    wait("a rule that can be saved", lambda: app.find(name=app.text("SortingAllFit"), anywhere=True) and app.expect("PrimaryButton").enabled)
+    park()
+    run.shot("sorting-rule", window)
+    box = app.expect(name=app.text("SortingExisting", 1), kind="CheckBox")
+    app.click(box)
+    park()
+    run.shot("sorting-existing", window)
+    phone.mark()
+    app.click("PrimaryButton")
+    phone.expect("the rule", named("autofolders"))
+    closed()
+    rule = app.scroll_to("SortingRule")
+    assert rule.name == f"Code, {app.text('Filter_Links')} · github.com", rule.name
+    wait("the old link in the folder", lambda: folder_of(old) == "Code", step=0.3)
+    park()
+    run.shot("sorting-rules", window)
+    app.close(window)
+    run.copy(new)
+    wait("the new link in the folder", lambda: folder_of(new) == "Code", step=0.3)
+    history = app.history()
+    app.expect(name=app.text("FolderClosedA11y", "Code", 2), kind="ListItem")
+    row = app.row("github.com/dotnet")
+    assert "Code" in row.name, f"the row does not say where it is: {row}"
+    park()
+    run.shot("sorted", history)
+
+    def fill():
+        app.click(app.expect(name=app.text("FolderClosedA11y", "Code", 2), kind="ListItem"), "right")
+        app.expect(name=app.text("SortingFill"), kind="MenuItem")
+        time.sleep(0.4)
+    fill()
+    run.shot("sorting-menu")
+    app.choose("SortingFill")
+    editor(is_new=False)
+    assert not history.visible, "the history is still there"
+    window = app.window(holding="NavGeneral")
+    delete = app.scroll_to("SortingDelete")
+    run.shot("sorting-edit", window)
+    app.click(delete)
+    closed()
+    app.scroll_to("SortingNew")
+    app.expect(name=app.text("SortingNone"))
+    assert folder_of(new) == "Code", "the folder was emptied with its rule"
+    # Now there is a new one for it.
+    app.history()
+    fill()
+    app.choose("SortingFill")
+    editor(is_new=True)
+    chosen = app.chosen(app.text("FolderLabel"))
+    assert chosen == ["Code"], f"the folder is not chosen: {chosen}"
+    keys("esc")
+    closed()
+
+
+def taking_back(run):
+    """What was just copied is taken back (DESIGN.md §11.11): from the history of all devices and from their clipboards, where the earlier copy returns when Nearclip knows it."""
+    app, phone, clipboard, mistake = run.begin(), run.phone, run.clipboard, "Sent by mistake"
+    run.copy(mistake)
+    clip = next(clip["id"] for clip in history_ids(phone) if clip.get("text") == mistake)
+    window = app.history()
+    app.menu(app.row(mistake))
+    run.shot("take-back-menu")
+    phone.mark()
+    app.choose("TakeBack")
+    phone.expect("taken back", lambda e: e.get("ev") == "taken_back" and clip in e["ids"])
+    app.expect(name=app.text("TakenBack"))
+    assert not any(name.startswith(mistake) for name in app.items()), "it is still in the history"
+    run.shot("taken-back", window)
+    wait("an empty clipboard", lambda: clipboard.text() is None)
+    keys("esc")
+    app.gone()
+    run.copy(BEFORE)
+    run.receive(phone, "A mistake of the phone")
+    phone.send(cmd="delete", id=next(c["id"] for c in history_ids(phone) if c.get("text") == "A mistake of the phone"), back=True)
+    wait("the earlier copy", lambda: clipboard.text() == BEFORE)
+
+
+def whole_history(run):
+    """A PC that was added without the history of the other devices gets it later (DESIGN.md §11.3), and stays quick with nine thousand items in it (§11.2)."""
+    app, archive, count = run.app, run.peer("Archive", "mac"), 9_000
+    app.stop()
+    # It meets nobody but the archive.
+    own = app.data, app.env
+    app.data = Path(tempfile.mkdtemp(prefix="nearclip-app-"))
+    app.env = dict(app.env, NEARCLIP_DATA=str(app.data))
+    query(archive, "fill", "filled", timeout=60, count=count, days=25)
+
+    def timed(what, most, start, look):
+        """How long it takes until it shows. Looking takes a part of a second itself."""
+        began = time.monotonic()
+        start()
+        wait(what, look, 20, 0.01)
+        took = time.monotonic() - began
+        print(f"  {what}: {took:.2f} s", flush=True)
+        assert took < most, f"{what} took {took:.2f} s"
+
+    def shows(number):
+        return lambda: any(name.startswith(f"filled {number} of") for name in app.items())
+
+    def received():
+        """How many have come, as the note above the history says."""
+        note = app.find("HistoryGetting")
+        return note and int(re.search(r"\d[\d,]*", note.name)[0].replace(",", ""))
+    try:
+        app.settings(historyOfferClosed=False)
+        app.start()
+        archive.send(cmd="ticket")
+        app.run(local_uri(archive.expect("ticket", named("ticket"))["uri"]))
+        app.expect("JoinButton")
+        app.expect(name=app.text("PairImportInfo"))
+        time.sleep(0.5)
+        run.shot("history-pairing")
+        app.click("JoinButton")
+        archive.expect("the app", named("peer_up"), timeout=30)
+        app.expect(name=app.text("Join_SuccessTitle"))
+        app.press("Done")
+        app.close(app.window(holding="LinkBox"))
+        window = app.history()
+        app.expect("HistoryGet")
+        assert not app.items(), f"it has the history although it did not want it: {app.items()}"
+        park()
+        run.shot("history-offer", window)
+        with desktop.Slowly(archive.proc.pid):
+            app.click("HistoryGet")
+            wait("progress", received, 60)
+            park()
+            run.shot("history-getting", window)
+        app.expect("HistoryGot", timeout=60)
+        run.shot("history-got", window)
+        wait("end of the note", lambda: not app.find("HistoryGot"), 10)
+        assert not app.find("HistoryGet"), "it still offers the history"
+        keys("esc")
+        app.gone()
+
+        timed("opening the popup", 3, lambda: keys("win+alt+v"), shows(1))
+        timed("finding an old item", 3, lambda: desktop.type_text("filled 8765 of"), lambda: (names := app.items()) and all("8765" in name for name in names) and shows(8765)())
+        run.shot("history-many-found", window)
+        timed("all of them again", 3, lambda: keys("ctrl+a", "delete"), shows(1))
+        # All of them have to be looked at for that.
+        timed("a kind that none of them is", 5, lambda: desktop.type_text("email address"), lambda: app.find(name=app.text("Empty_NoMatches")))
+        keys("ctrl+a", "delete")
+        wait("all of them", shows(1))
+
+        def far():
+            desktop.scroll(*center(window), -60)
+            return any(int(found[1]) > 400 for name in app.items() if (found := re.match(r"filled (\d+) of", name)))
+        timed("scrolling past four hundred items", 15, lambda: None, far)
+        park()
+        run.shot("history-many", window)
+        keys("esc")
+        app.gone()
+        app.stop()
+        app.settings(look="bar")
+        timed("starting with all of them", 10, app.start, lambda: True)
+        # It answers a second launch when it is through with starting. The shortcut does nothing before that.
+        app.run("--background")
+        time.sleep(1)
+        timed("opening the row of cards", 3, lambda: keys("win+alt+v"), shows(1))
+        time.sleep(0.5)
+        run.shot("history-many-bottom")
+        keys("esc")
+        app.gone()
+        app.stop()
+    except Exception:
+        # Before the app is gone.
+        desktop.Program.witness()
+        raise
+    finally:
+        app.kill()
+        if (app.data / "logs").exists():
+            shutil.copytree(app.data / "logs", run.shots / "logs-whole_history", dirs_exist_ok=True)
+        app.data, app.env = own
+
+
+def scene(is_bright):
+    """A busy picture, nearly white or nearly black."""
+    width, height = desktop.screen()[2:]
+    picture = Image.new("RGB", (width, height), "#ffffff" if is_bright else "#000000")
+    draw = ImageDraw.Draw(picture)
+    colors = ("#ffd166", "#9bf6ff", "#ffadad", "#caffbf", "#eeeeee") if is_bright else ("#3a0ca3", "#540b0e", "#003d29", "#202020", "#5a3e00")
+    for i in range(40):
+        x, y, size = i * 397 % width, i * 263 % height, 80 + i * 37 % 160
+        draw.ellipse((x - size, y - size, x + size, y + size), fill=colors[i % len(colors)])
+    return picture
+
+
+def through(run, name="through"):
+    """Everything that lets shine through what is behind it (DESIGN.md §11.13), over a bright and a dark picture, in light and dark mode. Without the transparency effects of Windows it
+    has a solid color, also when that changes while it is open."""
+    phone, light = run.phone, {}
+    former = desktop.set_personal(EnableTransparency=1)
+
+    def shade(window):
+        """How light the window itself is: a strip at its upper edge, where nothing stands on it."""
+        left, top, right, _ = window.rect
+        strip = left + (right - left) // 20, top + 4, left + (right - left) * 2 // 5, top + 9
+        return ImageStat.Stat(desktop.still_picture(strip).convert("L")).mean[0]
+    try:
+        for look in ("popup", "bar"):
+            app = run.begin(look=look)
+            fill_history(run)
+            app.gone()
+            collect(run, ("Paste me first", "Paste me next"))
+            for theme in ("light", "dark"):
+                app.run("--theme", theme)
+                shades = []
+                for is_bright in (True, False):
+                    with desktop.Backdrop(scene(is_bright)):
+                        window = app.history()
+                        park()
+                        time.sleep(0.5)
+                        shades.append(shade(window))
+                        picture = f"{name}-{look}-{theme}-{'bright' if is_bright else 'dark'}"
+                        if look == "popup":
+                            # The others stand in front of it soon.
+                            run.shot(f"{picture}-alone", window, margin=12)
+                        phone.send(cmd="send_text", text=CODE, otp=True)
+                        app.expect("NotNowButton")
+                        keys("space")
+                        view = app.window(app.text("ViewLarge"))
+                        time.sleep(0.7)
+                        desktop.still_picture().save(run.shots / f"{picture}.png")
+                        keys("esc")
+                        wait("end of the large view", lambda: not view.visible)
+                        keys("esc")
+                        wait("end of the history", lambda: not window.visible)
+                        app.click("NotNowButton")
+                        park()
+                light[look, theme] = round(shades[0] - shades[1], 1)
+        print("  so much lighter over the bright picture:", light, flush=True)
+        print("  a session from another PC:", bool(desktop.user32.GetSystemMetrics(0x1000)), flush=True)
+        shines = [difference > 4 for difference in light.values()]
+        assert all(shines) or not any(shines), f"some windows are solid: {light}"
+        if not any(shines):
+            print("  nothing shines through on this desktop: look at the colors of the pictures instead", flush=True)
+
+        with desktop.Backdrop(scene(True)) as backdrop:
+            window = app.history()
+            park()
+            time.sleep(0.5)
+
+            def difference():
+                shades = []
+                for is_bright in (True, False):
+                    backdrop.show(scene(is_bright))
+                    shades.append(shade(window))
+                return abs(shades[0] - shades[1])
+            desktop.set_personal(EnableTransparency=0)
+            time.sleep(1)
+            off = difference()
+            run.shot(f"{name}-off", window)
+            desktop.set_personal(EnableTransparency=1)
+            time.sleep(1)
+            on = difference()
+            print(f"  with the effects off {off:.1f}, on again {on:.1f}", flush=True)
+            assert off < 1, "something shines through although the effects are off"
+            assert not any(shines) or on > 4, "it stays solid when the effects are on again"
+    finally:
+        desktop.set_personal(**former)
+
+
+def through_forced(run):
+    """The same with the effects forced on, as a runner has no graphics card. Nobody promises that this works: when the windows stay solid, it says so."""
+    desktop.force_effects(True)
+    try:
+        through(run, "through-forced")
+    finally:
+        desktop.force_effects(False)
+
+
+def largest_text(run):
+    """The smallest places with the largest text that Windows offers, in the two languages with the longest words and in Korean, where what stands out is bold: the card for pasting in
+    order, the one for a code and the editor of a rule. No word is cut off or broken."""
+    desktop.set_text_size(225)
+    try:
+        for language in ("de-DE", "es-ES", "ko-KR"):
+            app = run.begin(language)
+            card = collect(run, PERSON)
+            park()
+            run.shot(f"largest-{language}-queue", card, margin=12)
+            check_buttons(card, "BackButton", "SkipButton", "EndButton")
+            labels = [e for e in desktop.elements(card) if e.kind == "Text" and e.name in map(app.text, ("QueueBack", "QueueSkip", "QueueEnd"))]
+            line = min(label.size[1] for label in labels)
+            assert all(label.size[1] < 1.5 * line for label in labels if " " not in label.name), f"a word goes on in a second line: {labels}"
+            app.click("EndButton")
+            app.gone()
+            with desktop.Notepad():
+                # From the device with the longest name: the question stands behind that.
+                run.tablet.send(cmd="send_text", text=CODE, otp=True)
+                app.expect("EnterButton")
+                toast = app.window(holding="EnterButton")
+                run.shot(f"largest-{language}-code", toast, margin=12)
+                check_buttons(toast, "EnterButton", "CopyButton", "NotNowButton")
+                app.click("NotNowButton")
+                app.gone()
+            app.run("--show", "settings:history")
+            app.click(app.scroll_to("SortingNew"))
+            app.expect("PrimaryButton")
+            time.sleep(1)
+            window = app.window(holding="NavGeneral")
+            run.shot(f"largest-{language}-rule", window)
+            check_buttons(window, "PrimaryButton", "CloseButton")
+            desktop.scroll(*center(window), -30)
+            time.sleep(0.6)
+            run.shot(f"largest-{language}-rule-end", window)
+    finally:
+        desktop.set_text_size(100)
+
+
+# The font that belongs to a language, and what somebody has copied in it.
+EAST_ASIA = {"zh-Hans": ("Microsoft YaHei UI", "今天直接与海关联系"), "zh-Hant": ("Microsoft JhengHei UI", "今天直接與海關聯繫"),
+             "ja-JP": ("Yu Gothic UI", "今日は直接税関に連絡"), "ko-KR": ("Malgun Gothic", "오늘 직접 세관에 연락")}
+
+
+def fonts(run, language):
+    """Chinese, Japanese and Korean share characters that each of them draws in a way of its own. Windows is English here and has no opinion, so the language of the app has to say from
+    which font they come: in its windows, and in menus, tooltips and dialogs, which stand outside of them."""
+    font, item = EAST_ASIA[language]
+    app, phone, others = run.begin(language), run.phone, []
+
+    def check(place, *texts, windows=()):
+        """These texts are in the right font, all of them taken together: two characters alone look much the same in every font."""
+        likeness = {}
+        for text in texts:
+            # The first element with it is the one in front.
+            element = wait(f"'{text}'", lambda: next((e for e in app.elements() if e.kind == "Text" and e.name == text and not e.offscreen and any(e.size)), None))
+            # A window that has just opened is there before anything is drawn in it.
+            for name, value in wait(f"'{text}' in the picture", lambda: (drawn := desktop.fonts_of(element)) and any(drawn.values()) and drawn).items():
+                likeness[name] = likeness.get(name, 0) + value * len(text) / len("".join(texts))
+        found = max(likeness, key=likeness.get)
+        print(f"  {place}: {found}", {name: round(value, 2) for name, value in likeness.items()}, *texts, flush=True)
+        if found != font:
+            others.append((place, found))
+        run.shot(f"fonts-{language}-{place}", *windows)
+    text = app.text
+    phone.send(cmd="send_text", text=CODE, otp=True)
+    app.expect("NotNowButton")
+    time.sleep(0.6)
+    check("toast", text("Copy"), text("Toast_NotNow"))
+    app.click("NotNowButton")
+    park()
+    app.gone()
+    run.receive(phone, item)
+    app.gone()
+    window = app.history()
+    check("history", item, text("Section_Today"), windows=[window])
+    app.menu(app.row(item))
+    check("menu", text("Copy"), text("ViewLarge"), text("Pin"), text("Select"))
+    app.close_menu()
+    app.click("FilterButton")
+    app.choose("FilterKind")
+    app.expect(name=text("KindColor"), kind="MenuItem")
+    time.sleep(0.4)
+    check("submenu", text("FilterDevice"), text("KindPhone"), text("KindAccount"))
+    app.close_menu()
+    app.click("FilterButton")
+    app.choose("FilterDate")
+    app.choose("FilterDay")
+    time.sleep(1)
+    month = app.expect("HeaderButton").name
+    assert ("년" if language == "ko-KR" else "年") in month, f"the calendar says {month}"
+    run.shot(f"fonts-{language}-calendar")
+    keys("esc")
+    desktop.move(*app.expect("KeepOpenButton").center)
+    app.expect(kind="ToolTip")
+    time.sleep(0.4)
+    check("tooltip", text("KeepOpen"))
+    park()
+    keys("esc")
+    app.gone()
+    app.run("--show", "queue")
+    card = app.card()
+    check("queue", text("QueueTitle"), windows=[card])
+    app.click("CloseButton")
+    app.gone()
+    app.run("--show", "settings:devices")
+    window = app.window(holding="NavGeneral")
+    app.press("CheckTitle")
+    app.expect("PrimaryButton")
+    time.sleep(1)
+    check("dialog", text("CheckTitle"), text("CheckAgain"), text("Done"), windows=[window])
+    app.click("CloseButton")
+    app.close(window)
+    app.stop()
+    app.settings(look="bar")
+    app.start(language)
+    window = app.history()
+    app.row(item)
+    check("bar", text("Filter_All"), text("Filter_Text"), text("ViewLarge"), windows=[window])
+    desktop.move(*app.expect("CardSizeButton").center)
+    app.expect(kind="ToolTip")
+    time.sleep(0.4)
+    check("bar-tooltip", text("CardMakeSmall"))
+    assert not others, f"not in {font}: {others}"
+
+
 def tour(run, name, language, theme):
     """What is new since 1.6 in another language, theme, text size or scaling."""
     app, phone, tablet, clipboard = run.begin(language, theme), run.phone, run.tablet, run.clipboard
@@ -2615,6 +3364,16 @@ def tour(run, name, language, theme):
     app.click(app.expect(name=app.text("Done"), kind="Button"))
     app.gone()
 
+    # Before the list, so that the newest item is one that takes keywords.
+    with desktop.Notepad():
+        phone.send(cmd="send_text", text=CODE, otp=True)
+        app.expect("EnterButton")
+        toast = app.window(holding="EnterButton")
+        run.shot(f"{name}-code", toast, margin=12)
+        check_buttons(toast, "EnterButton", "CopyButton", "NotNowButton")
+        app.click("NotNowButton")
+        app.gone()
+
     app.run("--show", "queue")
     card = app.card()
     run.shot(f"{name}-queue-empty", card, margin=12)
@@ -2648,6 +3407,15 @@ def tour(run, name, language, theme):
     for page in ("general", "devices", "window", "privacy", "history"):
         app.run("--show", f"settings:{page}")
         whole_page(run, f"{name}-settings-{page}")
+    app.run("--show", "settings:history")
+    app.click(app.scroll_to("SortingNew"))
+    app.expect("PrimaryButton")
+    time.sleep(1)
+    window = app.window(holding="NavGeneral")
+    run.shot(f"{name}-rule", window)
+    check_buttons(window, "PrimaryButton", "CloseButton")
+    app.click("CloseButton")
+    wait("end of the editor", lambda: not app.find("PrimaryButton"))
     app.run("--show", "settings:devices")
     app.press("CheckTitle")
     wait("result of the check", lambda: app.find(name="Pixel 9") and not app.find(name=app.text("CheckRunning")), 20)
@@ -2839,6 +3607,15 @@ def korean(run):
         assert app.row("한글").name.startswith("한글, "), app.row("한글")
 
 
+def build(app, cli):
+    """What is not there yet of the app and the command line."""
+    if not app.exists():
+        subprocess.run(["dotnet", "build", ROOT / "windows/src/Nearclip.App/Nearclip.App.csproj", "-c", "Debug", "-p:Platform=x64", "-p:NearclipTailnet=false"],
+                       check=True)
+    if not cli.exists():
+        subprocess.run(["dotnet", "build", ROOT / "windows/src/Nearclip.Cli/Nearclip.Cli.csproj", "-c", "Release"], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", type=Path, default=APP)
@@ -2847,11 +3624,7 @@ def main():
     parser.add_argument("--only", default="", help="names of steps or their beginnings, separated by commas")
     args = parser.parse_args()
     args.shots.mkdir(parents=True, exist_ok=True)
-    if not args.app.exists():
-        subprocess.run(["dotnet", "build", ROOT / "windows/src/Nearclip.App/Nearclip.App.csproj", "-c", "Debug", "-p:Platform=x64", "-p:NearclipTailnet=false"],
-                       check=True)
-    if not args.cli.exists():
-        subprocess.run(["dotnet", "build", ROOT / "windows/src/Nearclip.Cli/Nearclip.Cli.csproj", "-c", "Release"], check=True)
+    build(args.app, args.cli)
 
     app = App(args.app)
     run = Run(app, args.cli, args.shots)
@@ -2874,7 +3647,8 @@ def main():
         step("pairing", pairing)
         for function in (toasts, pasting, filling, many, fresh, rapid, interrupted, administrator, arranging, steering, shortcuts, history, selecting, keyboard,
                          viewing, filtering, folders, undoing, ending, scrolling, titles, keywords, previews, choosing, codes, calendar, pausing, settings, expiring,
-                         rules, receiving, backups, sharing, checking, snippets, searching, capturing, locked, along_the_bottom):
+                         rules, receiving, backups, sharing, checking, snippets, searching, capturing, locked, along_the_bottom, meaning, around, staying, splitting,
+                         entering, sorting, taking_back, whole_history, through, largest_text):
             step(function.__name__, function)
         step("tour-dark", tour, "dark", "en-US", "dark")
         step("tour-korean", tour, "korean", "ko-KR", "light")
@@ -2882,6 +3656,9 @@ def main():
         step("tour-large", tour, "large", "de-DE", "light")
         desktop.set_text_size(100)
         if desktop.set_scale(150):
+            # Larger letters tell more about their font.
+            for language in EAST_ASIA:
+                step(f"fonts-{language}", fonts, language)
             step("tour-scaled", tour, "scaled", "de-DE", "dark")
             desktop.set_scale(100)
         desktop.set_high_contrast(True)
@@ -2890,6 +3667,8 @@ def main():
         step("korean", korean)
         step("merging", merging)
         run.step("no-errors", lambda: no_errors(run))
+        # At the very end, as it starts the window manager of Windows again.
+        step("through-forced", through_forced)
     finally:
         try:
             app.stop()

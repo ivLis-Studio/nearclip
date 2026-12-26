@@ -1,5 +1,5 @@
 // Lists the on-screen windows of one process: winlist <pid> → "<id> <layer> <x> <y> <w> <h> <title>" per line.
-// apple/tools/appstore_mac_shots.py uses it to capture the app's windows with screencapture -l.
+// tools/acceptance/mac_code.py uses it to capture the app's windows with screencapture -l.
 import CoreGraphics
 import Foundation
 

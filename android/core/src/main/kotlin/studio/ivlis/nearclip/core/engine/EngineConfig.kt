@@ -17,17 +17,23 @@ data class EngineConfig(
     val port: Int = DEFAULT_PORT,
     val keepAliveMs: Long = 15_000,
     val idleTimeoutMs: Long = 45_000,
+    /** Over Bluetooth a long text is one frame, which can take a slow phone a minute, and the system says itself when a connection is lost (PROTOCOL §16.10). */
+    val nearbyIdleTimeoutMs: Long = 120_000,
     val tickMs: Long = 5_000,
     val dialIntervalMs: Long = 20_000,
     val maxBackoffMs: Long = 300_000,
     val connectTimeoutMs: Int = 4_000,
     val handshakeTimeoutMs: Int = 15_000,
     val pairingDecisionMs: Long = 120_000,
-    val ticketLifetimeMs: Long = 600_000,
+    /** The app may have to be installed first (PROTOCOL §16.9). */
+    val ticketLifetimeMs: Long = 1_800_000,
     /** How long text and links are kept, and images; 0 = forever. */
     val retentionDays: Int = 30,
     val imageRetentionDays: Int = retentionDays,
-    val maxItems: Int = 1000,
+    /** What the history holds at most, without what is pinned (PROTOCOL §7): texts with links, their bytes, and images. */
+    val maxTexts: Int = 10_000,
+    val maxTextBytes: Long = 100_000_000,
+    val maxImages: Int = 1000,
     val syncImages: Boolean = true,
     /**
      * What was copied here last still goes out as a copy, and not as history, to a member that connects within this time

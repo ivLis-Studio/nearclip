@@ -252,14 +252,21 @@ public struct PastePromise {
     public mutating func requested(_ format: String, _ signal: PasteSignal, isPaste: Bool = false, at now: TimeInterval) {
         look(signal, at: now)
         left.remove(format)
+        let isFirst = asked == nil
         asked = now
         // Programs that read every change do so at once. What comes later, while the keys are hidden, is a paste.
         let isLate = signal.keysHidden && signal.pasteKeyDown == nil && now - since > 0.5
-        if isPressed && now - pressed <= 0.5 || isPaste || isLate || signal.sinceClick <= 1 && signal.sinceClick < now - since {
+        if isPressed && now - pressed <= 0.5 || isPaste || isLate || isFirst && isSlowPaste(signal, at: now) || signal.sinceClick <= 1 && signal.sinceClick < now - since {
             isPasted = true
         } else {
             read(at: now)
         }
+    }
+
+    /// A browser that has just been started can take more than a second until it asks for what is pasted. That counts when ⌘V was pressed for this item, nobody
+    /// else has asked for it or reads every item, and no other key or click came since.
+    private func isSlowPaste(_ signal: PasteSignal, at now: TimeInterval) -> Bool {
+        pressed > since && now - pressed <= 1.5 && reads == 0 && now - signal.sinceKey <= pressed + 0.05 && min(signal.sinceClick, signal.sinceOtherClick) > now - pressed
     }
 
     /// Another app read the item, or answered it with a version of its own, for example without the formats.

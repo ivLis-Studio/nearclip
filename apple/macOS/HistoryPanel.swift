@@ -77,11 +77,20 @@ final class HistoryPanelController {
                 addEvent: { CalendarFile.open($0) },
                 viewLarge: { [weak self] item in self?.large.show(item) },
                 newFolder: { [weak self] items in self?.state.naming = .new(items) },
-                editKeywords: { [weak self] item in self?.editKeywords(of: item) }),
+                editKeywords: { [weak self] item in self?.editKeywords(of: item) },
+                showAround: { [weak self] in
+                    guard let self, self.state.isNarrowed(self.model), self.state.picked == nil else { return nil }
+                    return { item in
+                        self.large.close()
+                        self.state.showAround(item, self.model)
+                    }
+                },
+                split: { [weak self] item in self?.step(); self?.queue.start(splitting: item) }),
             choose: { [weak self] item, other in self?.choose(item, other: other) },
             copyTogether: { [weak self] in self?.copyTogether() },
-            pasteInOrder: { [weak self] items in self?.hide(); self?.queue.start(items) },
-            toggleQueue: { [weak self] in self?.hide(); self?.queue.toggle() },
+            pasteInOrder: { [weak self] items in self?.step(); self?.queue.start(items) },
+            toggleQueue: { [weak self] in self?.step(); self?.queue.toggle() },
+            fill: { [weak self] draft in self?.hide(); self?.windows.showRule(draft) },
             addDevice: { [weak self] in self?.hide(); self?.windows.showAddDevice() },
             transfers: { [weak self] in self?.hide(); self?.windows.showTransfers() },
             settings: { [weak self] page in self?.hide(); self?.windows.showSettings(page) },
@@ -99,7 +108,7 @@ final class HistoryPanelController {
             guard let self, self.state.isUp, !self.isDone, !self.model.unlocking else { return }
             self.panel.makeKey()
         }
-        large.area = { [weak self] in self.flatMap { $0.state.isUp && $0.state.isBar ? $0.areaAboveBar : nil } }
+        large.area = { [weak self] in self?.areaAboveBar }
         if settings.look == .bar { _ = bar }
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated { self?.lostKeys(note.object as? NSWindow) }
@@ -123,6 +132,13 @@ final class HistoryPanelController {
             guard let self else { return }
             _ = (self.state.focusToken, self.state.keywords?.id, self.model.locked)
             if self.state.isUp { self.putCursor() }
+        }
+        // While it stays, a click on an item leaves the keys with the app in front, so that pasting there goes on without a detour. Only a field takes them.
+        observeChanges { [weak self] in
+            guard let self else { return }
+            let stays = self.state.staysOpen
+            self.popup.isMovable = stays
+            for panel in [self.popup] + (self.settings.look == .bar ? [self.bar.panel] : []) { panel.becomesKeyOnlyIfNeeded = stays }
         }
         observeChanges { [weak self] in if self?.state.dragged != nil { self?.followDrag() } }
     }
@@ -158,8 +174,13 @@ final class HistoryPanelController {
 
     var isVisible: Bool { state.isUp }
 
+    /// A window that stays without having the keys gets them back first (DESIGN.md §11.6).
     func toggle(anchor: NSView?) {
-        if state.isUp { hide() } else { show(anchor: anchor) }
+        guard state.isUp else { return show(anchor: anchor) }
+        guard state.staysOpen, !hasKeys else { return hide() }
+        panel.takesKeys = true
+        panel.makeKeyAndOrderFront(nil)
+        state.focusToken += 1
     }
 
     func show(anchor: NSView?) {
@@ -174,7 +195,7 @@ final class HistoryPanelController {
         state.reset()
         state.openToken += 1
         state.isUp = true
-        state.selection = state.flat(model).first?.id
+        state.selectFirst(model)
         panel.takesKeys = true
         panel.hideInCapture(model.settings)
         if state.isBar { placeBar() } else { placePopup(anchor) }
@@ -219,12 +240,17 @@ final class HistoryPanelController {
         relay.setFrame(NSRect(origin: panel.frame.origin, size: NSSize(width: 1, height: 1)), display: false)
         relay.makeKeyAndOrderFront(nil)
         relay.orderOut(nil)
+        guard state.staysOpen else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.panel.takesKeys = true }
     }
+
+    /// Out of the way for something else, unless it is to stay.
+    private func step() { if state.staysOpen { giveKeysBack() } else { hide() } }
 
     /// The history closes when the user turns to something else.
     private func lostKeys(_ window: NSWindow?) {
         // The Touch ID or password prompt of App lock takes the focus for a moment.
-        guard state.isUp, !isDone, !model.unlocking else { return }
+        guard state.isUp, !isDone, !model.unlocking, !state.staysOpen else { return }
         // A drag may be starting in another app: stay until the button is up, so it can be dropped here (DESIGN.md §7.1).
         if NSEvent.pressedMouseButtons & 1 != 0 || state.dragged != nil {
             dropWait?.invalidate()
@@ -233,7 +259,7 @@ final class HistoryPanelController {
                     guard let self, NSEvent.pressedMouseButtons & 1 == 0, self.state.dragged == nil else { return }
                     timer.invalidate()
                     self.dropWait = nil
-                    if !self.hasKeys, !self.isDone { self.hide() }
+                    if !self.hasKeys, !self.isDone, !self.state.staysOpen { self.hide() }
                 }
             }
             return
@@ -241,7 +267,7 @@ final class HistoryPanelController {
         // The window that gets the keys has them a moment later. The list may have to wait until its calendar has faded out.
         let wait = window?.parent === panel ? 0.5 : 0
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-            if let self, !self.hasKeys, !self.isDone, !self.model.unlocking { self.hide() }
+            if let self, !self.hasKeys, !self.isDone, !self.model.unlocking, !self.state.staysOpen { self.hide() }
         }
     }
 
@@ -281,8 +307,9 @@ final class HistoryPanelController {
         bar.panel.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: min(HistoryBar.room, frame.height)), display: true)
     }
 
-    private var areaAboveBar: NSRect? {
-        guard let area = bar.panel.screen?.visibleFrame else { return nil }
+    /// Nothing while the row of cards is not open.
+    var areaAboveBar: NSRect? {
+        guard state.isUp, state.isBar, let area = bar.panel.screen?.visibleFrame else { return nil }
         let top = bar.panel.frame.minY + HistoryBar.height(settings) + 12
         return NSRect(x: area.minX, y: top, width: area.width, height: max(area.maxY - top, 300))
     }
@@ -387,7 +414,7 @@ final class HistoryPanelController {
             if let item = selectedItem { choose(item, other: flags.contains(.option), plain: flags.contains(.shift)) }
             return true
         case kVK_Escape:
-            if !state.typed.isEmpty { state.query = "" } else { hide() }
+            if state.around != nil { state.endAround(model) } else if !state.typed.isEmpty { state.query = "" } else { hide() }
             return true
         case kVK_Space where flags.isEmpty && (state.typed.isEmpty || wasBrowsing):
             state.isBrowsing = wasBrowsing
@@ -401,7 +428,7 @@ final class HistoryPanelController {
         }
         guard flags.contains(.command), let ch = e.commandKey else { return false }
         if let n = Int(ch), (1...9).contains(n), flags.subtracting(.option) == .command {
-            let flat = state.flat(model)
+            let flat = settled
             if n - 1 < flat.count { choose(flat[n - 1], other: flags.contains(.option)) }
             return true
         }
@@ -444,8 +471,16 @@ final class HistoryPanelController {
     }
 
     private var selectedItem: ClipItem? {
-        let flat = state.flat(model)
+        let flat = settled
         return flat.first { $0.id == state.selection } ?? (state.selectedFolder(model) == nil ? flat.first : nil)
+    }
+
+    /// The list for what has been typed by now. A long search is waited for before something is taken from it.
+    private var settled: [ClipItem] {
+        let flat = state.flat(model)
+        guard model.finder.settle() else { return flat }
+        if !state.isBrowsing { state.selectFirst(model) }
+        return state.flat(model)
     }
 
     /// The user went to a button with Tab ("Keyboard navigation" in System Settings), where these keys press it.
@@ -479,7 +514,7 @@ final class HistoryPanelController {
             model.deleteWithUndo(state.pickedItems(model))
             state.endPicking()
         case kVK_ANSI_A where flags == .command:
-            state.pick(state.flat(model), model)
+            state.pick(state.all(model), model)
         default:
             return false
         }
@@ -487,9 +522,15 @@ final class HistoryPanelController {
     }
 
     private func move(_ delta: Int) {
-        let stops = PanelState.stops(state.sections(model))
+        var shown = state.shown(model)
+        let i = shown.stops.firstIndex { $0 == state.selection } ?? -1
+        // The next ones are made before they are needed.
+        if shown.hasMore, i + delta + 20 > shown.stops.count {
+            state.makeMore()
+            shown = state.shown(model)
+        }
+        let stops = shown.stops
         guard !stops.isEmpty else { return }
-        let i = stops.firstIndex { $0 == state.selection } ?? -1
         state.selection = stops[min(max(i + delta, 0), stops.count - 1)]
     }
 
@@ -553,8 +594,7 @@ final class HistoryPanelController {
     private var pastesAsRule: Bool { MacSystem.offersPaste && model.settings.pasteAfterChoosing }
 
     private func choose(_ item: ClipItem, other: Bool, plain: Bool = false) {
-        let isFormatted = item.clip.clip.html != nil || item.clip.clip.rtf != nil
-        take(item, pasting: MacSystem.offersPaste && pastesAsRule != other) { [model] in if plain && isFormatted { model.copyPlain(item) } else { model.copy(item) } }
+        take(item, pasting: MacSystem.offersPaste && pastesAsRule != other) { [model] in if plain && item.clip.hasFormats { model.copyPlain(item) } else { model.copy(item) } }
     }
 
     private func take(_ item: ClipItem, pasting: Bool) { take(item, pasting: pasting) { [model] in model.copy(item) } }
@@ -564,13 +604,13 @@ final class HistoryPanelController {
         guard !isDone else { return }
         copy()
         // What is chosen for a list waits there for its turn.
-        guard !queue.isOpen else { return hide() }
+        guard !queue.isOpen else { return state.staysOpen ? say(on: item, nil) : hide() }
         if pasting, MacSystem.canPaste { return paste() }
         say(on: item, pasting ? String(localized: "Copied. Press \("⌘V") to paste.") + " " + String(localized: "To paste right away, allow it in Settings.") : nil)
     }
 
     private func paste() {
-        hide()
+        step()
         // The app in front has the keys again by then.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { MacSystem.pasteIntoFrontApp() }
     }
@@ -581,7 +621,12 @@ final class HistoryPanelController {
         isDone = true
         withAnimation(.snappy(duration: 0.16)) { state.said = PanelState.Said(id: item.id, detail: detail) }
         giveKeysBack()
-        DispatchQueue.main.asyncAfter(deadline: .now() + (detail == nil ? 0.45 : 2)) { [weak self] in if self?.isDone == true { self?.hide() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (detail == nil ? 0.45 : 2)) { [weak self] in
+            guard let self, self.isDone else { return }
+            guard self.state.staysOpen else { return self.hide() }
+            self.isDone = false
+            withAnimation(.easeOut(duration: 0.2)) { self.state.said = nil }
+        }
     }
 
     /// The panel stays when nothing is pasted, so that the notice about what was copied can be read.
@@ -632,9 +677,10 @@ final class HistoryPanelController {
     private func endDrag(taken: Bool?) {
         state.dragged = nil
         guard isAside else { return lostKeys(nil) }
-        if taken ?? true { return hide() }
+        if taken ?? true, !state.staysOpen { return hide() }
         isAside = false
         slide(in: true)
-        if state.isUp { bar.panel.makeKey() }
+        if state.isUp, !state.staysOpen { bar.panel.makeKey() }
     }
 }
+

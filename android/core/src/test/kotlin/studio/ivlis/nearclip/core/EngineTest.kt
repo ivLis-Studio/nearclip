@@ -1,5 +1,6 @@
 package studio.ivlis.nearclip.core
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import studio.ivlis.nearclip.core.crypto.Crypto
+import studio.ivlis.nearclip.core.crypto.Identity
 import studio.ivlis.nearclip.core.crypto.P256
 import studio.ivlis.nearclip.core.crypto.concat
 import studio.ivlis.nearclip.core.crypto.readU32
@@ -21,9 +23,11 @@ import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.Msg
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.engine.PairPromptInfo
+import studio.ivlis.nearclip.core.engine.PersistedState
 import studio.ivlis.nearclip.core.engine.Persistence
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.Formats
 import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.Platform
@@ -35,10 +39,13 @@ import studio.ivlis.nearclip.core.proto.Plain
 import studio.ivlis.nearclip.core.proto.SecureChannel
 import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
+import studio.ivlis.nearclip.core.proto.obj
 import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.FileStore
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -54,6 +61,9 @@ abstract class EngineTest {
     private val raws = ArrayList<RawPeer>()
     /** Files and directories a test made; deleted after it. */
     protected val temps = ArrayList<File>()
+
+    /** One that nobody has on 127.0.0.1. What an engine gets for all addresses can belong to another program there, which would answer in its place. */
+    private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
     inner class Node(
         val name: String,
@@ -77,7 +87,7 @@ abstract class EngineTest {
                 FileStore(dir),
                 tune(
                     EngineConfig(
-                        platform = Platform.CLI, defaultName = name, port = 0, tickMs = 200, dialIntervalMs = 500,
+                        platform = Platform.CLI, defaultName = name, port = freePort(), tickMs = 200, dialIntervalMs = 500,
                         localAddresses = { listOf("127.0.0.1") }, repairGraceMs = 0,
                     ),
                 ),
@@ -103,6 +113,15 @@ abstract class EngineTest {
         fun history(): List<Clip> = engine.snapshot().history
 
         fun stored(id: String): Clip? = history().firstOrNull { it.id == id }
+
+        fun formats(id: String): Formats = engine.formats(assertNotNull(stored(id)))
+
+        /** What is on the disk, with all that has changed until now. */
+        internal fun saved(): PersistedState {
+            // Not when it has been shut down, which has written everything.
+            runCatching { engine.save() }
+            return assertNotNull(Persistence.loadState(FileStore(dir, cleanTemps = false, migrateBlobs = false)))
+        }
 
         fun <T : EngineEvent> await(what: String, timeoutMs: Long = 15_000, pred: (EngineEvent) -> Boolean): T {
             val deadline = System.currentTimeMillis() + timeoutMs
@@ -176,10 +195,14 @@ abstract class EngineTest {
     /**
      * A member that speaks the protocol itself (PROTOCOL §4.1, §6) with the group key from [node]'s state, so a test sees
      * exactly what the engine sends and can send what another implementation would. Its welcome advertises [features] and says
-     * that it is version [app].
+     * that it is version [app]. [identity]: what it shows to be (§16.2). [key]: another group key to use. [tag]: the one it says it has now, of another
+     * group when it has [moved]. [port]: where it connects when that is not the listener of the node.
      */
-    protected inner class RawPeer(node: Node, features: List<String>, app: String? = null, val id: String = newId()) {
-        private val conn = Conn(Socket("127.0.0.1", node.engine.port))
+    protected inner class RawPeer(
+        node: Node, features: List<String>, app: String? = null, val id: String = newId(), identity: Identity? = null, key: ByteArray? = null, tag: String? = null,
+        moved: Boolean = false, port: Int = node.engine.port, device: (MemberRecord) -> MemberRecord = { it },
+    ) {
+        private val conn = Conn(Socket("127.0.0.1", port))
         private val channel: SecureChannel
         /** The indexes of the image chunks seen so far. */
         val indexes = ArrayList<Int>()
@@ -187,22 +210,27 @@ abstract class EngineTest {
 
         init {
             raws.add(this)
-            val st = assertNotNull(Persistence.loadState(FileStore(node.dir, cleanTemps = false, migrateBlobs = false)))
-            val group = Group(st.groupId, assertNotNull(st.groupKey), st.joinedAt)
+            val st = node.saved()
+            val group = Group(st.groupId, key ?: assertNotNull(st.groupKey), st.joinedAt)
             conn.setReadTimeout(15_000)
             val eph = P256.generate()
             val hello = Hello.member(id, group.tag, eph.publicX963, Crypto.random(16))
             conn.write(hello)
             val reply = HelloFrame(conn.read())
-            val z = P256.ecdh(eph.private, assertNotNull(reply.ephemeral))
-            channel = SecureChannel.fromOkm(Crypto.hkdf(z, group.authKey, concat("nearclip-session".utf8, Crypto.sha256(hello, reply.raw)), 64), isClient = true)
+            val theirs = reply.ephemeral ?: throw Refused(reply.code)
+            val z = P256.ecdh(eph.private, theirs)
+            val transcript = Crypto.sha256(hello, reply.raw)
+            channel = SecureChannel.fromOkm(Crypto.hkdf(z, group.authKey, concat("nearclip-session".utf8, transcript), 64), isClient = true)
             val now = System.currentTimeMillis()
             send(buildJsonObject {
                 put("t", "welcome")
                 putJsonArray("features") { features.forEach { add(it) } }
-                put("device", MemberRecord(id, "Raw peer", Platform.CLI, app = app, addedAt = now, updatedAt = now).toJson())
+                put("device", device(MemberRecord(id, "Raw peer", Platform.CLI, app = app, addedAt = now, updatedAt = now, key = identity?.key)).toJson())
                 putJsonArray("members") {}
                 putJsonArray("addrs") {}
+                identity?.let { put("proof", it.proof(theirs, transcript)) }
+                tag?.let { put("gt", it) }
+                if (moved) put("moved", true)
             })
         }
 
@@ -237,8 +265,28 @@ abstract class EngineTest {
             return generateSequence { read() ?: JsonObject(emptyMap()) }.takeWhile { it.str("t") != "pong" }.toList()
         }
 
+        /** Everything it has sent when it is through with these clips of its history. They go out behind all else, also behind the answer to a ping. */
+        fun drain(want: List<String>): List<JsonObject> {
+            send(Msg.want(want, mark = 1))
+            return generateSequence { read() ?: JsonObject(emptyMap()) }.takeWhile { it.str("t") != "wanted" }.toList() + drain()
+        }
+
+        /** Everything the engine sends until it closes the session. */
+        fun untilClosed(): List<JsonObject> {
+            val out = ArrayList<JsonObject>()
+            try {
+                while (true) read()?.let(out::add)
+            } catch (_: java.io.EOFException) {
+            } catch (_: java.net.SocketException) {
+            }
+            return out
+        }
+
         fun close() = conn.close()
     }
+
+    /** The engine did not open a session with the key of a [RawPeer]. */
+    protected class Refused(val code: String?) : Exception(code)
 
     protected fun ids(obj: JsonObject, key: String): List<String> = obj.arr(key)?.objects()?.mapNotNull { it.str("id") }.orEmpty()
 
@@ -285,4 +333,46 @@ abstract class EngineTest {
     protected fun Node.copy(text: String): Clip = assertNotNull(engine.sendText(text).clip)
 
     protected fun List<JsonObject>.items(type: String): List<JsonObject> = filter { it.str("t") == type }.flatMap { it.arr("items")?.objects().orEmpty() }
+
+    /** Changes what a stopped device has stored about itself and its group. */
+    protected fun Node.changeState(change: (JsonObject) -> JsonObject) {
+        val store = FileStore(dir)
+        store.write(Persistence.STATE, change(Wire.parseObject(store.read(Persistence.STATE)!!)).toString())
+    }
+
+    /** As if the member [id] was from before 1.9 and had never said who it is (PROTOCOL §16.2). */
+    protected fun Node.forgetKeyOf(id: String) {
+        stop()
+        changeState { st ->
+            JsonObject(st + ("members" to JsonArray(st.arr("members")!!.objects().map { if (it.str("id") == id) JsonObject(it - "key") else it })) +
+                ("added" to JsonObject(st.obj("added")!! + (id to JsonPrimitive("")))) + ("shown" to JsonArray(st.arr("shown")!!.filter { it != JsonPrimitive(id) })))
+        }
+        start()
+    }
+
+    /**
+     * Puts what a stopped device has stored into the files of 1.8 (PROTOCOL §7): all clips in one, with their formats and texts of up to 256 KB, and the deletions
+     * in the state. [change] can alter the clips and the state.
+     */
+    protected fun Node.storedBy18(change: (List<JsonObject>, JsonObject) -> Pair<List<JsonObject>, JsonObject> = { clips, state -> clips to state }) {
+        val store = FileStore(dir)
+        fun items(prefix: String) = store.documents(prefix).flatMap { Wire.parseObject(store.read(it)!!).arr("items")!!.objects() }
+        val clips = items(Persistence.CLIPS).map { c ->
+            JsonObject(c.filterKeys { it !in setOf("htmlFile", "rtfFile", "textFile", "start", "bytes", "key") } + listOf("html", "rtf", "text").filter { c.containsKey(it + "File") }.map { name ->
+                val file = c.str("id") + "." + if (name == "text") "txt" else name
+                val content = store.readFile(file)
+                if (name == "text" && content.size > 256 * 1024) "textFile" to JsonPrimitive(true)
+                else name to JsonPrimitive(content.toString(Charsets.UTF_8)).also { store.delete(file) }
+            })
+        }
+        val deletions = items(Persistence.DELETIONS)
+        val state = Wire.parseObject(store.read(Persistence.STATE)!!).filterKeys { it !in setOf("identity", "autoFolders", "oldKeys", "added") } + mapOf(
+            "tombstones" to JsonObject(deletions.associate { it.str("id")!! to it["ts"]!! }),
+            "clearTombstones" to JsonArray(deletions.filter { it.containsKey("cleared") }.map { it["id"]!! }),
+        )
+        val (allClips, wholeState) = change(clips, JsonObject(state))
+        (store.documents(Persistence.CLIPS) + store.documents(Persistence.DELETIONS)).forEach(store::remove)
+        store.write(Persistence.HISTORY, JsonObject(mapOf("v" to JsonPrimitive(1), "clips" to JsonArray(allClips))).toString())
+        store.write(Persistence.STATE, wholeState.toString())
+    }
 }

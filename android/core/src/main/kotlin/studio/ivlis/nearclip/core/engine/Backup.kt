@@ -16,6 +16,7 @@ import studio.ivlis.nearclip.core.crypto.u32
 import studio.ivlis.nearclip.core.crypto.utf8
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
+import studio.ivlis.nearclip.core.model.Formats
 import studio.ivlis.nearclip.core.model.GroupRules
 import studio.ivlis.nearclip.core.model.ImageText
 import studio.ivlis.nearclip.core.model.Search
@@ -60,6 +61,9 @@ data class BackupContents(val items: Int, val pinned: Int, val images: Int, val 
 /** What became of the items of a backup. [known]: they were here already. [skipped]: codes, sensitive text and what this version does not know. */
 data class RestoreResult(val added: Int, val known: Int, val skipped: Int)
 
+/** An item of a backup, a text with its [formats] and an image with its [picture]. */
+internal class BackupItem(val clip: Clip, val formats: Formats, val picture: ByteArray?)
+
 /**
  * A backup that was checked from the first to the last byte (PROTOCOL §14.7), ready for [NearclipEngine.restoreBackup]. [created]
  * is when it was made, 0 when it does not say.
@@ -72,12 +76,12 @@ class Backup private constructor(
      * Reads the file again, item after item, with one picture in memory at a time. An item that is not restored comes as null.
      * [progress] goes from 0 to 1.
      */
-    internal fun forEach(now: Long, progress: (Float) -> Unit, use: (Clip?, ByteArray?) -> Unit) = open().use { input ->
+    internal fun forEach(now: Long, progress: (Float) -> Unit, use: (BackupItem?) -> Unit) = open().use { input ->
         val file = BackupReader(input)
         // Another file has taken its place.
         if (!file.header.contentEquals(header)) throw BackupException(BackupError.DAMAGED)
         file.read(key, pictures = true) { entry, picture ->
-            use(BackupEntry.clip(entry, now), picture)
+            use(BackupEntry.clip(entry, now)?.let { BackupItem(it, Formats.fromWire(entry.obj("clip")!!), picture) })
             progress((file.position.toFloat() / size).coerceAtMost(1f))
         }
     }
@@ -117,9 +121,9 @@ class Backup private constructor(
 
 /** An item of a backup with everything that is stored with it (PROTOCOL §14.7), except for the picture of a link (§15.3). */
 internal object BackupEntry {
-    fun json(c: Clip): JsonObject = buildJsonObject {
+    fun json(c: Clip, formats: Formats = Formats.NONE): JsonObject = buildJsonObject {
         put("t", "clip")
-        put("clip", c.copy(recipients = null, historyFor = null, receipt = false).wireJson())
+        put("clip", c.copy(recipients = null, historyFor = null, receipt = false).wireJson(formats))
         put("at", c.orderingTs)
         if (c.pinTs > 0) putJsonObject("pin") { put("pinned", c.pinned); put("ts", c.pinTs) }
         if (c.folderTs > 0) putJsonObject("folder") { put("name", c.folder); put("ts", c.folderTs) }
@@ -198,8 +202,8 @@ internal class BackupWriter(private val out: OutputStream, password: String, sal
     }))
 
     /** Writes an item, an image with its [picture]. False when it does not fit a record even without its formats. */
-    fun item(c: Clip, picture: ByteArray?): Boolean {
-        val plain = sequenceOf(c, c.copy(html = null, rtf = null)).map { Plain.json(BackupEntry.json(it)) }
+    fun item(c: Clip, formats: Formats, picture: ByteArray?): Boolean {
+        val plain = sequenceOf(formats, Formats.NONE).map { Plain.json(BackupEntry.json(c, it)) }
             .firstOrNull { it.size + BackupFormat.TAG_BYTES <= BackupFormat.MAX_RECORD } ?: return false
         record(plain)
         if (picture != null) for ((index, from) in (picture.indices step Plain.CHUNK_SIZE).withIndex()) {

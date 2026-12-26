@@ -4,7 +4,10 @@ import studio.ivlis.nearclip.core.crypto.B64u
 import studio.ivlis.nearclip.core.proto.normalizeId
 import java.io.ByteArrayOutputStream
 
-/** nearclip://pair?v=1&id=…&nm=…&pf=…&h=ip1,ip2&p=…&s=… (PROTOCOL §5.1). */
+/**
+ * nearclip://pair?v=1&id=…&nm=…&pf=…&h=ip1,ip2&p=…&s=… (PROTOCOL §5.1), or the address of a page with the same values behind the #, which a phone without
+ * Nearclip can open (§16.9). spec/devices.py is the reference; spec/devices.json has the vectors.
+ */
 data class PairingUri(
     val inviterId: String,
     val name: String,
@@ -23,6 +26,9 @@ data class PairingUri(
         append("&s=").append(B64u.encode(ticket))
     }
 
+    /** What the QR code holds. */
+    fun link(): String = link(build())
+
     override fun equals(other: Any?): Boolean = other is PairingUri && other.inviterId == inviterId &&
         other.name == name && other.platform == platform && other.hosts == hosts && other.port == port &&
         other.ticket.contentEquals(ticket)
@@ -30,34 +36,31 @@ data class PairingUri(
     override fun hashCode(): Int = inviterId.hashCode() * 31 + ticket.contentHashCode()
 
     companion object {
-        const val SCHEME = "nearclip"
+        private const val PAGE = "https://ivlis-studio.github.io/nearclip/pair/"
+        private val STARTS = listOf("nearclip://pair?", "nearclip://pair/?", "$PAGE#", PAGE.dropLast(1) + "#")
+        private val FIELDS = setOf("v", "id", "nm", "pf", "h", "p", "s")
 
-        /** Parses a pairing link; returns null when it is not a valid v1 link. */
-        fun parse(uri: String): PairingUri? {
-            val text = uri.trim()
-            val prefixEnd = text.indexOf('?')
-            if (prefixEnd < 0) return null
-            val head = text.substring(0, prefixEnd).lowercase().trimEnd('/')
-            if (head != "nearclip://pair") return null
-            val params = HashMap<String, String>()
-            for (part in text.substring(prefixEnd + 1).substringBefore('#').split('&')) {
-                if (part.isEmpty()) continue
-                val eq = part.indexOf('=')
-                val key = if (eq < 0) part else part.substring(0, eq)
-                val raw = if (eq < 0) "" else part.substring(eq + 1)
-                if (key == "h") {
-                    params[key] = raw
-                } else {
-                    params[key] = decode(raw) ?: return null
-                }
-            }
-            if (params["v"] != "1") return null
-            val id = normalizeId(params["id"]) ?: return null
-            val port = params["p"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
-            val ticket = B64u.decodeOrNull(params["s"]) ?: return null
+        /** The address of the page for a nearclip://pair address. */
+        fun link(uri: String): String = PAGE + "#" + uri.substringAfter('?')
+
+        /** The values in what was scanned or opened, in either form, or null when it is no pairing link. */
+        fun fields(text: String): Map<String, String>? {
+            val t = text.trim(' ', '\t', '\r', '\n')
+            val start = STARTS.firstOrNull { t.take(it.length).lowercase() == it } ?: return null
+            return t.drop(start.length).split('&').map { it.substringBefore('=') to it.substringAfter('=', "") }
+                .filter { (name, _) -> name in FIELDS }.associate { (name, value) -> name to decode(value) }
+        }
+
+        /** Null when it is no pairing link, or not a valid one of version 1. */
+        fun parse(text: String): PairingUri? {
+            val values = fields(text) ?: return null
+            if (values["v"] != "1") return null
+            val id = normalizeId(values["id"]) ?: return null
+            val port = values["p"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            val ticket = B64u.decodeOrNull(values["s"]) ?: return null
             if (ticket.size != 16) return null
-            val hosts = (params["h"] ?: "").split(',').mapNotNull { decode(it)?.trim()?.takeIf { h -> h.isNotEmpty() } }
-            return PairingUri(id, params["nm"] ?: "", params["pf"] ?: "", hosts, port, ticket)
+            val hosts = values["h"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            return PairingUri(id, values["nm"] ?: "", values["pf"] ?: "", hosts, port, ticket)
         }
 
         private const val UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
@@ -73,26 +76,25 @@ data class PairingUri(
             return out.toString()
         }
 
-        /** Percent-decoding ('+' is kept literally, as RFC 3986 query components allow it raw). */
-        fun decode(value: String): String? {
+        /** Percent-decoding. A + is one, and what is no code stays as it is. */
+        private fun decode(value: String): String {
             val out = ByteArrayOutputStream()
             var i = 0
             val bytes = value.toByteArray(Charsets.UTF_8)
             while (i < bytes.size) {
-                val b = bytes[i]
-                if (b == '%'.code.toByte()) {
-                    if (i + 2 >= bytes.size) return null
-                    val hi = Character.digit(bytes[i + 1].toInt().toChar(), 16)
-                    val lo = Character.digit(bytes[i + 2].toInt().toChar(), 16)
-                    if (hi < 0 || lo < 0) return null
+                val hi = if (bytes[i] == '%'.code.toByte() && i + 2 < bytes.size) hex(bytes[i + 1]) else -1
+                val lo = if (hi >= 0) hex(bytes[i + 2]) else -1
+                if (lo >= 0) {
                     out.write((hi shl 4) or lo)
                     i += 3
                 } else {
-                    out.write(b.toInt())
+                    out.write(bytes[i].toInt())
                     i++
                 }
             }
             return String(out.toByteArray(), Charsets.UTF_8)
         }
+
+        private fun hex(b: Byte): Int = if (b < 0) -1 else Character.digit(b.toInt().toChar(), 16)
     }
 }

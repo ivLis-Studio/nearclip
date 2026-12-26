@@ -1,6 +1,5 @@
 package studio.ivlis.nearclip.ui
 
-import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -16,6 +15,7 @@ import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.TextAction
 import studio.ivlis.nearclip.runtime.InstantCapture
 import studio.ivlis.nearclip.runtime.SendOutcome
+import studio.ivlis.nearclip.runtime.UiMessage
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -34,7 +34,8 @@ object Actions {
         }
         val chooser = Intent.createChooser(intent, null)
             .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, SendActivity::class.java)))
-        try { context.startActivity(chooser) } catch (_: ActivityNotFoundException) {}
+        // Android refuses to hand on a text that is too long.
+        try { context.startActivity(chooser) } catch (_: Exception) {}
     }
 
     fun openLink(context: Context, url: String): Boolean = try {
@@ -138,4 +139,8 @@ object Actions {
         SendOutcome.ImagesOff -> context.getString(R.string.images_off)
         SendOutcome.Failed -> context.getString(R.string.send_failed)
     }
+
+    /** What became of "Take back" (DESIGN §11.11). */
+    fun takenBack(context: Context, message: UiMessage.TakenBack): String =
+        if (message.old.isEmpty()) context.getString(R.string.taken_back) else context.getString(R.string.taken_back_old, Format.list(context, message.old))
 }

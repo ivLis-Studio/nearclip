@@ -26,6 +26,10 @@
     <None Include="..\..\..\spec\backup-vectors.json" Link="backup-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Keywords and the search (spec/search.py, PROTOCOL.md §15.2, §15.4). -->
     <None Include="..\..\..\spec\search.json" Link="search.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- What items are, folders that fill themselves, words with a meaning and what devices agree on (spec/kinds.py, spec/meaning.py, spec/devices.py, PROTOCOL.md §16). -->
+    <None Include="..\..\..\spec\kinds.json" Link="kinds.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\spec\meaning.json" Link="meaning.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\spec\devices.json" Link="devices.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- What the Microsoft Store edition declares, and the texts it names. -->
     <None Include="..\..\packaging\Package.appxmanifest" Link="Package.appxmanifest" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Nearclip.App\Strings\**\Resources.resw" Link="Strings\%(RecursiveDir)Resources.resw" CopyToOutputDirectory="PreserveNewest" />

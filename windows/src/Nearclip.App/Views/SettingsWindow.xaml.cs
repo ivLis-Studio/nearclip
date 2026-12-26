@@ -34,11 +34,16 @@ public sealed partial class SettingsWindow : Window
         Closed += (_, _) =>
         {
             AppHost.Current.Model.Changed -= OnChanged;
+            _pages?.Look(null);
             _pages?.Detach();
         };
+        Activated += (_, e) => _pages?.Look(e.WindowActivationState == WindowActivationState.Deactivated ? null : _page);
     }
 
     void OnChanged(ModelChange change) => _pages?.OnModelChanged(_page, change);
+
+    /// <summary>The history is locked by now, and so is what tells of it here.</summary>
+    internal void Cover() => _pages?.Cover(_page);
 
     /// <summary>With large text the name of a page can be longer than the pane is wide.</summary>
     void MakeRoomFor(NavigationViewItem item)
@@ -75,8 +80,16 @@ public sealed partial class SettingsWindow : Window
     void Show(string page)
     {
         _page = page;
+        _pages?.Look(page);
         PageHost.Content = _pages?.Build(page);
         PageScroll.ChangeView(null, 0, null, true);
+    }
+
+    /// <summary>The rule that fills a folder, or a new one for it (DESIGN.md §11.4).</summary>
+    internal async void EditRule(string folder)
+    {
+        await WindowHelper.LoadedAsync(this);
+        if (_pages is not null) await _pages.EditRuleAsync(folder);
     }
 
     internal XamlRoot? DialogRoot => Content.XamlRoot;

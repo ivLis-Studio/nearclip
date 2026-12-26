@@ -48,6 +48,7 @@ extension NearclipNode {
         queue.async {
             guard self.readsImageText, let sc = self.keepImageText(clean, for: id.lowercased()) else { return }
             for s in self.online.values { self.sendImageTexts([sc], to: s) }
+            self.sortLater(sc)
         }
     }
 

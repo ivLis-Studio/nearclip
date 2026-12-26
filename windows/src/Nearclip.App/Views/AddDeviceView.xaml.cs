@@ -14,7 +14,7 @@ public sealed partial class AddDeviceView : UserControl
 {
     Microsoft.UI.Dispatching.DispatcherQueueTimer? _tick;
     PairingDialogs? _dialogs;
-    string? _renderedUri;
+    string? _renderedLink;
     bool _compact;
 
     static AppModel Model => AppHost.Current.Model;
@@ -34,7 +34,7 @@ public sealed partial class AddDeviceView : UserControl
         {
             _compact = value;
             QrColumn.Width = new GridLength(value ? 270 : 300);
-            QrHost.Width = QrHost.Height = value ? 190 : 210;
+            QrHost.Width = QrHost.Height = value ? 232 : 244;
         }
     }
 
@@ -91,16 +91,17 @@ public sealed partial class AddDeviceView : UserControl
 
     void RenderQr()
     {
-        var uri = Model.Ticket?.Uri;
-        QrProgress.IsActive = uri is null;
-        QrProgress.Visibility = uri is null ? Visibility.Visible : Visibility.Collapsed;
-        QrGlyph.Visibility = uri is null ? Visibility.Collapsed : Visibility.Visible;
-        if (uri is null) { QrImage.Source = null; _renderedUri = null; return; }
-        if (uri == _renderedUri) return;
-        _renderedUri = uri;
+        // It also opens the page with the app on a phone that has none (PROTOCOL.md §16.9).
+        var link = Model.Ticket?.Link;
+        QrProgress.IsActive = link is null;
+        QrProgress.Visibility = link is null ? Visibility.Visible : Visibility.Collapsed;
+        QrGlyph.Visibility = link is null ? Visibility.Collapsed : Visibility.Visible;
+        if (link is null) { QrImage.Source = null; _renderedLink = null; return; }
+        if (link == _renderedLink) return;
+        _renderedLink = link;
         var scale = XamlRoot?.RasterizationScale ?? 1.0;
-        var inner = (QrHost.Width - 22) * scale;
-        var bmp = Controls.QrCode.Render(uri, (int)inner);
+        var inner = (QrHost.Width - 20) * scale;
+        var bmp = Controls.QrCode.Render(link, (int)inner);
         QrImage.Source = bmp;
         QrImage.Width = bmp.PixelWidth / scale;
         QrImage.Height = bmp.PixelHeight / scale;
@@ -128,7 +129,7 @@ public sealed partial class AddDeviceView : UserControl
             row.Children.Add(tile);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
             var name = d.Name.Length > 0 ? d.Name : Format.PlatformName(d.Platform);
-            text.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = Loc.Strong, TextTrimming = TextTrimming.CharacterEllipsis });
             text.Children.Add(new TextBlock
             {
                 Text = d.PairingMode ? Loc.S("Add_ReadyToPair") : Format.PlatformName(d.Platform),

@@ -39,6 +39,9 @@ public static class Clock
 {
     /// <summary>Unix epoch milliseconds.</summary>
     public static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    /// <summary>For how long something lasts: nobody can set this one, and it also runs while a PC sleeps.</summary>
+    public static TimeSpan Running => TimeSpan.FromMilliseconds(Environment.TickCount64);
 }
 
 public static class Ids
@@ -47,11 +50,16 @@ public static class Ids
     public static string New() => Guid.NewGuid().ToString("D").ToLowerInvariant();
 
     public static string Norm(string? id) => (id ?? "").Trim().ToLowerInvariant();
+
+    /// <summary>An id from another device or a file. Null when it is no UUID.</summary>
+    public static string? Read(string? id) => id is { Length: 36 } && Guid.TryParseExact(id, "D", out var guid) ? guid.ToString("D") : null;
 }
 
 internal static class Utf8
 {
     public static byte[] Bytes(string s) => Encoding.UTF8.GetBytes(s);
+
+    public static int Count(string? s) => s is null ? 0 : Encoding.UTF8.GetByteCount(s);
 
     /// <summary>Unicode NFC, the form names and passwords are compared in. .NET refuses a text with U+FFFE or half of a surrogate pair in it, so
     /// what is between those is composed by itself.</summary>

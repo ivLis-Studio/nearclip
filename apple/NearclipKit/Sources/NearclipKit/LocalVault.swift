@@ -21,15 +21,23 @@ final class LocalVault {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: key, info: Data("nearclip-transfer-v1".utf8), outputByteCount: 32)
     }
     func read(_ url: URL) throws -> Data {
-        lock.lock(); defer { lock.unlock() }
         let data = try Data(contentsOf: url)
         if data.starts(with: Self.magic) {
             let box = try AES.GCM.SealedBox(combined: data.dropFirst(4))
             return try AES.GCM.open(box, using: key, authenticating: Data(url.lastPathComponent.utf8))
         }
         // Upgrade only after a successful atomic encrypted write; never discard the old content on failure.
+        lock.lock(); defer { lock.unlock() }
+        guard try !Data(contentsOf: url).starts(with: Self.magic) else { return try read(url) }
         try write(data, to: url)
         return data
+    }
+    /// Encrypts a file that is not yet.
+    func upgrade(_ url: URL) {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return }
+        let start = try? file.read(upToCount: Self.magic.count)
+        try? file.close()
+        if start != Self.magic { _ = try? read(url) }
     }
     func write(_ data: Data, to url: URL) throws {
         lock.lock(); defer { lock.unlock() }

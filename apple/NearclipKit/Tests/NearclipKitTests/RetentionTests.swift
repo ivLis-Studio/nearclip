@@ -68,7 +68,7 @@ final class RetentionTests: PeerTestCase {
         a.node.queue.sync { a.node.online[b.node.deviceId].map { a.node.sendClip(image.clip, blob: a.node.store.blobData(image.id), live: false, to: $0) } }
         try settle(a, b)
         XCTAssertNil(b.clip(image.id))
-        XCTAssertNil(b.node.queue.sync { b.node.store.state.tombstones[image.id] })
+        XCTAssertNil(b.node.queue.sync { b.node.store.tombstones[image.id] })
         let entry = InvEntry(id: image.id, ts: image.orderingTs, ageMs: clock.now - image.orderingTs)
         b.node.queue.sync {
             XCTAssertFalse(b.node.wants(entry, now: clock.now))

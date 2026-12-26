@@ -39,22 +39,43 @@ internal sealed class PendingBlob(Clip clip, bool live, long order, ClipState st
     }
 }
 
-/// <summary>The clips a peer still gets, in order and each one once.</summary>
+/// <summary>The clips a peer still gets, in order and each one once, and what has to follow them.</summary>
 internal sealed class ClipBacklog
 {
-    readonly Queue<string> _ids = new();
+    /// <summary>Answers that wait in it. A peer asks for the next one when it has the last.</summary>
+    const int MostAnswers = 100;
+
+    readonly Queue<(string? Id, Action? Answer)> _next = new();
     readonly HashSet<string> _waiting = [];
+    int _answers;
 
     public void Add(string id)
     {
-        if (_waiting.Add(id)) _ids.Enqueue(id);
+        if (_waiting.Add(id)) _next.Enqueue((id, null));
     }
 
+    /// <summary>Sends something when everything before it is out.</summary>
+    public void Then(Action answer)
+    {
+        if (_answers >= MostAnswers) return;
+        _answers++;
+        _next.Enqueue((null, answer));
+    }
+
+    /// <summary>The next clip, after the answers that stand before it. Null: nothing is left.</summary>
     public string? Next()
     {
-        if (!_ids.TryDequeue(out var id)) return null;
-        _waiting.Remove(id);
-        return id;
+        while (_next.TryDequeue(out var next))
+        {
+            if (next.Id is { } id)
+            {
+                _waiting.Remove(id);
+                return id;
+            }
+            _answers--;
+            next.Answer!();
+        }
+        return null;
     }
 }
 
@@ -62,9 +83,11 @@ internal sealed record PairAcceptInfo(string GroupId, byte[] Key, MemberRecord D
 
 internal sealed record PairOutcome(PairAcceptInfo? Accept, NearclipException? Error);
 
-/// <summary>What a member session proves and is keyed with: the current group's key, or a previous group's (PROTOCOL.md
-/// §4.1, §5.3).</summary>
-internal sealed record GroupKeys(string Id, string Tag, byte[] Auth);
+/// <summary>What a member session proves and is keyed with: the current key of the group, or one that this device used before (PROTOCOL.md §4.1, §5.3, §16.2).</summary>
+internal sealed record GroupKeys(string Tag, byte[] Auth)
+{
+    public GroupKeys(byte[] groupKey) : this(NcCrypto.GroupTag(groupKey), NcCrypto.AuthKey(groupKey)) { }
+}
 
 /// <summary>How to start pairing with a device (PROTOCOL.md §5.3).</summary>
 internal enum PairingStart
@@ -89,7 +112,7 @@ internal sealed class PeerSession
 
     readonly NearclipNode _node;
     readonly IReadOnlyList<DialCandidate> _targets;
-    readonly EphemeralKey _eph = new();
+    readonly KeyPair _eph = new();
     readonly byte[] _myNonce = NcCrypto.Random(16);
     readonly Channel<OutFrame> _outbox = Channel.CreateUnbounded<OutFrame>(new UnboundedChannelOptions { SingleReader = true });
     readonly CancellationTokenSource _cts = new();
@@ -98,6 +121,9 @@ internal sealed class PeerSession
     byte[] _peerHello = [];
     byte[] _peerEph = [];
     byte[]? _commitment;
+    /// <summary><c>TH</c> of a member session (PROTOCOL.md §4.1).</summary>
+    byte[] _transcript = [];
+    byte[]? _peerProof;
     FrameCipher? _send;
     FrameCipher? _recv;
     Socket? _socket;
@@ -110,7 +136,8 @@ internal sealed class PeerSession
     public SessionRole Role { get; }
     public SessionMode Mode { get; private set; }
     public SessionPhase Phase { get; private set; }
-    public DateTime Created { get; } = DateTime.UtcNow;
+    /// <summary>When the connection was there. Dialing has a limit of its own (<see cref="Dialer.RaceAsync"/>): over Bluetooth it takes a while.</summary>
+    public DateTime Opened { get; private set; } = DateTime.UtcNow;
     public bool Retired { get; set; }
     public bool SupportsPolicies { get; set; }
     public bool SupportsFreshHistory { get; private set; }
@@ -125,9 +152,15 @@ internal sealed class PeerSession
     public bool Merging { get; private set; }
     /// <summary>The offer comes from this device's own group, whose current key it does not have.</summary>
     public bool Rejoining { get; private set; }
-    /// <summary>Set when the peer still uses a group this device merged out of. The session then only hands over the new
-    /// group.</summary>
+    /// <summary>Set when the session uses a key that this device does not use any more (PROTOCOL.md §5.3, §16.2). It then only hands over the current one.</summary>
     public GroupKeys? Handover { get; private set; }
+    /// <summary>The tag of the key that the session uses.</summary>
+    public string Tag => Handover?.Tag ?? _node.GroupTag;
+    /// <summary>The tag of the peer's current key, when the session uses an older one of it, and whether that is of another group (PROTOCOL.md §16.2).</summary>
+    public string? PeerTag { get; private set; }
+    public bool HasMoved { get; private set; }
+    /// <summary>The peer gives its key to this device. Until it is there, the session is no connection.</summary>
+    public bool AwaitsKey { get; set; }
     bool _askedWithGroup;
     public bool SupportsRekey { get; set; }
     /// <summary>PROTOCOL.md §12.1: clear markers, refused receipts, synced pins, copied files.</summary>
@@ -146,6 +179,11 @@ internal sealed class PeerSession
     /// <summary>PROTOCOL.md §15.1: keywords, pictures of links.</summary>
     public bool SupportsKeywords { get; private set; }
     public bool SupportsLinkPictures { get; private set; }
+    /// <summary>PROTOCOL.md §16.1: the whole history, folders that fill themselves.</summary>
+    public bool SupportsDays { get; private set; }
+    public bool SupportsFolderRules { get; private set; }
+    /// <summary>Ages count up to this (PROTOCOL.md §12.1, §16.3).</summary>
+    public long MaxAgeMs => SupportsDays ? Wire.MaxHistoryAgeMs : Wire.MaxAgeMs;
     /// <summary>The battery level the peer was told last, and when (§13.3).</summary>
     public (BatteryStatus Battery, long At)? SentBattery { get; set; }
     public string? PeerId { get; private set; }
@@ -154,9 +192,9 @@ internal sealed class PeerSession
     public MemberRecord? PeerRecord { get; private set; }
     public string? ExpectedPeerId { get; init; }
     public Endpoint? DialedEndpoint { get; private set; }
-    /// <summary>Accepted from the tailnet bridge's loopback forwarder (its remote address is meaningless).</summary>
-    public bool ViaTailnet { get; }
-    /// <summary>The session runs over the tailnet (PROTOCOL.md §10.3).</summary>
+    /// <summary>Accepted from a bridge on this device, the tailnet's or the one for Bluetooth (its remote address is meaningless).</summary>
+    public bool IsRelayed { get; }
+    /// <summary>What the session runs over (PROTOCOL.md §10.3, §16.10).</summary>
     public PeerRoute Route { get; private set; }
     public bool ReceivedWelcome { get; private set; }
     public bool GotPeerHello { get; private set; }
@@ -175,16 +213,32 @@ internal sealed class PeerSession
     }
     public string? Sas { get; private set; }
     public string? RemoteHost { get; private set; }
+    /// <summary>When it was dialed, the port of this side. The bridge for Bluetooth knows the connection by it (§16.10).</summary>
+    public int LocalPort { get; private set; }
     public Action<PairOutcome>? OnPairResult { get; set; }
     public Dictionary<string, PendingBlob> PendingBlobs { get; } = new();
     public HashSet<string> SkipBlobs { get; } = new();
+    /// <summary>Clips that were requested and have not come, each with the mark of its request. They and the pictures in <see cref="PendingBlobs"/> are not requested again
+    /// (PROTOCOL.md §16.3).</summary>
+    public Dictionary<string, long> Requested { get; } = new();
+    /// <summary>What goes on when the peer says that everything up to a mark is out.</summary>
+    public Dictionary<long, Action> AfterMark { get; } = new();
+    public long LastMark { get; set; }
+    /// <summary>The history of the peer comes in.</summary>
+    public HistoryCatchUp? CatchUp { get; set; }
+    /// <summary>It is compared when no other one comes in any more.</summary>
+    public HistoryCatchUp? NextCatchUp { get; set; }
     /// <summary>History clips this peer still gets, and the bytes that wait to be written (see <see cref="NearclipNode.SendBacklog"/>).</summary>
     public ClipBacklog Backlog { get; } = new();
     /// <summary>Links it has without their picture. The pictures come after everything else (PROTOCOL.md §15.3).</summary>
     public ClipBacklog Pictures { get; } = new();
     public long Queued => Interlocked.Read(ref _queued);
+    /// <summary>Over Bluetooth the next clip of the history follows when the peer has said that the last one is there: a new copy would wait for minutes behind all of them.</summary>
+    public bool AwaitsPong { get; private set; }
     public DateTime LastSent { get; private set; } = DateTime.UtcNow;
     public DateTime LastReceived { get; private set; } = DateTime.UtcNow;
+    /// <summary>So long after that the peer counts as gone. Over Bluetooth a long text is one frame, which can take a slow phone a minute, and the system says itself when a connection is lost (§16.10).</summary>
+    TimeSpan Silence => TimeSpan.FromSeconds(Route == PeerRoute.Nearby ? 120 : 45);
     public NearclipException? CloseError { get; private set; }
     public Task Drained => _drained.Task;
 
@@ -194,7 +248,7 @@ internal sealed class PeerSession
     public bool Detached { get; set; }
     public bool IsMember => Mode == SessionMode.Member && Phase == SessionPhase.Established && !_closed && !_closing;
     public bool IsPairing => Mode is SessionMode.PairQr or SessionMode.PairCode;
-    public IEnumerable<Endpoint> Targets => _targets.Select(t => t.Address);
+    public IEnumerable<Endpoint> Targets => _targets.Select(t => t.Address).OfType<Endpoint>();
 
     /// <summary>Client (dialer).</summary>
     public PeerSession(NearclipNode node, SessionMode mode, IReadOnlyList<DialCandidate> targets, GroupKeys? handover = null)
@@ -205,10 +259,13 @@ internal sealed class PeerSession
         Role = SessionRole.Client;
         Mode = mode;
         Phase = SessionPhase.Connecting;
+        // On the networks the one that answers first decides.
+        if (targets is [{ Route: PeerRoute.Nearby }]) Route = PeerRoute.Nearby;
     }
 
     /// <summary>Server (accepted connection).</summary>
-    public PeerSession(NearclipNode node, Socket accepted, bool viaTailnet = false)
+    /// <param name="relayed">What it runs over when a bridge on this device passes it on.</param>
+    public PeerSession(NearclipNode node, Socket accepted, PeerRoute? relayed = null)
     {
         _node = node;
         _targets = [];
@@ -217,8 +274,8 @@ internal sealed class PeerSession
         Mode = SessionMode.None;
         Phase = SessionPhase.AwaitHello;
         RemoteHost = Dialer.RemoteHost(accepted);
-        ViaTailnet = viaTailnet;
-        Route = viaTailnet || TailnetAddress.Contains(RemoteHost) ? PeerRoute.Remote : PeerRoute.Lan;
+        IsRelayed = relayed is not null;
+        Route = relayed ?? (TailnetAddress.Contains(RemoteHost) ? PeerRoute.Remote : PeerRoute.Lan);
         Dialer.Configure(accepted);
     }
 
@@ -249,8 +306,10 @@ internal sealed class PeerSession
                     if (_closed) { socket.Dispose(); return; }
                     _socket = socket;
                     DialedEndpoint = winner.Address;
-                    Route = winner.Remote ? PeerRoute.Remote : PeerRoute.Lan;
+                    Route = winner.Route;
+                    Opened = DateTime.UtcNow;
                     RemoteHost = Dialer.RemoteHost(socket);
+                    LocalPort = Dialer.LocalPort(socket);
                     StartIo();
                     Connected();
                 });
@@ -280,7 +339,8 @@ internal sealed class PeerSession
                     _node.Q.Post(() => Finish(null));
                     return;
                 }
-                _node.Q.Post(() => Received(frame));
+                // One after another: what comes in faster than it can be stored waits on the network and not in memory, and the app gets its answers in between.
+                await _node.Q.InvokeAsync(() => Received(frame)).ConfigureAwait(false);
             }
         }
         catch (NearclipException e) { _node.Q.Post(() => Finish(e)); }
@@ -340,13 +400,13 @@ internal sealed class PeerSession
         }
         _send?.Dispose();
         _eph.Dispose();
-        PendingBlobs.Clear();
         if (OnPairResult is { } cb)
         {
             OnPairResult = null;
             cb(new PairOutcome(null, CloseError ?? NearclipException.Io("connection closed")));
         }
         _node.SessionClosed(this);
+        PendingBlobs.Clear();
     }
 
     public void Close() => Finish(null);
@@ -359,18 +419,27 @@ internal sealed class PeerSession
 
     public void Tick(DateTime now)
     {
-        if (_closed) return;
-        if (Phase == SessionPhase.Established)
+        if (_closed || Phase == SessionPhase.Connecting) return;
+        if (Phase == SessionPhase.Established && Handover is null && !AwaitsKey)
         {
             if (now - LastSent >= TimeSpan.FromSeconds(15)) SendJson(Simple("ping"));
-            if (now - LastReceived >= TimeSpan.FromSeconds(45)) Fail(NearclipException.TimedOut());
+            if (now - LastReceived >= Silence) Fail(NearclipException.TimedOut());
         }
         else
         {
             var limit = IsPairing ? TimeSpan.FromSeconds(150) : TimeSpan.FromSeconds(15);
-            if (now - Created >= limit) Fail(NearclipException.TimedOut());
+            if (now - Opened >= limit) Fail(NearclipException.TimedOut());
         }
     }
+
+    // ---------------------------------------------------------------- identities (PROTOCOL.md §16.2)
+
+    /// <summary>Shows the peer who this device is.</summary>
+    public string ProofOf(KeyPair identity) => identity.Proof(_peerEph, _transcript);
+
+    /// <summary>Whether the peer has shown that it is the device with this identity.</summary>
+    public bool Shows(string identity) => _peerProof is { } shown && B64u.Decode(identity) is { } key && B64u.Decode(_eph.Proof(key, _transcript)) is { } right &&
+        CryptographicOperations.FixedTimeEquals(shown, right);
 
     // ---------------------------------------------------------------- sending (node queue)
 
@@ -414,6 +483,13 @@ internal sealed class PeerSession
         Enqueue(_send.Seal(plain), thenClose);
     }
 
+    /// <summary>The peer answers when it has everything that was sent before (PROTOCOL.md §3).</summary>
+    public void AskForPong()
+    {
+        AwaitsPong = true;
+        SendJson(Simple("ping"));
+    }
+
     /// <summary>Sends <c>bye</c> (if keys exist) and closes after it is written.</summary>
     public void Bye(string reason)
     {
@@ -429,7 +505,7 @@ internal sealed class PeerSession
         var id = _node.DeviceId;
         _myHello = Mode switch
         {
-            SessionMode.Member => HelloMember(id, Handover?.Tag ?? _node.GroupTag, _eph.PublicX963, _myNonce),
+            SessionMode.Member => HelloMember(id, Tag, _eph.PublicX963, _myNonce),
             SessionMode.PairQr => HelloPairQr(id, _eph.PublicX963, _myNonce),
             _ => HelloPairCodeJoiner(id, _eph.PublicX963, _node.DeviceName, _node.Platform),
         };
@@ -507,10 +583,10 @@ internal sealed class PeerSession
         {
             case SessionMode.Member:
             {
-                if (Str(o, "gt") != (Handover?.Tag ?? _node.GroupTag)) throw NearclipException.Remote("group_mismatch");
-                var th = NcCrypto.Sha256(_myHello, frame);
+                if (Str(o, "gt") != Tag) throw NearclipException.Remote("group_mismatch");
+                _transcript = NcCrypto.Sha256(_myHello, frame);
                 var z = _eph.SharedSecret(h.E);
-                InstallKeys(NcCrypto.Hkdf(z, Handover?.Auth ?? _node.AuthKey, Cat(Utf8.Bytes("nearclip-session"), th), 64));
+                InstallKeys(NcCrypto.Hkdf(z, Handover?.Auth ?? _node.AuthKey, Cat(Utf8.Bytes("nearclip-session"), _transcript), 64));
                 Phase = SessionPhase.Established;
                 _node.SessionEstablished(this);
                 break;
@@ -584,6 +660,12 @@ internal sealed class PeerSession
         PeerId = h.Id;
         _peerHello = frame;
         _peerEph = h.E;
+        // Anybody who is close can connect over Bluetooth. It is only for members (§16.10).
+        if (Route == PeerRoute.Nearby && h.Mode != "member")
+        {
+            SendPlain(Error("bad_request"), thenClose: true);
+            return;
+        }
         switch (h.Mode)
         {
             case "member":
@@ -598,9 +680,9 @@ internal sealed class PeerSession
                 }
                 _myHello = HelloMember(_node.DeviceId, tag, _eph.PublicX963, _myNonce);
                 SendPlain(_myHello);
-                var th = NcCrypto.Sha256(frame, _myHello);
+                _transcript = NcCrypto.Sha256(frame, _myHello);
                 var z = _eph.SharedSecret(h.E);
-                InstallKeys(NcCrypto.Hkdf(z, Handover?.Auth ?? _node.AuthKey, Cat(Utf8.Bytes("nearclip-session"), th), 64));
+                InstallKeys(NcCrypto.Hkdf(z, Handover?.Auth ?? _node.AuthKey, Cat(Utf8.Bytes("nearclip-session"), _transcript), 64));
                 Phase = SessionPhase.Established;
                 _node.SessionEstablished(this);
                 break;
@@ -766,7 +848,11 @@ internal sealed class PeerSession
                 switch (t)
                 {
                     case "ping": SendJson(Simple("pong")); return;
-                    case "pong": return;
+                    case "pong":
+                        if (!AwaitsPong) return;
+                        AwaitsPong = false;
+                        _node.SendBacklog(this);
+                        return;
                     case "bye":
                         _node.SessionBye(this, Str(o, "reason") ?? "shutdown");
                         Close();
@@ -778,6 +864,9 @@ internal sealed class PeerSession
                         throw NearclipException.Protocol("expected welcome");
                     ReceivedWelcome = true;
                     PeerRecord = dev with { Id = PeerId ?? dev.Id };
+                    _peerProof = B64u.Decode(Str(o, "proof"));
+                    PeerTag = Str(o, "gt");
+                    HasMoved = Bool(o, "moved") == true;
                     SupportsPolicies = HasFeature(o, "policy1");
                     SupportsFreshHistory = HasFeature(o, "freshhistory1");
                     SupportsClipReceipts = HasFeature(o, "clipreceipt1");
@@ -796,7 +885,10 @@ internal sealed class PeerSession
                     SupportsTitles = HasFeature(o, "title1");
                     SupportsRules = HasFeature(o, "rules1");
                     SupportsKeywords = HasFeature(o, "keyword1");
-                    SupportsLinkPictures = HasFeature(o, "linkpic1");
+                    // Both wait for a network (§16.10).
+                    SupportsLinkPictures = HasFeature(o, "linkpic1") && Route != PeerRoute.Nearby;
+                    SupportsDays = HasFeature(o, "days1") && Route != PeerRoute.Nearby;
+                    SupportsFolderRules = HasFeature(o, "autofolder1");
                     _node.SessionWelcome(this, PeerRecord, ReadMembers(o, "members"), ReadEndpoints(o, "addrs"));
                     return;
                 }

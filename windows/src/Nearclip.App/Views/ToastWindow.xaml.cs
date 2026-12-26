@@ -14,8 +14,8 @@ namespace Nearclip.App.Views;
 /// <summary>"Copied from iPhone": small borderless window above the tray, 2.5 s, hover keeps it, click opens history.
 /// For a large image it first shows "Receiving an image from iPhone…" with a progress bar (PROTOCOL.md §6.6) and turns
 /// into "Copied from iPhone" in place when the image is in. A verification code from a phone (§6.7) asks "Copy it?"
-/// with Copy and Not now, and waits for an answer. When a clip replaced something that is still in the history, Undo puts
-/// it back (DESIGN.md §8.3) and the toast stays 5 s.</summary>
+/// with Copy and Not now, enters it into the app in front (DESIGN.md §11.9), and waits for an answer. When a clip replaced
+/// something that is still in the history, Undo puts it back (§8.3) and the toast stays 5 s.</summary>
 public sealed partial class ToastWindow : Window
 {
     enum Kind { None, Copied, Received, Transfer, Failed, Code, Said, Opened }
@@ -38,13 +38,21 @@ public sealed partial class ToastWindow : Window
         InitializeComponent();
         Title = "Nearclip";
         WindowHelper.MakePopup(this);
-        SystemBackdrop = new ActiveMicaBackdrop();
+        WindowHelper.SeeThrough(this);
         WindowHelper.SetToolWindow(this, noActivate: true);
         _timer = new DispatcherTimerLike(TimeSpan.FromSeconds(2.5), HideIfIdle);
         UndoButton.Content = Loc.S("ClipboardUndo");
         AutomationProperties.SetName(UndoButton, Loc.Raw("ClipboardUndo"));
+        CopyButton.SetWrappingText(Loc.S("Copy"));
+        NotNowButton.SetWrappingText(Loc.S("Toast_NotNow"));
         // The offer ends with the next copy.
         AppHost.Current.Model.Changed += _ => { if (_undo is { } sc && !AppHost.Current.Model.CanUndo(sc)) OfferUndo(null); };
+        FrontApp.Changed += () =>
+        {
+            if (!CodeWaiting) return;
+            OfferEnter();
+            Fit();
+        };
     }
 
     /// <summary>A clip from another device was copied to the clipboard.</summary>
@@ -136,11 +144,38 @@ public sealed partial class ToastWindow : Window
         var digits = model.IsLocked ? new string('•', (sc.Clip.Text ?? "").Length) : sc.Clip.Text ?? "";
         CodeText.Text = digits;
         AutomationProperties.SetName(CodeText, model.IsLocked ? "" : string.Join(' ', digits.ToCharArray()));
-        CopyButton.Content = Loc.S("Copy");
-        NotNowButton.Content = Loc.S("Toast_NotNow");
+        OfferEnter();
         _kind = Kind.Code;
         _transferId = null;
-        Present(TitleText.Text + " " + CodeText.Text, TimeSpan.FromMilliseconds(Math.Clamp(sc.Clip.Ts + 180_000 - Clock.NowMs(), 1, 60_000)));
+        Present(TitleText.Text + " " + CodeText.Text, TimeSpan.FromMilliseconds(Math.Clamp(sc.Clip.Ts + 180_000 - Clock.NowMs(), 1, 60_000)), ToastWidth * WindowHelper.Growth);
+    }
+
+    /// <summary>"Enter in Microsoft Edge": the first choice where Nearclip can press the keys of the number pad (DESIGN.md §11.9).</summary>
+    void OfferEnter()
+    {
+        var text = _code?.Clip.Text is { Length: > 0 } code && code.All(char.IsAsciiDigit) ? AppHost.EnterText() : null;
+        EnterButton.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+        if (text is not null) EnterButton.SetWrappingText(text);
+        CopyButton.Style = (Style)Application.Current.Resources[text is null ? "AccentButtonStyle" : "DefaultButtonStyle"];
+    }
+
+    /// <summary>The clipboard keeps what it has. When the digits do not get there, the code is still offered.</summary>
+    async void Enter_Click(object sender, RoutedEventArgs e)
+    {
+        if (_code is not { } sc) return;
+        if (sc.Clip.IsExpired(Clock.NowMs()))
+        {
+            NotNow_Click(sender, e);
+            return;
+        }
+        // Pressed twice, it would come twice.
+        EnterButton.IsEnabled = false;
+        var isEntered = await AppHost.EnterAsync(sc.Clip.Text ?? "");
+        EnterButton.IsEnabled = true;
+        if (!isEntered || _code != sc) return;
+        _code = null;
+        _kind = Kind.None;
+        ShowDone(Loc.S("CodeEntered"), 1.5);
     }
 
     /// <summary>Copy on a code offer: the code goes to this PC's clipboard, and the toast says so.</summary>
@@ -173,7 +208,8 @@ public sealed partial class ToastWindow : Window
     {
         OfferUndo(null);
         CodePanel.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
-        TitleText.MaxLines = code ? 2 : 1;
+        // The question stands behind the name of the device, which can be a long one. 0: as many as it takes.
+        TitleText.MaxLines = code ? 0 : 1;
         TitleText.TextWrapping = code ? TextWrapping.WrapWholeWords : TextWrapping.NoWrap;
         IconGrid.VerticalAlignment = code ? VerticalAlignment.Top : VerticalAlignment.Center;
         if (!code) return;
@@ -203,12 +239,12 @@ public sealed partial class ToastWindow : Window
             Dismiss();
             return;
         }
-        ShowCopied(Loc.S("ClipboardRestored"));
+        ShowDone(Loc.S("ClipboardRestored"));
     }
 
-    /// <summary>One sentence about something the user did: an earlier copy is back, or an item was copied that Nearclip cannot paste itself
+    /// <summary>One sentence about something the user did: an earlier copy is back, a code was entered, or an item was copied that Nearclip cannot paste itself
     /// (DESIGN.md §9.2).</summary>
-    internal void ShowCopied(string text)
+    internal void ShowDone(string text, double seconds = 2.5)
     {
         if (CodeWaiting) return;
         SetCodeLayout(false);
@@ -220,7 +256,7 @@ public sealed partial class ToastWindow : Window
         ThumbBorder.Visibility = Visibility.Collapsed;
         _kind = Kind.Said;
         _transferId = null;
-        Present(text, TimeSpan.FromSeconds(2.5));
+        Present(text, TimeSpan.FromSeconds(seconds));
         Narration.Say(TitleText, text);
     }
 
@@ -307,11 +343,8 @@ public sealed partial class ToastWindow : Window
     void Present(string accessibleName, TimeSpan? hideAfter, double width = ToastWidth)
     {
         AutomationProperties.SetName(Root, accessibleName);
-        var frame = WindowHelper.Frame(this);
-        Root.Measure(new Windows.Foundation.Size(width - frame.Width, double.PositiveInfinity));
-        (_width, _height) = (width, Math.Max(MinHeight, Math.Ceiling(Root.DesiredSize.Height) + frame.Height + 1));
-        Root.InvalidateMeasure();
-        Place();
+        _width = width;
+        Fit();
         if (!AppWindow.IsVisible)
         {
             AppWindow.Show(false);
@@ -319,6 +352,15 @@ public sealed partial class ToastWindow : Window
         }
         Native.SetWindowPos(WindowHelper.Hwnd(this), Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         if (hideAfter is { } d) _timer.Restart(d); else _timer.Stop();
+    }
+
+    void Fit()
+    {
+        var frame = WindowHelper.Frame(this);
+        Root.Measure(new Windows.Foundation.Size(_width - frame.Width, double.PositiveInfinity));
+        _height = Math.Max(MinHeight, Math.Ceiling(Root.DesiredSize.Height) + frame.Height + 1);
+        Root.InvalidateMeasure();
+        Place();
     }
 
     /// <summary>In the corner above the taskbar, or above what is open there: the history, and the card for pasting in order.</summary>
@@ -392,7 +434,7 @@ public sealed partial class ToastWindow : Window
         }
         if (_kind == Kind.Transfer) _dismissedTransfer = _transferId;
         Dismiss();
-        AppHost.Current.ToastClicked();
+        AppHost.Current.ShowHistory();
     }
 
     static bool IsWithin(DependencyObject? node, DependencyObject container)

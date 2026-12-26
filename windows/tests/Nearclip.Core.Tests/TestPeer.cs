@@ -1,3 +1,7 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
 using Xunit.Sdk;
 
 namespace Nearclip.Core.Tests;
@@ -31,6 +35,7 @@ internal sealed class TestPeer : IDisposable
     readonly string _app;
     readonly Func<long, DateTime>? _localTime;
     readonly TimeSpan _liveRetry;
+    readonly bool _keepsAll;
     List<NodeEvent> _events = [];
     int _cursor;
 
@@ -38,10 +43,13 @@ internal sealed class TestPeer : IDisposable
     public string Dir { get; }
     public NearclipNode Node { get; private set; }
     public string Id => Node.DeviceId;
+    /// <summary>Without one it has no address to tell the others.</summary>
+    public bool HasNetwork { get; set; } = true;
 
     /// <param name="app">Its Nearclip version. The usual one says nothing about it, like that of a device before 1.7.</param>
+    /// <param name="keepsAll">It keeps its history for ever.</param>
     public TestPeer(string name, string? dir = null, FakeClock? clock = null, IDiscovery? discovery = null, string platform = "cli", string app = "test",
-        Func<long, DateTime>? localTime = null, TimeSpan liveRetry = default)
+        Func<long, DateTime>? localTime = null, TimeSpan liveRetry = default, bool keepsAll = false)
     {
         Name = name;
         Dir = dir ?? Path.Combine(Path.GetTempPath(), "nearclip-test-" + Guid.NewGuid().ToString("N"));
@@ -51,6 +59,7 @@ internal sealed class TestPeer : IDisposable
         _app = app;
         _localTime = localTime;
         _liveRetry = liveRetry;
+        _keepsAll = keepsAll;
         Node = Make();
         Node.Start();
     }
@@ -63,9 +72,9 @@ internal sealed class TestPeer : IDisposable
             DeviceName = Name,
             Platform = _platform,
             AppVersion = _app,
-            Port = 0,
+            Port = FreePort(),
             SecretStore = new FileSecretStore(Path.Combine(Dir, "secrets")),
-            AddressProvider = () => ["127.0.0.1"],
+            AddressProvider = () => HasNetwork ? ["127.0.0.1"] : [],
             TimeSource = _clock is null ? null : () => _clock.Now,
             LocalTime = _localTime,
             Discovery = _discovery,
@@ -80,7 +89,16 @@ internal sealed class TestPeer : IDisposable
                 Monitor.PulseAll(_lock);
             }
         };
+        if (_keepsAll) node.SetRetention(0, 0);
         return node;
+    }
+
+    /// <summary>One that nobody has on 127.0.0.1. What a node gets for all addresses can belong to another program there, which would answer in its place.</summary>
+    static int FreePort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
     }
 
     /// <summary>Waits for an event (at or after the cursor) matching <paramref name="match"/>.</summary>
@@ -109,9 +127,20 @@ internal sealed class TestPeer : IDisposable
         lock (_lock) return _events.Skip(_cursor).OfType<T>().Any(t => match is null || match(t));
     }
 
+    public List<T> All<T>() where T : NodeEvent
+    {
+        lock (_lock) return _events.Skip(_cursor).OfType<T>().ToList();
+    }
+
     public void Mark()
     {
         lock (_lock) _cursor = _events.Count;
+    }
+
+    /// <summary>What happened last, for the message of a test that fails.</summary>
+    public string Recent()
+    {
+        lock (_lock) return Name + ":\n  " + string.Join("\n  ", _events.TakeLast(12).Select(e => e.ToString()));
     }
 
     /// <summary>The listener port (from the latest <c>Ready</c>, independent of the cursor).</summary>
@@ -144,6 +173,27 @@ internal sealed class TestPeer : IDisposable
         Node = Make();
         Node.Start();
     }
+
+    /// <summary>Restarts after the stored state was changed, as another version could have left it.</summary>
+    public void ChangeState(Func<string, string> change)
+    {
+        Node.Dispose();
+        var vault = new LocalVault(Secrets);
+        var path = Path.Combine(Dir, "state.json");
+        var before = Encoding.UTF8.GetString(vault.Read(path));
+        var after = change(before);
+        if (after == before) throw new XunitException("the stored state did not change: " + before);
+        vault.Write(path, Encoding.UTF8.GetBytes(after));
+        Restart();
+    }
+
+    public FileSecretStore Secrets => new(Path.Combine(Dir, "secrets"));
+
+    /// <summary>A stored state in which nobody has an identity, like that of a version before 1.9.</summary>
+    public static string WithoutIdentities(string state) =>
+        Regex.Replace(Regex.Replace(state, ",\"key\":\"[^\"]+\"", ""), ",\"pairedHere\":\\{.*?\\},\"shown\":\\[.*?\\],\"doubted\":\\{.*?\\}", "");
+
+    public StoredClip? Find(string id) => Node.Snapshot().History.FirstOrDefault(c => c.Id == id);
 
     public void Dispose()
     {

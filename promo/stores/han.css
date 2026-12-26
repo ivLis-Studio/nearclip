@@ -1,0 +1,3 @@
+/* Heavy Chinese letters for the claims (Noto Sans, OFL), which a Mac does not have by itself. */
+@import url("/node_modules/@fontsource-variable/noto-sans-sc/index.css");
+@import url("/node_modules/@fontsource-variable/noto-sans-tc/index.css");

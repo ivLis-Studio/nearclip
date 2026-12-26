@@ -33,7 +33,7 @@ struct HistorySearchField: View {
                 .menuIndicator(.hidden)
                 .font(.system(size: 14))
                 .fixedSize()
-                .help(Text("Filter by device and date"))
+                .help(Text("Filter by kind, device and date"))
         }
         .padding(.horizontal, 9)
         .frame(height: 30)
@@ -59,6 +59,49 @@ struct FilterButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// Neither a click elsewhere nor choosing something closes the window any more (DESIGN.md §11.6).
+struct KeepOpenButton: View {
+    let state: PanelState
+
+    var body: some View {
+        Button { state.staysOpen.toggle() } label: {
+            Image(systemName: state.staysOpen ? "pin.fill" : "pin")
+                .foregroundStyle(state.staysOpen ? AnyShapeStyle(Brand.iris) : AnyShapeStyle(.secondary))
+                .contentTransition(.symbolEffect(.replace))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(Text("Keep this window open"))
+        .accessibilityLabel(Text("Keep this window open"))
+        .accessibilityAddTraits(state.staysOpen ? .isSelected : [])
+        .accessibilityIdentifier("history.keepOpen")
+    }
+}
+
+/// The way back from what was copied around an item (DESIGN.md §11.7).
+struct BackToResults: View {
+    let model: AppModel
+    let state: PanelState
+
+    var body: some View {
+        Button { state.endAround(model) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.left").font(.system(size: 10, weight: .bold))
+                Text("Back to the results")
+            }
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Brand.iris)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Brand.iris.opacity(0.14)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("history.back")
     }
 }
 
@@ -108,9 +151,9 @@ struct AppName: View {
 
     private var parts: some View {
         HStack(spacing: 4) {
-            if dot == .leading { Text(verbatim: "·").fixedSize() }
+            if dot == .leading { Text(verbatim: "·").fixedSize().accessibilityHidden(true) }
             Text(verbatim: name).lineLimit(1)
-            if dot == .trailing { Text(verbatim: "·").fixedSize() }
+            if dot == .trailing { Text(verbatim: "·").fixedSize().accessibilityHidden(true) }
         }
     }
 }
@@ -166,15 +209,14 @@ struct UndoBar: View {
 struct SelectionKeeper: ViewModifier {
     let model: AppModel
     let state: PanelState
-    let stops: [String]
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: state.typed) { _, _ in selectFirst() }
-            .onChange(of: state.filter) { _, _ in selectFirst() }
-            .onChange(of: state.folder) { _, _ in selectFirst() }
-            .onChange(of: model.scope) { _, _ in selectFirst() }
-            .onChange(of: stops) { old, new in
+            .onChange(of: state.lists) { state.selectFirst(model) }
+            .onChange(of: model.scope) { state.follow(model.scope) }
+            // The search took longer than the list could wait, and something else can be the first one now.
+            .onChange(of: model.finder.arrivals) { if !state.isBrowsing { state.selectFirst(model) } }
+            .onChange(of: state.shown(model).stops) { old, new in
                 // The selected row is gone: the one that takes its place is next, also for deleting several in a row.
                 guard let i = old.firstIndex(where: { $0 == state.selection }), !new.contains(old[i]) else { return }
                 state.selection = new.isEmpty ? nil : new[min(i, new.count - 1)]
@@ -183,8 +225,6 @@ struct SelectionKeeper: ViewModifier {
                 if let deletion { AccessibilityNotification.Announcement(deletion.text).post() }
             }
     }
-
-    private func selectFirst() { state.selection = state.flat(model).first?.id }
 }
 
 /// What the history shows over its items: something to fill in, or a QR code.

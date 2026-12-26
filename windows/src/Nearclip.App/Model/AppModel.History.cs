@@ -1,36 +1,8 @@
-using System.Globalization;
 using Microsoft.UI.Dispatching;
 using Nearclip.App.Platform;
 using Nearclip.Core;
 
 namespace Nearclip.App.Model;
-
-internal enum HistoryDays { Any, Today, Yesterday, Week, Day }
-
-/// <summary>The filters by device and date (DESIGN.md §9.4). They come on top of the kind and the search.</summary>
-/// <param name="Device">The id of a device; null: all.</param>
-/// <param name="Day">The day of <see cref="HistoryDays.Day"/>.</param>
-internal sealed record HistoryScope(string? Device = null, HistoryDays Days = HistoryDays.Any, DateOnly Day = default)
-{
-    public static readonly HistoryScope All = new();
-
-    public static DateOnly DayOf(StoredClip sc) => DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(sc.OrderingTs).LocalDateTime);
-
-    public bool Contains(StoredClip sc)
-    {
-        if (Device is not null && sc.Clip.Src != Device) return false;
-        if (Days == HistoryDays.Any) return true;
-        var day = DayOf(sc);
-        var today = DateOnly.FromDateTime(DateTime.Now);
-        return Days switch
-        {
-            HistoryDays.Today => day >= today,
-            HistoryDays.Yesterday => day == today.AddDays(-1),
-            HistoryDays.Week => day > today.AddDays(-7),
-            _ => day == Day,
-        };
-    }
-}
 
 /// <summary>The history of 1.7: folders for pinned items, filters by device and date, and taking back a deletion (DESIGN.md §9.4, §9.5,
 /// §9.9).</summary>
@@ -71,7 +43,7 @@ internal sealed partial class AppModel
         _commit = commit;
         DeletedText = text;
         _undoTimer.Start();
-        RebuildItems();
+        History.Renew(ids);
         Raise(ModelChange.History | ModelChange.Notice);
     }
 
@@ -89,7 +61,6 @@ internal sealed partial class AppModel
     {
         if (_commit is null) return false;
         EndDeletion(forget: true);
-        RebuildItems();
         Raise(ModelChange.History | ModelChange.Notice);
         return true;
     }
@@ -100,8 +71,10 @@ internal sealed partial class AppModel
         _commit = null;
         DeletedText = null;
         if (!forget) return;
+        var back = _deleting.Concat(_leavingFolder).ToList();
         _deleting.Clear();
         _leavingFolder.Clear();
+        History.Renew(back);
     }
 
     // ------------------------------------------------------------------ folders for pinned items (§9.5)
@@ -109,26 +82,22 @@ internal sealed partial class AppModel
     /// <summary>These clips are in another folder now, or have other keywords, a title or a picture.</summary>
     void Update(IReadOnlyList<StoredClip> clips)
     {
-        var changed = clips.ToDictionary(c => c.Id);
-        for (var i = 0; i < History.Count; i++)
-            if (changed.TryGetValue(History[i].Id, out var clip)) History[i] = clip;
-        RebuildItems();
+        History.Put(clips.Where(c => History.Find(c.Id) is not null).ToList());
         Raise(ModelChange.History);
     }
 
     /// <summary>The names in the order of the user's language.</summary>
-    public List<string> Folders => Items.Where(i => i.Folder.Length > 0).Select(i => i.Folder).Distinct()
-        .Order(StringComparer.Create(CultureInfo.CurrentUICulture, ignoreCase: true)).ToList();
-
-    string FolderOf(StoredClip sc) => sc.Pinned && !_leavingFolder.Contains(sc.Id) ? sc.Folder : "";
+    public IReadOnlyList<string> Folders => History.Folders;
 
     /// <summary>Also clips that are not pinned now: once they are again, they return to it.</summary>
-    List<string> InFolder(string folder) => History.Where(c => c.Folder == folder).Select(c => c.Id).ToList();
+    List<string> InFolder(string folder) => History.IdsIn(folder);
 
     /// <summary>Moves items into a folder, or out of theirs with an empty name. What is not pinned yet is pinned with it.</summary>
     public void MoveTo(IReadOnlyCollection<ClipItem> items, string folder)
     {
         CommitDeletion();
+        // A new folder is open, also when it has the name of one that was closed.
+        if (folder.Length > 0 && !Folders.Contains(folder) && Settings.ClosedFolders.Remove(folder)) Settings.Save();
         var pinnable = items.Where(i => i.Pinned || i.CanPin).ToList();
         foreach (var item in pinnable.Where(i => !i.Pinned)) TogglePin(item);
         var ids = pinnable.SelectMany(i => i.Ids).ToList();
@@ -154,57 +123,98 @@ internal sealed partial class AppModel
         if (open) Settings.ClosedFolders.Remove(folder);
         else Settings.ClosedFolders.Add(folder);
         Settings.Save();
-        Raise(ModelChange.History);
+        Raise(ModelChange.Folders);
     }
 
-    // ------------------------------------------------------------------ filters (§9.4)
+    /// <summary>The rules of folders that fill themselves, in the order in which they were made (§11.4).</summary>
+    public IReadOnlyList<FolderRule> FolderRules { get; private set; } = [];
 
-    /// <summary>Every device that has items in the history, this one first.</summary>
-    public List<(string Id, string Name)> HistoryDevices => Items.Select(i => i.Clip).DistinctBy(c => c.Clip.Src).Select(c => (Id: c.Clip.Src, Name: SourceName(c)))
-        .OrderBy(d => d.Id == DeviceId ? 0 : 1).ThenBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    /// <summary>What a rule asks for in one line: "Links · github.com · Safari".</summary>
+    public string SummaryOf(FolderRule rule) => string.Join(" · ",
+        new[] { rule.Kinds?.Select(KindWords.Name), rule.Words, rule.Apps, rule.Sources?.Select(NameOf) }.Select(list => string.Join(", ", list ?? [])).Where(list => list.Length > 0));
 
-    /// <summary>The days that have items.</summary>
-    public HashSet<DateOnly> HistoryDates => Items.Select(i => HistoryScope.DayOf(i.Clip)).ToHashSet();
-
-    // ------------------------------------------------------------------ search and keywords (§10.1, §10.2)
-
-    readonly HistorySearch _search = new();
-
-    /// <summary>The items of a filter, newest first, or what a search finds among them, the best ones first. That is known at once unless the search has
-    /// something new to go through. Null: the list was wanted once more meanwhile.</summary>
-    public async Task<List<ClipItem>?> ItemsAsync(HistoryFilter filter, string query, HistoryScope scope)
+    /// <param name="sorts">What is in the history already goes into the folder as well.</param>
+    public void SaveRule(FolderRule rule, bool sorts)
     {
-        var items = Items.Where(i => i.Matches(filter) && scope.Contains(i.Clip)).ToList();
-        var searches = query.Trim().Length > 0;
-        if (await _search.FindAsync(query, searches ? Searched(items).ToList() : []) is not { } results) return null;
-        foreach (var item in items) (item.Search, item.Found) = (null, null);
-        if (!searches) return items;
-        var found = items.Zip(results).Where(i => i.Second.Rank is not null).OrderBy(i => i.Second.Rank).ToList();
-        foreach (var (item, result) in found) (item.Search, item.Found) = (_search.Query, result.Line);
-        return found.Select(i => i.First).ToList();
+        if (_node.SetFolderRule(rule) && sorts) _ = Task.Run(() => _node.SortHistory(rule.Id));
     }
 
-    /// <summary>What the search goes through (PROTOCOL.md §15.4). A masked item is found by what it shows, so that a search cannot reveal it.</summary>
-    IEnumerable<HistorySearch.Item> Searched(IEnumerable<ClipItem> items)
+    /// <summary>A folder that comes into being through a rule is closed at first.</summary>
+    void TakeFolderRules(IReadOnlyList<FolderRule> rules)
     {
-        // Once for all of them, because reading a text of the app takes a moment.
-        var (image, thisDevice) = (Loc.Raw("Kind_Image"), Loc.Raw("ThisPC"));
-        foreach (var item in items)
+        var known = Folders.Concat(FolderRules.Select(r => r.Folder)).Concat(Settings.ClosedFolders).ToHashSet();
+        var added = rules.Select(r => r.Folder).Where(known.Add).ToList();
+        FolderRules = rules;
+        if (added.Count > 0)
         {
-            var clip = item.Clip.Clip;
-            string?[] fields = [item.Title, clip.App, item.Folder, clip.Src == DeviceId ? thisDevice : Loc.Plain(SourceName(item.Clip)), clip.IsImage ? image : null,
-                LegibleAddress(item), IsMasked(item) ? Loc.Plain(Format.SensitiveTitle(clip)) : clip.Text];
-            yield return new(item.Id, item.Keywords, fields.OfType<string>().ToList(), Settings.SearchImages ? item.Clip.ImageText : null);
+            Settings.ClosedFolders.AddRange(added);
+            Settings.Save();
         }
+        Raise(ModelChange.FolderRules);
     }
 
-    /// <summary>A link with letters in place of their codes. Null when that is no other text.</summary>
-    string? LegibleAddress(ClipItem item) =>
-        item.Link is not null && !IsMasked(item) && LinkTitles.Legible(item.Text) is var address && address != item.Text ? address : null;
+    // ------------------------------------------------------------------ filters and search (§9.4, §10.2, §11.5)
+
+    readonly HistoryFinder _finder = new();
+
+    /// <summary>The items for a list. All of them, the pinned ones and a folder are known at once, and everything else is looked for in the background. Null: the next search has
+    /// begun meanwhile.</summary>
+    public Task<IHistoryItems?> FindAsync(HistoryQuestion question)
+    {
+        if (question.IsQuick)
+        {
+            _finder.Forget();
+            return Task.FromResult<IHistoryItems?>(History);
+        }
+        var devices = Members.Where(m => m.Name.Length > 0).ToDictionary(m => m.Id, m => m.Name);
+        devices[DeviceId] = Loc.Raw("ThisPC");
+        // Sensitive texts are not older than this.
+        var since = Clock.NowMs() - Wire.SensitiveLifetimeMs;
+        var masked = Items.TakeWhile(i => i.Time > since).Where(IsMasked).ToDictionary(i => i.Key, i => Loc.Plain(Format.SensitiveTitle(i.Clip.Clip)));
+        return _finder.FindAsync(question, Items.ToArray(), new HistoryWords(Loc.Raw("Kind_Image"), Loc.Raw("AnotherDevice"), devices, masked, _revealed.ToHashSet(), Settings.SearchImages));
+    }
+
+    /// <summary>Finds out what the texts are before anybody asks. The first filter by kind would have to do it for all of them (§11.5).</summary>
+    void LookAhead()
+    {
+        var items = Items.ToArray();
+        new Thread(() =>
+        {
+            foreach (var item in items) _ = (item.Kind, ItemKinds.Of(item.Clip.Clip));
+        }) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "kinds of items" }.Start();
+    }
+
+    /// <summary>Every device that has something in the history, this one first. Looks through all of it in the background.</summary>
+    public async Task<List<HistoryDevice>> HistoryDevicesAsync()
+    {
+        var items = Items.ToArray();
+        var clips = await Task.Run(() => items.SelectMany(i => i.Copies).DistinctBy(c => c.Clip.Src).ToList());
+        return clips.Select(c => new HistoryDevice(c.Clip.Src, SourceName(c))).OrderBy(d => d.Id == DeviceId ? 0 : 1).ThenBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    /// <summary>The apps that something was copied in, those with the most copies first. In the background as well.</summary>
+    public Task<List<string>> HistoryAppsAsync()
+    {
+        var items = Items.ToArray();
+        return Task.Run(() => items.SelectMany(i => i.Copies).Select(c => c.Clip.App).OfType<string>().CountBy(app => app)
+            .OrderByDescending(app => app.Value).ThenBy(app => app.Key, StringComparer.CurrentCultureIgnoreCase).Select(app => app.Key).ToList());
+    }
+
+    /// <summary>The days that have items. In the background as well.</summary>
+    public Task<HashSet<DateOnly>> HistoryDatesAsync()
+    {
+        var items = Items.ToArray();
+        return Task.Run(() =>
+        {
+            var days = new LocalDays();
+            return items.SelectMany(i => i.Copies).Select(c => days.Of(c.OrderingTs)).ToHashSet();
+        });
+    }
+
+    // ------------------------------------------------------------------ keywords (§10.1)
 
     /// <summary>Gives every copy of an item these keywords. With any it gets pinned, so that it stays.</summary>
-    public void SetKeywords(ClipItem item, IReadOnlyList<string> keywords) =>
-        _node.SetKeywords((Items.Find(i => i.Ids.Contains(item.Id)) ?? item).Ids, keywords);
+    public void SetKeywords(ClipItem item, IReadOnlyList<string> keywords) => _node.SetKeywords((History.ItemOf(item.Id) ?? item).Ids, keywords);
 
     // ------------------------------------------------------------------ previews of links and QR codes (§10.3, §9.8)
 
@@ -220,8 +230,7 @@ internal sealed partial class AppModel
         bool Wanted() => Settings is { LinkTitles: true, Paused: false } && _node.Has(sc.Id);
         if (!Settings.LinkTitles || sc.StaysHere || sc.Clip is not { IsText: true, IsSensitive: false, IsCode: false, Text: { } link }) return;
         if (LinkTitles.AddressToRead(link) is not { } address) return;
-        var key = KeyOf(sc);
-        var earlier = History.Where(c => c.Id != sc.Id && KeyOf(c) == key).ToList();
+        var earlier = History.SameAs(sc).Where(c => c.Id != sc.Id).ToList();
         if (earlier.Find(c => c.Title is not null) is { Title: { } known }) _node.SetTitle(sc.Id, known);
         if (earlier.Where(c => c.LinkPicture is not null).Select(c => c.HasLinkPicture ? _node.ReadBlob(c.Id) : []).FirstOrDefault(p => p is not null) is { } read)
         {

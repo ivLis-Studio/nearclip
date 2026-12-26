@@ -1,11 +1,11 @@
 """The Windows desktop for windows_ci.py: windows and screenshots, UI Automation, real mouse and keyboard input, the clipboard,
 programs to paste into, and the display settings a test changes. Needs comtypes and Pillow."""
-import ctypes, http.server, json, os, struct, subprocess, sys, threading, time, winreg
+import contextlib, ctypes, http.server, json, os, struct, subprocess, sys, tempfile, threading, time, winreg
 from ctypes import wintypes as w
 
 sys.coinit_flags = 0  # UI Automation clients belong in the multithreaded apartment.
 import comtypes.client
-from PIL import ImageGrab
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageGrab, ImageStat
 
 comtypes.client.GetModule("UIAutomationCore.dll")
 from comtypes.gen import UIAutomationClient as uia
@@ -14,6 +14,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
+ntdll = ctypes.WinDLL("ntdll")
 
 _EnumProc = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 
@@ -27,23 +28,27 @@ def _declare(lib, result, *signatures):
 _declare(user32, w.BOOL, ("SetProcessDpiAwarenessContext", w.LPVOID), ("IsWindowVisible", w.HWND), ("EnumWindows", _EnumProc, w.LPARAM),
          ("EnumChildWindows", w.HWND, _EnumProc, w.LPARAM),
          ("PostMessageW", w.HWND, w.UINT, w.WPARAM, w.LPARAM), ("OpenClipboard", w.HWND), ("CloseClipboard",), ("EmptyClipboard",),
-         ("SystemParametersInfoW", w.UINT, w.UINT, w.LPVOID, w.UINT), ("EnumDisplaySettingsW", w.LPCWSTR, w.DWORD, w.LPVOID))
+         ("SystemParametersInfoW", w.UINT, w.UINT, w.LPVOID, w.UINT), ("EnumDisplaySettingsW", w.LPCWSTR, w.DWORD, w.LPVOID),
+         ("EnumDisplayDevicesW", w.LPCWSTR, w.DWORD, w.LPVOID, w.DWORD), ("IsWindow", w.HWND))
 _declare(user32, w.HWND, ("GetForegroundWindow",), ("WindowFromPoint", w.POINT), ("GetAncestor", w.HWND, w.UINT), ("FindWindowW", w.LPCWSTR, w.LPCWSTR),
          ("CreateWindowExW", w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, w.INT, w.INT, w.INT, w.INT, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID))
-_declare(user32, w.HANDLE, ("GetClipboardData", w.UINT), ("SetClipboardData", w.UINT, w.HANDLE))
+_declare(user32, w.HANDLE, ("GetClipboardData", w.UINT), ("SetClipboardData", w.UINT, w.HANDLE), ("LoadImageW", w.HINSTANCE, w.LPCWSTR, w.UINT, w.INT, w.INT, w.UINT))
 _declare(user32, w.UINT, ("GetDpiForWindow", w.HWND), ("SendInput", w.UINT, w.LPVOID, w.INT), ("EnumClipboardFormats", w.UINT),
          ("RegisterClipboardFormatW", w.LPCWSTR), ("MapVirtualKeyW", w.UINT, w.UINT))
-_declare(user32, w.LONG, ("ChangeDisplaySettingsW", w.LPVOID, w.DWORD), ("QueryDisplayConfig", w.UINT, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID),
+_declare(user32, w.LONG, ("ChangeDisplaySettingsW", w.LPVOID, w.DWORD), ("ChangeDisplaySettingsExW", w.LPCWSTR, w.LPVOID, w.HWND, w.DWORD, w.LPVOID),
+         ("QueryDisplayConfig", w.UINT, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID, w.LPVOID),
          ("GetDisplayConfigBufferSizes", w.UINT, w.LPVOID, w.LPVOID), ("DisplayConfigGetDeviceInfo", w.LPVOID), ("DisplayConfigSetDeviceInfo", w.LPVOID),
          ("SetWindowLongW", w.HWND, w.INT, w.LONG))
 _declare(user32, w.BOOL, ("SetWindowPos", w.HWND, w.HWND, w.INT, w.INT, w.INT, w.INT, w.UINT))
 _declare(user32, w.INT, ("GetWindowTextW", w.HWND, w.LPWSTR, w.INT), ("GetClassNameW", w.HWND, w.LPWSTR, w.INT),
          ("GetClipboardFormatNameW", w.UINT, w.LPWSTR, w.INT), ("GetSystemMetrics", w.INT))
 _declare(user32, w.DWORD, ("GetWindowThreadProcessId", w.HWND, w.LPDWORD), ("GetClipboardSequenceNumber",))
-_declare(user32, ctypes.c_ssize_t, ("SendMessageW", w.HWND, w.UINT, ctypes.c_size_t, w.LPVOID))
+_declare(user32, ctypes.c_ssize_t, ("SendMessageW", w.HWND, w.UINT, ctypes.c_size_t, w.LPVOID),
+         ("SendMessageTimeoutW", w.HWND, w.UINT, ctypes.c_size_t, w.LPCWSTR, w.UINT, w.UINT, w.LPVOID))
 _declare(user32, w.SHORT, ("GetAsyncKeyState", w.INT))
 _declare(kernel32, w.HANDLE, ("GlobalAlloc", w.UINT, ctypes.c_size_t))
-_declare(kernel32, w.HANDLE, ("GetCurrentProcess",))
+_declare(kernel32, w.HANDLE, ("GetCurrentProcess",), ("OpenProcess", w.DWORD, w.BOOL, w.DWORD))
+_declare(ntdll, ctypes.c_long, ("NtSuspendProcess", w.HANDLE), ("NtResumeProcess", w.HANDLE))
 _declare(kernel32, w.LPVOID, ("GlobalLock", w.HANDLE))
 _declare(kernel32, w.BOOL, ("GlobalUnlock", w.HANDLE), ("GetExitCodeProcess", w.HANDLE, w.LPDWORD), ("TerminateProcess", w.HANDLE, w.UINT))
 _declare(kernel32, w.DWORD, ("WaitForSingleObject", w.HANDLE, w.DWORD))
@@ -198,16 +203,75 @@ class Element:
 
 def elements(window):
     """All controls of a window in the order of its tree."""
-    try:
-        root = _client.ElementFromHandleBuildCache(window.handle, _request)
-        found = root.FindAllBuildCache(uia.TreeScope_Subtree, _client.CreateTrueCondition(), _request)
-        return [Element(found.GetElement(i)) for i in range(found.Length)]
-    except (comtypes.COMError, ValueError):
-        return []  # it closed meanwhile
+    for _ in range(4):
+        try:
+            root = _client.ElementFromHandleBuildCache(window.handle, _request)
+            found = root.FindAllBuildCache(uia.TreeScope_Subtree, _client.CreateTrueCondition(), _request)
+            return [Element(found.GetElement(i)) for i in range(found.Length)]
+        except (comtypes.COMError, ValueError):
+            if not window.visible:
+                break  # it closed meanwhile
+            time.sleep(0.05)  # something in it did
+    return []
 
 
 def inside(inner, outer, slack=0):
     return inner[0] >= outer[0] - slack and inner[1] >= outer[1] - slack and inner[2] <= outer[2] + slack and inner[3] <= outer[3] + slack
+
+
+# ---------------------------------------------------------------------- the fonts of East Asia
+
+# What Windows has for each of these languages: files in its folder of fonts with the place in each, regular and bold.
+_FONTS = {"Microsoft YaHei UI": (("msyh.ttc", 1), ("msyhbd.ttc", 1)), "Microsoft JhengHei UI": (("msjh.ttc", 1), ("msjhbd.ttc", 1)),
+          "Yu Gothic UI": (("YuGothM.ttc", 1), ("YuGothB.ttc", 1), ("YuGothB.ttc", 2)), "Malgun Gothic": (("malgun.ttf", 0), ("malgunbd.ttf", 0))}
+# So many times as large as on the screen letters are drawn here, because there they lie between the pixels.
+_FINE = 4
+
+
+def _letters(picture):
+    """How much of every pixel is covered by letters, cut to these. Most of the picture is what they stand on."""
+    gray = picture.convert("L")
+    ink = ImageChops.difference(gray, Image.new("L", gray.size, max(gray.getcolors(256))[1]))
+    least = ink.getextrema()[1] // 4
+    return ink.crop(ink.point(lambda value: 255 * (value > least)).getbbox())
+
+
+def _drawn(text, file, index, size):
+    font = ImageFont.truetype(file, size * _FINE, index=index)
+    left, top, right, bottom = font.getbbox(text)
+    image = Image.new("L", (right - left, bottom - top))
+    ImageDraw.Draw(image).text((-left, -top), text, fill=255, font=font)
+    return image.crop(image.getbbox())
+
+
+def _likeness(letters, drawn):
+    """How well the letters on the screen lie over those drawn here: 1 is the same."""
+    if max(abs(there - here / _FINE) for there, here in zip(letters.size, drawn.size)) > 3:
+        return 0
+    size, best = tuple(side + 4 for side in letters.size), 0
+    screen = Image.new("L", size)
+    screen.paste(letters, (2, 2))
+
+    def product(one, other):
+        return ImageStat.Stat(ImageChops.multiply(one, other)).sum[0]
+    for left in range(_FINE, 3 * _FINE + 1):
+        for top in range(_FINE, 3 * _FINE + 1):
+            moved = Image.new("L", tuple(side * _FINE for side in size))
+            moved.paste(drawn, (left, top))
+            moved = moved.resize(size, Image.BOX)
+            best = max(best, product(screen, moved) / (product(screen, screen) * product(moved, moved)) ** 0.5)
+    return best
+
+
+def fonts_of(element):
+    """How well each of these fonts fits a text that has nothing but characters of East Asia, by how well its letters lie over those on the screen: 1 is the same. Windows does not tell
+    which one it has taken for characters that the font of the app lacks."""
+    letters, likeness = _letters(picture(element.rect)), {}
+    for name, files in _FONTS.items():
+        for file, index in files:
+            size = 50 * letters.width * _FINE / _drawn(element.name, file, index, 50).width
+            likeness[name] = max(likeness.get(name, 0), *(_likeness(letters, _drawn(element.name, file, index, size + more)) for more in (-0.4, 0, 0.4)))
+    return likeness
 
 
 # ---------------------------------------------------------------------- mouse and keyboard
@@ -246,8 +310,9 @@ def _press(code, up=False):
     _send(_Input(1, _Union(key=_Key(code, user32.MapVirtualKeyW(code, 0), (2 if up else 0) | (1 if code in _EXTENDED else 0), 0, None))))
 
 
-def keys(*chords, pause=0.12, lead=0.03):
-    """keys("ctrl+a", "delete"). Ctrl goes down a moment before the letter, as it does with people. "ctrl+v+v" holds it for both."""
+def keys(*chords, pause=0.12, lead=0.03, meanwhile=contextlib.nullcontext()):
+    """keys("ctrl+a", "delete"). Ctrl goes down a moment before the letter, as it does with people. "ctrl+v+v" holds it for both.
+    meanwhile: from when Ctrl is down until everything is up again."""
     for chord in chords:
         names = chord.split("+")
         held = [KEYS[name] for name in names if name in _MODIFIERS]
@@ -255,15 +320,16 @@ def keys(*chords, pause=0.12, lead=0.03):
             _press(code)
         if held:
             time.sleep(lead)
-        for i, name in enumerate(name for name in names if name not in _MODIFIERS):
-            if i:
-                time.sleep(pause)
-            code = KEYS.get(name) or ord(name.upper())
-            _press(code)
-            time.sleep(0.03)
-            _press(code, up=True)
-        for code in reversed(held):
-            _press(code, up=True)
+        with meanwhile:
+            for i, name in enumerate(name for name in names if name not in _MODIFIERS):
+                if i:
+                    time.sleep(pause)
+                code = KEYS.get(name) or ord(name.upper())
+                _press(code)
+                time.sleep(0.03)
+                _press(code, up=True)
+            for code in reversed(held):
+                _press(code, up=True)
         time.sleep(pause)
 
 
@@ -526,9 +592,61 @@ class UserProcess:
         kernel32.TerminateProcess(self._handle, 1)
 
 
+class Standstill:
+    """A program that stands still for as long as this lasts, as any of them does now and then on a busy PC."""
+
+    def __init__(self, pid):
+        self._process = kernel32.OpenProcess(0x0800, False, pid)  # PROCESS_SUSPEND_RESUME
+
+    def __enter__(self):
+        ntdll.NtSuspendProcess(self._process)
+
+    def __exit__(self, *_):
+        ntdll.NtResumeProcess(self._process)
+
+
+class Slowly:
+    """A program that only gets a twentieth of its time for a while, so that one can look at what it does."""
+
+    def __init__(self, pid):
+        self._still, self._over = Standstill(pid), threading.Event()
+
+    def __enter__(self):
+        self._thread = threading.Thread(target=self._hold, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._over.set()
+        self._thread.join()
+
+    def _hold(self):
+        while not self._over.is_set():
+            with self._still:
+                self._over.wait(0.1)
+            time.sleep(0.005)
+
+
 # ---------------------------------------------------------------------- programs to paste into
 
-class Notepad:
+class Program:
+    """A program that a step works in, in front. It ends when the step is through with it."""
+    # Has a look around when a step fails, while the program is still there.
+    witness = staticmethod(lambda: None)
+
+    def __exit__(self, error, *_):
+        if error:
+            try:
+                print(f"  in {type(self).__name__}:", repr(self.content()), flush=True)
+            except Exception as e:
+                print(f"  nothing to read in {type(self).__name__}: {e!r}", flush=True)
+            Program.witness()
+        self.end()
+
+    in_front = property(lambda self: in_front().handle == self.window.handle)
+
+
+class Notepad(Program):
     """Windows Notepad, empty and in front."""
 
     def __enter__(self):
@@ -540,7 +658,7 @@ class Notepad:
         keys("ctrl+a", "delete")
         return self
 
-    def __exit__(self, *_):
+    def end(self):
         subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
         time.sleep(0.5)
 
@@ -548,8 +666,6 @@ class Notepad:
         left, top, right, bottom = self.window.rect
         click(left + (right - left) // 4, (top + bottom) // 2)
         wait("Notepad in front", lambda: self.in_front)
-
-    in_front = property(lambda self: in_front().handle == self.window.handle)
 
     def paste_from_menu(self):
         """A right click, and a click on Paste. Returns where these were."""
@@ -578,8 +694,10 @@ class Notepad:
         user32.SendMessageW(fields[0], 13, length + 1, text)  # WM_GETTEXT
         return text.value.replace("\r\n", "\n").replace("\r", "\n")
 
+    content = text
 
-class Paper:
+
+class Paper(Program):
     """A program that is nothing but a text field, as large as the screen. It takes text that is dragged into it, which not every Notepad does. Over it is a button,
     which takes nothing."""
 
@@ -609,11 +727,9 @@ while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
         wait("Paper in front", lambda: self.in_front)
         return self
 
-    def __exit__(self, *_):
+    def end(self):
         self._process.kill()
         self._process.wait(10)
-
-    in_front = property(lambda self: in_front().handle == self.window.handle)
 
     def fill_screen(self):
         """Takes all of the screen, as a video does. Windows puts the taskbar behind it."""
@@ -621,11 +737,10 @@ while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
         user32.SetWindowPos(self.window.handle, None, *screen(), 0x0020)  # SWP_FRAMECHANGED
         wait("Paper on all of the screen", lambda: self.window.rect == screen())
 
-    @property
-    def button(self):
-        """Its middle."""
-        _, top, right, _ = work_area()
-        return right - 190, top + 90
+    def put_button(self, x, y):
+        """The middle of the button comes here, over everything else."""
+        button = next(x for x in windows(self.window.process) if x.kind == "Button")
+        user32.SetWindowPos(button.handle, -1, x - 130, y - 30, 0, 0, 0x0011)  # HWND_TOPMOST; SWP_NOSIZE | SWP_NOACTIVATE
 
     def text(self):
         length = user32.SendMessageW(self.window.handle, 14, 0, None)  # WM_GETTEXTLENGTH
@@ -633,8 +748,10 @@ while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
         user32.SendMessageW(self.window.handle, 13, length + 1, text)  # WM_GETTEXT
         return text.value.replace("\r\n", "\n").replace("\r", "\n")
 
+    content = text
 
-class Form:
+
+class Form(Program):
     """A page in Edge with three fields and one for longer texts, which tells what is in them. One has the focus, also after a click anywhere.
     reads: it looks at what is pasted itself, before the browser puts it into the field, as many pages do."""
 
@@ -688,17 +805,84 @@ tell();
         wait("Edge in front", lambda: self.in_front)
         return self
 
-    def __exit__(self, *_):
+    def end(self):
         subprocess.run(["taskkill", "/f", "/im", "msedge.exe"], capture_output=True)
         self._server.shutdown()
         time.sleep(0.5)
 
-    in_front = property(lambda self: in_front().handle == self.window.handle)
     fields = property(lambda self: self.state["fields"])
     pasted = property(lambda self: self.state["pasted"])
 
+    def content(self):
+        return self.state
+
 
 # ---------------------------------------------------------------------- display settings
+
+class Backdrop:
+    """A picture behind all windows. It covers the desktop with its icons and what Windows writes there, and never comes to the front. The place of the taskbar stays free: over a window
+    that is as large as the screen Windows does not show it."""
+
+    def __init__(self, picture):
+        self._picture = picture
+
+    def __enter__(self):
+        shown = threading.Event()
+        threading.Thread(target=self._stand, args=(shown,), daemon=True).start()
+        assert shown.wait(10), "no window for a picture"
+        self.show(self._picture)
+        return self
+
+    def __exit__(self, *_):
+        user32.PostMessageW(self._window, 0x10, 0, 0)
+        wait("end of the picture", lambda: not user32.IsWindow(self._window))
+
+    def show(self, picture):
+        """Another one in its place, which has to be as large as the screen."""
+        path = os.path.join(tempfile.mkdtemp(prefix="nearclip-picture-"), "picture.bmp")
+        picture.convert("RGB").crop(work_area()).save(path)
+        user32.SendMessageW(self._window, 0x172, 0, user32.LoadImageW(None, path, 0, 0, 0, 0x10))  # STM_SETIMAGE, LR_LOADFROMFILE
+        time.sleep(0.5)
+
+    def _stand(self, shown):
+        left, top, right, bottom = work_area()
+        place = left, top, right - left, bottom - top
+        # A label that shows a picture: WS_EX_NOACTIVATE and WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE and SS_BITMAP. SetWindowPos puts it at the very bottom.
+        self._window = user32.CreateWindowExW(0x08000080, "STATIC", None, 0x9000000E, *place, None, None, None, None)
+        user32.SetWindowPos(self._window, 1, *place, 0x10)
+        shown.set()
+        message = w.MSG()
+        while user32.IsWindow(self._window) and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            user32.DispatchMessageW(ctypes.byref(message))
+
+
+def set_personal(**values):
+    """Settings > Personalization > Colors, by the names in the registry: EnableTransparency, AppsUseLightTheme, SystemUsesLightTheme. Returns what they were."""
+    former = {}
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", access=winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        for name, value in values.items():
+            try:
+                former[name] = winreg.QueryValueEx(key, name)[0]
+            except FileNotFoundError:
+                former[name] = 1
+            winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, value)
+    # As the settings do, so that programs that run already hear of it.
+    user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "ImmersiveColorSet", 2, 1000, None)
+    time.sleep(1)
+    return former
+
+
+def force_effects(on):
+    """Acrylic also without a graphics card (ForceEffectMode, which Microsoft does not document). The window manager looks at that when it starts, and Windows starts it again by itself."""
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\Dwm", access=winreg.KEY_SET_VALUE) as key:
+        if on:
+            winreg.SetValueEx(key, "ForceEffectMode", 0, winreg.REG_DWORD, 2)
+        else:
+            winreg.DeleteValue(key, "ForceEffectMode")
+    done = subprocess.run(["taskkill", "/f", "/im", "dwm.exe"], capture_output=True, text=True)
+    print("  window manager:", (done.stdout + done.stderr).strip(), flush=True)
+    time.sleep(8)
+
 
 def prepare():
     """Other programs out of the way, and new windows may come to the front."""
@@ -707,11 +891,25 @@ def prepare():
     time.sleep(1)
 
 
-def modes():
-    """The resolutions the screen offers."""
+class _Display(ctypes.Structure):
+    _fields_ = [("size", w.DWORD), ("name", w.WCHAR * 32), ("adapter", w.WCHAR * 128), ("flags", w.DWORD), ("id", w.WCHAR * 128), ("key", w.WCHAR * 128)]
+
+
+def displays():
+    """The names of the displays with a part of the desktop, the main one first."""
+    found, display, i = [], _Display(ctypes.sizeof(_Display)), 0
+    while user32.EnumDisplayDevicesW(None, i, ctypes.byref(display), 0):
+        if display.flags & 1:
+            found.insert(0 if display.flags & 4 else len(found), display.name)
+        i += 1
+    return found
+
+
+def modes(display=None):
+    """The resolutions that this display offers, or the main one."""
     found, mode, i = set(), _DevMode(), 0
     mode.dmSize = ctypes.sizeof(mode)
-    while user32.EnumDisplaySettingsW(None, i, ctypes.byref(mode)):
+    while user32.EnumDisplaySettingsW(display, i, ctypes.byref(mode)):
         found.add((mode.dmPelsWidth, mode.dmPelsHeight))
         i += 1
     return sorted(found)
@@ -733,6 +931,28 @@ def set_resolution(width, height):
     return result == 0
 
 
+def places():
+    """Where every display is and how large, by its name: left, top, width and height. The main one comes first."""
+    found, mode = {}, _DevMode()
+    mode.dmSize = ctypes.sizeof(mode)
+    for name in displays():
+        user32.EnumDisplaySettingsW(name, 0xFFFFFFFF, ctypes.byref(mode))  # ENUM_CURRENT_SETTINGS
+        found[name] = *mode.dmPosition, mode.dmPelsWidth, mode.dmPelsHeight
+    return found
+
+
+def arrange(places):
+    """Gives all displays these places in one go. The one at 0, 0 becomes the main one."""
+    mode = _DevMode()
+    mode.dmSize, mode.dmFields = ctypes.sizeof(mode), 0x20 | 0x80000 | 0x100000
+    for name, (left, top, width, height) in places.items():
+        mode.dmPosition[0], mode.dmPosition[1], mode.dmPelsWidth, mode.dmPelsHeight = left, top, width, height
+        # CDS_UPDATEREGISTRY and CDS_NORESET, so that nothing changes before the last call, and CDS_SET_PRIMARY.
+        user32.ChangeDisplaySettingsExW(name, ctypes.byref(mode), None, 0x10000001 | (0x10 if (left, top) == (0, 0) else 0), None)
+    user32.ChangeDisplaySettingsExW(None, None, None, 0, None)
+    time.sleep(3)
+
+
 _SCALES = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500]
 
 
@@ -741,13 +961,19 @@ class _DeviceInfo(ctypes.Structure):
 
 
 def _main_display(kind, size):
-    paths, displays = w.UINT(), w.UINT()
-    user32.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(displays))
-    path, display = ctypes.create_string_buffer(72 * paths.value), ctypes.create_string_buffer(64 * displays.value)
-    user32.QueryDisplayConfig(2, ctypes.byref(paths), path, ctypes.byref(displays), display, None)
+    paths, infos, main = w.UINT(), w.UINT(), displays()[0]
+    user32.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(infos))
+    path, about = ctypes.create_string_buffer(72 * paths.value), ctypes.create_string_buffer(64 * infos.value)
+    user32.QueryDisplayConfig(2, ctypes.byref(paths), path, ctypes.byref(infos), about, None)
+    for i in range(paths.value):
+        source = path.raw[72 * i:][:12]
+        name = ctypes.create_string_buffer(struct.pack("<II12s64x", 1, 84, source))  # DISPLAYCONFIG_SOURCE_DEVICE_NAME
+        user32.DisplayConfigGetDeviceInfo(name)
+        if name.raw[20:84].decode("utf-16-le").split("\0")[0] == main:
+            break
     info = _DeviceInfo(type=kind, size=size)
-    ctypes.memmove(info.adapter, path, 8)
-    info.source = int.from_bytes(path.raw[8:12], "little")
+    ctypes.memmove(info.adapter, source, 8)
+    info.source = int.from_bytes(source[8:], "little")
     return info
 
 

@@ -6,19 +6,13 @@ let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arg
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
 let symbols = [
-    // Nearclip's own (HistoryView, HomeView, ClipPresentation, toasts)
-    "text.alignleft", "link", "photo", "magnifyingglass", "ellipsis.circle", "laptopcomputer", "iphone", "desktopcomputer",
-    "pc", "plus", "pause.fill", "pin.fill", "pin", "square.stack", "doc.on.clipboard", "doc.on.clipboard.fill", "gearshape",
-    "dot.radiowaves.left.and.right", "chevron.right", "chevron.left", "checkmark.circle.fill", "arrow.down.doc.fill",
-    "paperplane.fill", "doc.on.doc", "square.and.arrow.up", "xmark.circle.fill", "globe",
-    // OS chrome around it
-    "wifi", "battery.100percent", "cellularbars", "switch.2", "command", "control", "option", "shift", "keyboard",
-    "lock.fill", "lock.shield.fill", "qrcode", "qrcode.viewfinder", "checkmark", "network", "house.fill", "building.2.fill",
-    "antenna.radiowaves.left.and.right", "personalhotspot", "square.and.pencil", "list.bullet", "textformat",
-    "checklist", "paperclip", "camera.fill", "folder", "ellipsis", "sidebar.left", "trash", "mappin.and.ellipse",
-    "map.fill", "text.cursor", "arrow.uturn.backward", "arrow.right", "photo.on.rectangle", "macwindow",
-    "rectangle.on.rectangle", "arrow.left.arrow.right", "icloud.slash", "bolt.horizontal.fill", "server.rack",
-    "xmark", "heart.fill", "square.and.arrow.down", "location.fill", "calendar", "clock",
+    "text.alignleft", "link", "photo", "magnifyingglass", "ellipsis.circle", "laptopcomputer", "iphone", "desktopcomputer", "pc",
+    "plus", "pause.fill", "pin.fill", "pin", "square.stack", "doc.on.clipboard", "gearshape", "dot.radiowaves.left.and.right",
+    "chevron.right", "chevron.left", "checkmark.circle.fill", "paperplane.fill", "square.and.arrow.up", "xmark.circle.fill",
+    "globe", "wifi", "battery.100percent", "cellularbars", "switch.2", "command", "lock.fill", "qrcode", "qrcode.viewfinder",
+    "checkmark", "square.and.pencil", "textformat", "checklist", "folder", "ellipsis", "arrow.left.arrow.right", "xmark", "ipad",
+    "smartphone", "folder.fill", "line.3.horizontal.decrease.circle", "rectangle.compress.vertical",
+    "arrow.left.arrow.right.circle", "play.fill", "chevron.down", "plus.circle.fill",
 ]
 var missing: [String] = []
 for name in symbols {

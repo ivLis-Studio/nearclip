@@ -54,7 +54,7 @@ struct HistoryBar: View {
                 .overlay(alignment: .bottom) { PanelDialogs(model: model, state: state, shortcuts: shortcuts).frame(width: 400).padding(.bottom, 6) }
             }
             .ignoresSafeArea()
-            .modifier(SelectionKeeper(model: model, state: state, stops: PanelState.stops(state.sections(model))))
+            .modifier(SelectionKeeper(model: model, state: state))
         }
     }
 
@@ -94,7 +94,8 @@ private struct BarSurface: View {
     var body: some View {
         Group {
             if #available(macOS 26.0, *) {
-                Color.clear.glassEffect(.regular, in: shape)
+                // On macOS 26 a click on glass and nothing else goes to the app behind it. Something in the window, however faint, keeps it here.
+                shape.fill(Color.black.opacity(0.01)).overlay { Color.clear.glassEffect(.regular, in: shape) }
             } else {
                 Vibrancy().clipShape(shape).overlay(shape.strokeBorder(Color.primary.opacity(0.12)))
             }
@@ -131,6 +132,10 @@ private struct UpperLine: View {
             if state.picked != nil {
                 PickBar(model: model, state: state, actions: actions).fixedSize()
                 Spacer(minLength: 0)
+            } else if state.around != nil {
+                BackToResults(model: model, state: state).fixedSize()
+                Spacer(minLength: 0)
+                news.layoutPriority(1)
             } else {
                 // First the folders, then what is going on. The keys are only shown where there is room left.
                 places.layoutPriority(2)
@@ -144,6 +149,7 @@ private struct UpperLine: View {
                 BarButton(symbol: settings.smallCards ? "rectangle.expand.vertical" : "rectangle.compress.vertical", title: settings.smallCards ? "Larger cards" : "Smaller cards") {
                     withAnimation(.snappy(duration: 0.26)) { settings.smallCards.toggle() }
                 }
+                KeepOpenButton(state: state).font(.system(size: 13.5, weight: .medium)).frame(width: 30, height: 30)
                 BarButton(symbol: "gearshape", title: "Settings") { actions.settings(.window) }
                     .accessibilityIdentifier("history.settings")
                 MoreMenu(model: model, queue: queue, actions: actions).frame(width: 30, height: 30)
@@ -165,10 +171,9 @@ private struct UpperLine: View {
                 ScrollViewReader { line in
                     ScrollView(.horizontal) { HStack(spacing: 4) { filtersAndFolders }.background(RowScroller.Probe(scroller: state.folderLine)) }
                         .scrollIndicators(.never)
-                        // With the keys one may be chosen that is out of sight.
-                        .onChange(of: state.folder) {
-                            withAnimation(.snappy(duration: 0.2)) { if let folder = state.folder { line.scrollTo(folder) } else { line.scrollTo(state.filter.id) } }
-                        }
+                        .onChange(of: state.folder) { bringChosen(into: line) }
+                        .onChange(of: state.filter) { bringChosen(into: line) }
+                        .onChange(of: state.openToken) { bringChosen(into: line) }
                 }
                 newSnippet.labelStyle(.iconOnly)
             }
@@ -176,11 +181,16 @@ private struct UpperLine: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// With the keys one may be chosen that is out of sight, and with the mouse one that is cut off.
+    private func bringChosen(into line: ScrollViewProxy) {
+        withAnimation(.snappy(duration: 0.2)) { if let folder = state.folder { line.scrollTo(folder) } else { line.scrollTo(state.filter.id) } }
+    }
+
     @ViewBuilder
     private var filtersAndFolders: some View {
         ForEach(HistoryFilter.allCases) { f in FilterButton(title: f.title, isOn: state.folder == nil && state.filter == f) { state.filter = f } }
         if !model.folders.isEmpty { Divider().frame(height: 18).padding(.horizontal, 6) }
-        ForEach(model.folders, id: \.self) { FolderButton(model: model, state: state, name: $0) }
+        ForEach(model.folders, id: \.self) { FolderButton(model: model, state: state, name: $0, fill: actions.fill) }
     }
 
     @ViewBuilder
@@ -221,6 +231,8 @@ private struct UpperLine: View {
             }
             .font(.system(size: 11.5))
             .fixedSize()
+        } else if EarlierHistoryNote.isNeeded(model) {
+            EarlierHistoryNote(model: model, isLow: true).font(.system(size: 11.5)).fixedSize()
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) {
@@ -295,10 +307,11 @@ private struct FolderButton: View {
     let model: AppModel
     let state: PanelState
     let name: String
+    let fill: (RuleDraft) -> Void
     @State private var isTarget = false
 
     var body: some View {
-        let isOn = state.folder == name, isWaiting = state.dragged != nil, count = String(model.items.lazy.filter { $0.folder == name }.count)
+        let isOn = state.folder == name, isWaiting = state.dragged != nil, count = String(model.count(in: name))
         Button { state.folder = name } label: {
             HStack(spacing: 5) {
                 Image(systemName: isTarget ? "pin.fill" : "folder.fill").font(.system(size: 11)).frame(width: 14)
@@ -316,7 +329,7 @@ private struct FolderButton: View {
         .animation(.snappy(duration: 0.18), value: isTarget)
         .animation(.easeOut(duration: 0.15), value: isWaiting)
         .onDrop(of: [.item, .text, .image, .url], isTargeted: $isTarget) { _ in drop() }
-        .contextMenu { FolderActions(model: model, name: name) { state.naming = .rename(name) } }
+        .contextMenu { FolderActions(model: model, name: name, fill: fill) { state.naming = .rename(name) } }
         .accessibilityLabel(Text("Folder \(name), items: \(count)"))
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityIdentifier("history.folder")
@@ -420,7 +433,8 @@ private struct CardRow: View {
     private func left(_ place: Int) -> CGFloat { Self.margin + CGFloat(place) * (cardWidth + gap) }
 
     var body: some View {
-        let items = state.flat(model), size = CGSize(width: cardWidth, height: cardHeight), arriving = state.typed.isEmpty && state.folder == nil ? model.shownTransfer : nil
+        let shown = state.shown(model), items = shown.flat, size = CGSize(width: cardWidth, height: cardHeight)
+        let arriving = state.typed.isEmpty && state.folder == nil && state.around == nil ? model.shownTransfer : nil
         ScrollView(.horizontal) {
             LazyHStack(spacing: gap) {
                 if let arriving { ArrivingCard(model: model, transfer: arriving, isSmall: settings.smallCards).frame(width: size.width, height: size.height).transition(.opacity) }
@@ -428,6 +442,7 @@ private struct CardRow: View {
                     ClipCard(model: model, state: state, item: item, place: place, shortcuts: shortcuts, actions: actions, isSmall: settings.smallCards, size: size)
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
+                if shown.hasMore { Color.clear.frame(width: 1).onAppear(perform: state.makeMore).id(items.count) }
             }
             .padding(.horizontal, Self.margin)
             .padding(.vertical, Self.ring)
@@ -439,6 +454,7 @@ private struct CardRow: View {
         .overlay { if items.isEmpty && arriving == nil { nothing } }
         .onChange(of: state.selection) { show(state.selection, among: items, after: arriving == nil ? 0 : 1) }
         .onChange(of: state.typed) { scroller.move(to: 0, isAnimated: false) }
+        .onChange(of: state.around) { center(state.selection) }
         .onChange(of: state.isUp) { if state.isUp { scroller.move(to: 0, isAnimated: false) } }
         .onChange(of: state.wheel) { old, new in scroller.move(to: min(max(scroller.offset + new - old, 0), end(items.count))) }
     }
@@ -453,6 +469,15 @@ private struct CardRow: View {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         let peek = cardWidth * 0.35, least = left(i + first) + cardWidth + peek - width, most = left(i + first) - peek
         scroller.move(to: min(max(min(max(scroller.offset, least), most), 0), end(items.count + first)))
+    }
+
+    /// Into the middle, once the other list is there.
+    private func center(_ id: String?) {
+        DispatchQueue.main.async {
+            let items = state.flat(model)
+            guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+            scroller.move(to: min(max(left(i) + cardWidth / 2 - width / 2, 0), end(items.count)), isAnimated: false)
+        }
     }
 
     private var nothing: some View {

@@ -247,7 +247,7 @@ struct BatteryLabel: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            if follows { Text(verbatim: "·") }
+            if follows { Text(verbatim: "·").accessibilityHidden(true) }
             Image(systemName: symbol)
             Text(verbatim: "\(battery.level)%").monospacedDigit()
         }

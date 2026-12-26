@@ -28,6 +28,8 @@ internal static partial class Native
     public const int WM_POWERBROADCAST = 0x0218;
     public const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
     public const int PBT_APMRESUMEAUTOMATIC = 0x0012;
+    public const int WM_WTSSESSION_CHANGE = 0x02B1;
+    public const int WTS_CONSOLE_CONNECT = 1, WTS_REMOTE_CONNECT = 3;
     public const uint SMTO_ABORTIFHUNG = 0x0002;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -324,6 +326,7 @@ internal static partial class Native
     public const uint LR_LOADFROMFILE = 0x10;
     public const int SM_CXSMICON = 49;
     public const int SM_SWAPBUTTON = 23;
+    public const int SM_REMOTESESSION = 0x1000;
 
     // shell32 -----------------------------------------------------------------------------------------------
 
@@ -333,7 +336,7 @@ internal static partial class Native
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint DragQueryFile(IntPtr hDrop, uint iFile, [Out] char[]? lpszFile, uint cch);
 
     public const int VK_LBUTTON = 0x01, VK_RBUTTON = 0x02;
-    public const int VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_INSERT = 0x2D, VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_NUMPAD1 = 0x61;
+    public const int VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_ESCAPE = 0x1B, VK_INSERT = 0x2D, VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_NUMPAD0 = 0x60, VK_NUMPAD1 = 0x61;
 
     /// <summary>Whether a mouse button is down, whatever the mouse is over.</summary>
     public static bool MouseButtonDown() => GetAsyncKeyState(VK_LBUTTON) < 0 || GetAsyncKeyState(VK_RBUTTON) < 0;
@@ -411,6 +414,9 @@ internal static partial class Native
     public const int DWMWCP_ROUNDSMALL = 3;
 
     [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+
+    [DllImport("wtsapi32.dll")] public static extern bool WTSRegisterSessionNotification(IntPtr hWnd, uint flags);
+    [DllImport("wtsapi32.dll")] public static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
 
     [DllImport("uxtheme.dll", EntryPoint = "#135")] public static extern int SetPreferredAppMode(int mode);
     [DllImport("uxtheme.dll", EntryPoint = "#136")] public static extern void FlushMenuThemes();

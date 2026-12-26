@@ -10,12 +10,18 @@ on:
       before:
         description: The release that the APK is installed over
         required: true
-        default: v1.7.0
+        default: v1.8.0
+      only:
+        description: What to check, for a second run after a fix
+        type: choice
+        options: [all, android, mac, windows]
+        default: all
 permissions:
   contents: read
   actions: read # the files of the other run
 jobs:
   android:
+    if: inputs.only == 'all' || inputs.only == 'android'
     # Android 10 is the last one with the old dialogs for files and folders, 14 the first with the limits of today.
     strategy:
       fail-fast: false
@@ -58,6 +64,7 @@ jobs:
           name: Android-release-${{ matrix.api }}
           path: android-results
   mac:
+    if: inputs.only == 'all' || inputs.only == 'mac'
     strategy:
       fail-fast: false
       matrix:
@@ -86,6 +93,7 @@ jobs:
           name: Mac-screenshots-${{ matrix.os }}
           path: ${{ runner.temp }}/mac-shots
   windows-store:
+    if: inputs.only == 'all' || inputs.only == 'windows'
     # Trimmed, installed as a package, and with what only a package has: the share sheet, links and backups that Windows opens, the startup task and the
     # rules of the firewall. The Store signs its own package, so this one is built again and signed with a certificate of the runner.
     runs-on: windows-latest

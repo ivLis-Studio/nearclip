@@ -43,7 +43,7 @@ public sealed partial class QueueWindow : Window
             e.Cancel = true;
             List.End();
         };
-        SystemBackdrop = new ActiveMicaBackdrop();
+        WindowHelper.SeeThrough(this);
         WindowHelper.SetToolWindow(this, noActivate: true);
         BackButton.SetWrappingText(Loc.S("QueueBack"));
         SkipButton.SetWrappingText(Loc.S("QueueSkip"));
@@ -84,12 +84,13 @@ public sealed partial class QueueWindow : Window
         Show(PausedBar, state == PasteQueueState.Paused);
         PausedText.Text = Loc.S("QueuePaused") + (queue.LeftOutFiles ? " " + Loc.S("QueueNotAdded") : "");
         Show(RowScroll, state != PasteQueueState.Empty);
-        Show(ReaderHint, queue.NeedsSkip && state == PasteQueueState.Ready);
+        // The way on when pastes cannot be noticed, or how much of a long text is in the list (§11.8).
+        Hint.Text = queue.NeedsSkip ? Loc.S("QueueReaderHint") : List.FirstPieces is { } first ? Loc.F("SplitFirst", first) : "";
+        Show(Hint, Hint.Text.Length > 0 && state == PasteQueueState.Ready);
         Show(Footer, state is PasteQueueState.Ready or PasteQueueState.Paused);
         Show(DonePanel, state == PasteQueueState.Done);
         if (Footer.ActualHeight > 0) DonePanel.MinHeight = Footer.ActualHeight;
         BackButton.IsEnabled = queue.CanStepBack;
-        // The way on when pastes cannot be noticed.
         SkipButton.Style = (Style)Application.Current.Resources[queue.NeedsSkip ? "AccentButtonStyle" : "DefaultButtonStyle"];
         ShowRows(queue, locked);
 
@@ -153,7 +154,7 @@ public sealed partial class QueueWindow : Window
             PasteQueueState.Empty => TitleText.Text + ". " + Loc.S("QueueEmpty") + (queue.LeftOutFiles ? " " + Loc.S("QueueNotAdded") : ""),
             PasteQueueState.Paused => PausedText.Text,
             PasteQueueState.Done => Loc.S("QueueDone"),
-            _ => Progress(queue) + next + (queue.NeedsSkip ? ". " + ReaderHint.Text : ""),
+            _ => Progress(queue) + next + (Hint.Text.Length > 0 ? ". " + Hint.Text : ""),
         };
         if (text == _said) return;
         _said = text;
@@ -201,16 +202,18 @@ public sealed partial class QueueWindow : Window
         Place();
     }
 
-    /// <summary>The three buttons are equal, unless one of them needs more room for its text.</summary>
+    /// <summary>The three buttons are equal, unless one of them needs more room for its text. When all of them together need more than there is, a single word gets what it needs, and
+    /// the others go on in a second line.</summary>
     void ShareFooter(double equal)
     {
-        var widths = new[] { BackButton, SkipButton, EndButton }.Select(button =>
+        var needs = new[] { BackButton, SkipButton, EndButton }.Select(button =>
         {
             button.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            return button.DesiredSize.Width;
+            return (button.DesiredSize.Width, IsWord: !((TextBlock)button.Content).Text.Contains(' '));
         }).ToList();
-        var fits = widths.Max() <= equal;
-        for (var i = 0; i < widths.Count; i++) Footer.ColumnDefinitions[i].Width = new GridLength(fits ? 1 : widths[i], GridUnitType.Star);
+        var (fits, lacks) = (needs.Max(n => n.Width) <= equal, needs.Sum(n => n.Width) > 3 * equal);
+        for (var i = 0; i < needs.Count; i++)
+            Footer.ColumnDefinitions[i].Width = new GridLength(fits ? 1 : needs[i].Width, lacks && needs[i].IsWord ? GridUnitType.Pixel : GridUnitType.Star);
     }
 
     /// <summary>Where the user left it, else in the corner above the tray, and beside or above the history when that is open there.</summary>

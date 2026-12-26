@@ -1,5 +1,7 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Nearclip.App.Model;
 using Nearclip.App.Platform;
 
 namespace Nearclip.App;
@@ -20,6 +22,8 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // Menus take the language of the window that they belong to. Tooltips only take its colors.
+        Resources[typeof(ToolTip)] = new Style(typeof(ToolTip)) { BasedOn = (Style)Resources["DefaultToolTipStyle"], Setters = { new Setter(FrameworkElement.LanguageProperty, Loc.FontLanguage) } };
         AppHost host;
         try { host = new AppHost(DispatcherQueue.GetForCurrentThread(), Program.Settings, Program.DataDirectory); }
         catch (Exception e)

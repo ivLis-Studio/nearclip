@@ -14,6 +14,10 @@ final class PasteQueueCard: NSObject, NSWindowDelegate {
     private let settings: MacSettings
     private var panel: NSPanel?
     private var screen: NSScreen?
+    /// What the row of cards leaves free of a screen while it is open there (DESIGN.md §11.8).
+    var areaAboveBar: (NSScreen) -> NSRect? = { _ in nil } {
+        didSet { observeChanges { [weak self] in self?.followBar() } }
+    }
     /// Bumped on every show and hide, so that a fade-out that ends after a newer list was opened leaves the card up.
     private var token = 0
 
@@ -84,8 +88,19 @@ final class PasteQueueCard: NSObject, NSWindowDelegate {
         return p
     }
 
+    private func followBar() {
+        guard let screen = screen ?? NSScreen.main else { return }
+        _ = areaAboveBar(screen)
+        if controller.isOpen { place() }
+    }
+
     /// The part of the screen the card may be in.
-    private func area(_ screen: NSScreen?) -> NSRect { (screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 16, dy: 16) ?? .zero }
+    private func area(_ screen: NSScreen?) -> NSRect {
+        guard let screen = screen ?? NSScreen.main else { return .zero }
+        let area = screen.visibleFrame.insetBy(dx: 16, dy: 16)
+        guard let free = areaAboveBar(screen) else { return area }
+        return area.intersection(free)
+    }
 
     /// The card grows away from the edge of the screen it is at.
     private func place() {
@@ -153,6 +168,8 @@ struct PasteQueueView: View {
                 } else if controller.needsSkip && !queue.isFinished {
                     note("eye.circle.fill", tint: Brand.warning,
                          Text("Another app reads the clipboard too, so Nearclip can’t tell when you paste. Press Skip after each paste."))
+                } else if let first = controller.firstPieces {
+                    note("info.circle.fill", tint: Brand.iris, Text("Only the first \(String(first)) are in the list."))
                 }
                 footer
             }

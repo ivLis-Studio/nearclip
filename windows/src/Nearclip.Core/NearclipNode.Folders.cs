@@ -70,7 +70,7 @@ public sealed partial class NearclipNode
         if (_store.Get(id) is not { } sc)
         {
             var pending = _store.State.PendingFolders;
-            if (_store.State.Tombstones.ContainsKey(id) || (pending.GetValueOrDefault(id) is { } known && !FolderWins(name, ts, known.Name, known.Ts))) return null;
+            if (_store.IsDeleted(id) || (pending.GetValueOrDefault(id) is { } known && !FolderWins(name, ts, known.Name, known.Ts))) return null;
             pending[id] = new PendingFolder(name, ts, Now());
             KeepNewest(pending, p => p.At);
             return null;
@@ -100,6 +100,7 @@ public sealed partial class NearclipNode
         Emit(new NodeEvent.TitlesStored(clips));
         foreach (var s in _online.Values.ToList())
             if (s != from) SendTitles(clips, s);
+        foreach (var sc in clips) SortAgain(sc);
     }
 
     /// <summary>The titles among <paramref name="clips"/> that this peer may have.</summary>

@@ -1,5 +1,7 @@
 package studio.ivlis.nearclip.core.model
 
+import java.time.LocalDate
+
 /**
  * The keywords of items (PROTOCOL §15.2) and how the search in the history compares (§15.4). spec/search.py is the reference;
  * spec/search.json holds the cases every implementation must pass.
@@ -38,9 +40,7 @@ object Search {
     private fun folded(t: String, i: Int): Char {
         val c = t[i]
         return when {
-            c < '\u0080' -> small(c)
-            // Letters of East Asia have no capitals, and Android takes its time to say so.
-            c in '\u2E80'..'\uA63F' || c in '\uAC00'..'\uD7FF' -> c
+            isSimple(c) -> small(c)
             c in '\uFF01'..'\uFF5E' -> small(c - 0xFEE0)
             // The one capital whose small letter is two characters.
             c == '\u0130' -> c
@@ -50,6 +50,10 @@ object Search {
     }
 
     private fun small(c: Char) = if (c in 'A'..'Z') c + 32 else c
+
+    /** Nearly every letter of most texts: only A to Z have capitals here. Those of East Asia have none, and Android takes its time to say so. */
+    @Suppress("NOTHING_TO_INLINE")
+    private inline fun isSimple(c: Char) = c < '\u0080' || c in '\u2E80'..'\uA63F' || c in '\uAC00'..'\uD7FF'
 
     private const val LEADS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
     private const val VOWELS = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
@@ -103,6 +107,8 @@ object Search {
                 i++
                 continue
             }
+            // Only Korean letters can stand for something else.
+            if (c < 'ㄱ') return -1
             val pair = pair(c)
             i = when {
                 pair != null -> if (begins(pair[0], t, i) && begins(pair[1], t, i + 1)) i + 2 else -1
@@ -117,44 +123,69 @@ object Search {
     /** The first place in [t] that [w] stands for, or null. [w] is folded, [t] composed. */
     internal fun locate(w: String, t: String): IntRange? {
         if (w.isEmpty()) return null
+        val first = w[0]
+        val capital = if (first in 'a'..'z') first - 32 else first
         // A letter that only stands for itself rules out most places at once.
-        val isOpen = isConsonant(w[0]) || w.length == 1 && isSyllable(w[0])
-        for (i in 0..t.length - w.length) {
-            if (!isOpen && folded(t, i) != w[0]) continue
-            val end = end(w, t, i)
-            if (end >= 0) return i until end
+        val isOpen = isConsonant(first) || w.length == 1 && isSyllable(first)
+        val letters = CharArray(minOf(LETTERS_AT_ONCE, t.length))
+        var from = 0
+        while (from + w.length <= t.length) {
+            val count = minOf(letters.size, t.length - from)
+            t.toCharArray(letters, 0, from, from + count)
+            for (k in 0 until count) {
+                val c = letters[k]
+                if (c != first && c != capital && !isOpen && (isSimple(c) || folded(t, from + k) != first)) continue
+                val end = end(w, t, from + k)
+                if (end >= 0) return from + k until end
+            }
+            from += count
         }
         return null
     }
 }
 
-/** What somebody looks for, taken apart once for all the items it is compared with. Their texts have to be [composed]. */
-class SearchQuery(text: String) {
+/**
+ * What somebody looks for, taken apart once for all the items it is compared with. Their texts have to be [composed]. With the day it is [today],
+ * words can also stand for a kind of item or for days (§16.7). [firstDay]: the day a week begins with, 1 for Monday.
+ */
+class SearchQuery(text: String, today: LocalDate? = null, firstDay: Int = 1) {
     /** [tag]: without the # that keywords show in front. */
     private class Word(val text: String) {
         val tag = if (text.length > 1 && text[0] == '#') text.drop(1) else text
     }
 
+    private class Term(val words: List<Word>, val meaning: SearchTerm)
+
+    private val terms: List<Term>
     private val words: List<Word>
     private val whole: Word
     val isEmpty: Boolean get() = words.isEmpty()
 
     init {
         val parts = text.map { if (GroupRules.isSpace(it.code)) ' ' else it }.joinToString("").split(' ').filter { it.isNotEmpty() }
-        words = parts.map(Search::fold).distinct().map(::Word)
+        val meanings = if (today != null) Meaning.terms(parts, today, firstDay) else parts.map { SearchTerm(listOf(it)) }
+        terms = meanings.map { it.copy(words = it.words.map(Search::fold)) }.distinct().map { Term(it.words.map(::Word), it) }
+        words = terms.flatMap { it.words }
         whole = Word(Search.fold(parts.joinToString(" ")))
     }
 
     /**
      * How well an item fits: 0 when a keyword is exactly this, 1 when one begins with it, 2 when every word is in one of its keywords or
-     * fields, null when it does not. Results come in this order, and within it as usual.
+     * fields, 3 when some words only fit by what they mean, null when it does not. Results come in this order, and within it as usual.
+     * [kinds] and the [day] of the item are only asked for when a word can mean one.
      */
-    fun rank(keywords: List<String>, fields: List<String>): Int? = when {
-        isEmpty -> null
-        keywords.any { Search.fold(it) == whole.tag } -> 0
-        keywords.any { Search.end(whole.tag, it, 0) >= 0 } -> 1
-        words.all { w -> keywords.any { Search.locate(w.tag, it) != null } || fields.any { Search.locate(w.text, it) != null } } -> 2
-        else -> null
+    fun rank(keywords: List<String>, fields: List<String>, kinds: () -> Set<ItemKind> = { emptySet() }, day: () -> LocalDate? = { null }): Int? {
+        if (isEmpty) return null
+        if (keywords.any { Search.fold(it) == whole.tag }) return 0
+        if (keywords.any { Search.end(whole.tag, it, 0) >= 0 }) return 1
+        var byMeaning = false
+        for (term in terms) {
+            if (term.words.all { w -> keywords.any { Search.locate(w.tag, it) != null } || fields.any { Search.locate(w.text, it) != null } }) continue
+            val means = term.meaning
+            if (means.kind?.let { it in kinds() } != true && means.days?.let { days -> day()?.let { it in days } } != true) return null
+            byMeaning = true
+        }
+        return if (byMeaning) 3 else 2
     }
 
     /** Whether this keyword is one that was looked for. */

@@ -1,0 +1,321 @@
+{
+  "about": [
+    "The real screenshots of Nearclip 1.9 that the pictures of the stores are made of: which ones, in what state, and with what in them.",
+    "promo/stores.sh takes them from the folder below. promo/tools/check-screens.py holds this file against spec/ and says which screenshots are missing or have the wrong size."
+  ],
+  "version": "1.9.0",
+  "folder": "promo/out/screens",
+  "languages": ["ko", "en", "ja", "zh-Hans", "zh-Hant", "es", "de"],
+  "first": ["ko", "en"],
+  "appearance": "light",
+
+  "rules": [
+    "A picture is the whole screen or the whole window as a PNG, with no pointer, no tooltip and no other program in it. I crop it myself.",
+    "One set of data per language: the items below, on the devices of the group. The group 'apple' is for the App Store, the group 'all' for the others.",
+    "The text of an item stands in 'texts' under its id, unless the item has one itself. For a link it is the title of the page, and 'picture' is the picture of the page. 'app' is a key of 'apps', here or in 'texts'.",
+    "Two rounds. First the items without their folders and keywords, for 'history' and 'sent'. Then folders and keywords, for everything else. What was sent for 'sent' is deleted in between.",
+    "A folder that comes from a rule is closed at first (DESIGN 11.4). A rule per folder before the items go in saves closing three of them by hand.",
+    "'on' changes an item for the pictures in one folder (the first part of 'file'): the first picture says 'Copy on the iPhone. Paste here.', so the newest item has to come from there. null takes a field away.",
+    "The number of the owner is from yesterday at 13:40, more than a day ago at every time of the pictures, so that the apps say 'yesterday' and not '22 hours ago': the search is for yesterday.",
+    "The time of an item is 'minutes' ago, or 'days' ago at 'time'. The local time has to be between 14:00 and 23:00 then, or 'three hours ago' is yesterday already. Choose the time zone so that it fits.",
+    "All devices are connected over the same network. Nothing asks for anything: no row for the earlier history, no question about notifications, no hint about an update.",
+    "Status bar of iPhone and iPad: 9:41. Android: 10:00. Full battery, full signal, no other signs.",
+    "Wallpaper of computers: the flat color #F2F1EC, no icons on it. On Windows the taskbar shows nothing but its own buttons.",
+    "The QR code gets replaced by one that opens the website, so it does not matter what is in it.",
+    "The keyboard of a phone is the one of the language if that is easy. I can cut it away.",
+    "The 6.3-inch pictures of the App Store are made from the files of the 6.9-inch iPhone, and the 7-inch ones of Google Play from those of the 10-inch tablet."
+  ],
+
+  "apps": {
+    "apple": { "browser": "Safari", "numbers": "Numbers" },
+    "all": { "browser": "Microsoft Edge", "numbers": "Numbers" }
+  },
+
+  "groups": {
+    "apple": {
+      "mac": { "platform": "mac", "model": "MacBook Air", "battery": 82 },
+      "work": { "platform": "mac", "model": "iMac" },
+      "phone": { "platform": "ios", "model": "iPhone", "battery": 64 },
+      "tablet": { "platform": "ios", "model": "iPad", "battery": 91 }
+    },
+    "all": {
+      "mac": { "platform": "mac", "model": "MacBook Air", "battery": 82 },
+      "work": { "platform": "win" },
+      "phone": { "platform": "android", "battery": 64 },
+      "tablet": { "platform": "ios", "model": "iPad", "battery": 91, "note": "In the pictures of the Android tablet it is the tablet itself, with the name 'androidTablet'." }
+    }
+  },
+
+  "items": [
+    { "id": "meet", "from": "mac", "app": "notes", "minutes": 0, "on": { "mac": { "from": "phone", "app": null }, "android": { "from": "work", "app": null }, "android-tablet": { "from": "work", "app": null } } },
+    { "id": "photo", "from": "phone", "kind": "image", "file": "promo/assets/lisbon.jpg", "minutes": 2 },
+    { "id": "rooms", "from": "work", "app": "browser", "kind": "link", "url": "https://stay.example.com/rooms", "picture": "promo/assets/pages/rooms.jpg", "minutes": 26 },
+    { "id": "yellow", "from": "mac", "text": "#F2B705", "minutes": 41, "folder": "colors" },
+    { "id": "row", "from": "mac", "app": "numbers", "minutes": 64 },
+    { "id": "shopping", "from": "phone", "minutes": 130 },
+    { "id": "git", "from": "mac", "app": "terminal", "text": "git log --oneline -20", "minutes": 185 },
+    { "id": "plan", "from": "work", "app": "browser", "kind": "link", "url": "https://docs.example.com/plan", "picture": "promo/assets/pages/plan.jpg", "days": 1, "time": "15:05" },
+    { "id": "quote", "from": "mac", "app": "mail", "days": 1, "time": "14:20" },
+    { "id": "owner", "from": "phone", "days": 1, "time": "13:40", "folder": "contacts" },
+    { "id": "driver", "from": "work", "days": 1, "time": "11:15", "folder": "contacts" },
+    { "id": "green", "from": "mac", "text": "#1F7A5C", "days": 1, "time": "10:30", "folder": "colors" },
+    { "id": "red", "from": "mac", "text": "#D6472B", "days": 6, "time": "16:00", "folder": "colors" },
+    { "id": "receipt", "from": "phone", "days": 8, "time": "19:20", "folder": "receipts" },
+    { "id": "blue", "from": "mac", "text": "#2F6DB5", "days": 9, "time": "11:00", "folder": "colors" },
+    { "id": "pink", "from": "mac", "text": "#F2A7B5", "days": 9, "time": "10:58", "folder": "colors" },
+    { "id": "thanks", "from": "work", "days": 12, "time": "09:30" },
+    { "id": "account", "from": "mac", "app": "notes", "days": 20, "time": "13:10", "folder": "accounts", "keywords": true }
+  ],
+
+  "states": {
+    "history": {
+      "data": "Round 1.",
+      "phones": "The history as it opens: at the top, everything shown, no notice.",
+      "computers": "The history in the popup, the first item selected, the search empty."
+    },
+    "sent": {
+      "data": "Round 1, and the text 'sent' sent from this device with the Paste button. No folder yet.",
+      "phones": "At the top of the history, while the notice with 'Take back' stands there (10 seconds)."
+    },
+    "bar": {
+      "data": "Round 2.",
+      "computers": "The history along the bottom of the screen, cards in their usual height, the first one selected, the search empty."
+    },
+    "folders": {
+      "data": "Round 2.",
+      "phones": "Only pinned items (the filter 'Pinned'). The folder 'colors' is open, the others are closed.",
+      "computers": "The history along the bottom, with the button of the folder 'colors' chosen: five cards, five colors."
+    },
+    "search": {
+      "data": "Round 2.",
+      "phones": "'search' typed into the search field, the keyboard up.",
+      "computers": "The same along the bottom of the screen.",
+      "hits": ["owner", "driver"]
+    },
+    "queue": {
+      "data": "Round 2. The item 'row' split into its four cells with 'Split and paste in order'.",
+      "computers": "The card alone, after two of four have been pasted: two done, the third is next."
+    },
+    "code": {
+      "data": "Round 2, and the text 'code' from the phone as a verification code (otp).",
+      "computers": "The card that offers the code, with Microsoft Edge in front, so that its button names it. Without Edge the button may say 'Enter it'."
+    },
+    "add": {
+      "data": "Round 2.",
+      "phones": "Add device, with the QR code of this device completely on the screen.",
+      "computers": "The window for adding a device, with the QR code."
+    },
+    "devices": {
+      "data": "Round 2.",
+      "phones": "The list of the devices, all connected, with their battery levels.",
+      "computers": "The settings window with the page Devices, at the top."
+    }
+  },
+
+  "pictures": [
+    { "file": "iphone/{lang}/history.png", "state": "history", "platform": "iPhone 17 Pro Max, simulator", "size": [1320, 2868], "group": "apple", "self": "phone", "for": "App Store iPhone 1, website" },
+    { "file": "iphone/{lang}/sent.png", "state": "sent", "platform": "iPhone 17 Pro Max, simulator", "size": [1320, 2868], "group": "apple", "self": "phone", "for": "App Store iPhone 5" },
+    { "file": "iphone/{lang}/folders.png", "state": "folders", "platform": "iPhone 17 Pro Max, simulator", "size": [1320, 2868], "group": "apple", "self": "phone", "for": "App Store iPhone 4" },
+    { "file": "iphone/{lang}/search.png", "state": "search", "platform": "iPhone 17 Pro Max, simulator", "size": [1320, 2868], "group": "apple", "self": "phone", "for": "App Store iPhone 3" },
+    { "file": "iphone/{lang}/add.png", "state": "add", "platform": "iPhone 17 Pro Max, simulator", "size": [1320, 2868], "group": "apple", "self": "phone", "for": "App Store iPhone 6" },
+    { "file": "iphone/{lang}/devices.png", "state": "devices", "platform": "iPhone 17 Pro Max, simulator", "size": [1320, 2868], "group": "apple", "self": "phone", "for": "App Store iPhone 7" },
+
+    { "file": "ipad/{lang}/history.png", "state": "history", "platform": "iPad Pro 13-inch, simulator, upright", "size": [2064, 2752], "group": "apple", "self": "tablet", "for": "App Store iPad 1" },
+    { "file": "ipad/{lang}/folders.png", "state": "folders", "platform": "iPad Pro 13-inch, simulator, upright", "size": [2064, 2752], "group": "apple", "self": "tablet", "for": "App Store iPad 4" },
+    { "file": "ipad/{lang}/search.png", "state": "search", "platform": "iPad Pro 13-inch, simulator, upright", "size": [2064, 2752], "group": "apple", "self": "tablet", "for": "App Store iPad 3" },
+    { "file": "ipad/{lang}/add.png", "state": "add", "platform": "iPad Pro 13-inch, simulator, upright", "size": [2064, 2752], "group": "apple", "self": "tablet", "for": "App Store iPad 5" },
+
+    { "file": "mac/{lang}/history.png", "state": "history", "platform": "Mac, App Store edition, the window alone", "scale": 2, "points": [380, 540], "group": "apple", "self": "mac", "for": "App Store Mac 1, website" },
+    { "file": "mac/{lang}/bar.png", "state": "bar", "platform": "Mac, App Store edition, the window alone", "scale": 2, "points": ["the width of the screen, best 1280 to 1512", "as high as it is"], "group": "apple", "self": "mac", "for": "App Store iPhone 2, App Store iPad 2, App Store Mac 2" },
+    { "file": "mac/{lang}/folders.png", "state": "folders", "platform": "Mac, App Store edition, the window alone", "scale": 2, "points": ["the same as bar.png", "the same as bar.png"], "group": "apple", "self": "mac", "for": "App Store Mac 5" },
+    { "file": "mac/{lang}/search.png", "state": "search", "platform": "Mac, App Store edition, the window alone", "scale": 2, "points": ["the same as bar.png", "the same as bar.png"], "group": "apple", "self": "mac", "for": "App Store Mac 4" },
+    { "file": "mac/{lang}/queue.png", "state": "queue", "platform": "Mac, App Store edition, the window alone", "scale": 2, "points": [300, "as high as it is"], "group": "apple", "self": "mac", "for": "App Store Mac 3" },
+    { "file": "mac/{lang}/add.png", "state": "add", "platform": "Mac, App Store edition, the window alone", "scale": 2, "points": ["as wide as it is", "as high as it is"], "group": "apple", "self": "mac", "for": "App Store Mac 6" },
+    { "file": "mac/{lang}/devices.png", "state": "devices", "platform": "Mac, App Store edition, the window alone", "scale": 2, "points": [900, 658], "group": "apple", "self": "mac", "for": "App Store Mac 7" },
+
+    { "file": "android/{lang}/history.png", "state": "history", "platform": "Android phone, emulator (wm size 1440x3120, wm density 560)", "size": [1440, 3120], "group": "all", "self": "phone", "for": "Google Play phone 1, Google Play feature graphic, README, social preview, website" },
+    { "file": "android/{lang}/sent.png", "state": "sent", "platform": "Android phone, emulator (wm size 1440x3120, wm density 560)", "size": [1440, 3120], "group": "all", "self": "phone", "for": "Google Play phone 6" },
+    { "file": "android/{lang}/folders.png", "state": "folders", "platform": "Android phone, emulator (wm size 1440x3120, wm density 560)", "size": [1440, 3120], "group": "all", "self": "phone", "for": "Google Play phone 5" },
+    { "file": "android/{lang}/search.png", "state": "search", "platform": "Android phone, emulator (wm size 1440x3120, wm density 560)", "size": [1440, 3120], "group": "all", "self": "phone", "for": "Google Play phone 4" },
+    { "file": "android/{lang}/add.png", "state": "add", "platform": "Android phone, emulator (wm size 1440x3120, wm density 560)", "size": [1440, 3120], "group": "all", "self": "phone", "for": "Google Play phone 7" },
+    { "file": "android/{lang}/devices.png", "state": "devices", "platform": "Android phone, emulator (wm size 1440x3120, wm density 560)", "size": [1440, 3120], "group": "all", "self": "phone", "for": "Google Play phone 8" },
+
+    { "file": "android-tablet/{lang}/history.png", "state": "history", "platform": "Android tablet, emulator (2560x1600, density 320), on its side", "size": [2560, 1600], "group": "all", "self": "tablet", "for": "Google Play 7-inch and 10-inch 1" },
+    { "file": "android-tablet/{lang}/folders.png", "state": "folders", "platform": "Android tablet, emulator (2560x1600, density 320), on its side", "size": [2560, 1600], "group": "all", "self": "tablet", "for": "Google Play 7-inch and 10-inch 3" },
+    { "file": "android-tablet/{lang}/search.png", "state": "search", "platform": "Android tablet, emulator (2560x1600, density 320), on its side", "size": [2560, 1600], "group": "all", "self": "tablet", "for": "Google Play 7-inch and 10-inch 2" },
+    { "file": "android-tablet/{lang}/add.png", "state": "add", "platform": "Android tablet, emulator (2560x1600, density 320), on its side", "size": [2560, 1600], "group": "all", "self": "tablet", "for": "Google Play 7-inch and 10-inch 4" },
+
+    { "file": "windows/{lang}/history.png", "state": "history", "platform": "Windows 11, the whole screen at 300 % (200 % where that cannot be had)", "size": [3840, 2160], "group": "all", "self": "work", "for": "Microsoft Store 1, website" },
+    { "file": "windows/{lang}/bar.png", "state": "bar", "platform": "Windows 11, the whole screen at 300 % (200 % where that cannot be had)", "size": [3840, 2160], "group": "all", "self": "work", "for": "Google Play phone 2, Microsoft Store 3, README, social preview, website" },
+    { "file": "windows/{lang}/folders.png", "state": "folders", "platform": "Windows 11, the whole screen at 300 % (200 % where that cannot be had)", "size": [3840, 2160], "group": "all", "self": "work", "for": "Microsoft Store 6" },
+    { "file": "windows/{lang}/search.png", "state": "search", "platform": "Windows 11, the whole screen at 300 % (200 % where that cannot be had)", "size": [3840, 2160], "group": "all", "self": "work", "for": "Microsoft Store 4" },
+    { "file": "windows/{lang}/queue.png", "state": "queue", "platform": "Windows 11, the whole screen at 300 % (200 % where that cannot be had)", "size": [3840, 2160], "group": "all", "self": "work", "for": "Microsoft Store 5" },
+    { "file": "windows/{lang}/code.png", "state": "code", "platform": "Windows 11, the whole screen at 300 % (200 % where that cannot be had)", "size": [3840, 2160], "group": "all", "self": "work", "for": "Google Play phone 3, Microsoft Store 2" },
+    { "file": "windows/{lang}/add.png", "state": "add", "platform": "Windows 11, the whole screen at 200 %", "size": [3840, 2160], "group": "all", "self": "work", "for": "Microsoft Store 7" },
+    { "file": "windows/{lang}/devices.png", "state": "devices", "platform": "Windows 11, the whole screen at 200 %", "size": [3840, 2160], "group": "all", "self": "work", "for": "Microsoft Store 8" }
+  ],
+
+  "texts": {
+    "ko": {
+      "apple": { "mac": "MacBook Air", "work": "회사 iMac", "phone": "iPhone", "tablet": "iPad" },
+      "all": { "mac": "MacBook Air", "work": "회사 PC", "phone": "내 폰", "tablet": "iPad", "androidTablet": "태블릿" },
+      "apps": { "notes": "메모", "mail": "Mail", "terminal": "터미널" },
+      "folders": { "accounts": "계좌", "colors": "색상", "contacts": "연락처", "receipts": "영수증" },
+      "items": {
+        "meet": "금요일 2시, 양평역 1번 출구",
+        "rooms": "솔내연수원 객실 안내",
+        "row": "신하루\t010-0415-2960\tharu@example.com\t12가 3456",
+        "shopping": "삼겹살, 쌈채소, 종이컵, 생수 12병",
+        "owner": "솔내연수원 사장님\n010-0732-1180",
+        "plan": "워크숍 일정표",
+        "quote": "45인승 버스 1대, 왕복으로 부탁드려요.",
+        "driver": "버스 기사님 010-0288-7714",
+        "receipt": "장보기 120,700원 (영수증 제출)",
+        "thanks": "확인했습니다. 감사합니다.",
+        "account": "회비 통장\n100-20-304050 신하루"
+      },
+      "keywords": ["계좌", "회비"],
+      "search": "어제 전화번호",
+      "sent": "부장님 또 시작이네 ㅋㅋ",
+      "code": "739204"
+    },
+    "en": {
+      "apple": { "mac": "MacBook Air", "work": "Work iMac", "phone": "iPhone", "tablet": "iPad" },
+      "all": { "mac": "MacBook Air", "work": "Office PC", "phone": "My phone", "tablet": "iPad", "androidTablet": "Tablet" },
+      "apps": { "notes": "Notes", "mail": "Mail", "terminal": "Terminal" },
+      "folders": { "accounts": "Accounts", "colors": "Colors", "contacts": "Contacts", "receipts": "Receipts" },
+      "items": {
+        "meet": "Friday 2 PM, north gate, Exit 1",
+        "rooms": "Larkenholt Lodge: Rooms",
+        "row": "Robin Ashby\t(415) 555-0132\trobin@example.com\t8ABC214",
+        "shopping": "Burgers, buns, paper cups, 12 bottles of water",
+        "owner": "Larkenholt front desk\n(415) 555-0186",
+        "plan": "Offsite schedule",
+        "quote": "One bus for 45 people, there and back. Could you send a quote?",
+        "driver": "Bus driver (415) 555-0147",
+        "receipt": "Groceries $120.70 (receipt for expenses)",
+        "thanks": "Got it, thank you!",
+        "account": "Team dues\nGB82 WEST 1234 5698 7654 32"
+      },
+      "keywords": ["account", "dues"],
+      "search": "yesterday phone",
+      "sent": "boss is rambling again lol",
+      "code": "739204"
+    },
+    "ja": {
+      "apple": { "mac": "MacBook Air", "work": "会社のiMac", "phone": "iPhone", "tablet": "iPad" },
+      "all": { "mac": "MacBook Air", "work": "会社のPC", "phone": "スマホ", "tablet": "iPad", "androidTablet": "タブレット" },
+      "apps": { "notes": "メモ", "mail": "メール", "terminal": "ターミナル" },
+      "folders": { "accounts": "口座", "colors": "カラー", "contacts": "連絡先", "receipts": "領収書" },
+      "items": {
+        "meet": "金曜14時、北口の改札前に集合",
+        "rooms": "山荘のお部屋案内",
+        "row": "森下 葵\t090-0415-2960\taoi@example.com\t品川 300 あ 12-34",
+        "shopping": "焼き肉用のお肉、サンチュ、紙コップ、水12本",
+        "owner": "山荘の管理人さん\n090-0732-1180",
+        "plan": "合宿のスケジュール",
+        "quote": "45人乗りのバス1台、往復でお願いします。",
+        "driver": "バスの運転手さん 090-0288-7714",
+        "receipt": "買い出し 12,070円（領収書あり）",
+        "thanks": "確認しました。ありがとうございます。",
+        "account": "会費の振込先\n普通 0012345 モリシタ アオイ"
+      },
+      "keywords": ["口座", "会費"],
+      "search": "昨日 電話番号",
+      "sent": "部長、また始まった笑",
+      "code": "739204"
+    },
+    "zh-Hans": {
+      "apple": { "mac": "MacBook Air", "work": "公司的 iMac", "phone": "iPhone", "tablet": "iPad" },
+      "all": { "mac": "MacBook Air", "work": "公司电脑", "phone": "我的手机", "tablet": "iPad", "androidTablet": "平板" },
+      "apps": { "notes": "备忘录", "mail": "邮件", "terminal": "终端" },
+      "folders": { "accounts": "账户", "colors": "颜色", "contacts": "联系人", "receipts": "票据" },
+      "items": {
+        "meet": "周五下午两点，地铁站1号口集合",
+        "rooms": "山庄房型介绍",
+        "row": "沈小禾\t021-0415-2960\txiaohe@example.com\t沪A·12345",
+        "shopping": "烤肉、生菜、纸杯、矿泉水12瓶",
+        "owner": "山庄老板\n021-0732-1180",
+        "plan": "团建行程表",
+        "quote": "45座大巴一辆，往返，麻烦报个价。",
+        "driver": "大巴公司 021-0288-7714",
+        "receipt": "采购 1,207 元（发票待报销）",
+        "thanks": "收到，谢谢！",
+        "account": "团建费账户\n0012 3456 789 沈小禾"
+      },
+      "keywords": ["账户", "团建"],
+      "search": "昨天 电话",
+      "sent": "老板又开始了哈哈哈",
+      "code": "739204"
+    },
+    "zh-Hant": {
+      "apple": { "mac": "MacBook Air", "work": "公司的 iMac", "phone": "iPhone", "tablet": "iPad" },
+      "all": { "mac": "MacBook Air", "work": "公司電腦", "phone": "我的手機", "tablet": "iPad", "androidTablet": "平板" },
+      "apps": { "notes": "備忘錄", "mail": "郵件", "terminal": "終端機" },
+      "folders": { "accounts": "帳戶", "colors": "顏色", "contacts": "聯絡人", "receipts": "收據" },
+      "items": {
+        "meet": "週五下午兩點，車站1號出口集合",
+        "rooms": "山莊房型介紹",
+        "row": "沈小禾\t02-0415-2960\txiaohe@example.com\tABC-1234",
+        "shopping": "烤肉片、生菜、紙杯、礦泉水12瓶",
+        "owner": "山莊老闆\n02-0732-1180",
+        "plan": "員工旅遊行程表",
+        "quote": "45人座遊覽車一台，來回，麻煩報價。",
+        "driver": "遊覽車公司 02-0288-7714",
+        "receipt": "採買 1,207 元（收據要報帳）",
+        "thanks": "收到，謝謝！",
+        "account": "團費帳戶\n0012-3456-789 沈小禾"
+      },
+      "keywords": ["帳戶", "團費"],
+      "search": "昨天 電話",
+      "sent": "老闆又開始了哈哈",
+      "code": "739204"
+    },
+    "es": {
+      "apple": { "mac": "MacBook Air", "work": "iMac del trabajo", "phone": "iPhone", "tablet": "iPad" },
+      "all": { "mac": "MacBook Air", "work": "PC del trabajo", "phone": "Mi teléfono", "tablet": "iPad", "androidTablet": "Tablet" },
+      "apps": { "notes": "Notas", "mail": "Mail", "terminal": "Terminal" },
+      "folders": { "accounts": "Cuentas", "colors": "Colores", "contacts": "Contactos", "receipts": "Recibos" },
+      "items": {
+        "meet": "Viernes a las 14:00, salida 1 de la estación",
+        "rooms": "La cabaña: habitaciones",
+        "row": "Lucía Robles\t+34 785 041 296\tlucia@example.com\t1234 BCD",
+        "shopping": "Carne para asar, lechuga, vasos de papel, 12 botellas de agua",
+        "owner": "Dueña de la cabaña\n+34 785 073 118",
+        "plan": "Programa de la escapada",
+        "quote": "Un autobús de 45 plazas, ida y vuelta. ¿Nos pasan presupuesto?",
+        "driver": "Conductor del autobús +34 785 028 771",
+        "receipt": "Compra 120,70 € (recibo para gastos)",
+        "thanks": "Recibido, ¡gracias!",
+        "account": "Cuenta del grupo\nES91 2100 0418 4502 0005 1332"
+      },
+      "keywords": ["cuenta", "grupo"],
+      "search": "ayer teléfono",
+      "sent": "el jefe ya está otra vez jaja",
+      "code": "739204"
+    },
+    "de": {
+      "apple": { "mac": "MacBook Air", "work": "iMac im Büro", "phone": "iPhone", "tablet": "iPad" },
+      "all": { "mac": "MacBook Air", "work": "Büro-PC", "phone": "Mein Handy", "tablet": "iPad", "androidTablet": "Tablet" },
+      "apps": { "notes": "Notizen", "mail": "Mail", "terminal": "Terminal" },
+      "folders": { "accounts": "Konten", "colors": "Farben", "contacts": "Kontakte", "receipts": "Belege" },
+      "items": {
+        "meet": "Freitag 14 Uhr, Nordausgang am Bahnhof",
+        "rooms": "Die Hütte: Zimmer und Betten",
+        "row": "Jonas Feld\t+49 30 23125 296\tjonas@example.com\tB-AB 1234",
+        "shopping": "Grillfleisch, Salat, Pappbecher, 12 Flaschen Wasser",
+        "owner": "Hüttenwirtin\n+49 30 23125 118",
+        "plan": "Ablauf Teamausflug",
+        "quote": "Ein Bus für 45 Personen, hin und zurück. Was kostet das?",
+        "driver": "Busfahrer +49 176 04069014",
+        "receipt": "Einkauf 120,70 € (Beleg für die Abrechnung)",
+        "thanks": "Passt, danke!",
+        "account": "Teamkasse\nDE89 3704 0044 0532 0130 00"
+      },
+      "keywords": ["Konto", "Teamkasse"],
+      "search": "Telefonnummer gestern",
+      "sent": "der Chef redet schon wieder haha",
+      "code": "739204"
+    }
+  }
+}

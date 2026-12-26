@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -15,18 +18,35 @@ internal sealed record PendingFolder(string Name, long Ts, long At);
 /// <summary>And for keywords (PROTOCOL.md §15.2).</summary>
 internal sealed record PendingKeywords(string[] Words, long Ts, long At);
 
-/// <summary>A group this device merged out of (PROTOCOL.md §5.3). Its key stays in the secret store for a while, so that
-/// members that were away can still be handed the new group.</summary>
-/// <param name="Members">Everyone who knows the key. Once one of them is removed, the key must not open anything.</param>
-/// <param name="Waiting">Members not seen in the new group yet.</param>
-internal sealed record PreviousGroup(string Id, long MergedAt, List<string> Members, List<string> Waiting)
+/// <summary>A deletion that is remembered (PROTOCOL.md §6.3).</summary>
+/// <param name="Back">The item was taken back: clipboards that hold it are cleared as well (§16.8).</param>
+/// <param name="Clear">Recorded by applying a clear marker (§12.2). <c>inv</c> leaves these out for <c>clear1</c> peers: they apply the marker, which keeps the clips pinned
+/// there.</param>
+internal sealed record Tombstone(string Id, long Ts, bool Back = false, bool Clear = false);
+
+/// <summary>A key that this device used before: of its group until a member was removed (PROTOCOL.md §16.2), or of a group it merged out of (§5.3). What a session needs of it is
+/// in the secret store under its tag, so that members that were away can still be handed the current group.</summary>
+/// <param name="Group">The group it is of.</param>
+/// <param name="Since">When another key took its place.</param>
+/// <param name="Waiting">The other members at that moment that have not been seen with a newer key. Nobody comes back into it, whatever a record says.</param>
+/// <param name="Gone">Who was removed with it or since then, and has not come back with a newer one.</param>
+/// <param name="Members">Of a group that was left: everybody who knows the key.</param>
+internal sealed record OldKey(string Tag, string Group, long Since, List<string> Waiting, List<string> Gone, List<string>? Members = null)
 {
-    public const long LifetimeMs = 30L * 86_400_000;
-    public const int Limit = 8;
+    public const int Limit = 16;
+
+    /// <summary>Whoever was removed knows the key and can say that it is one of those who wait, so they have to show who they are.</summary>
+    [JsonIgnore]
+    public bool NeedsProof => Members is null || Gone.Count > 0;
+
+    public bool IsOver(long now) => Waiting.Count == 0 || now - Since > (NeedsProof ? Wire.KeptMs : 30 * Wire.DayMs);
 }
 
-/// <summary>Persistent node state: <c>state.json</c>, <c>history.json</c> and <c>blobs/</c>. Owned by the node queue;
-/// file writes happen on a background queue.</summary>
+/// <summary>What there was in place of <see cref="OldKey"/> before 1.9.</summary>
+internal sealed record PreviousGroup(string Id, long MergedAt, List<string> Members, List<string> Waiting);
+
+/// <summary>What the node keeps on the disk: <c>state.json</c>, the history and the deletions in pieces (<see cref="Pieces{T}"/>), and <c>blobs/</c> with pictures, long texts and the
+/// HTML and RTF of texts, which are not held in memory. Owned by the node queue; the files are written on a background queue.</summary>
 internal sealed class NodeStore : IDisposable
 {
     internal sealed class PersistedState
@@ -38,10 +58,6 @@ internal sealed class NodeStore : IDisposable
         public List<MemberRecord> Members { get; set; } = [];
         public Dictionary<string, List<Endpoint>> Endpoints { get; set; } = new();
         public Dictionary<string, long> LastSeen { get; set; } = new();
-        public Dictionary<string, long> Tombstones { get; set; } = new();
-        /// <summary>Tombstones recorded by applying a clear marker (PROTOCOL.md §12.2), dropped with the tombstone. <c>inv</c>
-        /// leaves them out for <c>clear1</c> peers: they apply the marker, which keeps the clips pinned there.</summary>
-        public HashSet<string> ClearTombstones { get; set; } = new();
         public long ClipboardOrder { get; set; }
         public Dictionary<string, SyncPolicy> Policies { get; set; } = new();
         public ClearMarker? Clear { get; set; }
@@ -50,12 +66,27 @@ internal sealed class NodeStore : IDisposable
         public Dictionary<string, PendingKeywords> PendingKeywords { get; set; } = new();
         /// <summary>What the devices of the group get, by device (PROTOCOL.md §14.5).</summary>
         public Dictionary<string, RuleItem> Rules { get; set; } = new();
+        /// <summary>Rules of folders that fill themselves, deleted ones as well, by id (PROTOCOL.md §16.4).</summary>
+        public Dictionary<string, FolderRule> FolderRules { get; set; } = new();
         /// <summary>When this device installed a rotated group key (PROTOCOL.md §12.8); 0: not in this group.</summary>
         public long RekeyedAt { get; set; }
         /// <summary>Per member: when its latest session started (or it joined).</summary>
         public Dictionary<string, long> SessionAt { get; set; } = new();
-        /// <summary>Groups this device merged out of whose members have not all followed yet, oldest first (PROTOCOL.md §5.3).</summary>
-        public List<PreviousGroup> Previous { get; set; } = [];
+        /// <summary>Keys that members which were away may still use, oldest first (PROTOCOL.md §5.3, §16.2).</summary>
+        public List<OldKey> OldKeys { get; set; } = [];
+        /// <summary>Members that this very device was paired with, by id, with the identity each had then, empty for none (PROTOCOL.md §16.2).</summary>
+        public Dictionary<string, string> PairedHere { get; set; } = new();
+        /// <summary>Members that have shown their identity here on a session with the current key. No record brings another one (§16.2).</summary>
+        public HashSet<string> Shown { get; set; } = [];
+        /// <summary>Members whose identity took the place of another one, and since when. Until it counts, it is no reason to give one the key.</summary>
+        public Dictionary<string, long> Doubted { get; set; } = new();
+        /// <summary>The tag of the key that was changed last. When the group still has it at the start, Nearclip was ended before the new one was stored.</summary>
+        public string? ReplacedTag { get; set; }
+
+        // Versions before 1.9 had these. They are read once.
+        public List<PreviousGroup>? Previous { get; set; }
+        public Dictionary<string, long>? Tombstones { get; set; }
+        public HashSet<string>? ClearTombstones { get; set; }
     }
 
     internal sealed class PersistedClip
@@ -97,7 +128,16 @@ internal sealed class NodeStore : IDisposable
         PropertyNameCaseInsensitive = true,
     };
 
-    const int InlineTextLimit = 256 * 1024;
+    /// <summary>For the pieces, which are many: without what says nothing, and with letters as they are.</summary>
+    static readonly JsonSerializerOptions PieceOptions = new(JsonOptions)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>A longer text has a file of its own, in UTF-8 bytes.</summary>
+    const int InlineTextLimit = 32 * 1024;
+    const string OldHistory = "history.json";
+    static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(300), RetryDelay = TimeSpan.FromSeconds(5);
 
     readonly LocalVault _vault;
     readonly object _cacheLock = new();
@@ -106,8 +146,13 @@ internal sealed class NodeStore : IDisposable
     readonly string _blobs;
     readonly SerialQueue _owner;
     readonly SerialQueue _io = new("nearclip-store-io");
+    readonly Pieces<StoredClip> _clips;
+    readonly Pieces<Tombstone> _tombstones;
+    /// <summary>The clips, newest first.</summary>
     readonly List<StoredClip> _history = [];
-    readonly Dictionary<string, StoredClip> _byId = new();
+    /// <summary>Codes and sensitive text, which do not stay.</summary>
+    readonly HashSet<string> _expiring = [];
+    byte[] _stateOnDisk = [];
     bool _saveScheduled;
     bool _disposed;
 
@@ -116,7 +161,10 @@ internal sealed class NodeStore : IDisposable
     /// <summary>How many days text with links and images are kept, 0 for ever (PROTOCOL.md §14.1).</summary>
     public int TextDays { get; set; } = 30;
     public int ImageDays { get; set; } = 30;
-    public int MaxItems { get; set; } = 1000;
+    /// <summary>How many of each kind are kept (PROTOCOL.md §7).</summary>
+    public int MaxTexts { get; set; } = Wire.MaxHistoryTexts;
+    public int MaxImages { get; set; } = Wire.MaxHistoryImages;
+    public long MaxBytes { get; set; } = Wire.MaxHistoryBytes;
     public IReadOnlyList<StoredClip> History => _history;
     public string BlobDirectory => _blobs;
 
@@ -128,7 +176,6 @@ internal sealed class NodeStore : IDisposable
         _blobs = Path.Combine(directory, "blobs");
         _owner = owner;
         Directory.CreateDirectory(_blobs);
-        foreach (var path in Directory.EnumerateFiles(_blobs).Where(p => Path.GetExtension(p) is ".bin" or ".txt")) _vault.Protect(path);
         State = TryRead<PersistedState>("state.json") ?? new PersistedState
         {
             DeviceId = Ids.New(),
@@ -144,34 +191,40 @@ internal sealed class NodeStore : IDisposable
             var m = Wire.IsTime(stored.UpdatedAt) ? stored : stored with { UpdatedAt = 0 };
             if (!Members.TryGetValue(m.Id, out var cur) || m.UpdatedAt > cur.UpdatedAt) Members[m.Id] = m;
         }
-        var hist = TryRead<PersistedHistory>("history.json");
-        if (hist is not null)
-        {
-            foreach (var pc in hist.Clips)
-            {
-                if (pc.Clip is null) continue;
-                var clip = pc.Clip;
-                if (pc.TextFile)
-                {
-                    try { clip = clip with { Text = System.Text.Encoding.UTF8.GetString(_vault.Read(TextPath(clip.Id))) }; }
-                    catch (IOException) { continue; }
-                }
-                clip = pc.FormatFile ? ReadFormats(clip) : clip with { Html = null, Rtf = null };
-                // A pin from before pins synced (1.3, no pinTs) is the oldest possible pin change: it is advertised, and a
-                // later pin or unpin on another device still wins (PROTOCOL.md §12.4). So is one with a time that does not count.
-                // Saved with the next snapshot.
-                var pinTs = Wire.IsTime(pc.PinTs) ? pc.PinTs : pc.Pinned && clip.IsPinnable ? 1 : 0;
-                var sc = new StoredClip(clip, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly, pc.LocalOrder, pc.Delivered,
-                    pinTs, pc.Refused, pc.ImageText, pc.Folder ?? "", pc.FolderTs, pc.Title, pc.RestoredAt, pc.Renewed, pc.KeywordsTs, pc.LinkPicture)
-                    { Keywords = pc.Keywords ?? [] };
-                if (_byId.TryAdd(sc.Id, sc)) _history.Add(sc);
-            }
-            _history.Sort((a, b) => b.OrderingTs.CompareTo(a.OrderingTs));
-            // Files without an item: Nearclip was ended while it restored a backup, or before it saved what had just arrived.
+        // One of a later version that names nothing this one knows.
+        foreach (var id in State.FolderRules.Where(r => r.Value is null).Select(r => r.Key).ToList()) State.FolderRules.Remove(id);
+        _tombstones = new(Path.Combine(directory, "tombstones"), _vault, 512, t => t.Id, _ => 80, Read<Tombstone>, things => JsonSerializer.SerializeToUtf8Bytes(things, PieceOptions));
+        _clips = new(Path.Combine(directory, "history"), _vault, 64, c => c.Id, SizeOf, bytes => Read<PersistedClip>(bytes).Select(FromDisk).OfType<StoredClip>(),
+            things => JsonSerializer.SerializeToUtf8Bytes(things.Select(ToDisk), PieceOptions));
+        // All of them, whatever the first ones say.
+        var whole = _tombstones.Load() & _clips.Load();
+        TakeOldFiles();
+        // Deleted, but Nearclip was ended before it was out of its piece.
+        foreach (var id in _clips.All.Select(c => c.Id).Where(_tombstones.Has).ToList()) _clips.Remove(id);
+        // Of those with the same time the one that came last is the newest.
+        _history.AddRange(_clips.All.Reverse().OrderByDescending(c => c.OrderingTs));
+        foreach (var clip in _history) Count(clip, 1);
+        // Files without an item: Nearclip was ended while it restored a backup, or before it saved what had just arrived.
+        if (whole)
             foreach (var path in Directory.EnumerateFiles(_blobs).ToList())
-                if (Path.GetExtension(path) is ".bin" or ".txt" or ".fmt" && !_byId.ContainsKey(Path.GetFileNameWithoutExtension(path))) TryDelete(path);
-        }
+                if (Path.GetExtension(path) is ".bin" or ".txt" or ".fmt" && !_clips.Has(Path.GetFileNameWithoutExtension(path))) TryDelete(path);
     }
+
+    /// <summary>The history and the deletions as versions before 1.9 kept them, each in one file. What is in the pieces already stays as it is there. The old files go once everything is
+    /// in its new place (<see cref="Write"/>).</summary>
+    void TakeOldFiles()
+    {
+        foreach (var (id, ts) in State.Tombstones ?? [])
+            if (!_tombstones.Has(id)) _tombstones.Put(new(id, ts, Clear: State.ClearTombstones?.Contains(id) == true));
+        (State.Tombstones, State.ClearTombstones) = (null, null);
+        if (TryRead<PersistedHistory>(OldHistory) is not { } old) return;
+        foreach (var path in Directory.EnumerateFiles(_blobs).Where(p => Path.GetExtension(p) is ".bin" or ".txt")) _vault.Protect(path);
+        // The newest one came first in it.
+        foreach (var clip in Enumerable.Reverse(old.Clips).Select(FromDisk).OfType<StoredClip>())
+            if (!_clips.Has(clip.Id)) _clips.Put(clip);
+    }
+
+    static T[] Read<T>(byte[] piece) => JsonSerializer.Deserialize<T[]>(piece, PieceOptions) ?? [];
 
     T? TryRead<T>(string name) where T : class
     {
@@ -182,7 +235,44 @@ internal sealed class NodeStore : IDisposable
             return JsonSerializer.Deserialize<T>(_vault.Read(path), JsonOptions);
         }
         // A file that cannot be opened now is no reason to start anew: the next snapshot would replace the group and the history.
-        catch (Exception e) when (e is not (IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)) { return null; }
+        catch (Exception e) when (e is not (IOException or UnauthorizedAccessException or CryptographicException)) { return null; }
+    }
+
+    // ---------------------------------------------------------------- items on the disk
+
+    static int SizeOf(StoredClip clip) => 400 + Math.Min(clip.Clip.Text?.Length ?? 0, InlineTextLimit);
+
+    static bool HasTextFile(Clip clip) => clip.Text is { } t && t.Length > InlineTextLimit / 4 && Encoding.UTF8.GetByteCount(t) > InlineTextLimit;
+
+    StoredClip? FromDisk(PersistedClip pc)
+    {
+        if (pc.Clip is not { } clip) return null;
+        if (pc.TextFile)
+        {
+            try { clip = clip with { Text = Encoding.UTF8.GetString(_vault.Read(TextPath(clip.Id))) }; }
+            catch (Exception e) when (e is IOException or CryptographicException) { return null; }
+        }
+        // A pin from before pins synced (1.3, no pinTs) is the oldest possible pin change: it is advertised, and a
+        // later pin or unpin on another device still wins (PROTOCOL.md §12.4). So is one with a time that does not count.
+        // Saved with the next change.
+        var pinTs = Wire.IsTime(pc.PinTs) ? pc.PinTs : pc.Pinned && clip.IsPinnable ? 1 : 0;
+        return new StoredClip(clip with { Html = null, Rtf = null }, pc.GroupId, pc.Pinned, pc.ReceivedAt, pc.SrcName, pc.SrcPlatform, pc.LocalOnly, pc.LocalOrder, pc.Delivered,
+            pinTs, pc.Refused, pc.ImageText, pc.Folder ?? "", pc.FolderTs, pc.Title, pc.RestoredAt, pc.Renewed, pc.KeywordsTs, pc.LinkPicture, pc.FormatFile) { Keywords = pc.Keywords ?? [] };
+    }
+
+    /// <summary>On the background queue. A long text gets its file first.</summary>
+    PersistedClip ToDisk(StoredClip c)
+    {
+        var textFile = HasTextFile(c.Clip);
+        if (textFile && !File.Exists(TextPath(c.Id))) _vault.Write(TextPath(c.Id), Encoding.UTF8.GetBytes(c.Clip.Text!), lasting: true);
+        return new PersistedClip
+        {
+            Clip = textFile ? c.Clip with { Text = null } : c.Clip, GroupId = c.GroupId, Pinned = c.Pinned, ReceivedAt = c.ReceivedAt, SrcName = c.SrcName,
+            SrcPlatform = c.SrcPlatform, LocalOnly = c.LocalOnly, TextFile = textFile,
+            LocalOrder = c.LocalOrder, Delivered = c.Delivered, PinTs = c.PinTs, Refused = c.Refused, FormatFile = c.HasFormats,
+            ImageText = c.ImageText, Folder = c.Folder.Length > 0 ? c.Folder : null, FolderTs = c.FolderTs, Title = c.Title, RestoredAt = c.RestoredAt,
+            Renewed = c.Renewed, Keywords = c.Keywords.Length > 0 ? c.Keywords : null, KeywordsTs = c.KeywordsTs, LinkPicture = c.LinkPicture,
+        };
     }
 
     string RawBlobPath(string id) => Path.Combine(_blobs, id + ".bin");
@@ -196,74 +286,111 @@ internal sealed class NodeStore : IDisposable
     string TextPath(string id) => Path.Combine(_blobs, id + ".txt");
     string FormatPath(string id) => Path.Combine(_blobs, id + ".fmt");
 
-    /// <summary>Formats are written once, next to the clip, so that history.json stays small (PROTOCOL.md §12.5).</summary>
-    Clip WriteFormats(Clip clip)
+    /// <summary>Formats are written once, next to the clip (PROTOCOL.md §12.5). False: they are lost, and the text stays.</summary>
+    bool WriteFormats(Clip clip)
     {
-        if (!clip.HasFormats) return clip;
         try
         {
             _vault.Write(FormatPath(clip.Id), JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, string?> { ["html"] = clip.Html, ["rtf"] = clip.Rtf }));
-            return clip;
+            return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return clip with { Html = null, Rtf = null };
-        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    Clip ReadFormats(Clip clip)
+    /// <summary>The clip with its HTML and RTF, for sending or copying it. For any thread.</summary>
+    public Clip WithFormats(StoredClip sc)
     {
+        if (!sc.HasFormats) return sc.Clip;
         try
         {
-            using var doc = JsonDocument.Parse(_vault.Read(FormatPath(clip.Id)));
-            return clip with { Html = WireJson.ValidHtml(WireJson.Str(doc.RootElement, "html")), Rtf = WireJson.ValidRtf(WireJson.Str(doc.RootElement, "rtf")) };
+            using var doc = JsonDocument.Parse(_vault.Read(FormatPath(sc.Id)));
+            return sc.Clip with { Html = WireJson.ValidHtml(WireJson.Str(doc.RootElement, "html")), Rtf = WireJson.ValidRtf(WireJson.Str(doc.RootElement, "rtf")) };
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return clip with { Html = null, Rtf = null };
-        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or JsonException) { return sc.Clip; }
     }
 
     public byte[]? ReadBlob(string id)
     {
         try { return _vault.Read(RawBlobPath(id)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { return null; }
     }
 
-    public bool Has(string id) => _byId.ContainsKey(id);
-    public StoredClip? Get(string id) => _byId.GetValueOrDefault(id);
+    // ---------------------------------------------------------------- the history
+
+    public bool Has(string id) => _clips.Has(id);
+    public StoredClip? Get(string id) => _clips.Get(id);
     public bool HasBlob(string id) => File.Exists(RawBlobPath(id));
+
+    /// <summary>The first place in the history of something with this ordering time or an older one.</summary>
+    int PlaceOf(long order)
+    {
+        var (from, to) = (0, _history.Count);
+        while (from < to)
+        {
+            var middle = (from + to) / 2;
+            if (_history[middle].OrderingTs > order) from = middle + 1;
+            else to = middle;
+        }
+        return from;
+    }
+
+    int IndexOf(StoredClip clip)
+    {
+        var i = PlaceOf(clip.OrderingTs);
+        while (_history[i].Id != clip.Id) i++;
+        return i;
+    }
 
     public void Add(StoredClip clip, byte[]? blob)
     {
-        if (_byId.ContainsKey(clip.Id)) return;
+        if (Has(clip.Id)) return;
         if (blob is not null) _vault.Write(RawBlobPath(clip.Id), blob);
-        if (clip.Clip.HasFormats) clip = clip with { Clip = WriteFormats(clip.Clip) };
-        var idx = _history.FindIndex(c => c.OrderingTs <= clip.OrderingTs);
-        if (idx < 0) idx = _history.Count;
-        _history.Insert(idx, clip);
-        _byId[clip.Id] = clip;
+        if (clip.Clip.HasFormats) clip = clip with { HasFormats = WriteFormats(clip.Clip), Clip = clip.Clip with { Html = null, Rtf = null } };
+        _clips.Put(clip);
+        _history.Insert(PlaceOf(clip.OrderingTs), clip);
+        Count(clip, 1);
         SaveSoon();
     }
 
-    public bool Remove(string id)
+    public bool Remove(string id) => Remove([id]).Count > 0;
+
+    /// <summary>Takes clips out of the history, with their files. Returns those that were there.</summary>
+    public List<string> Remove(IEnumerable<string> ids)
     {
-        if (!_byId.Remove(id)) return false;
-        _history.RemoveAll(c => c.Id == id);
-        TryDelete(RawBlobPath(id));
-        lock (_cacheLock) TryDelete(Path.Combine(_cache, id + ".bin"));
-        TryDelete(TextPath(id));
-        TryDelete(FormatPath(id));
+        var clips = ids.Distinct().Select(Get).OfType<StoredClip>().ToList();
+        if (clips.Count == 0) return [];
+        if (clips is [var only]) _history.RemoveAt(IndexOf(only));
+        else
+        {
+            var gone = clips.Select(c => c.Id).ToHashSet();
+            _history.RemoveAll(c => gone.Contains(c.Id));
+        }
+        foreach (var clip in clips)
+        {
+            _clips.Remove(clip.Id);
+            Count(clip, -1);
+            if (clip.Clip.IsImage || clip.HasLinkPicture)
+            {
+                TryDelete(RawBlobPath(clip.Id));
+                lock (_cacheLock) TryDelete(Path.Combine(_cache, clip.Id + ".bin"));
+            }
+            if (HasTextFile(clip.Clip)) TryDelete(TextPath(clip.Id));
+            if (clip.HasFormats) TryDelete(FormatPath(clip.Id));
+        }
         SaveSoon();
-        return true;
+        return clips.Select(c => c.Id).ToList();
     }
 
     public StoredClip? Replace(StoredClip updated)
     {
-        if (!_byId.ContainsKey(updated.Id)) return null;
-        var i = _history.FindIndex(c => c.Id == updated.Id);
-        if (i >= 0) _history[i] = updated;
-        _byId[updated.Id] = updated;
+        if (Get(updated.Id) is not { } old) return null;
+        _history[IndexOf(old)] = updated;
+        _clips.Put(updated);
+        if ((old.Pinned, old.RestoredAt is null) != (updated.Pinned, updated.RestoredAt is null))
+        {
+            Count(old, -1);
+            Count(updated, 1);
+        }
         SaveSoon();
         return updated;
     }
@@ -274,108 +401,173 @@ internal sealed class NodeStore : IDisposable
     {
         try { _vault.Write(RawBlobPath(link.Id), jpeg); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-        return Replace(link with { LinkPicture = Hex.Encode(System.Security.Cryptography.SHA256.HashData(jpeg)) });
+        return Replace(link with { LinkPicture = Hex.Encode(SHA256.HashData(jpeg)) });
     }
+
+    // ---------------------------------------------------------------- limits (PROTOCOL.md §7, §14.1)
+
+    /// <summary>How much there is of what the limits are about. Pinned clips are not.</summary>
+    sealed class Amount
+    {
+        public int Texts, Images;
+        public long Bytes;
+    }
+
+    /// <summary>Restored clips count by themselves: they would push newer ones out, or go again at once (PROTOCOL.md §14.7).</summary>
+    readonly Amount _usual = new(), _restored = new();
+
+    Amount AmountOf(StoredClip clip) => clip.RestoredAt is null ? _usual : _restored;
+
+    /// <summary>A text that is too large to sync does not push out everything else.</summary>
+    static long BytesOf(StoredClip clip) => Math.Min(Encoding.UTF8.GetByteCount(clip.Clip.Text ?? ""), Wire.MaxText);
+
+    void Count(StoredClip clip, int by)
+    {
+        if (by < 0) _expiring.Remove(clip.Id);
+        else if (clip.ExpiresAt is not null) _expiring.Add(clip.Id);
+        if (clip.Pinned) return;
+        var amount = AmountOf(clip);
+        if (clip.Clip.IsImage) amount.Images += by;
+        else (amount.Texts, amount.Bytes) = (amount.Texts + by, amount.Bytes + by * BytesOf(clip));
+    }
+
+    /// <summary>Codes and sensitive text whose time is over.</summary>
+    public List<string> Expired(long now) => _expiring.Where(id => Get(id)!.IsExpired(now)).ToList();
 
     /// <summary>Unpinned clips from before this moment are over their retention.</summary>
     public long KeptFrom(bool image, long now) => (image ? ImageDays : TextDays) is var days and > 0 ? now - days * Wire.DayMs : long.MinValue;
 
-    /// <summary>Applies retention and the item cap to unpinned clips and expires tombstones.
-    /// Returns the removed ids (local only: no tombstones).</summary>
+    /// <summary>Applies retention to unpinned clips and to deletions, and the limits. Returns the clips that went, on this device only: they leave no tombstones.</summary>
     public List<string> Prune(long now)
     {
-        var drop = new HashSet<string>();
         var (text, image) = (KeptFrom(image: false, now), KeptFrom(image: true, now));
-        foreach (var c in _history) if (!c.Pinned && c.AgesFrom < (c.Clip.IsImage ? image : text)) drop.Add(c.Id);
-        // Restored clips do not count: they would push newer ones out, or go again at once (PROTOCOL.md §14.7).
-        var unpinned = _history.Where(c => !c.Pinned && c.RestoredAt is null && !drop.Contains(c.Id)).ToList();
-        if (MaxItems > 0 && unpinned.Count > MaxItems)
-            foreach (var c in unpinned.Skip(MaxItems)) drop.Add(c.Id);
-        foreach (var id in drop) Remove(id);
-        var expired = ExpireTombstones(now);
-        // Clear tombstones go with their tombstones (PROTOCOL.md §12.2).
-        var unmarked = State.ClearTombstones.RemoveWhere(id => !State.Tombstones.ContainsKey(id));
-        if (expired || unmarked > 0) SaveSoon();
-        return drop.ToList();
+        var old = Remove(_history.Where(c => !c.Pinned && c.AgesFrom < (c.Clip.IsImage ? image : text)).Select(c => c.Id).ToList());
+        ExpireTombstones(now);
+        return [.. old, .. Trim()];
     }
 
-    /// <summary>Deletions are remembered for 30 days (PROTOCOL.md §6.3), and of very many only the newest: every device lists all it has in
-    /// each inventory. Returns whether any went.</summary>
-    public bool ExpireTombstones(long now)
+    /// <summary>The oldest unpinned clips go when there are too many. Costs nothing when there are not.</summary>
+    public List<string> Trim()
     {
-        var all = State.Tombstones;
-        // One from the future, as versions before 1.7 stored them, would never expire.
-        foreach (var id in all.Where(t => t.Value > now).Select(t => t.Key).ToList()) all[id] = now;
-        var gone = all.Where(t => t.Value < now - 30 * Wire.DayMs).Select(t => t.Key).ToList();
-        if (all.Count - gone.Count > Wire.MaxTombstones)
-            gone = all.OrderByDescending(t => t.Value).ThenBy(t => t.Key, StringComparer.Ordinal).Skip(Wire.MaxTombstones).Select(t => t.Key).ToList();
-        foreach (var id in gone) all.Remove(id);
-        return gone.Count > 0;
+        var over = new List<string>();
+        foreach (var amount in new[] { _usual, _restored })
+        {
+            var (texts, images, bytes) = (amount.Texts - MaxTexts, amount.Images - MaxImages, amount.Bytes - MaxBytes);
+            for (var i = _history.Count - 1; i >= 0 && (texts > 0 || images > 0 || bytes > 0); i--)
+            {
+                var clip = _history[i];
+                if (clip.Pinned || AmountOf(clip) != amount) continue;
+                if (clip.Clip.IsImage)
+                {
+                    if (images-- > 0) over.Add(clip.Id);
+                }
+                else if (texts > 0 || bytes > 0)
+                {
+                    over.Add(clip.Id);
+                    (texts, bytes) = (texts - 1, bytes - BytesOf(clip));
+                }
+            }
+        }
+        return Remove(over);
     }
 
-    public void SaveSoon()
+    /// <summary>When there is no room for more of a kind: what is older than this would push out nothing and go again at once.</summary>
+    public long FullFrom(bool image) => (image ? _usual.Images >= MaxImages : _usual.Texts >= MaxTexts || _usual.Bytes >= MaxBytes) &&
+        _history.FindLast(c => !c.Pinned && c.RestoredAt is null && c.Clip.IsImage == image) is { } oldest ? oldest.OrderingTs : long.MinValue;
+
+    // ---------------------------------------------------------------- deletions (PROTOCOL.md §6.3)
+
+    public IEnumerable<Tombstone> Tombstones => _tombstones.All;
+    public bool IsDeleted(string id) => _tombstones.Has(id);
+    public Tombstone? DeletionOf(string id) => _tombstones.Get(id);
+
+    /// <summary>Remembers a deletion. False: it is from so long ago that it does not count any more.</summary>
+    public bool Delete(Tombstone tombstone, long now)
+    {
+        if (tombstone.Ts < now - Wire.KeptMs) return false;
+        _tombstones.Put(tombstone);
+        SaveSoon();
+        return true;
+    }
+
+    /// <summary>Deletions are remembered for a year, and of very many only the newest: anybody can list millions.</summary>
+    public void ExpireTombstones(long now)
+    {
+        var all = _tombstones.All.ToList();
+        // One from the future, as versions before 1.7 stored them, would never expire.
+        foreach (var t in all.Where(t => t.Ts > now)) _tombstones.Put(t with { Ts = now });
+        LimitTombstones(all.Where(t => t.Ts < now - Wire.KeptMs));
+    }
+
+    /// <summary>Beyond the limit the oldest go.</summary>
+    public void LimitTombstones(IEnumerable<Tombstone>? expired = null)
+    {
+        var gone = expired?.ToList() ?? [];
+        if (_tombstones.Count - gone.Count > Wire.MaxTombstones)
+            gone = _tombstones.All.OrderByDescending(t => t.Ts).ThenBy(t => t.Id, StringComparer.Ordinal).Skip(Wire.MaxTombstones).ToList();
+        foreach (var t in gone) _tombstones.Remove(t.Id);
+        if (gone.Count > 0) SaveSoon();
+    }
+
+    // ---------------------------------------------------------------- writing
+
+    public void SaveSoon() => SaveIn(SaveDelay);
+
+    void SaveIn(TimeSpan delay)
     {
         if (_saveScheduled || _disposed) return;
         _saveScheduled = true;
-        _owner.After(TimeSpan.FromMilliseconds(300), () =>
+        _owner.After(delay, () =>
         {
             _saveScheduled = false;
-            WriteSnapshot(sync: false);
+            Write(sync: false);
         });
     }
 
-    public void SaveNow() => WriteSnapshot(sync: true);
+    /// <summary>Returns when everything is on the disk. False: that is not possible now, and the store goes on trying.</summary>
+    public bool SaveNow() => Write(sync: true);
 
-    void WriteSnapshot(bool sync)
+    /// <summary>Writes what has changed. An interruption loses nothing but the last changes: what was deleted does not come back, and no file goes before what was in it is in another one.</summary>
+    bool Write(bool sync)
     {
-        if (_disposed) return;
+        if (_disposed) return false;
         State.Members = Members.Values.OrderBy(m => m.AddedAt).ThenBy(m => m.Id, StringComparer.Ordinal).ToList();
-        var clips = new List<PersistedClip>(_history.Count);
-        var sideTexts = new List<(string Path, string Text)>();
-        foreach (var c in _history)
+        var state = JsonSerializer.SerializeToUtf8Bytes(State, JsonOptions);
+        List<DiskChange> changes = [.. _tombstones.TakeChanges(), .. _clips.TakeChanges()];
+        if (!state.AsSpan().SequenceEqual(_stateOnDisk))
         {
-            var clip = c.Clip;
-            var textFile = false;
-            if (clip.Text is { } t && t.Length > InlineTextLimit / 4 && System.Text.Encoding.UTF8.GetByteCount(t) > InlineTextLimit)
+            changes.Add(new(false, () => _vault.Write(Path.Combine(_directory, "state.json"), state, lasting: true), () => _stateOnDisk = []));
+            _stateOnDisk = state;
+        }
+        bool Work()
+        {
+            var failed = new List<DiskChange>();
+            foreach (var change in changes.OrderBy(c => c.Deletes))
             {
-                sideTexts.Add((TextPath(c.Id), t));
-                clip = clip with { Text = null };
-                textFile = true;
+                if (change.Deletes && failed.Count > 0)
+                {
+                    failed.Add(change);
+                    continue;
+                }
+                try { change.Do(); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failed.Add(change); }
             }
-            var formatFile = clip.HasFormats;
-            if (formatFile) clip = clip with { Html = null, Rtf = null };
-            clips.Add(new PersistedClip
+            if (failed.Count == 0)
             {
-                Clip = clip, GroupId = c.GroupId, Pinned = c.Pinned, ReceivedAt = c.ReceivedAt, SrcName = c.SrcName,
-                SrcPlatform = c.SrcPlatform, LocalOnly = c.LocalOnly, TextFile = textFile,
-                LocalOrder = c.LocalOrder, Delivered = c.Delivered, PinTs = c.PinTs, Refused = c.Refused, FormatFile = formatFile,
-                ImageText = c.ImageText, Folder = c.Folder.Length > 0 ? c.Folder : null, FolderTs = c.FolderTs, Title = c.Title, RestoredAt = c.RestoredAt,
-                Renewed = c.Renewed, Keywords = c.Keywords.Length > 0 ? c.Keywords : null, KeywordsTs = c.KeywordsTs, LinkPicture = c.LinkPicture,
+                TryDelete(Path.Combine(_directory, OldHistory));
+                return true;
+            }
+            // The disk is full, or another program has the file open.
+            _owner.Post(() =>
+            {
+                foreach (var change in failed) change.Again();
+                SaveIn(RetryDelay);
             });
+            return false;
         }
-        var stateBytes = JsonSerializer.SerializeToUtf8Bytes(State, JsonOptions);
-        var historyBytes = JsonSerializer.SerializeToUtf8Bytes(new PersistedHistory { Clips = clips }, JsonOptions);
-        var dir = _directory;
-        void Work()
-        {
-            foreach (var (path, text) in sideTexts)
-                if (!File.Exists(path)) _vault.Write(path, System.Text.Encoding.UTF8.GetBytes(text));
-            _vault.Write(Path.Combine(dir, "state.json"), stateBytes);
-            _vault.Write(Path.Combine(dir, "history.json"), historyBytes);
-        }
-        if (sync) _io.Invoke(Work); else _io.Post(Work);
-    }
-
-    static void WriteAtomic(string path, byte[] data)
-    {
-        try
-        {
-            var tmp = path + "." + Environment.ProcessId + ".tmp";
-            File.WriteAllBytes(tmp, data);
-            File.Move(tmp, path, overwrite: true);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        if (sync) return _io.Invoke(Work);
+        _io.Post(() => Work());
+        return true;
     }
 
     static void TryDelete(string path)

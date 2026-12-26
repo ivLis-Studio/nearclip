@@ -364,7 +364,7 @@ public sealed class LoopbackTests : IDisposable
         Assert.Equal("pin me", after.Clip.Text);
         // Item cap keeps pinned clips.
         for (var i = 0; i < 5; i++) a.Node.SendText("filler " + i);
-        a.Node.SetRetention(30, 30, maxItems: 2);
+        a.Node.SetRetention(30, 30, maxTexts: 2);
         Thread.Sleep(300);
         var h = a.Node.Snapshot().History;
         Assert.Contains(h, c => c.Id == t.Id);

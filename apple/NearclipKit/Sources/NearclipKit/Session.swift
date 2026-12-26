@@ -29,6 +29,8 @@ final class PeerSession: Hashable {
     let conn: FramedConnection
     weak var node: NearclipNode?
     let created = Date()
+    /// When the connection stood, which takes its time over Bluetooth. From then on the peer has to answer.
+    private var opened: Date?
     private(set) var phase: Phase
 
     var retired = false
@@ -50,8 +52,10 @@ final class PeerSession: Hashable {
         var seen = Set<String>()
         return (localGroup + otherGroup).filter { seen.insert($0.id).inserted }.map(\.name).joined(separator: ", ")
     }
-    /// Set when the peer still uses a group this device merged out of. The session then only hands over the new group.
+    /// Set when the session uses a key this device had before. It then only hands over the current one (§5.3, §16.2).
     private(set) var handover: GroupKeys?
+    /// Both sides have another key by now, and the peer's is the one that stays: it is on its way.
+    var takesKey = false
     var supportsRekey = false
     /// PROTOCOL.md §12: `clear1`, `receipt2`, `pin1`, `fileclip1`.
     var supportsClear = false
@@ -69,6 +73,13 @@ final class PeerSession: Hashable {
     /// PROTOCOL.md §15: `keyword1`, `linkpic1`.
     var supportsKeywords = false
     var supportsLinkPictures = false
+    /// PROTOCOL.md §16: `days1`, `autofolder1`.
+    var supportsDays = false
+    var supportsAutoFolders = false
+    /// Ages count up to this (§16.3).
+    var maxAge: Int64 { supportsDays ? Wire.maxAgeOfHistory : Wire.maxAge }
+    /// What this device still gets of the peer's earlier history.
+    var catchUp: HistoryCatchUp?
     /// Links whose picture the peer lacks, until there is time for them.
     var unpictured: [String] = []
     /// The peer's battery level, and the last one this device sent it (§13.3).
@@ -104,10 +115,15 @@ final class PeerSession: Hashable {
     var onPairResult: ((Result<PairAcceptMsg, NearclipError>) -> Void)?
     var pendingBlobs: [String: PendingBlob] = [:]
     var skipBlobs = Set<String>()
-    /// Stored clips this session still gets, by id (see `sendLater`).
-    var backlog: [String] = []
+    /// Clips that were requested and have not come. They and the images in `pendingBlobs` are not requested again (§16.3).
+    var requested = Set<String>()
+    /// Stored clips this session still gets, by id (see `sendLater`), and what is said when the ones before it are out (§16.3).
+    enum Outgoing: Hashable { case clip(String), mark(Int) }
+    var backlog: [Outgoing] = []
     var lastSent = Date()
     var lastReceived = Date()
+    /// Over Bluetooth the next item of the backlog waits for it, so that a new copy does not have to wait behind all of them (§16.10).
+    private(set) var awaitsPong = false
     var closeError: NearclipError?
 
     private let eph = EphemeralKey()
@@ -115,6 +131,8 @@ final class PeerSession: Hashable {
     private var myHello = Data()
     private var peerHello = Data()
     private var peerEph = Data()
+    /// `TH` of a member session (§4.1).
+    private var transcript = Data()
     private var commitment: Data?
     private var sendCipher: FrameCipher?
     private var recvCipher: FrameCipher?
@@ -131,6 +149,27 @@ final class PeerSession: Hashable {
 
     var isMember: Bool { mode == .member && phase == .established }
     var isPairing: Bool { mode == .pairQR || mode == .pairCode }
+
+    /// Shows the peer that this device has the key of an identity (§16.2).
+    func proof(of identity: EphemeralKey) -> String? { (try? identity.proof(to: peerEph, transcript: transcript)).map(Base64URL.encode) }
+
+    /// What the welcome of the peer brought.
+    var peerProof: String? { didSet { lastShown = nil } }
+    private var lastShown: (key: String, isRight: Bool)?
+
+    /// Whether the peer has shown that it is the device with this public key.
+    func hasShown(_ key: String?) -> Bool {
+        guard let key else { return false }
+        if let last = lastShown, last.key == key { return last.isRight }
+        let isRight = isProof(peerProof, of: key)
+        lastShown = (key, isRight)
+        return isRight
+    }
+
+    private func isProof(_ proof: String?, of key: String) -> Bool {
+        guard let given = proof.flatMap(Base64URL.decode), let key = Base64URL.decode(key), let right = try? eph.proof(to: key, transcript: transcript) else { return false }
+        return given.count == right.count && zip(given, right).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+    }
 
     func start() {
         conn.onReady = { [weak self] in self?.connected() }
@@ -177,6 +216,11 @@ final class PeerSession: Hashable {
         }
     }
 
+    func askForPong() {
+        awaitsPong = true
+        sendJSON(SimpleMsg(t: "ping"))
+    }
+
     func bye(_ reason: String) {
         if sendCipher != nil { sendJSON(ByeMsg(reason: reason), thenClose: true) } else { close() }
     }
@@ -191,6 +235,7 @@ final class PeerSession: Hashable {
     // MARK: Lifecycle
 
     private func connected() {
+        opened = Date()
         guard role == .client, let node, let mode else { return }
         var hello: [String: Any] = [
             "t": "hello", "v": 1, "mode": mode.rawValue, "id": node.deviceId,
@@ -228,12 +273,13 @@ final class PeerSession: Hashable {
         switch phase {
         case .established:
             if now.timeIntervalSince(lastSent) >= 15 { sendJSON(SimpleMsg(t: "ping")) }
-            if now.timeIntervalSince(lastReceived) >= 45 { fail(.timeout) }
+            // Over Bluetooth a long text alone can take a minute, and the system reports a lost connection by itself.
+            if now.timeIntervalSince(lastReceived) >= (route == .nearby ? 120 : 45) { fail(.timeout) }
         case .closed:
             break
         default:
             let limit: TimeInterval = isPairing ? 150 : 15
-            if now.timeIntervalSince(created) >= limit { fail(.timeout) }
+            if now.timeIntervalSince(opened ?? created) >= (opened == nil ? 45 : limit) { fail(.timeout) }
         }
     }
 
@@ -303,6 +349,7 @@ final class PeerSession: Hashable {
         case .member:
             guard obj["gt"] as? String == handover?.tag ?? node.groupTag else { throw NearclipError.remote("group_mismatch") }
             let th = NCCrypto.sha256(myHello + frame)
+            transcript = th
             installKeys(NCCrypto.hkdf(ikm: z, salt: handover?.auth ?? node.authKey, info: Data("nearclip-session".utf8) + th, count: 64))
             phase = .established
             node.sessionEstablished(self)
@@ -357,6 +404,11 @@ final class PeerSession: Hashable {
         peerId = h.id
         peerHello = frame
         peerEph = h.e
+        // Anybody who is close can connect over Bluetooth. It is only for members (§16.10).
+        if route == .nearby, h.mode != "member" {
+            sendPlain(Wire.jsonBytes(["t": "error", "code": "bad_request"]), thenClose: true)
+            return
+        }
         let z = try eph.sharedSecret(withX963: h.e)
         switch h.mode {
         case "member":
@@ -373,6 +425,7 @@ final class PeerSession: Hashable {
             ])
             sendPlain(myHello)
             let th = NCCrypto.sha256(frame + myHello)
+            transcript = th
             installKeys(NCCrypto.hkdf(ikm: z, salt: handover?.auth ?? node.authKey, info: Data("nearclip-session".utf8) + th, count: 64))
             phase = .established
             node.sessionEstablished(self)
@@ -509,7 +562,13 @@ final class PeerSession: Hashable {
             }
         case .established:
             if t == "ping" { sendJSON(SimpleMsg(t: "pong")); return }
-            if t == "pong" { return }
+            if t == "pong" {
+                if awaitsPong {
+                    awaitsPong = false
+                    node?.sendBacklog(to: self)
+                }
+                return
+            }
             if t == "bye" {
                 let reason = (try? dec.decode(ByeMsg.self, from: json))?.reason ?? "shutdown"
                 node?.sessionBye(self, reason: reason)

@@ -51,12 +51,12 @@ final class HostileTests: PeerTestCase {
         XCTAssertLessThanOrEqual(a.node.timeOfChange(after: .min), nowMs())
         a.node.queue.sync {
             a.node.store.add(sc, blob: nil)
-            a.node.store.state.tombstones[newNearclipId()] = .max
+            a.node.store.tombstones[newNearclipId()] = .max
         }
         try a.restart()
         // As if it had been pinned long ago: any change made now comes after it, here and elsewhere.
         XCTAssertEqual(a.clip(sc.id)?.pinTs, 1)
-        a.waitUntil("a deletion that expires") { a.node.queue.sync { a.node.store.state.tombstones.values.allSatisfy { $0 <= nowMs() } } }
+        a.waitUntil("a deletion that expires") { a.node.queue.sync { a.node.store.tombstones.values.allSatisfy { $0 <= nowMs() } } }
     }
 
     func testListsWithTimesFromTheEndsOfTheirRange() throws {
@@ -197,7 +197,7 @@ final class HostileTests: PeerTestCase {
         send(DelMsg(items: [IdTs(id: known.id.uppercased(), ts: Wire.maxTime)]), from: a, to: b)
         for p in [b, c] {
             p.waitUntil("deleted", timeout: 30) { p.clip(known.id) == nil }
-            let kept = p.node.queue.sync { p.node.store.state.tombstones }
+            let kept = p.node.queue.sync { p.node.store.tombstones }
             XCTAssertEqual(kept.count, limit, p.name)
             XCTAssertNotNil(kept[many[limit - 2].id], "the newest stay")
             XCTAssertNil(kept[many[limit - 1].id], "the last one made room")

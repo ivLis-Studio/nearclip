@@ -1,6 +1,8 @@
+using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Nearclip.App.Controls;
@@ -26,18 +28,26 @@ public abstract partial class HistoryWindow : Window
     private protected LockedView _locked = null!;
     private protected PickBar _pickBar = null!;
     Button _filterButton = null!;
+    ToggleButton _keepButton = null!;
     Panel _chips = null!;
     DropOverlay _dropOverlay = null!;
+    Button _backButton = null!;
 
+    /// <summary>What is in the list. It hears of every change of it.</summary>
+    ObservableCollection<ClipGroup> _groups = [];
     /// <summary>Everything that can be selected: the items, and the rows of folders.</summary>
     private protected List<object> _rows = [];
     List<ClipItem> _flat = [];
-    /// <summary>The rows do not show yet what is wanted, because the search is still looking.</summary>
+    /// <summary>What the rows are made of, how many of them there may be, and whether there is more than that.</summary>
+    IHistoryItems _items = new FoundItems([]);
+    int _room = HistoryList.FirstRoom;
+    bool _hasMore, _makesMore;
+    /// <summary>The rows do not show yet what is wanted, because it is still being looked for.</summary>
     bool _isStale;
     /// <summary>The next rows begin at the top.</summary>
     bool _startsOver;
-    /// <summary>The app in front, which gets the keys when the history is through with them.</summary>
-    private protected IntPtr _front;
+    /// <summary>Counts what was asked for: only the last answer shows.</summary>
+    int _turn;
     bool _isUp;
     /// <summary>Something was chosen. The window closes by itself.</summary>
     bool _busy;
@@ -55,28 +65,45 @@ public abstract partial class HistoryWindow : Window
     }
 
     /// <summary>The parts of the look are there: they show the history from now on.</summary>
-    /// <param name="chips">For the filters by device and date that are on.</param>
+    /// <param name="chips">For the filters by kind, device and date that are on.</param>
+    /// <param name="keepButton">Has the window stay open.</param>
+    /// <param name="backButton">From what was copied around an item to what had been found.</param>
     private protected void Use(Grid root, AutoSuggestBox search, Button filterButton, Panel chips, ListView list, EmptyHistory empty, LockedView locked, PickBar pickBar,
-        DropOverlay dropOverlay, Button settingsButton, Button moreButton)
+        DropOverlay dropOverlay, ToggleButton keepButton, Button settingsButton, Button moreButton, Button backButton)
     {
-        (_root, _search, _filterButton, _chips, _list) = (root, search, filterButton, chips, list);
-        (_empty, _locked, _pickBar, _dropOverlay) = (empty, locked, pickBar, dropOverlay);
+        (_root, _search, _filterButton, _chips, _list, _keepButton) = (root, search, filterButton, chips, list, keepButton);
+        (_empty, _locked, _pickBar, _dropOverlay, _backButton) = (empty, locked, pickBar, dropOverlay, backButton);
         root.PreviewKeyDown += Root_PreviewKeyDown;
-        search.Loaded += (_, _) => FollowSearch();
+        root.PreviewKeyUp += Root_PreviewKeyUp;
+        search.Loaded += (_, _) =>
+        {
+            FollowSearch();
+            // Right after the start the window can open before anything in it is able to have the cursor.
+            if (IsOpen) PutCursor();
+        };
         filterButton.Click += (_, _) => ShowFilters();
+        keepButton.Checked += (_, _) => ShowPin();
+        keepButton.Unchecked += (_, _) => ShowPin();
         settingsButton.Click += (_, _) => Leave(() => Host.ShowSettings("window"));
         moreButton.Flyout = _menu;
         FillMenu();
-        foreach (var (button, name) in new[] { (filterButton, "FilterButton"), (settingsButton, "SettingsTitle"), (moreButton, "More") }) Name(button, Loc.S(name));
+        foreach (var (button, name) in new (ButtonBase, string)[] { (filterButton, "FilterButton"), (keepButton, "KeepOpen"), (settingsButton, "SettingsTitle"), (moreButton, "More") })
+            Name(button, Loc.S(name));
+        MakeBackButton();
         list.ItemClick += List_ItemClick;
         list.AddHandler(UIElement.TappedEvent, new TappedEventHandler(List_Tapped), handledEventsToo: true);
         list.ContextRequested += List_ContextRequested;
+        list.ContainerContentChanging += FollowRows;
+        // An empty row that stands in for one that is not made yet has no height. The list guessed its length with those too, and moved away under what was in view.
+        list.ShowsScrollingPlaceholders = false;
         empty.Attach(this);
         pickBar.Attach(this);
         locked.Unlock += Unlock;
         TakeDrops();
         Model.Changed += OnModelChanged;
-        Refresh();
+        StartOver();
+
+        void ShowPin() => ((FontIcon)keepButton.Content).Glyph = StaysOpen ? "\uE842" : "\uE718";
     }
 
     private protected static void Name(FrameworkElement button, string name)
@@ -106,9 +133,14 @@ public abstract partial class HistoryWindow : Window
     /// <summary>The items stand next to each other, and not below each other.</summary>
     internal virtual bool IsRow => false;
 
-    /// <summary>Puts the items into the list.</summary>
-    /// <returns>Everything in it that can be selected.</returns>
-    private protected abstract List<object> Fill(List<ClipItem> items);
+    /// <summary>The rows for these items, in the order of the look.</summary>
+    private protected abstract HistoryList Arrange(IHistoryItems items, int room);
+
+    /// <summary>Gives the list other rows. From now on it follows what changes in them.</summary>
+    private protected virtual void ShowRows(ObservableCollection<ClipGroup> groups) => _list.ItemsSource = groups[0];
+
+    /// <summary>The filters and folders to choose from can be other ones now.</summary>
+    private protected virtual void ShowChoices() { }
 
     /// <summary>What there is to say besides the items: the state of the connection, a notice, a deletion that can be taken back.</summary>
     private protected abstract void ShowNews();
@@ -129,32 +161,35 @@ public abstract partial class HistoryWindow : Window
 
     // ------------------------------------------------------------------ opening and closing
 
+    /// <summary>Neither a click elsewhere nor choosing something closes the window (DESIGN.md §11.6). The next time it opens this is off again.</summary>
+    internal bool StaysOpen => _keepButton.IsChecked == true;
+
     /// <summary>A click on the icon in the notification area: opens or closes the history.</summary>
     internal void Toggle(Native.RECT? icon) => Toggle(() => ComeAtIcon(icon));
 
-    /// <summary>The shortcut: opens or closes the history on the screen the user is on.</summary>
-    public void Toggle() => Toggle(Come);
+    /// <summary>The shortcut: opens or closes the history on the screen the user is on. When it stays open and the keys are elsewhere, it gets them back first.</summary>
+    public void Toggle()
+    {
+        if (IsOpen && StaysOpen && !Host.ShowsHistory(Native.GetForegroundWindow())) TakeKeys();
+        else Toggle(Come);
+    }
 
     void Toggle(Action come)
     {
-        if (IsOpen)
-        {
-            Hide();
-            return;
-        }
-        _front = FrontApp.Window;
-        come();
+        if (IsOpen) Hide();
+        else come();
     }
 
     /// <summary>Before the window shows: the history from its beginning, whatever the last visit was about.</summary>
     private protected void Prepare()
     {
         _isUp = true;
+        _keepButton.IsChecked = false;
         _search.Text = "";
         _query = "";
         Model.HistoryShown(this);
         ApplyLock();
-        Refresh(startOver: true);
+        StartOver();
     }
 
     private protected void Appear()
@@ -166,10 +201,15 @@ public abstract partial class HistoryWindow : Window
     }
 
     /// <summary>The keys are for the history, and what is typed for its search, or for what is asked.</summary>
-    private protected void TakeKeys()
+    internal void TakeKeys()
     {
         Activate();
         Native.SetForegroundWindow(WindowHelper.Hwnd(this));
+        PutCursor();
+    }
+
+    void PutCursor()
+    {
         if (_dialog is { } dialog) dialog.TakeFocus();
         else if (Model.IsLocked) _locked.TakeFocus();
         else _search.Focus(FocusState.Programmatic);
@@ -181,7 +221,7 @@ public abstract partial class HistoryWindow : Window
     public void Hide()
     {
         if (!IsOpen) return;
-        _isUp = _draggingOut = false;
+        _isUp = _draggingOut = _escIsSpent = false;
         // Changes of keywords are saved, and what is still in the field counts too.
         _keywords?.Add();
         // Only a draft waits for the next time. With App lock on there must be nothing to read in it then.
@@ -190,6 +230,18 @@ public abstract partial class HistoryWindow : Window
         Model.HistoryHidden(this);
         _going = GoAsync();
         Host.HistoryMoved();
+    }
+
+    /// <summary>The app in front goes on, with the keys. The window closes, unless it stays open.</summary>
+    void StepAside()
+    {
+        if (!StaysOpen)
+        {
+            Hide();
+            return;
+        }
+        EndPicking();
+        Native.SetForegroundWindow(FrontApp.Window);
     }
 
     /// <summary>What was for this visit only.</summary>
@@ -210,7 +262,7 @@ public abstract partial class HistoryWindow : Window
     /// <summary>The user turned to something else.</summary>
     void LoseKeys()
     {
-        if (!IsOpen || _keepOpen || _busy || _draggingOut || DateTime.UtcNow - _shownAt <= TimeSpan.FromMilliseconds(300)) return;
+        if (!IsOpen || StaysOpen || _keepOpen || _busy || _draggingOut || DateTime.UtcNow - _shownAt <= TimeSpan.FromMilliseconds(300)) return;
         // A press outside may start dragging something onto the history: wait for the button to come up.
         if (Native.MouseButtonDown()) _ = WatchForDropAsync();
         // The large view of an item belongs to it.
@@ -221,7 +273,7 @@ public abstract partial class HistoryWindow : Window
     /// <summary>The history or the large view lost the focus: to the other one, or to another app.</summary>
     internal void HideUnlessViewing()
     {
-        if (_keepOpen || _busy || Host.ShowsHistory(Native.GetForegroundWindow())) return;
+        if (StaysOpen || _keepOpen || _busy || Host.ShowsHistory(Native.GetForegroundWindow())) return;
         Hide();
     }
 
@@ -244,7 +296,7 @@ public abstract partial class HistoryWindow : Window
         }
         finally { _keepOpen = false; }
         ApplyLock();
-        Refresh(startOver: true);
+        StartOver();
         TakeKeys();
     }
 
@@ -252,12 +304,17 @@ public abstract partial class HistoryWindow : Window
 
     void OnModelChanged(ModelChange change)
     {
-        // The look that is not in use is brought up to date when it opens.
-        if (Host.History != this) return;
+        // What nobody sees is brought up to date when it opens.
+        if (Host.History != this || !_isUp) return;
         if (change == ModelChange.ImageText)
         {
-            // One image after the other is being read: the list is only built again when a search finds something else.
+            // One image after the other is being read: only a search can find something else now.
             if (Searching) Refresh(isChanged: false);
+            return;
+        }
+        if (change == ModelChange.Folders)
+        {
+            Show(startOver: false);
             return;
         }
         var devices = (change & (ModelChange.Members | ModelChange.Online)) != 0;
@@ -272,52 +329,95 @@ public abstract partial class HistoryWindow : Window
         if (change.HasFlag(ModelChange.Settings)) ApplyLock();
     }
 
-    /// <summary>Builds the list anew: at once, or when a search is through with what is new to it (DESIGN.md §10.2).</summary>
-    /// <param name="startOver">From the top with the first item selected, when the history opens or other items are to show. Otherwise the
-    /// list keeps its place, its selection and the focus.</param>
-    /// <param name="isChanged">False: the rows only change when the search finds other items.</param>
-    private protected async void Refresh(bool startOver = false, bool isChanged = true)
+    /// <summary>Other items are to show, from the top and with the first one selected.</summary>
+    private protected void StartOver()
     {
-        _startsOver |= startOver;
+        if (_isAsking) return;
+        (_room, _around, _leadsTo, _startsOver) = (HistoryList.FirstRoom, null, null, true);
+        Refresh();
+    }
+
+    /// <summary>Has the list show what is wanted now: at once, or when it was found in the background (DESIGN.md §10.2, §11.2). It keeps its place, its selection and the focus
+    /// unless it starts over.</summary>
+    /// <param name="isChanged">False: until then the rows are not wrong.</param>
+    private protected async void Refresh(bool isChanged = true)
+    {
         _isStale |= isChanged;
         // The row that is being dragged stays, or Windows would not say what became of it.
         if (_draggingOut) return;
-        if (await ItemsAsync() is not { } items) return;
-        if (_isStale || !items.ToHashSet().SetEquals(_flat)) Show(items, _startsOver);
+        ShowChoices();
+        var turn = ++_turn;
+        if (await Model.FindAsync(new HistoryQuestion(Filter, _query, _scope, ChosenFolder)) is not { } items || turn != _turn || _draggingOut) return;
+        _items = items;
+        Show(_startsOver);
         (_isStale, _startsOver) = (false, false);
         while (!_isStale && _waiting.TryDequeue(out var press)) Do(press);
     }
 
-    /// <summary>The items to show; null: they were wanted once more meanwhile.</summary>
-    private protected virtual Task<List<ClipItem>?> ItemsAsync() => Model.ItemsAsync(Filter, _query, _scope);
-
-    void Show(List<ClipItem> items, bool startOver)
+    void Show(bool startOver)
     {
-        var before = _rows;
         var selected = startOver ? null : _list.SelectedItem;
-        var place = startOver || !IsOpen ? null : Place();
+        var place = selected is null ? -1 : _rows.IndexOf(selected);
         // A row that takes the focus brings the history to the front, so this is only for when it is there. The large view may be instead.
         var isInFront = IsOpen && Native.GetForegroundWindow() == WindowHelper.Hwnd(this);
         var focus = startOver || !isInFront ? FocusState.Unfocused : (FocusManager.GetFocusedElement(Content.XamlRoot) as ListViewItem)?.FocusState ?? FocusState.Unfocused;
-        _rows = Fill(items);
-        _flat = _rows.OfType<ClipItem>().ToList();
-        for (var i = 0; i < _flat.Count; i++) _flat[i].Index = i;
-        _list.SelectedItem = Again(selected) ?? FirstRow;
+        Fill(startOver);
+        var goal = startOver && _leadsTo is { } id ? _flat.Find(i => i.Ids.Contains(id)) : null;
+        if (startOver) _leadsTo = null;
         // A row that is gone leaves its place to the next one.
-        if (place is { } at && before.Skip(at.Row).Select(Again).FirstOrDefault(r => r is not null) is { } first) PutBack(first, at.Offset);
+        _list.SelectedItem = goal ?? Again(selected) ?? (place >= 0 && _rows.Count > 0 ? _rows[Math.Min(place, _rows.Count - 1)] : FirstRow);
+        _backButton.Visibility = _around is null ? Visibility.Collapsed : Visibility.Visible;
         ShowWhetherEmpty();
         UpdateMenu();
-        ShowNews();
         UpdatePicks();
         if (focus != FocusState.Unfocused) FocusSelected(focus);
+        if (goal is not null) _ = ShowInMiddleAsync(goal);
 
         // What a row of the list before is now.
         object? Again(object? row) => row switch
         {
-            ClipItem item => _flat.Find(i => i.Id == item.Id),
+            ClipItem item => _flat.Find(i => i.Key == item.Key),
             FolderRow folder => RowOf(folder.Name),
             _ => null,
         };
+    }
+
+    /// <summary>Makes the rows: all of them when the list starts over, and otherwise only those that are other ones now (DESIGN.md §11.2).</summary>
+    void Fill(bool startOver)
+    {
+        var list = Arrange(_items, _room);
+        if (startOver) ShowRows(_groups = new(list.Groups));
+        else
+        {
+            // At its beginning the list shows what comes first. Further down it stays with the rows that are in view.
+            if (_list.ItemsPanelRoot is ItemsStackPanel panel)
+                panel.ItemsUpdatingScrollMode = Scroller is { } scroller && OffsetOf(scroller) > 0 ? ItemsUpdatingScrollMode.KeepItemsInView : ItemsUpdatingScrollMode.KeepScrollOffset;
+            HistoryList.Exchange(_groups, list.Groups);
+        }
+        _hasMore = list.HasMore;
+        _rows = _groups.SelectMany(group => group).ToList();
+        _flat = _rows.OfType<ClipItem>().ToList();
+    }
+
+    /// <summary>A row is built, or given up for another one.</summary>
+    void FollowRows(ListViewBase sender, ContainerContentChangingEventArgs e)
+    {
+        // The same item once more in the same view would count as no change, although its place can be another one.
+        if (e.InRecycleQueue)
+        {
+            if (e.ItemContainer.ContentTemplateRoot is IClipView view) view.Item = null;
+        }
+        // Not in the middle of the layout.
+        else if (_hasMore && !_makesMore && e.ItemIndex >= _rows.Count - HistoryList.NearEnd) _makesMore = DispatcherQueue.TryEnqueue(MakeMore);
+    }
+
+    /// <summary>The end of the rows is near, and there is more.</summary>
+    void MakeMore()
+    {
+        _makesMore = false;
+        if (!_hasMore || _draggingOut) return;
+        _room += HistoryList.MoreRoom;
+        Fill(startOver: false);
     }
 
     private protected virtual void ShowWhetherEmpty()
@@ -348,26 +448,30 @@ public abstract partial class HistoryWindow : Window
     /// <summary>The part of the list that scrolls. Null until the list has been shown.</summary>
     private protected ScrollViewer? Scroller => Tree.Around(_list.ItemsPanelRoot).OfType<ScrollViewer>().FirstOrDefault();
 
-    /// <summary>The number of the first row that shows, and where it begins. Null at the beginning of the list.</summary>
-    (int Row, double Offset)? Place()
-    {
-        if (Scroller is not { } scroller || OffsetOf(scroller) <= 0 || _list.ItemsPanelRoot is not ItemsStackPanel { FirstVisibleIndex: >= 0 and var at } ||
-            _list.ContainerFromIndex(at) is not ListViewItem { Content: { } content } container || _rows.IndexOf(content) is not (>= 0 and var row)) return null;
-        return (row, Begin(container, scroller));
-    }
-
     double OffsetOf(ScrollViewer scroller) => IsRow ? scroller.HorizontalOffset : scroller.VerticalOffset;
 
-    double Begin(UIElement row, ScrollViewer scroller) => row.TransformToVisual(scroller).TransformPoint(default) is var point && IsRow ? point.X : point.Y;
-
-    /// <summary>A new list starts at its beginning. This has a row begin where it did before.</summary>
-    void PutBack(object row, double offset)
+    /// <summary>The item is in the middle of the list, and lit up for a moment. A list guesses how large the rows are that it has never made. So the item comes into view at the far edge:
+    /// then the rows before it are there, and the rest of the way goes on to those behind it. It begins with the next frame, as the list forgets what it is told while it still moves.</summary>
+    async Task ShowInMiddleAsync(ClipItem item)
     {
-        _list.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
-        _list.UpdateLayout();
-        if (Scroller is not { } scroller || _list.ContainerFromItem(row) is not ListViewItem container) return;
-        var to = OffsetOf(scroller) + Begin(container, scroller) - offset;
-        scroller.ChangeView(IsRow ? to : null, IsRow ? null : to, null, disableAnimation: true);
+        var (turn, isLit) = (_turn, false);
+        _list.ScrollIntoView(item);
+        // Most of the time the second look finds it in its place.
+        for (var look = 0; look < 6; look++)
+        {
+            await Motion.DrawnAsync();
+            if (turn != _turn || Scroller is not { } scroller) return;
+            // It can be about to be made again.
+            if (_list.ContainerFromItem(item) is not ListViewItem { ActualHeight: > 0 } row) continue;
+            if (!isLit) (row.ContentTemplateRoot as IClipView)?.Glow();
+            isLit = true;
+            var begin = row.TransformToVisual(scroller).TransformPoint(default);
+            var (left, most) = IsRow ? (begin.X - (scroller.ViewportWidth - row.ActualWidth) / 2, scroller.ScrollableWidth) :
+                (begin.Y - (scroller.ViewportHeight - row.ActualHeight) / 2, scroller.ScrollableHeight);
+            var to = Math.Clamp(OffsetOf(scroller) + left, 0, most);
+            if (Math.Abs(to - OffsetOf(scroller)) < 1) return;
+            scroller.ChangeView(IsRow ? to : null, IsRow ? null : to, null, disableAnimation: true);
+        }
     }
 
     /// <summary>The row that had the focus is a new one now, or gone.</summary>
@@ -384,6 +488,8 @@ public abstract partial class HistoryWindow : Window
     {
         if (_rows.Count == 0) return;
         var i = _list.SelectedItem is { } current ? _rows.IndexOf(current) : -1;
+        // The next ones are there before the keys get to them.
+        if (i + delta > _rows.Count - HistoryList.NearEnd) MakeMore();
         GoTo(_rows[Math.Clamp(i + delta, 0, _rows.Count - 1)]);
     }
 
@@ -464,13 +570,15 @@ public abstract partial class HistoryWindow : Window
     {
         if (Model.IsLocked) return;
         _list.SelectedItem = item;
-        Host.ShowViewer(item, _flat.Select(i => i.Id).ToList());
+        // Also the items that have no row yet.
+        Host.ShowViewer(item, Arrange(_items, int.MaxValue).Items.Select(i => i.Id).ToList());
     }
 
     /// <summary>The large view went on to another item, or closes.</summary>
     internal void ViewedItem(string id, bool closed)
     {
         if (!IsOpen) return;
+        if (!_flat.Exists(i => i.Ids.Contains(id))) MakeMore();
         if (_flat.Find(i => i.Ids.Contains(id)) is { } item) SelectRow(item);
         // What was chosen there closes the history as well, and the keys are for the app in front.
         if (closed && !_busy) TakeKeys();

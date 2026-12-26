@@ -2,7 +2,6 @@ package studio.ivlis.nearclip.core
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import studio.ivlis.nearclip.core.crypto.B64u
 import studio.ivlis.nearclip.core.crypto.Crypto
@@ -12,7 +11,6 @@ import studio.ivlis.nearclip.core.engine.Msg
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.engine.Persistence
 import studio.ivlis.nearclip.core.engine.StorageUsage
-import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.LinkPicture
 import studio.ivlis.nearclip.core.model.newId
 import studio.ivlis.nearclip.core.proto.arr
@@ -86,7 +84,9 @@ class ItemFeaturesTest : EngineTest() {
         assertEquals(listOf(c.id to far + 1, twin.id to assertNotNull(a.stored(twin.id)).keywordsTs), seen.items("keywords").map { it.str("id") to it.long("ts") })
         assertTrue(seen.items("keywords").all { it.arr("words")?.strings() == listOf("My account", "Bank") })
         assertEquals(setOf(c.id, twin.id), seen.items("pin").filter { it.bool("pinned") == true }.map { it.str("id") }.toSet())
-        assertEquals(listOf("pin", "pin"), old.drain().mapNotNull { it.str("t") }.filter { it != "pong" }, "an older device keeps them for the same reason")
+        val heard = old.drain()
+        assertEquals(setOf(c.id, twin.id), heard.items("pin").map { it.str("id") }.toSet(), "an older device keeps them for the same reason")
+        assertTrue(heard.all { it.str("t") == "pin" })
 
         a.engine.setKeywords(listOf(c.id), listOf("My account", "Bank"))
         assertTrue(peer.drain().items("keywords").isEmpty(), "nothing changed")
@@ -345,19 +345,22 @@ class ItemFeaturesTest : EngineTest() {
         val link = a.copy("https://example.com/a")
         a.engine.setLinkPicture(link.id, jpeg(500))
         val image = assertNotNull(a.engine.sendImage(Random(1).nextBytes(900), "image/png").clip)
-        val long = a.copy("x".repeat(Persistence.INLINE_TEXT_LIMIT + 1))
+        val long = a.copy("x".repeat(3_000))
         a.stop()
         val kept = a.sideFiles()
         assertEquals(setOf("${link.id}.link", "${image.id}.png", "${long.id}.txt"), kept)
         val store = FileStore(a.dir)
         for (name in listOf("png", "txt", "link", "html")) store.writeFile("${newId()}.$name", ByteArray(10))
         a.start()
+        // They go on the thread that writes, right after the history was read.
+        a.engine.save()
         assertEquals(kept, a.sideFiles())
         assertEquals(3, a.history().size)
-        // A history that cannot be read is no reason to delete what belongs to it.
+        // A part of the history that cannot be read is no reason to delete what belongs to it.
         a.stop()
-        File(a.dir, "history.json").delete()
+        a.dir.listFiles { _, name -> name.startsWith(Persistence.CLIPS) && name.endsWith(".json") }!!.forEach { it.writeBytes(it.readBytes().copyOf(20)) }
         a.start()
+        a.engine.save()
         assertEquals(kept, a.sideFiles())
     }
 }

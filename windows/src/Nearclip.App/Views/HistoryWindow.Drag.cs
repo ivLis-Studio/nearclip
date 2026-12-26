@@ -17,6 +17,8 @@ public abstract partial class HistoryWindow
 
     /// <summary>An item of the history is being dragged. It is not sent when it is let go of here.</summary>
     private protected volatile bool _draggingOut;
+    /// <summary>Esc ends that, and does nothing else until it is up again.</summary>
+    bool _escIsSpent;
 
     /// <summary>Puts an item into what is being dragged. False: there is nothing to give away.</summary>
     private protected bool Pack(DataPackage data, ClipItem item)
@@ -24,7 +26,7 @@ public abstract partial class HistoryWindow
         if (Model.IsLocked || item.Clip.IsExpired(Clock.NowMs())) return false;
         _draggingOut = true;
         data.RequestedOperation = DataPackageOperation.Copy;
-        var c = Model.Filled(item.Clip.Clip);
+        var c = Model.Filled(Model.Node.WithFormats(item.Clip).Clip);
         if (c.IsText)
         {
             data.SetText(c.Text ?? "");
@@ -66,6 +68,7 @@ public abstract partial class HistoryWindow
     private protected void EndDrag()
     {
         _draggingOut = false;
+        _escIsSpent |= Native.GetAsyncKeyState(Native.VK_ESCAPE) < 0;
         Refresh(isChanged: false);
     }
 

@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Nearclip.App.Controls;
 using Nearclip.App.Model;
 using Nearclip.App.Platform;
 using Windows.ApplicationModel.DataTransfer;
@@ -15,6 +17,8 @@ public sealed partial class BarWindow
     const double Away = 26;
 
     ClipItem? _dragged;
+    /// <summary>With the mouse, and not with a finger or a pen.</summary>
+    bool _byMouse;
     /// <summary>It was dropped on a folder.</summary>
     bool _isPinned;
     /// <summary>The row made room for the card.</summary>
@@ -27,11 +31,11 @@ public sealed partial class BarWindow
             e.Cancel = true;
             return;
         }
-        (_dragged, _isPinned, _isAside) = (item, false, false);
+        (_dragged, _byMouse, _isPinned, _isAside) = (item, Native.MouseButtonDown(), false, false);
         e.AllowedOperations = DataPackageOperation.Copy;
         foreach (var pill in Pills) pill.Wait(item.CanPin);
         ShowNews();
-        var (area, away, isStill) = (Area, (int)(Away * _scale), _below.IsScreen || !Controls.Motion.IsOn);
+        var (area, away, isStill) = (Area, (int)(Away * _scale), _below.IsScreen || !Motion.IsOn);
         _ = Task.Run(() => MakeRoom(area, away, isStill));
         var deferral = e.GetDeferral();
         try { e.DragUI.SetContentFromSoftwareBitmap(await PictureOfAsync(item), new Windows.Foundation.Point(24 * _scale, 29 * _growth * _scale)); }
@@ -80,9 +84,20 @@ public sealed partial class BarWindow
         Model.Show(Loc.F("FolderPinned", folder), NoticeTone.Success);
     }
 
-    /// <summary>Taken by another app, the card has been pasted and the history is done. Else it comes back.</summary>
+    /// <summary>The folder under the mouse, if it can take the card. None while the row is out of the way.</summary>
+    string? FolderAtMouse()
+    {
+        if (!_byMouse || _isAside) return null;
+        Native.GetCursorPos(out var pointer);
+        var at = new Windows.Foundation.Point((pointer.X - Area.X) / _scale, (pointer.Y - Area.Y) / _scale);
+        return VisualTreeHelper.FindElementsInHostCoordinates(at, Root).SelectMany(Tree.Around).OfType<FolderPill>().FirstOrDefault(pill => pill.IsWaiting)?.Folder;
+    }
+
+    /// <summary>Taken by another app, the card has been pasted and the history is done, unless it stays open. Else it comes back.</summary>
     void Card_DropCompleted(UIElement sender, DropCompletedEventArgs e)
     {
+        // Once in a while Windows tells the folder nothing, and says here that nobody took the card. It counts where the user has let go of it. With Esc the button is still down.
+        if (e.DropResult == DataPackageOperation.None && !_isPinned && !Native.MouseButtonDown() && FolderAtMouse() is { } folder) PinIn(folder);
         var isTaken = e.DropResult != DataPackageOperation.None && !_isPinned;
         _dragged = null;
         foreach (var pill in Pills) pill.Wait(false);
@@ -93,11 +108,14 @@ public sealed partial class BarWindow
         {
             // The user goes on where the card is now.
             Native.GetCursorPos(out var pointer);
-            _front = Native.GetAncestor(Native.WindowFromPoint(pointer), Native.GA_ROOT);
-            Hide();
-            return;
+            Native.SetForegroundWindow(Native.GetAncestor(Native.WindowFromPoint(pointer), Native.GA_ROOT));
+            if (!StaysOpen)
+            {
+                Hide();
+                return;
+            }
         }
         if (_isAside) _ = SlideAsync(isIn: true);
-        TakeKeys();
+        if (!isTaken) TakeKeys();
     }
 }

@@ -133,25 +133,23 @@ public sealed class HostileTests : IDisposable
         Assert.All(WireJson.Arr(late.Next("inv"), "clips"), e => Assert.InRange(WireJson.Long(e, "ageMs")!.Value, 0, Clock.NowMs()));
     }
 
-    /// <summary>Anything can be announced: only what comes takes memory, and not for many pictures at a time.</summary>
+    /// <summary>The network can be faster than the disk. What this device has no time for yet stays where it came from.</summary>
     [Fact]
-    public void AnnouncedPictures_TakeNoMemory()
+    public async Task WhatCannotBeStoredYet_WaitsOnTheNetwork()
     {
-        var a = Peer("Pictures");
+        var a = Peer("Slow");
         using var peer = new ScriptedMember(a, features: true, app: "1.7.0");
         peer.Next("inv");
-        var before = GC.GetTotalMemory(true);
-        Clip Picture(long size, string? sha = null) => new(Ids.New(), Clock.NowMs(), peer.Id, "image", Mime: "image/png", Size: size, Sha: sha ?? new string('0', 64));
-        var first = NcCrypto.Random(200);
-        var small = Enumerable.Range(0, 10).Select(_ => Picture(200, Hex.Encode(NcCrypto.Sha256(first)))).ToList();
-        foreach (var clip in small.Concat(Enumerable.Range(0, 3000).Select(_ => Picture(Wire.MaxImage)))) peer.Send(WireJson.ClipMessage(clip, false, 0));
+        var busy = new TaskCompletionSource();
+        a.Node.Q.Post(busy.Task.Wait);
+        var (clip, piece) = (Ids.New(), new byte[Wire.ChunkSize]);
+        var sending = Task.Run(() => { for (byte i = 0; i < 100; i++) peer.SendChunk(clip, i, piece); }, TestContext.Current.CancellationToken);
+        await Task.Delay(1500, TestContext.Current.CancellationToken);
+        var isThrough = sending.IsCompleted;
+        busy.SetResult();
+        Assert.False(isThrough);
+        await sending.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         peer.Sync();
-        Assert.InRange(GC.GetTotalMemory(true) - before, long.MinValue, 32_000_000);
-        // Ten are begun at once. The two that waited longest are given up, the others arrive.
-        foreach (var clip in small) peer.SendChunk(clip.Id, 0, first[..100]);
-        foreach (var clip in small) peer.SendChunk(clip.Id, 1, first[100..]);
-        peer.Sync();
-        Assert.Equal(small.Skip(2).Select(c => c.Id).Order(), a.Node.Snapshot().History.Select(c => c.Id).Order());
     }
 
     /// <summary>The rest of an attempt that was refused here is no part of the next one. Versions before 1.7 can send it after the new clip message.</summary>
@@ -260,19 +258,6 @@ public sealed class HostileTests : IDisposable
 
     // ---------------------------------------------------------------- what is on the disk
 
-    /// <summary>Restarts a device after its state was changed, as another version could have left it.</summary>
-    static void Rewrite(TestPeer p, Func<string, string> change)
-    {
-        p.Node.Dispose();
-        var vault = new LocalVault(new FileSecretStore(Path.Combine(p.Dir, "secrets")));
-        var path = Path.Combine(p.Dir, "state.json");
-        var (before, after) = (Encoding.UTF8.GetString(vault.Read(path)), "");
-        after = change(before);
-        Assert.NotEqual(before, after);
-        vault.Write(path, Encoding.UTF8.GetBytes(after));
-        p.Restart();
-    }
-
     /// <summary>After a later version was here, this one still finds its group. One name it does not know must not cost the whole state.</summary>
     [Fact]
     public void AKindOfALaterVersion_DoesNotCostTheGroup()
@@ -281,9 +266,13 @@ public sealed class HostileTests : IDisposable
         Pair(a, b);
         a.Node.SetRule(b.Id, new DeviceRule([RuleKind.Link], new RuleTimes([1], 0, 60)));
         var (id, group) = (a.Id, a.Node.GroupId);
-        Rewrite(a, state => state.Replace("\"Link\"", "\"Video\",\"Link\""));
+        a.Node.SetFolderRule(new FolderRule(Ids.New(), "Work", [ItemKind.Link]));
+        var later = Ids.New();
+        a.ChangeState(state => state.Replace("\"Link\"", "\"Video\",\"Link\"").Replace("\"link\"", "\"video\",\"link\"")
+            .Replace("\"folderRules\":{", $"\"folderRules\":{{\"{later}\":{{\"id\":\"{later}\",\"ts\":5,\"at\":5,\"folder\":\"Later\",\"sizes\":[\"large\"]}},"));
         Assert.Equal((id, group, 2), (a.Id, a.Node.GroupId, a.Node.Snapshot().Members.Count));
         Assert.Equal(new DeviceRule([RuleKind.Link], new RuleTimes([1], 0, 60)), a.Node.RuleFor(b.Id));
+        Assert.Equal([ItemKind.Link], Assert.Single(a.Node.FolderRules).Kinds);
     }
 
     /// <summary>1.6 stored any time another device sent. A member that was changed at the end of time could not be removed any more.</summary>
@@ -294,14 +283,13 @@ public sealed class HostileTests : IDisposable
         Pair(a, b);
         var updated = a.Node.Snapshot().Members.Single(m => m.Id == b.Id).UpdatedAt;
         var gone = Ids.New();
-        a.Node.Delete([gone]);
-        Until(() => a.Node.IsTombstoned(gone), "deleted");
         b.Node.Dispose();
-        Rewrite(a, state =>
+        a.ChangeState(state =>
         {
             Assert.Contains("\"updatedAt\":" + updated, state);
-            return System.Text.RegularExpressions.Regex.Replace(state.Replace("\"updatedAt\":" + updated, "\"updatedAt\":" + long.MaxValue), "\"" + gone + "\":[0-9]+", "\"" + gone + "\":" + long.MaxValue);
+            return "{\"tombstones\":{\"" + gone + "\":" + long.MaxValue + "}," + state.Replace("\"updatedAt\":" + updated, "\"updatedAt\":" + long.MaxValue)[1..];
         });
+        Assert.True(a.Node.IsTombstoned(gone));
         a.Node.RemoveMember(b.Id);
         Until(() => a.Node.Snapshot().Members.Single(m => m.Id == b.Id) is { Removed: true, UpdatedAt: > 0 and <= Wire.MaxTime }, "removed");
         a.Node.SetRetention(30, 30);
@@ -325,5 +313,30 @@ public sealed class HostileTests : IDisposable
         }
         Assert.Equal(id, a.Id);
         Assert.NotNull(Find(a, text.Id));
+    }
+}
+
+[Collection(nameof(Alone))]
+public sealed class HostileMemoryTests
+{
+    /// <summary>Anything can be announced: only what comes takes memory, and not for many pictures at a time.</summary>
+    [Fact]
+    public void AnnouncedPictures_TakeNoMemory()
+    {
+        using var a = new TestPeer("Pictures", app: "1.7.0");
+        using var peer = new ScriptedMember(a, features: true, app: "1.7.0");
+        peer.Next("inv");
+        var before = GC.GetTotalMemory(true);
+        Clip Picture(long size, string? sha = null) => new(Ids.New(), Clock.NowMs(), peer.Id, "image", Mime: "image/png", Size: size, Sha: sha ?? new string('0', 64));
+        var first = NcCrypto.Random(200);
+        var small = Enumerable.Range(0, 10).Select(_ => Picture(200, Hex.Encode(NcCrypto.Sha256(first)))).ToList();
+        foreach (var clip in small.Concat(Enumerable.Range(0, 3000).Select(_ => Picture(Wire.MaxImage)))) peer.Send(WireJson.ClipMessage(clip, false, 0));
+        peer.Sync();
+        Assert.InRange(GC.GetTotalMemory(true) - before, long.MinValue, 32_000_000);
+        // Ten are begun at once. The two that waited longest are given up, the others arrive.
+        foreach (var clip in small) peer.SendChunk(clip.Id, 0, first[..100]);
+        foreach (var clip in small) peer.SendChunk(clip.Id, 1, first[100..]);
+        peer.Sync();
+        Assert.Equal(small.Skip(2).Select(c => c.Id).Order(), a.Node.Snapshot().History.Select(c => c.Id).Order());
     }
 }

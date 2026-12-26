@@ -22,6 +22,17 @@ struct HomeView: View {
     /// The search field is in use. The results have the room of everything that has nothing to do with them (DESIGN.md §10.2).
     @State private var isSearching = false
     @State private var filter: HistoryFilter = .all
+    /// So many rows are made (DESIGN.md §11.2).
+    @State private var room = HistoryList.firstRoom
+    /// The whole history shows around an item that was found, which is lit up for a moment (DESIGN.md §11.7).
+    @State private var before: FoundBefore?
+    @State private var glowing: Marked?
+    /// This row is to stay in the middle until the list stands still or is touched.
+    @State private var centered: Marked?
+    /// Where the list stands. It changes with every frame, so no view looks at it.
+    @State private var stand = Stand()
+    /// The rule that fills a folder, in a sheet (DESIGN.md §11.4).
+    @State private var rule: RuleDraft?
     /// "New snippet" (nil item) or Edit, in a sheet (DESIGN.md §7.1).
     @State private var snippet: SnippetSheet?
     @State private var dropTargeted = false
@@ -40,6 +51,18 @@ struct HomeView: View {
     private struct SnippetSheet: Identifiable {
         let id = UUID()
         var item: ClipItem?
+    }
+
+    /// A row, each time another one, also when it is the same row again.
+    private struct Marked: Equatable {
+        let id: String
+        private let time = UUID()
+        init(_ id: String) { self.id = id }
+    }
+
+    private final class Stand {
+        var offset: CGFloat = 0
+        var isAtTop: Bool { offset < 1 }
     }
 
     private struct QRText: Identifiable {
@@ -64,10 +87,62 @@ struct HomeView: View {
     }
 
     private var list: some View {
-        let model = env.model
-        let items = model.items(filter: filter, query: query)
-        return List {
+        let model = env.model, shown = shown(model)
+        return ScrollViewReader { proxy in
+            rows(shown, model) { center($0, proxy) }
+                .modifier(ScrollWatch(stand: stand, touched: { centered = nil }, backAtTop: { if let centered { proxy.scrollTo(centered.id, anchor: .center) } }))
+        }
+    }
+
+    /// The field of the search opens or closes meanwhile. Until that is done the list does not move, which takes a slow phone several seconds, and at the end iOS can put it back to its
+    /// top. So this goes on until the list has stood still for a while.
+    private func center(_ row: Marked, _ proxy: ScrollViewProxy) {
+        let most = ScrollWatch.isPossible ? 40 : 2
+        centered = row
+        func bring(_ step: Int, stoodAt last: CGFloat?, for still: Int) {
+            guard centered == row else { return }
+            withAnimation(step == 0 ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(row.id, anchor: .center) }
+            let offset = stand.offset, still = !stand.isAtTop && offset == last ? still + 1 : 0
+            guard step < most, still < 8 else { centered = nil; return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { bring(step + 1, stoodAt: offset, for: still) }
+        }
+        DispatchQueue.main.async { bring(0, stoodAt: nil, for: 0) }
+    }
+
+    /// Before iOS 18 a view does not hear when its list is touched.
+    private struct ScrollWatch: ViewModifier {
+        let stand: Stand
+        let touched: () -> Void
+        let backAtTop: () -> Void
+
+        static var isPossible: Bool { if #available(iOS 18.0, *) { true } else { false } }
+
+        func body(content: Content) -> some View {
+            if #available(iOS 18.0, *) {
+                content
+                    .onScrollPhaseChange { _, phase in if phase == .tracking || phase == .interacting { touched() } }
+                    .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                        let wasAtTop = stand.isAtTop
+                        stand.offset = offset
+                        if stand.isAtTop, !wasAtTop { backAtTop() }
+                    }
+            } else {
+                content
+            }
+        }
+    }
+
+    private func shown(_ model: AppModel) -> HistoryList {
+        let order: HistoryList.Order = before != nil ? .days : query.isEmpty ? .usual : .plain(filter == .pinned ? String(localized: "Pinned") : String(localized: "Results"))
+        return HistoryList(before == nil ? model.items(filter: filter, query: query) : model.items, order, onlyPinned: filter == .pinned, room: room, of: model)
+    }
+
+    private func rows(_ shown: HistoryList, _ model: AppModel, center: @escaping (Marked) -> Void) -> some View {
+        List {
             if !isSearching {
+                if EarlierHistoryNote.isNeeded(model) {
+                    Section { EarlierHistoryNote(model: model).font(.subheadline) }
+                }
                 if model.replaced != nil {
                     Section {
                         ReplacedNote(model: model) { env.undoReplaced() }
@@ -80,30 +155,58 @@ struct HomeView: View {
                 }
             }
             Section {
-                FilterChips(model: model, filter: $filter)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
+                VStack(alignment: .leading, spacing: 8) {
+                    FilterChips(model: model, filter: $filter)
+                    if before != nil {
+                        Button(action: goBack) { Label("Back to the results", systemImage: "chevron.left").font(.subheadline.weight(.semibold)) }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .padding(.horizontal, 16)
+                            .accessibilityIdentifier("history.back")
+                    }
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
-            if items.isEmpty {
+            if shown.sections.isEmpty {
                 Section {
                     emptyHistory
                         .listRowBackground(Color.clear)
                 }
             }
-            ForEach(sections(items), id: \.title) { section in
+            ForEach(Card.all(shown.sections)) { card in
                 Section {
-                    ForEach(section.items) { row($0) }
-                    ForEach(section.folders) { folder($0) }
+                    ForEach(card.section.items) { item in
+                        row(item, isInFolder: false).onAppear { if item.id == shown.nearEnd { room += HistoryList.moreRoom } }
+                    }
+                    ForEach(card.folders) { folder($0) }
                 } header: {
                     HStack {
-                        Text(section.title)
-                        if section.title == String(localized: "Pinned") {
+                        Text(card.section.title)
+                        if card.id == "pinned" {
                             Spacer()
                             newSnippetButton
                         }
                     }
                 }
             }
+            if shown.hasMore {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .id(shown.flat.count)
+                    .onAppear { room += HistoryList.moreRoom }
+            }
+        }
+        // Another list begins at its top, and with it the way back ends.
+        .onChange(of: query) { if before == nil || !query.isEmpty { startOver() } }
+        .onChange(of: filter) { if before == nil || filter != .all { startOver() } }
+        .onChange(of: model.scope) { if before == nil || model.scope.isActive { startOver() } }
+        .onChange(of: glowing) {
+            guard let row = glowing else { return }
+            center(row)
+            // From now on, because a slow phone may have taken longer than this to get here.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { withAnimation(.easeOut(duration: 0.5)) { if glowing == row { glowing = nil } } }
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
@@ -114,7 +217,7 @@ struct HomeView: View {
             case .devices: DevicesView(env: env, embedded: true)
             }
         }
-        .searchable(text: $query, isPresented: $isSearching, prompt: Text("Search text or keywords"))
+        .searchable(text: $query, isPresented: $isSearching, prompt: Text("Search (phone, yesterday…)"))
         .refreshable { model.refresh() }
         .overlay {
             if dropTargeted { DropOverlay() }
@@ -152,6 +255,7 @@ struct HomeView: View {
                     .presentationDetents([.medium, .large])
             }
             .sheet(item: $event) { EventEditor(event: $0) { event = nil }.ignoresSafeArea() }
+            .sheet(item: $rule) { AutoFolderEditor(model: model, draft: $0) }
             .sheet(isPresented: $showTransfers) { FileTransferView(model: model) }
             .fullScreenCover(item: $large) { LargeView(env: env, id: $0.id) }
             .folderNaming($naming, model: model) { picked = nil }
@@ -176,7 +280,7 @@ struct HomeView: View {
         .background(alignment: .top) {
             VStack(spacing: 8) {
                 DeletionBanner(model: model)
-                ToastOverlay(toast: env.toast) { env.undoReplaced() }
+                ToastOverlay(toast: env.toast) { env.act(on: $0) }
             }
             .fixedSize(horizontal: false, vertical: true)
             .alignmentGuide(.top) { $0[.bottom] + 10 }
@@ -192,16 +296,22 @@ struct HomeView: View {
 
     // MARK: Rows
 
-    private func row(_ item: ClipItem) -> some View {
-        ClipRowView(env: env, item: item, picked: picked.map { $0.contains(where: item.ids.contains) }, query: query, actions: menuActions,
+    private func row(_ item: ClipItem, isInFolder: Bool) -> some View {
+        ClipRowView(env: env, item: item, picked: picked.map { $0.contains(where: item.ids.contains) }, query: query, namesFolder: !isInFolder, actions: menuActions,
                     onTap: { if picked == nil { env.copy(item) } else { togglePick(item) } })
+            .listRowBackground(glowing?.id == item.id ? Brand.iris.opacity(0.3) : nil)
     }
 
     /// A folder with the number of its items. Each device remembers which ones are closed (DESIGN.md §9.5).
-    private func folder(_ folder: PinnedFolder) -> some View {
+    @ViewBuilder
+    private func folder(_ section: HistoryList.Section) -> some View {
+        if let folder = section.folder { self.folder(folder, showing: section.items) }
+    }
+
+    private func folder(_ folder: PinnedFolder, showing items: [ClipItem]) -> some View {
         let model = env.model
         return DisclosureGroup(isExpanded: Binding(get: { model.isOpen(folder.name) }, set: { model.setOpen(folder.name, $0) })) {
-            ForEach(folder.items) { row($0) }
+            ForEach(items) { row($0, isInFolder: true) }
         } label: {
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
@@ -232,7 +342,7 @@ struct HomeView: View {
     }
 
     private func folderActions(_ name: String) -> some View {
-        FolderActions(model: env.model, name: name) { naming = .rename(name) }
+        FolderActions(model: env.model, name: name, fill: { rule = $0 }) { naming = .rename(name) }
     }
 
     private var emptyHistory: some View {
@@ -251,32 +361,44 @@ struct HomeView: View {
         .padding(.vertical, 44)
     }
 
-    private struct DaySection {
-        var title: String
-        var items: [ClipItem]
-        var folders: [PinnedFolder] = []
+    /// A section of the list on one card. The folders are on the one of the pinned items.
+    private struct Card: Identifiable {
+        var section: HistoryList.Section
+        var folders: [HistoryList.Section] = []
+        var id: String { section.id }
+
+        static func all(_ sections: [HistoryList.Section]) -> [Card] {
+            var out: [Card] = []
+            for section in sections { if section.folder == nil { out.append(Card(section: section)) } else { out[out.count - 1].folders.append(section) } }
+            return out
+        }
     }
 
-    private func sections(_ items: [ClipItem]) -> [DaySection] {
-        guard !items.isEmpty else { return [] }
-        // A search shows every match, also in folders that are closed.
-        if !query.isEmpty { return [DaySection(title: filter == .pinned ? String(localized: "Pinned") : String(localized: "Results"), items: items)] }
-        var out: [DaySection] = []
-        let pinned = env.model.byFolder(items.filter(\.pinned))
-        if !pinned.loose.isEmpty || !pinned.folders.isEmpty {
-            out.append(DaySection(title: String(localized: "Pinned"), items: pinned.loose, folders: pinned.folders))
-        }
-        var day: DaySection?
-        for item in items where !item.pinned {
-            let title = Format.daySection(item.clip.orderingTs)
-            if day?.title != title {
-                if let day { out.append(day) }
-                day = DaySection(title: title, items: [])
-            }
-            day?.items.append(item)
-        }
-        if let day { out.append(day) }
-        return out
+    // MARK: Around an item (DESIGN.md §11.7)
+
+    private func startOver() { (room, before, centered) = (HistoryList.firstRoom, nil, nil) }
+
+    private func showAround(_ item: ClipItem) {
+        let model = env.model
+        guard let place = model.place(of: item) else { return }
+        before = FoundBefore(query: query, filter: filter, folder: nil, scope: model.scope, item: item.id, room: room)
+        (query, isSearching, filter, room) = ("", false, .all, place + HistoryList.firstRoom)
+        model.scope = HistoryScope()
+        glow(model.items[place].id)
+    }
+
+    private func goBack() {
+        guard let back = before else { return }
+        // Until the list has changed, so that it does not begin at its top.
+        DispatchQueue.main.async { (before, room) = (nil, back.room) }
+        (query, isSearching, filter) = (back.query, !back.query.isEmpty, back.filter)
+        env.model.scope = back.scope
+        glow(back.item)
+    }
+
+    /// Brings a row into the middle and lights it up.
+    private func glow(_ id: String) {
+        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { glowing = Marked(id) } }
     }
 
     @ToolbarContentBuilder
@@ -357,7 +479,9 @@ struct HomeView: View {
     private func pickedItems(_ model: AppModel) -> [ClipItem] {
         guard let picked, !picked.isEmpty else { return [] }
         // By any of its copies: with a filter, a row stands for the newest one that fits.
-        let items = Dictionary(model.items.flatMap { item in item.ids.map { ($0, item) } }, uniquingKeysWith: { a, _ in a })
+        let wanted = Set(picked)
+        var items: [String: ClipItem] = [:]
+        for item in model.items { for id in item.ids where wanted.contains(id) { items[id] = item } }
         return picked.compactMap { items[$0] }.filter(model.canSelect)
     }
 
@@ -366,7 +490,8 @@ struct HomeView: View {
                         showQR: { qrText = env.model.qrText($0).map(QRText.init) }, select: { togglePick($0) },
                         open: { UIApplication.shared.open($0) }, addEvent: { event = $0 },
                         viewLarge: { large = LargeItem(id: $0.id) }, newFolder: { naming = .new($0) },
-                        editKeywords: { keywords = KeywordDraft($0, in: env.model) })
+                        editKeywords: { keywords = KeywordDraft($0, in: env.model) },
+                        showAround: { before == nil && picked == nil && (!query.isEmpty || filter != .all || env.model.scope.isActive) ? showAround : nil })
     }
 
     private var newSnippetButton: some View {
@@ -503,6 +628,7 @@ struct FilterChips: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("filter.\(f)")
                 }
             }
             if model.scope.isActive {
@@ -665,7 +791,7 @@ private struct NoticeCapsule: ViewModifier {
 
 struct ToastOverlay: View {
     let toast: Toast?
-    var undo: () -> Void = {}
+    var act: (Toast.Action) -> Void = { _ in }
 
     var body: some View {
         if let t = toast {
@@ -674,19 +800,19 @@ struct ToastOverlay: View {
                 Text(verbatim: t.text)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
-                if t.undo {
-                    Button("Undo", action: undo)
+                if let action = t.action {
+                    Button { act(action) } label: { if case .takeBack = action { Text("Take back") } else { Text("Undo") } }
                         .font(.subheadline.weight(.semibold))
                         .buttonStyle(.bordered)
                         .buttonBorderShape(.capsule)
                         .controlSize(.small)
                         .fixedSize()
-                        .accessibilityIdentifier("toast.undo")
+                        .accessibilityIdentifier(action == .undo ? "toast.undo" : "toast.takeBack")
                 }
             }
             .modifier(NoticeCapsule())
             .id(t.id)
-            .accessibilityElement(children: t.undo ? .contain : .combine)
+            .accessibilityElement(children: t.action != nil ? .contain : .combine)
             .accessibilityIdentifier("toast")
             .sensoryFeedback(.success, trigger: t.id)
         }
@@ -802,6 +928,8 @@ struct ClipRowView: View {
     let picked: Bool?
     /// What is being searched for, empty for nothing.
     let query: String
+    /// Says which folder it is in, because it does not stand there.
+    var namesFolder = true
     let actions: ClipMenuActions
     let onTap: () -> Void
     /// So much of a name can still be recognized.
@@ -836,6 +964,14 @@ struct ClipRowView: View {
                     source(sc)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if namesFolder, let folder = item.folder {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder.fill").font(.caption2).accessibilityHidden(true)
+                            Text(verbatim: folder).lineLimit(1)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Brand.iris)
+                    }
                     if !item.keywords.isEmpty { keywords }
                     if sc.clip.isSensitive { SensitiveCountdown(clip: sc) }
                     ClipReceiptLabels(item: item, model: model)

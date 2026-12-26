@@ -1,6 +1,5 @@
 using System.Globalization;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -39,7 +38,8 @@ internal sealed class BackupDialog
         {
             XamlRoot = root.XamlRoot,
             RequestedTheme = root.ActualTheme,
-            Title = Loc.S(title),
+            Language = Loc.FontLanguage,
+            Title = Emphasis.Title(Loc.S(title)),
             Content = new ScrollViewer { Content = _content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 12, 0) },
         };
         _dialog.PrimaryButtonClick += (_, e) =>
@@ -97,13 +97,7 @@ internal sealed class BackupDialog
         try
         {
             // A window that just opened cannot show a dialog before its content is there.
-            var root = (FrameworkElement)window.Content;
-            if (!root.IsLoaded)
-            {
-                var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                root.Loaded += (_, _) => loaded.TrySetResult();
-                await loaded.Task;
-            }
+            await WindowHelper.LoadedAsync(window);
             if (!Model.IsLocked || await Model.UnlockAsync(WindowHelper.Hwnd(window))) await show();
         }
         catch (Exception e) { Log.Write("backup dialog: " + e); }
@@ -247,7 +241,7 @@ internal sealed class BackupDialog
         if (backup.Summary.Created > 0)
         {
             var day = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(backup.Summary.Created).LocalDateTime);
-            summary.Children.Add(new TextBlock { Text = Loc.F("RestoreSummary", Format.Date(day)), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            summary.Children.Add(new TextBlock { Text = Loc.F("RestoreSummary", Format.Date(day)), FontWeight = Loc.Strong, TextWrapping = TextWrapping.Wrap });
         }
         summary.Children.Add(new TextBlock { Text = Items(backup.Summary), TextWrapping = TextWrapping.Wrap });
         Show("Cancel", "RestoreButton", summary, RuleEditor.Caption(Loc.S("RestoreInfo")));

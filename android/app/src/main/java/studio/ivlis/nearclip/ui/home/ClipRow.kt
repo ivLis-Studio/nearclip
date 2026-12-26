@@ -3,6 +3,7 @@ package studio.ivlis.nearclip.ui.home
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -75,7 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import studio.ivlis.nearclip.R
@@ -89,10 +90,12 @@ import studio.ivlis.nearclip.ui.components.platformIcon
 import studio.ivlis.nearclip.ui.theme.Brand
 import studio.ivlis.nearclip.ui.theme.LocalReduceMotion
 import studio.ivlis.nearclip.ui.theme.largeLetters
-import java.io.File
 
 /** A sent manual clip under its row: received, waiting or refused (PROTOCOL §12.3), with a retry. */
 data class ClipReceiptRow(val label: String, val retry: String?, val id: String, val delivered: Boolean, val refused: Boolean = false)
+
+/** The image of the item [id]. [read] gets its bytes, which takes a moment. */
+class ItemImage(val id: String, val read: () -> ByteArray?)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -101,7 +104,7 @@ fun ClipRow(
     sourceName: String,
     sourcePlatform: String,
     now: Long,
-    imageFile: File?,
+    image: ItemImage?,
     actions: ItemActions,
     modifier: Modifier = Modifier,
     receipts: List<ClipReceiptRow> = emptyList(),
@@ -111,7 +114,7 @@ fun ClipRow(
     status: String? = null,
     /** Why it is among the results of a search. The line of an image's text takes the place of its size (DESIGN §8.6, §10.1). */
     hit: Hit? = null,
-    /** Its folder, shown while searching, where the folders do not (DESIGN §9.5). */
+    /** Its folder, when it does not stand under the title of that (DESIGN §9.5, §11.4). */
     folder: String? = null,
     /** The picture of the page behind a link, in place of the link sign (DESIGN §10.3). */
     pagePicture: PagePicture? = null,
@@ -119,6 +122,8 @@ fun ClipRow(
     selecting: Boolean = false,
     selected: Boolean = false,
     onSelect: ((Boolean) -> Unit)? = null,
+    /** Lit up for a moment: the list was brought to this item (DESIGN §11.7). */
+    isLit: Boolean = false,
     /** Long press, then move: drags the item out to another app; true when a drag started. */
     onDragStart: (() -> Boolean)? = null,
     /** App lock engaged: the menu, which shows numbers and links from the text, closes. */
@@ -128,7 +133,7 @@ fun ClipRow(
     val marked = selecting && selected
     val masked = clip.isSensitive && !revealed
     val maskedTitle = if (clip.isSensitive) sensitiveTitle(clip) else null
-    val look = remember(clip.id, clip.text) { ClipLook.of(clip) }
+    val look = remember(clip.id, clip.body) { ClipLook.of(clip) }
     var copied by remember { mutableStateOf(false) }
     var menuOpen by remember(locked) { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
@@ -171,6 +176,7 @@ fun ClipRow(
         }
     }
     val entries = menuOf(clip, look, masked, open = menuOpen, receipts, actions, copied = ::confirm)
+    val light by animateFloatAsState(if (isLit) 1f else 0f, tween(if (isLit) 200 else 600), label = "light")
 
     SwipeToDismissBox(
         state = dismissState,
@@ -198,7 +204,7 @@ fun ClipRow(
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = if (marked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+            color = lerp(if (marked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.primaryContainer, light),
         ) {
             Box {
                 Row(
@@ -248,7 +254,7 @@ fun ClipRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val checked = copied || marked
-                    if (masked) Leading(ClipLook.Text(""), checked, null, glyph = R.drawable.ic_lock) else Leading(look, checked, imageFile, pagePicture)
+                    if (masked) Leading(ClipLook.Text(""), checked, null, glyph = R.drawable.ic_lock) else Leading(look, checked, image, pagePicture)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         if (masked) {
@@ -256,7 +262,7 @@ fun ClipRow(
                         } else if (foundText != null) {
                             Text(foundText, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         } else {
-                            Title(look, clip, imageFile)
+                            Title(look, clip, image)
                         }
                         if (countdown != null) {
                             Text(countdown, style = MaterialTheme.typography.labelMedium, color = Brand.Warning, maxLines = 1)
@@ -279,14 +285,14 @@ fun ClipRow(
                         Sym(R.drawable.ic_push_pin_filled, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-                ClipMenu(entries, expanded = menuOpen, onDismiss = { menuOpen = false }, picture = imageFile, onPicture = actions.viewLarge)
+                ClipMenu(entries, expanded = menuOpen, onDismiss = { menuOpen = false }, picture = image, onPicture = actions.viewLarge)
             }
         }
     }
 }
 
 @Composable
-private fun Leading(look: ClipLook, copied: Boolean, imageFile: File?, page: PagePicture? = null, glyph: Int? = null) {
+private fun Leading(look: ClipLook, copied: Boolean, image: ItemImage?, page: PagePicture? = null, glyph: Int? = null) {
     val shape = RoundedCornerShape(12.dp)
     val width = if (page?.isWide == true) 48.dp * 1.6f else 48.dp
     val reduceMotion = LocalReduceMotion.current
@@ -310,7 +316,7 @@ private fun Leading(look: ClipLook, copied: Boolean, imageFile: File?, page: Pag
             }
         } else {
             if (glyph != null) GlyphTile(glyph) else when (look) {
-                is ClipLook.Image -> Thumbnail(imageFile, 48.dp, shape)
+                is ClipLook.Image -> Thumbnail(image, 48.dp, shape)
                 is ClipLook.ColorCode -> Box(
                     Modifier
                         .size(48.dp)
@@ -351,13 +357,13 @@ private fun GlyphTile(icon: Int) {
 }
 
 @Composable
-fun Thumbnail(file: File?, size: Dp, shape: Shape, modifier: Modifier = Modifier) {
+private fun Thumbnail(image: ItemImage?, size: Dp, shape: Shape) {
     val px = with(LocalDensity.current) { size.roundToPx() } * 2
-    val bitmap by produceState<Bitmap?>(null, file, px) {
-        value = withContext(Dispatchers.IO) { file?.let { ImageTools.thumbnail(it, px) } }
+    val bitmap by produceState<Bitmap?>(image?.let { ImageTools.knownThumbnail(it.id, px) }, image?.id, px) {
+        value = image?.let { withContext(ImageTools.decoding) { ImageTools.thumbnail(it.id, px, it.read) } }
     }
     Box(
-        modifier
+        Modifier
             .size(size)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
@@ -373,7 +379,7 @@ fun Thumbnail(file: File?, size: Dp, shape: Shape, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun Title(look: ClipLook, clip: Clip, imageFile: File?) {
+private fun Title(look: ClipLook, clip: Clip, image: ItemImage?) {
     val style = MaterialTheme.typography.bodyLarge
     when (look) {
         is ClipLook.Text -> if (clip.snippet) {
@@ -406,10 +412,10 @@ private fun Title(look: ClipLook, clip: Clip, imageFile: File?) {
         }
         is ClipLook.ColorCode -> Text(look.code, style = style.copy(fontFamily = FontFamily.Monospace), maxLines = 1)
         is ClipLook.Image -> {
-            // Senders may omit w/h; read them from the file instead.
+            // Senders may omit w/h; the image itself says them, too.
             val known = clip.w?.let { w -> clip.h?.let { h -> w to h } }
-            val dims by produceState(known, imageFile) {
-                if (value == null && imageFile != null) value = withContext(Dispatchers.IO) { ImageTools.bounds(imageFile) }
+            val dims by produceState(known, image?.id) {
+                if (value == null && image != null) value = withContext(ImageTools.decoding) { image.read()?.let(ImageTools::bounds) }
             }
             val d = dims
             Text(
@@ -459,11 +465,11 @@ private fun Caption(clip: Clip, copied: Boolean, sourceName: String, sourcePlatf
     }
 }
 
-/** "Snippet" (DESIGN §7.1), and the folder in search results. */
+/** "Snippet" (DESIGN §7.1), and the folder where the item stands outside of it. */
 @Composable
 private fun Tags(clip: Clip, folder: String?, marked: Boolean) {
     if (clip.snippet) Tag(stringResource(R.string.snippet_tag), marked)
-    if (folder != null) Tag(folder, marked, Modifier.widthIn(max = 96.dp))
+    if (folder != null) Tag(folder, marked, Modifier.widthIn(max = 112.dp), icon = R.drawable.ic_folder)
 }
 
 /** "MacBook Pro · Safari · 3 min ago". When there is not enough room, the app is shortened first and then the device (DESIGN §9.6). */
@@ -484,17 +490,17 @@ private fun Origin(clip: Clip, sourceName: String, sourcePlatform: String, relat
 
 /** A word on a small plate in front of the caption. */
 @Composable
-private fun Tag(text: String, marked: Boolean, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
+private fun Tag(text: String, marked: Boolean, modifier: Modifier = Modifier, icon: Int? = null) {
+    Row(
+        modifier
             .padding(end = 6.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(if (marked) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.secondaryContainer)
             .padding(horizontal = 6.dp, vertical = 1.dp),
-    )
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val color = MaterialTheme.colorScheme.onSecondaryContainer
+        if (icon != null) Sym(icon, null, Modifier.padding(end = 4.dp).size(12.dp), tint = color)
+        Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }

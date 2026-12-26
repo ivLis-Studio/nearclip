@@ -135,6 +135,23 @@ public sealed class PasteQueue
         return true;
     }
 
+    /// <summary>Adds the pieces of a text (DESIGN.md §11.8). Nobody has copied them one by one, so two that are the same are two items.</summary>
+    /// <returns>How many there was room for, from the first one on.</returns>
+    public int AddPieces(IEnumerable<PasteItem> pieces, long now)
+    {
+        _lastUsed = now;
+        var added = 0;
+        foreach (var piece in pieces)
+        {
+            if (!MakeRoom(piece.Size)) break;
+            _items.Add(piece);
+            Next ??= piece;
+            added++;
+        }
+        Resume();
+        return added;
+    }
+
     /// <summary>Items that are done make room for new ones, the oldest first.</summary>
     bool MakeRoom(long size)
     {
@@ -202,9 +219,11 @@ public sealed class PasteQueue
     public bool Asked(PasteGesture gesture, bool all, long now)
     {
         if (_there is null) return false;
+        // A slow app asks late. What reads every change was there before it, or is known already.
+        var isPaste = _pasted || gesture.IsPaste(_keysFrom, _putAt, now) || (!_asked && _reads == 0 && gesture.IsLatePaste(_putAt, now));
         if (!_asked) _askedAt = now;
         (_asked, _busy, _all, _lastAskedAt) = (true, true, all, now);
-        if (HasReader || (!_pasted && !gesture.IsPaste(_keysFrom, _putAt, now)))
+        if (HasReader || !isPaste)
         {
             _lastRead = (_there.Key, now);
             if (NeedsSkip || Next is null || !gesture.MayBePaste(_putAt, now)) return false;
@@ -387,6 +406,10 @@ public readonly record struct KeyLook(bool Down, bool Pressed);
 public sealed class PasteGesture
 {
     const long KeysMs = 500, ButtonMs = 1000;
+    /// <summary>A browser that has only just been started asks this long after the keys. Then it has to be certain that they were the last thing the user did.</summary>
+    const long LateMs = 1500;
+    /// <summary>The clock of the last input goes in steps.</summary>
+    const long InputMs = 30;
     /// <summary>Most people let go of Ctrl right after V. Whoever holds it for this long is about to press V again.</summary>
     const long HeldMs = 60;
 
@@ -409,11 +432,16 @@ public sealed class PasteGesture
     Press _keys = new(), _button = new(), _click = new();
     /// <summary>What the user did last where the keys are hidden.</summary>
     Press _any = new();
+    /// <summary>Whether Ctrl and Shift were down at the last look.</summary>
+    bool _hadCtrl, _hadShift;
     /// <summary>The last paste was Shift+Insert.</summary>
     bool _byInsert;
     /// <summary>Since when Ctrl has been down without V, and whether it has been down all the time since V.</summary>
     long? _aloneSince;
     bool _isHeld;
+    /// <summary>One of the paste keys has been down since they were pressed, and the last time that was so.</summary>
+    bool _isDown;
+    long _downAt = long.MinValue / 2;
 
     /// <summary>When the paste keys and the button went down last.</summary>
     public long KeysAt => _keys.Since;
@@ -423,11 +451,15 @@ public sealed class PasteGesture
     /// there, and only says when the user did something last (<see cref="Acted"/>).</summary>
     public bool IsHidden { get; set; }
 
+    /// <summary>When the user did something last: pressed a key or let go of it, clicked or moved the mouse. Windows does not say what it was.</summary>
+    public long InputAt { get; set; } = long.MinValue / 2;
+
     /// <param name="button">A mouse button where a click can paste.</param>
     /// <param name="click">Any mouse button, wherever the pointer is.</param>
     public void Look(KeyLook ctrl, KeyLook v, KeyLook shift, KeyLook insert, KeyLook button, KeyLook click, long now)
     {
-        var (withV, withInsert) = (Both(ctrl, v), Both(shift, insert));
+        var (withV, withInsert) = (Both(ctrl, _hadCtrl, v), Both(shift, _hadShift, insert));
+        (_hadCtrl, _hadShift) = (ctrl.Down, shift.Down);
         _keys.Look(new(withV.Down || withInsert.Down, withV.Pressed || withInsert.Pressed), now);
         _button.Look(button, now);
         _click.Look(click, now);
@@ -437,8 +469,13 @@ public sealed class PasteGesture
         if (!modifier.Down) (_isHeld, _aloneSince) = (false, null);
         else if (key.Down || key.Pressed) (_isHeld, _aloneSince) = (true, key.Down ? null : now);
         else _aloneSince ??= now;
+        if (withV.Pressed || withV.Down || withInsert.Pressed || withInsert.Down) _isDown = true;
+        // Until this look, when they are up now.
+        if (_isDown) _downAt = now;
+        if (!ctrl.Down && !v.Down && !shift.Down && !insert.Down) _isDown = false;
 
-        static KeyLook Both(KeyLook modifier, KeyLook key) => new(modifier.Down && key.Down, key.Pressed && (modifier.Down || modifier.Pressed));
+        // When the app is held up between two looks, both keys can be up again. Ctrl that was down before was down with V then.
+        static KeyLook Both(KeyLook modifier, bool had, KeyLook key) => new(modifier.Down && key.Down, key.Pressed && (modifier.Down || modifier.Pressed || had));
     }
 
     /// <summary>Somebody asks for the item where the keys are hidden, and the user did something last <paramref name="at"/> this time, whatever it was.</summary>
@@ -453,6 +490,9 @@ public sealed class PasteGesture
     /// <summary>Whether what an app asks for now is pasted. Keys from before <paramref name="keysFrom"/> and a click from before
     /// <paramref name="put"/> took the item before this one.</summary>
     public bool IsPaste(long keysFrom, long put, long now) => _keys.After(keysFrom, now, KeysMs) || _button.After(put, now, ButtonMs);
+
+    /// <summary>Whether an app may be late with a paste: the keys went down after the item was put there, and the user has done nothing since.</summary>
+    public bool IsLatePaste(long put, long now) => _keys.After(put, now, LateMs) && InputAt <= _downAt + InputMs;
 
     /// <summary>Whether that may be pasted, and only the user can tell.</summary>
     public bool MayBePaste(long put, long now) => IsHidden && _any.After(put, now, ButtonMs);

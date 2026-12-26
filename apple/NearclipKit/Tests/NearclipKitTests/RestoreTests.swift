@@ -356,7 +356,8 @@ final class RestoreTests: PeerTestCase {
     func testRestoredItemsAreKeptAsLongAsNewOnes() throws {
         let clock = FakeClock()
         let b = try peer("Phone", clock: clock)
-        b.node.setRetention(textDays: 7, imageDays: 7, maxItems: 20)
+        b.node.setRetention(textDays: 7, imageDays: 7)
+        b.node.queue.sync { b.node.store.limits.texts = 20 }
         for i in 0..<20 { _ = b.node.sendText("new \(i)") }
         // Older than everything here, and more than there is room for.
         let url = try backup(of: (0..<30).map { text("old \($0)", at: 1_000 + Int64($0)) } + [text("pinned") { $0.pin = PinState(pinned: true, ts: 1) }])

@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The small, non-activating capsule under the menu bar. "Copied from iPhone" when a clip arrives; for a large image,
 /// "Receiving an image from iPhone…" with a progress bar first (PROTOCOL.md §6.6), which turns into "Copied from iPhone"
-/// in place when the image is in. A verification code from a phone (§6.7) asks "Copy it?" with Copy and Not Now. When a
-/// clip took the place of something copied here, "Copied from …" has an Undo button (DESIGN.md §8.3).
+/// in place when the image is in. A verification code from a phone (§6.7) asks "Copy it?" with Copy and Not Now, and offers to enter it into the
+/// app in front (DESIGN.md §11.9). When a clip took the place of something copied here, "Copied from …" has an Undo button (§8.3).
 @MainActor
 final class ToastController {
     private enum Shown: Equatable {
@@ -19,6 +19,8 @@ final class ToastController {
         case opened(URL, from: String)
         /// An item was copied with its shortcut, and the user has to paste it.
         case shortcut
+        /// The code was typed into the app in front.
+        case entered
 
         var clip: StoredClip? {
             switch self {
@@ -31,7 +33,7 @@ final class ToastController {
         var isArrival: Bool {
             switch self {
             case .copied, .received, .transfer, .failed, .files: return true
-            case .code, .restored, .opened, .shortcut: return false
+            case .code, .restored, .opened, .shortcut, .entered: return false
             }
         }
 
@@ -40,7 +42,7 @@ final class ToastController {
             case (.copied(let x), .copied(let y)), (.received(let x), .received(let y)), (.code(let x), .code(let y)): return x == y
             case (.transfer(let x), .transfer(let y)), (.failed(let x), .failed(let y)): return x == y
             case (.files(let x), .files(let y)): return x.id == y.id
-            case (.restored, .restored), (.shortcut, .shortcut): return true
+            case (.restored, .restored), (.shortcut, .shortcut), (.entered, .entered): return true
             case (.opened(let x, let a), .opened(let y, let b)): return x == y && a == b
             default: return false
             }
@@ -63,7 +65,16 @@ final class ToastController {
     /// While "Paste in order" is on, what arrives goes to the history only and "Copied from …" would be wrong (DESIGN.md §9.1).
     var isQuiet: () -> Bool = { false }
 
-    init(model: AppModel) { self.model = model }
+    init(model: AppModel) {
+        self.model = model
+        // The code card names the app in front.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, case .code? = self.shown, let panel = self.panel, panel.isVisible, let shown = self.shown else { return }
+                self.fill(panel, with: self.makeView(shown))
+            }
+        }
+    }
 
     /// A clip from another device was copied to the clipboard.
     func show(_ sc: StoredClip) { present(.copied(sc), hideAfter: canUndo(sc) ? 5 : 2.5) }
@@ -112,20 +123,7 @@ final class ToastController {
         let p = panel ?? makePanel()
         panel = p
         if !p.isVisible { epoch += 1 }
-        let view = makeView(s)
-        if let host {
-            host.rootView = view
-        } else {
-            let h = FirstClickHostingView(rootView: view)
-            host = h
-            p.contentView = HistoryPanelController.surface(for: h, cornerRadius: 16)
-        }
-        // Measured off-screen: the hosted view is pinned to the panel, which still has the old size.
-        let size = NSHostingView(rootView: view).fittingSize
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        guard let vf = screen?.visibleFrame else { return }
-        p.setFrame(NSRect(x: vf.maxX - size.width - 14, y: vf.maxY - size.height - 10, width: size.width, height: size.height),
-                   display: true)
+        guard fill(p, with: makeView(s)) else { return }
         if !p.isVisible {
             p.alphaValue = 0
             p.orderFrontRegardless()
@@ -139,10 +137,29 @@ final class ToastController {
         if let hideAfter { scheduleHide(after: hideAfter) }
     }
 
+    /// Shows the content in its size, in the corner of the screen.
+    @discardableResult
+    private func fill(_ p: NSPanel, with view: ToastView) -> Bool {
+        if let host {
+            host.rootView = view
+        } else {
+            let h = FirstClickHostingView(rootView: view)
+            host = h
+            p.contentView = HistoryPanelController.surface(for: h, cornerRadius: 16)
+        }
+        // Measured off-screen: the hosted view is pinned to the panel, which still has the old size.
+        let size = NSHostingView(rootView: view).fittingSize
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        guard let vf = screen?.visibleFrame else { return false }
+        p.setFrame(NSRect(x: vf.maxX - size.width - 14, y: vf.maxY - size.height - 10, width: size.width, height: size.height),
+                   display: true)
+        return true
+    }
+
     private func makeView(_ s: Shown) -> ToastView {
         ToastView(content: content(s), epoch: epoch, onClick: { [weak self] in self?.clicked() },
-                  onCopy: { [weak self] in self?.copyShownCode() }, onUndo: { [weak self] in self?.undo() },
-                  onDismiss: { [weak self] in self?.hide() })
+                  onCopy: { [weak self] in self?.copyShownCode() }, onEnter: { [weak self] in self?.enterShownCode() },
+                  onUndo: { [weak self] in self?.undo() }, onDismiss: { [weak self] in self?.hide() })
     }
 
     private func content(_ s: Shown) -> ToastContent {
@@ -176,7 +193,7 @@ final class ToastController {
             return ToastContent(
                 id: sc.id, symbol: model.sourceSymbol(sc), tint: Brand.iris,
                 title: String(localized: "A verification code arrived from \(model.sourceName(sc)). Copy it?"),
-                detail: "", progress: .none, image: false, code: code)
+                detail: "", progress: .none, image: false, code: code, enter: enterTitle(sc))
         case .files(let batch):
             let name = model.deviceName(batch.from)
             let title = model.locked ? String(localized: "New item from \(name)") : String(localized: "Copied from \(name)")
@@ -194,7 +211,16 @@ final class ToastController {
         case .shortcut:
             return ToastContent(id: "shortcut", symbol: "checkmark", tint: Brand.online, title: String(localized: "Copied. Press \("⌘V") to paste."),
                                 detail: "", progress: .none, image: false)
+        case .entered:
+            return ToastContent(id: "entered", symbol: "checkmark", tint: Brand.online, title: String(localized: "Code entered"), detail: "", progress: .none, image: false)
         }
+    }
+
+    /// "Enter in Safari", where Nearclip may press keys.
+    private func enterTitle(_ sc: StoredClip) -> String? {
+        guard MacSystem.canPaste, sc.clip.text?.allSatisfy({ $0.isASCII && $0.isNumber }) == true else { return nil }
+        guard let app = NSWorkspace.shared.frontmostApplication, let name = app.localizedName else { return String(localized: "Enter it") }
+        return app == .current ? nil : String(localized: "Enter in \(name)")
     }
 
     private func clipContent(_ sc: StoredClip, title: String, detail: String) -> ToastContent {
@@ -250,6 +276,12 @@ final class ToastController {
         model.copyCode(sc)
         shown = nil
         present(.copied(sc), hideAfter: 1.8, always: true)
+    }
+
+    /// Types the code into the app in front. The clipboard stays as it is.
+    private func enterShownCode() {
+        guard case .code(let sc) = shown, let code = sc.clip.text, !sc.clip.isExpired() else { return hide() }
+        MacSystem.type(digits: code) { [weak self] in self?.present(.entered, hideAfter: 1.5, always: true) }
     }
 
     /// Undo on "Copied from …": what was on the clipboard before comes back.
@@ -327,6 +359,8 @@ struct ToastContent: Equatable {
     var thumbnail: NSImage? = nil
     /// A verification code offered with Copy and Not Now.
     var code: String? = nil
+    /// What the button says that enters it into the app in front; nil where there is none.
+    var enter: String? = nil
     /// Shows the Undo button.
     var undo = false
 
@@ -345,6 +379,7 @@ struct ToastView: View {
     var epoch = 0
     var onClick: () -> Void = {}
     var onCopy: () -> Void = {}
+    var onEnter: () -> Void = {}
     var onUndo: () -> Void = {}
     var onDismiss: () -> Void = {}
 
@@ -385,11 +420,16 @@ struct ToastView: View {
                     .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
                     .tracking(2.5)
                     .accessibilityLabel(Text(verbatim: code.map(String.init).joined(separator: " ")))
+                if let enter = content.enter {
+                    Button(action: onEnter) { Text(verbatim: enter).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity) }
+                        .buttonStyle(ToastButtonStyle(prominent: true))
+                        .accessibilityIdentifier("toast.code.enter")
+                }
                 HStack(spacing: 8) {
                     Button(action: onCopy) {
                         Label("Copy", systemImage: "doc.on.doc").labelStyle(.titleOnly)
                     }
-                    .buttonStyle(ToastButtonStyle(prominent: true))
+                    .buttonStyle(ToastButtonStyle(prominent: content.enter == nil))
                     .accessibilityIdentifier("toast.code.copy")
                     Button("Not Now", action: onDismiss)
                         .buttonStyle(ToastButtonStyle(prominent: false))

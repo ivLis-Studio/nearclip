@@ -16,7 +16,7 @@ extension NearclipNode {
     /// What a backup of this history holds: no codes, no sensitive text, and one entry per content, like a row of the history.
     /// Of several copies it is the pinned one, else the newest.
     public static func backupItems(of history: [StoredClip], includeImages: Bool = true, now: Int64 = nowMs()) -> [StoredClip] {
-        var index: [String: Int] = [:]
+        var index: [Int: Int] = [:]
         var out: [StoredClip] = []
         for sc in history where !sc.clip.isCode && !sc.clip.isSensitive && !sc.isExpired(at: now) && (includeImages || !sc.clip.isImage) {
             if let i = index[sc.contentId] {
@@ -58,7 +58,7 @@ extension NearclipNode {
                 let blob = sc.clip.isImage ? store.blobData(sc.id) : nil
                 // Without its picture when it was deleted in the meantime.
                 guard !sc.clip.isImage || blob != nil else { return }
-                var clip = sc.clip
+                var clip = store.complete(sc)
                 (clip.historyFor, clip.recipients, clip.receipt) = (nil, nil, nil)
                 let source = members[clip.src]
                 let item = BackupItem(clip: clip, at: sc.orderingTs, pin: sc.pinTs.map { PinState(pinned: sc.pinned, ts: $0) },
@@ -94,11 +94,11 @@ extension NearclipNode {
         var result = RestoreResult()
         /// Items that are here or about to be, by what they contain. A code or a sensitive text with the same content is none:
         /// it is gone in a few minutes.
-        var ids = Set<String>(), contents: [String: String] = [:]
+        var ids = Set<String>(), contents: [Int: String] = [:]
         let (deleted, readsText, now) = queue.sync { () -> (Set<String>, Bool, Int64) in
             ids = Set(store.history.map(\.id))
             for sc in Self.backupItems(of: store.history, now: currentMs()) { contents[sc.contentId] = sc.id }
-            return (Set(store.state.tombstones.keys), readsImageText, currentMs())
+            return (Set(store.tombstones.keys), readsImageText, currentMs())
         }
         var fresh: [StoredClip] = []
         var pins: [(id: String, folder: String?, keywords: KeywordItem?)] = []
@@ -148,7 +148,7 @@ extension NearclipNode {
             let now = currentMs()
             let added = fresh.compactMap { item -> StoredClip? in
                 // It arrived from another device while the backup was read, or was deleted there.
-                guard !store.has(item.id), store.state.tombstones[item.id] == nil else { return nil }
+                guard !store.has(item.id), store.tombstones[item.id] == nil else { return nil }
                 var sc = item
                 sc.groupId = store.state.groupId
                 sc.restoredAt = now
@@ -157,7 +157,7 @@ extension NearclipNode {
                 return sc
             }
             store.add(contentsOf: added)
-            if !added.isEmpty { emit(.clipsRestored(added)) }
+            if !added.isEmpty { emit(.clipsRestored(added.compactMap { store.clip($0.id) })) }
             for p in pins {
                 // Its keywords, unless it ever had some here (§15.2).
                 if let keywords = p.keywords, let here = store.clip(p.id), here.keywordsTs == nil { applyKeywords([keywords], from: nil) }

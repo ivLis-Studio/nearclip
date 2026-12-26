@@ -10,20 +10,20 @@ public sealed class GroupRulesTests
 {
     static readonly JsonElement Rules = Load("group-rules.json"), Titles = Load("link-titles.json"), Searches = Load("search.json");
 
-    static JsonElement Load(string name)
+    internal static JsonElement Load(string name)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, name)));
         return doc.RootElement.Clone();
     }
 
-    static string? Text(JsonElement e, string key) => e.GetProperty(key) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+    internal static string? Text(JsonElement e, string key) => e.GetProperty(key) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
 
-    static string[] Texts(JsonElement e, string key) => e.GetProperty(key).EnumerateArray().Select(x => x.GetString()!).ToArray();
+    internal static string[] Texts(JsonElement e, string key) => e.GetProperty(key).EnumerateArray().Select(x => x.GetString()!).ToArray();
 
     static string Json(DeviceRule? rule) => rule is null ? "null" : Encoding.UTF8.GetString(WireJson.Object(w => WireJson.WriteRule(w, rule)));
 
     /// <summary>Runs all cases and names every one that differs.</summary>
-    static void All(JsonElement cases, Func<JsonElement, (object? Expected, object? Actual)> run)
+    internal static void All(JsonElement cases, Func<JsonElement, (object? Expected, object? Actual)> run)
     {
         Assert.NotEqual(0, cases.GetArrayLength());
         var wrong = cases.EnumerateArray().Select(c => (Case: c, Result: run(c))).Where(x => !Equals(x.Result.Expected, x.Result.Actual))

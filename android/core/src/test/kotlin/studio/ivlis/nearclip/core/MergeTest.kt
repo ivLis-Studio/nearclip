@@ -2,15 +2,12 @@ package studio.ivlis.nearclip.core
 
 import studio.ivlis.nearclip.core.engine.EngineEvent
 import studio.ivlis.nearclip.core.engine.MemberCheck
-import studio.ivlis.nearclip.core.engine.Persistence
-import studio.ivlis.nearclip.core.store.FileStore
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** PROTOCOL §5.3 between in-process engines: merging two groups, with members that are away or were removed before. */
@@ -32,9 +29,6 @@ class MergeTest : EngineTest() {
         engine.checkConnections { f.complete(it) }
         return f.get(10, TimeUnit.SECONDS).firstOrNull { it.id == id }?.state
     }
-
-    /** The previous groups a device keeps on disk. */
-    private fun Node.previousGroups(): Int = assertNotNull(Persistence.loadState(FileStore(dir, cleanTemps = false, migrateBlobs = false))).previous.size
 
     @Test
     fun aMemberThatWasAwayFollowsTheMerge() {
@@ -74,11 +68,12 @@ class MergeTest : EngineTest() {
         assertFalse(y.history().any { it.text == "only in the first group" }, "pre-merge history escaped")
         assertFalse((x.history() + a.history()).any { it.text == "only in the second group" }, "pre-merge history escaped")
         b.stop()
-        assertEquals(0, b.previousGroups(), "nobody waits for the old key any more")
+        assertEquals(0, b.saved().oldKeys.size, "nobody waits for the old key any more")
     }
 
+    /** Since 1.9 the others have to show who they are then, because the removed device knows the old key, too (§16.2). */
     @Test
-    fun theOldKeyGoesWhenAMemberThatKnowsItIsRemoved() {
+    fun onlyTheOldKeyIsNotEnoughOnceAMemberThatKnowsItIsRemoved() {
         val x = Node("Windows")
         val a = Node("A")
         val b = Node("B")
@@ -92,18 +87,19 @@ class MergeTest : EngineTest() {
         assertEquals(setOf("Removed", "Late"), merge(a, b).waiting.toSet())
         assertEquals(setOf(y.id, z.id), b.engine.snapshot().waiting)
         b.engine.removeMember(y.id)
-        b.until("nobody waits") { b.engine.snapshot().waiting.isEmpty() }
+        b.until("only one of them waits") { b.engine.snapshot().waiting.let { z.id in it && y.id !in it } }
         val group = b.engine.snapshot().groupId
         for (n in listOf(y, z)) {
             n.start()
             n.engine.connect(b.endpoint)
         }
-        Thread.sleep(1_500)
+        z.until("in the new group") { z.engine.snapshot().groupId == group && b.id in z.engine.snapshot().online }
+        Thread.sleep(500)
         assertNotEquals(group, y.engine.snapshot().groupId, "a removed device was handed the group")
-        assertNotEquals(group, z.engine.snapshot().groupId, "the old key still opened the group")
-        assertTrue(b.engine.snapshot().online.none { it == y.id || it == z.id })
-        b.stop()
-        assertEquals(0, b.previousGroups())
+        assertTrue(y.id !in b.engine.snapshot().online)
+        assertEquals(setOf(x, a, b, z).map { it.id }.toSet(), z.members(), "who was removed stays out")
+        z.engine.connect(b.endpoint)
+        b.until("nobody waits with that key any more") { b.saved().oldKeys.none { z.id in it.waiting || it.members.isNotEmpty() } }
     }
 
     /** A record of a removed device, or of one that left, does not stand in the way. */

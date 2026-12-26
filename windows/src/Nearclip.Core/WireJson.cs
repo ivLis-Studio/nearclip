@@ -68,10 +68,16 @@ public static class WireJson
     public static byte[] Bye(string reason) => Object(w => { w.WriteString("t", "bye"); w.WriteString("reason", reason); });
 
     /// <param name="imageText">"Search text in images" is on: only then is <c>imgtext1</c> advertised (PROTOCOL.md §13.1).</param>
+    /// <param name="proof">Shows who this device is (§16.2).</param>
+    /// <param name="groupTag">On a session that uses an old key: the tag of the current one (§16.2).</param>
+    /// <param name="moved">And that is the key of another group.</param>
     public static byte[] Welcome(MemberRecord device, IEnumerable<MemberRecord> members, IEnumerable<Endpoint> addrs, bool extended = false,
-        bool imageText = true) => Object(w =>
+        bool imageText = true, string? proof = null, string? groupTag = null, bool moved = false) => Object(w =>
     {
         w.WriteString("t", "welcome");
+        if (proof is not null) w.WriteString("proof", proof);
+        if (groupTag is not null) w.WriteString("gt", groupTag);
+        if (moved) w.WriteBoolean("moved", true);
         if (extended)
         {
             w.WriteStartArray("features");
@@ -86,15 +92,30 @@ public static class WireJson
         w.WriteEndArray();
     });
 
-    /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1, §13.1, §14.1, §15.1).</summary>
+    /// <summary><c>welcome.features</c> (PROTOCOL.md §11, §6.8, §6.2, §12.1, §13.1, §14.1, §15.1, §16.1).</summary>
     public static readonly string[] Features =
         ["policy1", "rekey1", "file1", "filewindow1", "freshhistory1", "clipreceipt1", "clear1", "receipt2", "pin1", "fileclip1", "merge1",
-            "open1", "status1", "imgtext1", "folder1", "title1", "rules1", "keyword1", "linkpic1"];
+            "open1", "status1", "imgtext1", "folder1", "title1", "rules1", "keyword1", "linkpic1", "identity1", "days1", "autofolder1"];
 
     /// <param name="clear">The stored clear marker for a <c>clear1</c> peer: its id and its age (PROTOCOL.md §12.2).</param>
-    public static byte[] Inventory(IEnumerable<InvEntry> clips, IEnumerable<IdTs> dels, (string Id, long AgeMs)? clear = null) => Object(w =>
+    /// <param name="all">What the peer could get in all, as one value, for a <c>days1</c> peer (§16.3).</param>
+    public static byte[] Inventory(IEnumerable<InvEntry> clips, IEnumerable<IdTs> dels, (string Id, long AgeMs)? clear = null, string? all = null) => Object(w =>
     {
         w.WriteString("t", "inv");
+        WriteEntries(w, clips);
+        w.WritePropertyName("dels"); WriteIdTs(w, dels);
+        if (clear is { } marker)
+        {
+            w.WriteStartObject("clear");
+            w.WriteString("id", marker.Id);
+            w.WriteNumber("ageMs", marker.AgeMs);
+            w.WriteEndObject();
+        }
+        if (all is not null) w.WriteString("all", all);
+    });
+
+    static void WriteEntries(Utf8JsonWriter w, IEnumerable<InvEntry> clips)
+    {
         w.WriteStartArray("clips");
         foreach (var c in clips)
         {
@@ -115,22 +136,59 @@ public static class WireJson
             w.WriteEndObject();
         }
         w.WriteEndArray();
-        w.WritePropertyName("dels"); WriteIdTs(w, dels);
-        if (clear is { } marker)
-        {
-            w.WriteStartObject("clear");
-            w.WriteString("id", marker.Id);
-            w.WriteNumber("ageMs", marker.AgeMs);
-            w.WriteEndObject();
-        }
-    });
+    }
 
-    public static byte[] Want(IEnumerable<string> ids) => Object(w =>
+    /// <param name="mark">The peer answers with it when the last of them is out (PROTOCOL.md §16.3).</param>
+    public static byte[] Want(IEnumerable<string> ids, long? mark = null) => Object(w =>
     {
         w.WriteString("t", "want");
-        w.WriteStartArray("ids");
-        foreach (var id in ids) w.WriteStringValue(id);
+        WriteTexts(w, "ids", ids);
+        if (mark is { } m) w.WriteNumber("mark", m);
+    });
+
+    public static byte[] Wanted(long mark) => Object(w =>
+    {
+        w.WriteString("t", "wanted");
+        w.WriteNumber("mark", mark);
+    });
+
+    /// <summary>Asks for the days of a history, or with a list for what is in these (PROTOCOL.md §16.3).</summary>
+    public static byte[] WantDays(IEnumerable<long>? list = null) => Object(w =>
+    {
+        w.WriteString("t", "want_days");
+        if (list is null) return;
+        w.WriteStartArray("list");
+        foreach (var day in list) w.WriteNumberValue(day);
         w.WriteEndArray();
+    });
+
+    public static byte[] Days(IEnumerable<DayDigest> days) => Object(w =>
+    {
+        w.WriteString("t", "days");
+        WriteDays(w, days);
+    });
+
+    public static void WriteDays(Utf8JsonWriter w, IEnumerable<DayDigest> days)
+    {
+        w.WriteStartArray("items");
+        foreach (var day in days)
+        {
+            w.WriteStartObject();
+            w.WriteNumber("d", day.Day);
+            w.WriteNumber("n", day.Count);
+            w.WriteString("x", day.Digest);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    }
+
+    /// <param name="last">Nothing more comes of this day.</param>
+    public static byte[] Day(long day, IEnumerable<InvEntry> clips, bool last) => Object(w =>
+    {
+        w.WriteString("t", "day");
+        w.WriteNumber("d", day);
+        WriteEntries(w, clips);
+        if (last) w.WriteBoolean("last", true);
     });
 
     /// <param name="state">What the peer knows of the stored one (<see cref="ClipState.For"/>).</param>
@@ -169,12 +227,7 @@ public static class WireJson
         }
     }
 
-    static void WriteWords(Utf8JsonWriter w, string[] words)
-    {
-        w.WriteStartArray("words");
-        foreach (var word in words) w.WriteStringValue(word);
-        w.WriteEndArray();
-    }
+    static void WriteWords(Utf8JsonWriter w, string[] words) => WriteTexts(w, "words", words);
 
     /// <summary>A live image is on its way (PROTOCOL.md §6.6).</summary>
     public static byte[] Incoming(string id) => Object(w =>
@@ -225,6 +278,17 @@ public static class WireJson
     public static byte[] Members(IEnumerable<MemberRecord> members) => Object(w =>
     {
         w.WriteString("t", "members");
+        w.WritePropertyName("members"); WriteMembers(w, members);
+    });
+
+    /// <summary>Another key for the group (<c>rekey</c>, PROTOCOL.md §11) or another group (<c>group_merge</c>, §5.3), with its members.</summary>
+    /// <param name="previous">The tag of the key that the receiver has until then.</param>
+    public static byte[] NewKey(string type, string previous, string groupId, byte[] key, IEnumerable<MemberRecord> members) => Object(w =>
+    {
+        w.WriteString("t", type);
+        w.WriteString("previous", previous);
+        w.WriteString("groupId", groupId);
+        w.WriteString("key", B64u.Encode(key));
         w.WritePropertyName("members"); WriteMembers(w, members);
     });
 
@@ -324,6 +388,40 @@ public static class WireJson
         }
     }
 
+    /// <summary>Rules of folders that fill themselves (PROTOCOL.md §16.4).</summary>
+    public static byte[] FolderRules(IEnumerable<FolderRule> rules) => Object(w =>
+    {
+        w.WriteString("t", "autofolders");
+        w.WriteStartArray("items");
+        foreach (var rule in rules) WriteFolderRule(w, rule);
+        w.WriteEndArray();
+    });
+
+    public static void WriteFolderRule(Utf8JsonWriter w, FolderRule rule)
+    {
+        w.WriteStartObject();
+        w.WriteString("id", rule.Id);
+        if (rule.Ts > 0) w.WriteNumber("ts", rule.Ts);
+        if (!rule.IsDeleted)
+        {
+            w.WriteNumber("at", rule.At);
+            w.WriteString("folder", rule.Folder);
+            WriteTexts(w, "kinds", rule.Kinds?.Select(ItemKinds.Name));
+            WriteTexts(w, "words", rule.Words);
+            WriteTexts(w, "apps", rule.Apps);
+            WriteTexts(w, "src", rule.Sources);
+        }
+        w.WriteEndObject();
+    }
+
+    static void WriteTexts(Utf8JsonWriter w, string key, IEnumerable<string>? texts)
+    {
+        if (texts is null) return;
+        w.WriteStartArray(key);
+        foreach (var text in texts) w.WriteStringValue(text);
+        w.WriteEndArray();
+    }
+
     /// <summary>Asks a device to open a link (PROTOCOL.md §13.2).</summary>
     public static byte[] Open(string id, string url, long ageMs) => Object(w =>
     {
@@ -410,6 +508,7 @@ public static class WireJson
         w.WriteNumber("updatedAt", m.UpdatedAt);
         w.WriteBoolean("removed", m.Removed);
         if (m.HistoryToken is not null) w.WriteString("historyToken", m.HistoryToken);
+        if (m.Key is not null) w.WriteString("key", m.Key);
         w.WriteEndObject();
     }
 
@@ -465,7 +564,14 @@ public static class WireJson
     static void WriteIdTs(Utf8JsonWriter w, IEnumerable<IdTs> items)
     {
         w.WriteStartArray();
-        foreach (var it in items) { w.WriteStartObject(); w.WriteString("id", it.Id); w.WriteNumber("ts", it.Ts); w.WriteEndObject(); }
+        foreach (var it in items)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", it.Id);
+            w.WriteNumber("ts", it.Ts);
+            if (it.Back) w.WriteBoolean("back", true);
+            w.WriteEndObject();
+        }
         w.WriteEndArray();
     }
 
@@ -529,13 +635,15 @@ public static class WireJson
             return text is null || text.Length <= most ? text : text[..(char.IsHighSurrogate(text[most - 1]) ? most - 1 : most)];
         }
         return new MemberRecord(id, Short("name", 256) ?? "", Short("platform", 64) ?? "", Short("model", 256), Short("app", 64),
-            ChangeTime(e, "addedAt") ?? 0, ChangeTime(e, "updatedAt") ?? 0, Bool(e, "removed") ?? false, ReadHistoryToken(Str(e, "historyToken")));
+            ChangeTime(e, "addedAt") ?? 0, ChangeTime(e, "updatedAt") ?? 0, Bool(e, "removed") ?? false, ReadHistoryToken(Str(e, "historyToken")),
+            B64u.Decode(Str(e, "key")) is { } key && NcCrypto.IsValidPublicKey(key) ? B64u.Encode(key) : null);
     }
 
     static string? ReadHistoryToken(string? value) => Guid.TryParseExact(value, "D", out var token) ? token.ToString("D") : null;
 
+    /// <summary>Not more than one too many: checking an identity takes a moment.</summary>
     public static List<MemberRecord> ReadMembers(JsonElement o, string key) =>
-        Arr(o, key).Select(ReadMember).Where(m => m is not null).Select(m => m!).ToList();
+        Arr(o, key).Take(Wire.MaxMembers + 1).Select(ReadMember).OfType<MemberRecord>().ToList();
 
     /// <summary>Whether <c>welcome.features</c> lists <paramref name="feature"/>.</summary>
     public static bool HasFeature(JsonElement o, string feature) =>
@@ -590,7 +698,7 @@ public static class WireJson
 
     /// <summary>Deletions. One without a proper id or with a time that does not count is left out.</summary>
     public static List<IdTs> ReadIdTs(JsonElement o, string key) => Arr(o, key)
-        .Select(x => Guid.TryParseExact(Str(x, "id"), "D", out var id) && ChangeTime(x, "ts") is { } ts ? new IdTs(id.ToString("D"), ts) : null).OfType<IdTs>().ToList();
+        .Select(x => Ids.Read(Str(x, "id")) is { } id && ChangeTime(x, "ts") is { } ts ? new IdTs(id, ts, Bool(x, "back") == true) : null).OfType<IdTs>().ToList();
 
     public static List<Endpoint> ReadEndpoints(JsonElement o, string key) =>
         Arr(o, key).Select(x => new Endpoint(Str(x, "h") ?? "", (int)(Long(x, "p") ?? 0)))

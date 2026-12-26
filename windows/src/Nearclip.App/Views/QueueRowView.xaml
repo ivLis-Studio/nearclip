@@ -5,7 +5,8 @@
     xmlns:m="using:Nearclip.App.Model">
     <Grid x:Name="Root"
           Margin="0,1,0,1"
-          Background="Transparent"
+          Background="{ThemeResource RowPlateBrush}"
+          CornerRadius="{ThemeResource ControlCornerRadius}"
           HighContrastAdjustment="None"
           PointerEntered="Root_PointerEntered"
           PointerExited="Root_PointerExited">

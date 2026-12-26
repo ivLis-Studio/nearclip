@@ -97,7 +97,7 @@
   <data name="Toast_NotNow" xml:space="preserve"><value>後で</value></data>
   <data name="Add_QrAccessible" xml:space="preserve"><value>ペアリング用QRコード</value></data>
   <data name="Add_ScanTitle" xml:space="preserve"><value>スキャンしてスマートフォンを追加</value></data>
-  <data name="Add_ScanBody" xml:space="preserve"><value>スマートフォンのカメラかNearclipアプリを使ってください。</value></data>
+  <data name="Add_ScanBody" xml:space="preserve"><value>スマートフォンのカメラで読み取ってください。Nearclipがまだない場合は、入手ページが開きます。</value></data>
   <data name="Add_Address" xml:space="preserve"><value>{0} · ポート {1}</value></data>
   <data name="Add_NewCode" xml:space="preserve"><value>新しいコードまで {0}</value></data>
   <data name="Add_ReadyToPair" xml:space="preserve"><value>ペアリング待機中</value></data>
@@ -207,7 +207,7 @@
   <data name="Dev_EmptyBody" xml:space="preserve"><value>スマートフォンか別のパソコンを追加して同期を始めましょう。</value></data>
   <data name="Remove_Ellipsis" xml:space="preserve"><value>削除…</value></data>
   <data name="Remove_Title" xml:space="preserve"><value>「{0}」を削除しますか？</value></data>
-  <data name="Remove_Body" xml:space="preserve"><value>同期が停止し、暗号化キーが変更されます。オフラインのデバイスや古いバージョンを使用しているデバイスは、もう一度ペアリングする必要があります。</value></data>
+  <data name="Remove_Body" xml:space="preserve"><value>このデバイスとの同期を止め、暗号鍵を変更します。ほかのデバイスは、今オフになっていてもあとで自動的に新しい鍵を受け取ります。1.9より前のバージョンだけ、もう一度ペアリングが必要です。</value></data>
   <data name="Remove" xml:space="preserve"><value>削除</value></data>
   <data name="Priv_PasswordManagers" xml:space="preserve"><value>パスワード管理アプリ</value></data>
   <data name="Priv_Skip" xml:space="preserve"><value>パスワードと非公開の項目を除外</value></data>
@@ -220,7 +220,7 @@
   <data name="Hist_7Days" xml:space="preserve"><value>7日</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30日</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>無期限</value></data>
-  <data name="Hist_KeepBody" xml:space="preserve"><value>ピン留めしたクリップは、解除するまで保存されます。履歴には最大1,000件のクリップが保存されます。</value></data>
+  <data name="Hist_KeepBody" xml:space="preserve"><value>ピン留めした項目は、解除するまで残ります。履歴にはテキストとリンクを10,000件、画像を1,000枚まで保存します。</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>クリップ</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>管理</value></data>
   <data name="Hist_ClearButton" xml:space="preserve"><value>消去…</value></data>
@@ -297,8 +297,7 @@
   <data name="Files_PolicyPause" xml:space="preserve"><value>このデバイスの同期設定により一時停止中</value></data>
   <data name="Files_PeerPause" xml:space="preserve"><value>相手のデバイスで一時停止中</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>接続を確認中…</value></data>
-  <data name="Pair_ImportHistory" xml:space="preserve"><value>最近のクリップボード履歴を読み込む</value></data>
-  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>オフ：ペアリング後にコピーした項目だけを同期します。</value></data>
+  <data name="Pair_ImportHistory" xml:space="preserve"><value>これまでの履歴もすべて取り込む</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>{0}で受信済み</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>{0}の受信待ち</value></data>
   <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>{0}の受信状況を確認できません</value></data>
@@ -455,7 +454,7 @@
   <data name="ZoomIn" xml:space="preserve"><value>拡大</value></data>
   <data name="ZoomOut" xml:space="preserve"><value>縮小</value></data>
   <data name="ZoomFit" xml:space="preserve"><value>ウインドウに合わせる</value></data>
-  <data name="FilterButton" xml:space="preserve"><value>デバイスと日付で絞り込む</value></data>
+  <data name="FilterButton" xml:space="preserve"><value>種類、デバイス、日付で絞り込む</value></data>
   <data name="FilterDevice" xml:space="preserve"><value>デバイス</value></data>
   <data name="FilterAllDevices" xml:space="preserve"><value>すべてのデバイス</value></data>
   <data name="FilterDate" xml:space="preserve"><value>日付</value></data>
@@ -560,7 +559,7 @@
   <data name="KeywordsInfo" xml:space="preserve"><value>このキーワードで検索しても見つかります。時間がたっても消えないようにピン留めされ、すべてのデバイスに反映されます。</value></data>
   <data name="KeywordsRemove" xml:space="preserve"><value>キーワード「{0}」を外す</value></data>
   <data name="KeywordsCommas" xml:space="preserve"><value>カンマで区切ってください</value></data>
-  <data name="SearchHint" xml:space="preserve"><value>内容やキーワードを検索</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>検索（電話番号、昨日…）</value></data>
   <data name="SettingLinkPreviews" xml:space="preserve"><value>リンクのプレビューを表示</value></data>
   <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>このデバイスでリンクをコピーすると、タイトルと画像を取得するためにページを一度だけ開きます。ログイン用など、一度しか使えない可能性のあるリンクは開きません。</value></data>
   <data name="WindowPage" xml:space="preserve"><value>履歴ウインドウ</value></data>
@@ -587,4 +586,56 @@
   <data name="ChooseOncePaste" xml:space="preserve"><value>{0}を押すと、そのときだけすぐに貼り付けます。</value></data>
   <data name="ChooseOnceCopy" xml:space="preserve"><value>{0}を押すと、そのときだけコピーのみ行います。</value></data>
   <data name="KeysFilter" xml:space="preserve"><value>次または前のフィルタ</value></data>
+  <data name="PairImportInfo" xml:space="preserve"><value>オフにすると、このデバイスには今後コピーしたものだけが届きます。</value></data>
+  <data name="HistoryGet" xml:space="preserve"><value>以前の履歴を取り込む</value></data>
+  <data name="HistoryGetInfo" xml:space="preserve"><value>このデバイスを追加する前にコピーしたものも、ほかのデバイスからすべて受け取ります。</value></data>
+  <data name="HistoryGetting" xml:space="preserve"><value>履歴を取り込み中… {0}/{1}</value></data>
+  <data name="HistoryGot" xml:space="preserve"><value>履歴をすべて取り込みました</value></data>
+  <data name="HistoryGetOffline" xml:space="preserve"><value>先にほかのデバイスを接続してください。</value></data>
+  <data name="SortingTitle" xml:space="preserve"><value>フォルダへの自動整理</value></data>
+  <data name="SortingInfo" xml:space="preserve"><value>コピーしたものがルールに合うと、自動的にフォルダに入ります。ピン留めされるので、削除するまで残ります。</value></data>
+  <data name="SortingNone" xml:space="preserve"><value>ルールはまだありません</value></data>
+  <data name="SortingExample" xml:space="preserve"><value>例：カラーは「カラー」へ、github.comのリンクは「開発」へ</value></data>
+  <data name="SortingNew" xml:space="preserve"><value>新しいルール</value></data>
+  <data name="SortingEdit" xml:space="preserve"><value>ルールを編集</value></data>
+  <data name="SortingFill" xml:space="preserve"><value>自動で入れる…</value></data>
+  <data name="SortingWords" xml:space="preserve"><value>含まれる言葉</value></data>
+  <data name="SortingWordsHint" xml:space="preserve"><value>github.com、領収書</value></data>
+  <data name="SortingApps" xml:space="preserve"><value>コピー元のアプリ</value></data>
+  <data name="SortingDevices" xml:space="preserve"><value>コピーしたデバイス</value></data>
+  <data name="SortingAny" xml:space="preserve"><value>すべて</value></data>
+  <data name="SortingAllFit" xml:space="preserve"><value>ここで選んだ条件すべてに合う項目だけが入ります。</value></data>
+  <data name="SortingNeeds" xml:space="preserve"><value>フォルダと条件を1つ以上選んでください。</value></data>
+  <data name="SortingExisting" xml:space="preserve"><value>今ある項目も整理する（{0}件）</value></data>
+  <data name="SortingDelete" xml:space="preserve"><value>ルールを削除</value></data>
+  <data name="SortingDeleteInfo" xml:space="preserve"><value>フォルダに入っている項目はそのまま残ります。</value></data>
+  <data name="SortingOldDevices" xml:space="preserve"><value>{0}でコピーしたものは、Nearclip 1.9にアップデートすると整理されます。</value></data>
+  <data name="FilterKind" xml:space="preserve"><value>種類</value></data>
+  <data name="FilterAnyKind" xml:space="preserve"><value>すべての種類</value></data>
+  <data name="KindPhone" xml:space="preserve"><value>電話番号</value></data>
+  <data name="KindEmail" xml:space="preserve"><value>メールアドレス</value></data>
+  <data name="KindAddress" xml:space="preserve"><value>住所</value></data>
+  <data name="KindAccount" xml:space="preserve"><value>口座番号</value></data>
+  <data name="KindDate" xml:space="preserve"><value>日付</value></data>
+  <data name="KindColor" xml:space="preserve"><value>カラー</value></data>
+  <data name="KeepOpen" xml:space="preserve"><value>ウインドウを開いたままにする</value></data>
+  <data name="ShowAround" xml:space="preserve"><value>前後にコピーしたものを表示</value></data>
+  <data name="AroundBack" xml:space="preserve"><value>検索結果に戻る</value></data>
+  <data name="SplitQueue" xml:space="preserve"><value>分けて順番に貼り付け（{0}件）</value></data>
+  <data name="SplitFirst" xml:space="preserve"><value>最初の{0}件だけをリストに入れました。</value></data>
+  <data name="CodeEnter" xml:space="preserve"><value>{0}に入力</value></data>
+  <data name="CodeEnterHere" xml:space="preserve"><value>入力する</value></data>
+  <data name="CodeEntered" xml:space="preserve"><value>コードを入力しました</value></data>
+  <data name="TakeBack" xml:space="preserve"><value>すべてのデバイスから取り消す</value></data>
+  <data name="TakenBack" xml:space="preserve"><value>取り消しました。クリップボードからも消します</value></data>
+  <data name="TakenBackOld" xml:space="preserve"><value>取り消しました。{0}のクリップボードには残っている可能性があります。</value></data>
+  <data name="NearbyTitle" xml:space="preserve"><value>近くのデバイスとBluetoothで接続</value></data>
+  <data name="NearbyInfo" xml:space="preserve"><value>同じネットワークになくても、近くのデバイスとテキスト、認証コード、小さな画像をBluetoothでやり取りします。両方のデバイスでオンにしてください。</value></data>
+  <data name="NearbyWaits" xml:space="preserve"><value>ファイルと大きな画像は、同じネットワークにつながると送られます。</value></data>
+  <data name="NearbyLooking" xml:space="preserve"><value>デバイスを探しています…</value></data>
+  <data name="NearbyOff" xml:space="preserve"><value>Bluetoothがオフになっています。</value></data>
+  <data name="NearbyDenied" xml:space="preserve"><value>NearclipにBluetoothの使用が許可されていません。</value></data>
+  <data name="NearbyUnsupported" xml:space="preserve"><value>このデバイスでは使えません。</value></data>
+  <data name="ConnectedNearby" xml:space="preserve"><value>接続済み · Bluetooth</value></data>
+  <data name="Beta" xml:space="preserve"><value>ベータ</value></data>
 </root>

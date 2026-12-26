@@ -11,13 +11,15 @@
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="IrisBrush" Color="#4C5BF5" />
+                    <!-- Texts in the accent color, and on a chosen pill: 4.5:1 also where a dark picture shines through (DESIGN.md §11.13). -->
+                    <SolidColorBrush x:Key="IrisTextBrush" Color="#3A47D1" />
                     <SolidColorBrush x:Key="IrisSubtleBrush" Color="#1F4C5BF5" />
                     <SolidColorBrush x:Key="IrisFaintBrush" Color="#0F4C5BF5" />
                     <SolidColorBrush x:Key="OnIrisBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="RowHoverBrush" Color="#0A000000" />
                     <SolidColorBrush x:Key="OnlineBrush" Color="#1E9E5A" />
                     <SolidColorBrush x:Key="OnlineDotBrush" Color="#2FBF71" />
-                    <SolidColorBrush x:Key="WarningBrush" Color="#B86E00" />
+                    <SolidColorBrush x:Key="WarningBrush" Color="#8A5100" />
                     <SolidColorBrush x:Key="WarningDotBrush" Color="#F5A524" />
                     <SolidColorBrush x:Key="OfflineDotBrush" Color="#9A9A9A" />
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#4C5BF5" />
@@ -28,7 +30,9 @@
                     <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#4C5BF5" />
                     <SolidColorBrush x:Key="FlyoutDividerBrush" Color="#14000000" />
                     <SolidColorBrush x:Key="ChosenPillBrush" Color="#1F4C5BF5" />
-                    <SolidColorBrush x:Key="OnChosenPillBrush" Color="#4C5BF5" />
+                    <SolidColorBrush x:Key="OnChosenPillBrush" Color="#2B35A8" />
+                    <!-- Rows on a window that lets something shine through are more solid than that. -->
+                    <SolidColorBrush x:Key="RowPlateBrush" Color="#B3FFFFFF" />
                     <!-- From nothing to the color of a card (SolidBackgroundFillColorQuarternary). -->
                     <LinearGradientBrush x:Key="CardFadeBrush" StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Offset="0" Color="#00FFFFFF" />
@@ -37,6 +41,7 @@
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="IrisBrush" Color="#8B96FF" />
+                    <SolidColorBrush x:Key="IrisTextBrush" Color="#B4BBFF" />
                     <SolidColorBrush x:Key="IrisSubtleBrush" Color="#2E8B96FF" />
                     <SolidColorBrush x:Key="IrisFaintBrush" Color="#178B96FF" />
                     <SolidColorBrush x:Key="OnIrisBrush" Color="#000000" />
@@ -50,11 +55,12 @@
                     <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E68B96FF" />
                     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC8B96FF" />
                     <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#B4BBFF" />
-                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#B4BBFF" />
+                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#CDD1FF" />
                     <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#8B96FF" />
                     <SolidColorBrush x:Key="FlyoutDividerBrush" Color="#1AFFFFFF" />
                     <SolidColorBrush x:Key="ChosenPillBrush" Color="#2E8B96FF" />
-                    <SolidColorBrush x:Key="OnChosenPillBrush" Color="#8B96FF" />
+                    <SolidColorBrush x:Key="OnChosenPillBrush" Color="#CDD1FF" />
+                    <SolidColorBrush x:Key="RowPlateBrush" Color="#B32C2C2C" />
                     <LinearGradientBrush x:Key="CardFadeBrush" StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Offset="0" Color="#002C2C2C" />
                         <GradientStop Offset="0.5" Color="#2C2C2C" />
@@ -62,6 +68,7 @@
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="IrisBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="IrisTextBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="IrisSubtleBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="IrisFaintBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="OnIrisBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
@@ -74,6 +81,7 @@
                     <SolidColorBrush x:Key="FlyoutDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="ChosenPillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="OnChosenPillBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                    <SolidColorBrush x:Key="RowPlateBrush" Color="Transparent" />
                     <LinearGradientBrush x:Key="CardFadeBrush" StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Offset="0.45" Color="Transparent" />
                         <GradientStop Offset="0.45" Color="{ThemeResource SystemColorWindowColor}" />
@@ -145,6 +153,69 @@
 
             <Style x:Key="SectionHeaderStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
                 <Setter Property="Margin" Value="1,28,0,6" />
+            </Style>
+
+            <!-- SubtleIconButton for something that is on or off (DESIGN.md §11.6). A click leaves the cursor in the search box. -->
+            <Style x:Key="SubtleToggleButton" TargetType="ToggleButton">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="Padding" Value="7" />
+                <Setter Property="MinWidth" Value="30" />
+                <Setter Property="MinHeight" Value="30" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+                <Setter Property="AllowFocusOnInteraction" Value="False" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="FocusVisualMargin" Value="-2" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Grid x:Name="RootGrid" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <ContentPresenter x:Name="ContentPresenter"
+                                                  Padding="{TemplateBinding Padding}"
+                                                  HorizontalContentAlignment="Center"
+                                                  VerticalContentAlignment="Center"
+                                                  Content="{TemplateBinding Content}"
+                                                  Foreground="{TemplateBinding Foreground}" />
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled" />
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{ThemeResource ChosenPillBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OnChosenPillBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{ThemeResource ChosenPillBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OnChosenPillBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{ThemeResource ChosenPillBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource OnChosenPillBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedDisabled" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
             <!-- One of the filters and folders in the row along the bottom of the screen (DESIGN.md §10.4). -->
@@ -301,7 +372,7 @@
                 <Setter Property="Foreground" Value="{ThemeResource OnIrisBrush}" />
             </Style>
             <Style x:Key="TextIris" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{ThemeResource IrisBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource IrisTextBrush}" />
             </Style>
             <Style x:Key="IconOnIris" TargetType="FontIcon">
                 <Setter Property="Foreground" Value="{ThemeResource OnIrisBrush}" />
@@ -334,7 +405,7 @@
                 <Setter Property="Background" Value="{ThemeResource IrisBrush}" />
             </Style>
             <Style x:Key="ChipKeyword" TargetType="Border">
-                <Setter Property="Background" Value="{ThemeResource IrisSubtleBrush}" />
+                <Setter Property="Background" Value="{ThemeResource RowPlateBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
             </Style>
@@ -347,6 +418,10 @@
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
+            </Style>
+            <!-- For a window that something would shine through, where Windows cannot do that (DESIGN.md §11.13). -->
+            <Style x:Key="SolidWindow" TargetType="Grid">
+                <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
             </Style>
             <!-- An item in the row along the bottom of the screen (DESIGN.md §10.4), and what stands on it. -->
             <Style x:Key="ClipCard" TargetType="Grid">

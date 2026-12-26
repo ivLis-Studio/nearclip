@@ -2,8 +2,6 @@ package studio.ivlis.nearclip
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Rect
-import android.os.Bundle
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -30,20 +28,6 @@ class KeywordsTest : OnScreen() {
         assertEquals(keywords.asList(), now(clip).keywords)
     }
 
-    /** The row of an item, by a part of what TalkBack says about it. */
-    private fun row(part: String) = find { it.contentDescription?.contains(part) == true }
-    /** Where it is now. Android remembers nodes and does not hear of every move. */
-    private fun box(node: AccessibilityNodeInfo) = Rect().also { node.refresh(); node.getBoundsInScreen(it) }
-    /** The field for a search, or the one of the editor when that is open. */
-    private fun field() = find { it.isEditable }
-
-    private fun type(text: String) {
-        waitUntil("nothing to type in") { field() != null }
-        checkNotNull(field()).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
-    }
-
-    private fun press(key: Int) = instrumentation.sendKeyDownUpSync(key)
-
     /**
      * Faster than anybody types, but not so fast that the keyboard app mixes up the order. Digits are the same in all languages. In the end
      * [left] is in the field: an Enter could overtake the last one.
@@ -51,20 +35,6 @@ class KeywordsTest : OnScreen() {
     private fun pressEach(text: String, left: String = text) {
         text.forEach { instrumentation.sendStringSync(it.toString()); Thread.sleep(40) }
         waitUntil("$left is not in the field") { field()?.text?.toString() == left }
-    }
-
-    /** What TalkBack stops at is around the node that says it. */
-    private fun around(node: AccessibilityNodeInfo?, has: (AccessibilityNodeInfo) -> Boolean) = generateSequence(node) { it.parent }.firstOrNull(has)
-
-    /** A button may need a moment until it takes a tap. */
-    private fun tap(label: String) = waitUntil("$label cannot be tapped") {
-        around(find { it.contentDescription == label || it.text?.toString() == label }) { it.isClickable || !it.isEnabled }?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-    }
-
-    /** Chooses an entry of the menu of a row, as TalkBack offers it. */
-    private fun choose(part: String, entry: Int) {
-        fun action(node: AccessibilityNodeInfo) = node.actionList.firstOrNull { it.label == context.getString(entry) }
-        waitUntil("no row with $part offers " + context.getString(entry)) { around(row(part)) { action(it) != null }?.run { performAction(action(this)!!.id) } == true }
     }
 
     @Test

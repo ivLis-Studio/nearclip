@@ -11,6 +11,8 @@ import Observation
 final class PasteQueueController {
     private(set) var isOpen = false
     private(set) var queue = PasteQueue<ClipboardCopy>()
+    /// So many pieces of a text are in the list, because it had more than there is room for. Until the first paste (DESIGN.md §11.8).
+    private(set) var firstPieces: Int?
     /// Another app reads everything on the clipboard, so that a paste may go unnoticed: the user moves on with Skip.
     private(set) var needsSkip = false
 
@@ -52,25 +54,39 @@ final class PasteQueueController {
 
     /// Opens an empty list, or one with these items of the history in their order. A list that is open gets them at its end.
     func start(_ items: [ClipItem] = []) {
+        open()
+        for copy in items.compactMap(copy) { queue.add(copy) }
+        changed()
+    }
+
+    /// The lines or cells of a text, one paste each (DESIGN.md §11.8).
+    func start(splitting item: ClipItem) {
+        guard !item.clip.isExpired() else { return }
+        let pieces = model.pieces(of: item)
+        guard !pieces.isEmpty else { return }
+        open()
+        let taken = pieces.prefix { queue.add(ClipboardCopy(text: $0, sensitive: item.clip.clip.sensitive, deadline: item.clip.sensitiveDeadline)) }.count
+        firstPieces = taken < pieces.count ? taken : nil
+        changed()
+    }
+
+    private func open() {
         // Something copied just before does not belong to the list.
         monitor.look()
         settle()
-        if !isOpen {
-            MacSystem.findPasteKey()
-            earlier = monitor.held()
-            queue = PasteQueue()
-            isOpen = true
-            monitor.follow(every: 0.1)
-            onOpen?()
-        }
-        for copy in items.compactMap(copy) { queue.add(copy) }
-        changed()
+        guard !isOpen else { return }
+        MacSystem.findPasteKey()
+        earlier = monitor.held()
+        queue = PasteQueue()
+        isOpen = true
+        monitor.follow(every: 0.1)
+        onOpen?()
     }
 
     private func copy(_ item: ClipItem) -> ClipboardCopy? {
         let clip = item.clip.clip
         guard !clip.isCode, !item.clip.isExpired() else { return nil }
-        return ClipboardCopy(model.filled(clip), blob: clip.isImage ? model.node.blobData(for: clip.id) : nil, deadline: item.clip.sensitiveDeadline)
+        return ClipboardCopy(model.filled(model.node.complete(item.clip)), blob: clip.isImage ? model.node.blobData(for: clip.id) : nil, deadline: item.clip.sensitiveDeadline)
     }
 
     /// The clipboard gets back what it held before. When that is not known, the item that is there stays. Something the user
@@ -85,7 +101,7 @@ final class PasteQueueController {
         expiry?.cancel()
         (closing, idle, expiry) = (nil, nil, nil)
         (promise, asked, last, offered, earlier) = (nil, nil, nil, nil, nil)
-        (isRead, needsSkip) = (false, false)
+        (isRead, needsSkip, firstPieces) = (false, false, nil)
         spoken = ""
         onEnd?()
     }
@@ -157,6 +173,7 @@ final class PasteQueueController {
         guard isOpen else { return }
         waitForUser()
         watchDeadlines()
+        if queue.doneCount > 0 { firstPieces = nil }
         closing?.cancel()
         closing = nil
         if queue.isFinished {
@@ -339,6 +356,7 @@ final class PasteQueueController {
         case .other? where !queue.items.isEmpty: text = String(localized: "Something else is on the clipboard.")
         case _ where queue.items.isEmpty: text = String(localized: "Copy several things one after another. Each paste takes the next one.")
         case _ where needsSkip: text = String(localized: "Another app reads the clipboard too, so Nearclip can’t tell when you paste. Press Skip after each paste.")
+        case _ where firstPieces != nil: text = String(localized: "Only the first \(String(firstPieces ?? 0)) are in the list.")
         default: text = progress
         }
         guard text != spoken else { return }

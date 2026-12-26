@@ -47,7 +47,7 @@ public sealed partial class ClipRowView : UserControl, IClipView
             Root.ClearValue(Panel.BackgroundProperty);
             Root.Style = Controls.Themed.Style("ClipCard");
             Root.Padding = new Thickness(10, 0, 10, 0);
-            CopiedMark.Margin = new Thickness(-10, 0, -10, 0);
+            CopiedMark.Margin = GlowMark.Margin = new Thickness(-10, 0, -10, 0);
             Width = 252 * WindowHelper.Growth;
             HighContrastAdjustment = ElementHighContrastAdjustment.None;
         }
@@ -80,6 +80,7 @@ public sealed partial class ClipRowView : UserControl, IClipView
         GlyphTile.Visibility = Visibility.Visible;
         ThumbTile.Visibility = Visibility.Collapsed;
         Swatch.Visibility = Visibility.Collapsed;
+        GlowMark.Visibility = Visibility.Collapsed;
         ShowTile(isWide: false, isWhole: false);
         Title.FontFamily = (FontFamily)Application.Current.Resources["ContentControlThemeFontFamily"];
         Title.FontSize = 13;
@@ -130,7 +131,7 @@ public sealed partial class ClipRowView : UserControl, IClipView
                     _ = LoadThumbnail(item, 110);
                 }
                 var u = item.Link!;
-                TitleMain.FontWeight = FontWeights.SemiBold;
+                TitleMain.FontWeight = Loc.Strong;
                 Title.MaxLines = 1;
                 var address = ClipWords.Address(u);
                 if (item.Title is { } title)
@@ -173,7 +174,6 @@ public sealed partial class ClipRowView : UserControl, IClipView
         _countdown.Show(item.IsSensitive && !_isCard ? sc.ExpiresAt : null);
         SnippetTag.Visibility = item.IsSnippet ? Visibility.Visible : Visibility.Collapsed;
         ShowPlace(item);
-        Shortcut.Text = ClipWords.Keys(item);
         HoverActions.Show(item);
         ShowDevices();
     }
@@ -188,8 +188,9 @@ public sealed partial class ClipRowView : UserControl, IClipView
         ThumbTile.Background = isWhole ? new SolidColorBrush(Microsoft.UI.Colors.White) : null;
     }
 
-    /// <summary>Among the results of a search and on the cards nothing else says which folder an item is in.</summary>
-    bool NamesFolder => _isCard || Item?.Search is not null;
+    /// <summary>On the cards, among the results of a search and where the item stands at its time, as its folder is closed (DESIGN.md §11.4), nothing else says which folder it is
+    /// in.</summary>
+    bool NamesFolder => _isCard || Item?.Search is not null || AppHost.Current.History is { IsAround: true } || Item is { Folder.Length: > 0 } item && !Model.IsFolderOpen(item.Folder);
 
     /// <summary>The pin or the folder, and the keywords.</summary>
     void ShowPlace(ClipItem item)
@@ -256,12 +257,15 @@ public sealed partial class ClipRowView : UserControl, IClipView
         var turn = history?.PickNumber(item) ?? 0;
         PickMark.Visibility = _picking && Model.CanSelect(item) ? Visibility.Visible : Visibility.Collapsed;
         PickMark.Show(turn);
+        Shortcut.Text = ClipWords.Keys(item);
         if (_picking) HoverActions.Visibility = Visibility.Collapsed;
         Shortcut.Visibility = _picking || HoverActions.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetName(this, (turn > 0 ? $"✓ {turn}, " : "") + ClipWords.Name(item, NamesFolder));
     }
 
     public void ShowCopied(bool on) => CopiedMark.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+
+    public void Glow() => Controls.Motion.Flash(GlowMark);
 
     async Task LoadThumbnail(ClipItem item, int width)
     {

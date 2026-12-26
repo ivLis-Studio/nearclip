@@ -105,6 +105,19 @@ try:
         peer.send(cmd='link_picture',id=clip_ids[trip],data=base64.b64encode(Path(page_picture).read_bytes()).decode())
         peer.send(cmd='keywords',ids=[clip_ids[trip]],words=['Holidays'])
     threading.Thread(target=eighteen,daemon=True).start()
+    # And testWhatIsNewIn19.
+    project='https://github.com/ivLis-Studio/nearclip'
+    def nineteen():
+        if not asked('testWhatIsNewIn19'):return
+        for n in range(1,13):peer.send(cmd='send_text',text=f'Stop {n} of the tour')
+        peer.send(cmd='send_text',text=project)
+        peer.send(cmd='send_text',text='Call me at 415-555-0199')
+    threading.Thread(target=nineteen,daemon=True).start()
+    def months():
+        if not asked('testWithALongHistory'):return
+        peer.send(cmd='fill',count=9000,days=25)
+        peer.send(cmd='send_text',text='There are nine thousand now')
+    threading.Thread(target=months,daemon=True).start()
     # A ticket is good for ten minutes, and a busy runner can need longer until the app is there. The test reads the newest one from this file.
     link_file=Path(tempfile.mkdtemp(dir='/tmp'),'link.txt')
     def paired():return any(e.get('ev')=='paired' for e in list(peer.events))
@@ -135,6 +148,8 @@ try:
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testShareFromNativeHost',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn17',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn18',
+        '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn19',
+        '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWithALongHistory',
         '-parallel-testing-enabled','NO','-maximum-concurrent-test-simulator-destinations','1',
         '-test-timeouts-enabled','YES','-default-test-execution-time-allowance','300','-maximum-test-execution-time-allowance','600',
         'CODE_SIGNING_ALLOWED=YES','CODE_SIGN_IDENTITY=-']
@@ -155,8 +170,15 @@ try:
     assert 'file' not in next(r for r in rules['items'] if r['device']==peer.id)['kinds'],rules
     peer.expect('pinned item of the restored backup',lambda e:e.get('ev')=='clip' and e.get('text')=='From the old computer',timeout=15)
     peer.expect('keywords from the simulator',lambda e:e.get('ev')=='keywords' and e.get('id')==clip_ids[account] and e.get('words')==['Rent','Landlord','Bank'],timeout=15)
+    mistake=next(e['id'] for e in peer.events if e.get('ev')=='clip' and e.get('text')=='Sent by mistake')
+    peer.expect('what the simulator took back',lambda e:e.get('ev')=='taken_back' and mistake in e['ids'],timeout=15)
+    rule=peer.expect('rule for a folder from the simulator',lambda e:e.get('ev')=='autofolders' and e.get('items'),timeout=15)['items'][0]
+    assert (rule['folder'],rule['kinds'],rule['words'])==('Code',['link'],['github.com']),rule
     assert not any(e.get('ev')=='clip' and e.get('text')=='Copied long ago' for e in peer.events), 'a restored item that is not pinned left the phone'
     assert not any(e.get('ev')=='clip' and e.get('text')==history_text for e in peer.events), 'history copy was sent back to the paired device'
+    peer.mark();peer.send(cmd='list')
+    listed=peer.expect('history',lambda e:e.get('ev')=='history',timeout=15)['clips']
+    assert any(c.get('text')==project and c.get('folder')=='Code' for c in listed),'the link did not go into the folder'
     print('PASS simulator UI, persisted per-device controls, URL/text/image share extension and real peer delivery',flush=True)
 finally:
     peer.quit()

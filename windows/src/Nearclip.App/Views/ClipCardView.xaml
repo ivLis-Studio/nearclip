@@ -23,7 +23,7 @@
                 <FontIcon x:Name="SourceGlyph" FontFamily="{StaticResource Icons}" FontSize="13" IsTextScaleFactorEnabled="False" Style="{StaticResource IconIris}" />
             </Border>
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                <TextBlock x:Name="SourceText" FontSize="12.5" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="SourceText" FontSize="12.5" c:Emphasis.IsStrong="True" MaxLines="1" TextTrimming="CharacterEllipsis" />
                 <c:CaptionPanel x:Name="Caption">
                     <!--  The name is shortened, and the dot stays between it and the time  -->
                     <Grid x:Name="AppPart">
@@ -76,7 +76,7 @@
                        Grid.Row="1"
                        Margin="14,10,14,0"
                        FontSize="13.5"
-                       FontWeight="SemiBold"
+                       c:Emphasis.IsStrong="True"
                        MaxLines="2"
                        TextTrimming="CharacterEllipsis"
                        TextWrapping="Wrap" />
@@ -151,11 +151,20 @@
             </Grid>
         </StackPanel>
 
+        <!--  The item was looked for among everything else (DESIGN.md §11.7)  -->
+        <Border x:Name="GlowMark"
+                Grid.RowSpan="2"
+                Background="{ThemeResource IrisFaintBrush}"
+                BorderBrush="{ThemeResource IrisBrush}"
+                BorderThickness="3"
+                CornerRadius="10"
+                IsHitTestVisible="False"
+                Visibility="Collapsed" />
         <!--  The item was chosen and is on the clipboard (DESIGN.md §10.5)  -->
         <Border x:Name="CopiedMark" Grid.RowSpan="2" Background="{ThemeResource AccentFillColorDefaultBrush}" Visibility="Collapsed">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="9">
                 <FontIcon FontFamily="{StaticResource Icons}" FontSize="32" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Glyph="&#xE73E;" />
-                <TextBlock FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Text="{m:Str Key=Copied}" />
+                <TextBlock FontSize="15" c:Emphasis.IsStrong="True" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Text="{m:Str Key=Copied}" />
             </StackPanel>
         </Border>
     </Grid>

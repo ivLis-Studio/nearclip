@@ -2,6 +2,7 @@ package studio.ivlis.nearclip.core
 
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
+import studio.ivlis.nearclip.core.model.ClipText
 import studio.ivlis.nearclip.core.model.ContentKey
 import java.text.Normalizer
 import kotlin.test.Test
@@ -41,7 +42,7 @@ class ContentKeyTest {
 
     @Test
     fun clipsFromHistory() {
-        val text = Clip(id = "id", ts = 1, src = "src", kind = ClipKind.TEXT, text = "a\r\nb", groupId = "g")
+        val text = Clip(id = "id", ts = 1, src = "src", kind = ClipKind.TEXT, body = ClipText("a\r\nb"), groupId = "g")
         assertEquals(ContentKey.text("a\nb"), ContentKey.of(text))
         val image = Clip(id = "id", ts = 1, src = "src", kind = ClipKind.IMAGE, mime = "image/png", size = 3, sha = "ABCDEF", groupId = "g")
         assertEquals("f:abcdef", ContentKey.of(image))

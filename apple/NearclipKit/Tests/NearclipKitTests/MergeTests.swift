@@ -8,29 +8,6 @@ final class MergeTests: PeerTestCase {
     private func previous(_ p: Peer) -> [PreviousGroup] { p.node.queue.sync { p.node.store.state.previous ?? [] } }
     private func key(_ p: Peer, of group: String) -> Data? { p.node.config.secretStore.load("group-key-" + group) }
 
-    /// `a` asks `b` by code. Returns the prompt of `b`.
-    private func ask(_ a: Peer, _ b: Peer) -> PairPrompt? {
-        a.mark(); b.mark()
-        a.node.pairWithCode(host: "127.0.0.1", port: b.listening, includeHistory: false)
-        return b.wait("prompt") { if case .pairPrompt(let p) = $0 { return p }; return nil }
-    }
-
-    /// `b` accepts. Returns the code that `a` has to confirm.
-    private func accept(_ a: Peer, _ b: Peer) -> String {
-        b.node.answerPairPrompt(accept: true)
-        return a.wait("confirmation") { if case .pairCode(let code, _, true, _) = $0 { return code }; return nil } ?? ""
-    }
-
-    /// The group of `a` stays, everybody in the one of `b` moves into it.
-    @discardableResult
-    private func merge(_ a: Peer, _ b: Peer) -> PairPrompt? {
-        let prompt = ask(a, b)
-        a.node.confirmOffer(code: accept(a, b))
-        a.wait("paired") { if case .paired(_, let id, _, _) = $0, id == b.node.deviceId { return true }; return nil }
-        b.wait("paired") { if case .paired(_, let id, _, _) = $0, id == a.node.deviceId { return true }; return nil }
-        return prompt
-    }
-
     private func failure(_ p: Peer) -> String? { p.wait("pairing failed") { if case .pairFailed(let reason) = $0 { return reason }; return nil } }
 
     func testAMemberThatIsAwayFollowsByItself() throws {
@@ -72,7 +49,7 @@ final class MergeTests: PeerTestCase {
         XCTAssertNil(a.clip(right.id))
     }
 
-    /// The key of the group that was left opens nothing after 30 days, or once somebody who knows it was removed.
+    /// The key of the group that was left opens nothing after 30 days. Once somebody who knows it was removed, the others have to show who they are.
     func testThePreviousGroupIsForgotten() throws {
         let clock = FakeClock()
         for removed in [false, true] {
@@ -85,19 +62,27 @@ final class MergeTests: PeerTestCase {
             XCTAssertEqual(b.node.snapshot().waiting, ids([y, z]))
             if removed {
                 b.node.removeMember(z.node.deviceId)
+                b.waitUntil("removed") { self.previous(b).first?.needsProof == true }
+                XCTAssertEqual(b.node.queue.sync { b.node.handoverKeys(for: z.node.deviceId).count }, 0)
             } else {
                 clock.advance(PreviousGroup.lifetime - 60_000)
                 b.node.queue.sync { b.node.tick() }
                 XCTAssertEqual(previous(b).map(\.id), [old])
                 clock.advance(120_000)
                 b.node.queue.sync { b.node.tick() }
+                XCTAssertEqual(previous(b), [])
+                XCTAssertEqual(b.node.snapshot().waiting, [])
+                XCTAssertNil(key(b, of: old))
             }
-            XCTAssertEqual(previous(b), [])
-            XCTAssertEqual(b.node.snapshot().waiting, [])
+            for p in [z, y] {
+                p.node.setPaused(false)
+                for _ in 0..<3 { p.node.connect(host: "127.0.0.1", port: b.listening); Thread.sleep(forTimeInterval: 0.3) }
+            }
+            XCTAssertEqual(z.node.snapshot().groupId, old, "it needs pairing again")
+            guard removed else { XCTAssertEqual(y.node.snapshot().groupId, old, "it needs pairing again"); continue }
+            XCTAssertEqual(y.node.snapshot().groupId, a.node.snapshot().groupId, "it has shown who it is")
+            b.waitUntil("nobody waits any more") { self.previous(b).allSatisfy { $0.id != old } }
             XCTAssertNil(key(b, of: old))
-            y.node.setPaused(false)
-            for _ in 0..<3 { y.node.connect(host: "127.0.0.1", port: b.listening); Thread.sleep(forTimeInterval: 0.3) }
-            XCTAssertEqual(y.node.snapshot().groupId, old, "it needs pairing again")
         }
     }
 

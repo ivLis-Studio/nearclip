@@ -55,11 +55,11 @@ def free_port():
         return s.getsockname()[1]
 
 class Peer:
-    def __init__(self, impl, cmd, name, state=None, tailnet=False, port=0):
+    def __init__(self, impl, cmd, name, state=None, tailnet=False, port=0, extra=()):
         self.impl, self.cmd, self.name = impl, cmd, name
         self.state = state or tempfile.mkdtemp(prefix=f"nearclip-{impl}-")
         self.tailnet = tailnet
-        self.extra = []
+        self.extra = list(extra)
         self.listen = port
         self.events = []
         self.cond = threading.Condition()
@@ -76,7 +76,7 @@ class Peer:
         threading.Thread(target=self._read, args=(self.proc.stdout, False), daemon=True).start()
         threading.Thread(target=self._read, args=(self.proc.stderr, True), daemon=True).start()
         ready = self.expect("ready", lambda e: e.get("ev") == "ready", timeout=60)
-        self.id, self.port = ready["id"], ready["port"]
+        self.id, self.port, self.gt = ready["id"], ready["port"], ready["gt"]
 
     def _read(self, stream, is_err):
         for line in stream:
@@ -1288,6 +1288,10 @@ def scenario_open(x_impl, x_cmd, y_impl, y_cmd, tmp):
     def asked():
         return [e for e in y.events[y.cursor:] if e.get("ev") == "open_request"]
 
+    def answer(result):
+        y.send(cmd="open_answer", result=result)
+        query(y, "members", "members")   # Y has read the line above before X asks
+
     try:
         pair_qr(x, y)
         phone = next(m for m in query(x, "members", "members")["members"] if m["id"] == y.id)["platform"] in ("android", "ios")
@@ -1295,9 +1299,9 @@ def scenario_open(x_impl, x_cmd, y_impl, y_cmd, tmp):
         assert ask(link) == "opened"
         ev = y.expect("request", lambda e: e.get("ev") == "open_request")
         assert ev.get("url") == link and ev.get("from") == x.id, ev
-        y.send(cmd="open_answer", result="tap")
+        answer("tap")
         assert ask("http://example.com") == "tap"
-        y.send(cmd="open_answer", result="opened")
+        answer("opened")
         got = ask("tel:+82105550123")
         assert (got, len(asked())) == (("opened", 1) if phone else ("refused", 0)), f"tel: {got}, {asked()}"
         for bad in ("file:///etc/passwd", "javascript:alert(1)", "https://", "https://example.com/a b", "nearclip://pair?v=1", "tel:1;2", "https://example.com/" + "a" * 8200):
@@ -1435,7 +1439,8 @@ def scenario_image_text(impls, tmp):
         for p in peers: p.quit()
 
 def scenario_check(impls, tmp):
-    """13.6: the check names connected devices, ones that are off, ones that need pairing again and ones that follow a merge."""
+    """13.6: the check names connected devices, ones that are off, ones that need pairing again and ones that follow a merge. Since 1.9 a device that
+    was away while the key changed comes back by itself (16.2)."""
     a, b, c = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp)) for (impl, cmd), name in zip(impls, ("A", "B", "C"))]
     peers = [a, b, c]
 
@@ -1461,7 +1466,7 @@ def scenario_check(impls, tmp):
         b.expect("left", lambda e: e.get("ev") == "left", timeout=15)
         c.restart()
         found, _ = check(a)
-        assert found[c.id]["state"] == "pairing", found
+        assert found[c.id]["state"] == ("pairing" if is_old(impls[0][0]) or is_old(impls[2][0]) else "connected"), found
         # A device that was away during a merge.
         x = Peer(*impls[1], "X", state=tempfile.mkdtemp(dir=tmp)); y = Peer(*impls[2], "Y", state=tempfile.mkdtemp(dir=tmp))
         peers += [x, y]
@@ -1985,13 +1990,250 @@ def scenario_link_pictures(impls, tmp):
     finally:
         for p in peers: p.quit()
 
+# ---- PROTOCOL.md section 16 (1.9) ----
+
+def is_old(impl):
+    """A CLI of a version before 1.9, passed as --impl old=… to see that both get along."""
+    return impl.startswith("old")
+
+def member(peer, id):
+    return next((m for m in query(peer, "members", "members")["members"] if m.get("id") == id), {})
+
+def scenario_new_vectors(impl, cmd, tmp):
+    """16.2 to 16.10: the CLI gives the results of spec/kinds.json, spec/meaning.json and spec/devices.json."""
+    x = Peer(impl, cmd, f"{impl}-vectors", state=tempfile.mkdtemp(dir=tmp))
+    kinds, meaning, devices = vectors("kinds.json"), vectors("meaning.json"), vectors("devices.json")
+    identity = devices["identity"]
+    cases = [("kinds", {"text": c["in"]}, c["out"]) for c in kinds["kinds"]] + [("pieces", {"text": c["in"]}, c["out"]) for c in kinds["pieces"]] + \
+            [("clean_autofolder", {"rule": c["in"]}, c["out"]) for c in kinds["clean"]] + [("autofolder_key", {"rule": c["in"]}, c["key"]) for c in kinds["clean"]] + \
+            [("choose_autofolder", {"rules": c["rules"], "item": c["item"]}, c["out"]) for c in kinds["choose"]] + \
+            [("choose_autofolder", {"rules": [{**c["rule"], "id": str(uuid.UUID(int=7))}], "item": c["item"]}, str(uuid.UUID(int=7)) if c["out"] else None) for c in kinds["fits"]] + \
+            [("terms", {k: c[k] for k in ("query", "today", "first")}, c["out"]) for c in meaning["terms"]] + \
+            [("terms", {"query": d["word"], "today": meaning["today"], "first": 1}, [{"words": d["word"].split(" "), "from": d["from"], "to": d["to"]}]) for d in meaning["days"]] + \
+            [("terms", {"query": w, "today": meaning["today"], "first": 1}, [{"words": w.split(" "), "kind": kind}]) for kind, all in meaning["words"].items() for w in all] + \
+            [("rank_item", {"query": c["query"], "item": c["item"], "today": meaning["today"], "first": 1}, c["out"]) for c in meaning["rank"]] + \
+            [("digests", {"clips": c["clips"]}, c["out"]) for c in devices["days"]] + \
+            [("proof", {"private": identity["private"], "ephemeral": identity["ephemeral_public_b64u"], "transcript": identity["transcript"]}, identity["proof_b64u"]),
+             ("proof", {"private": identity["ephemeral_private"], "ephemeral": identity["public_b64u"], "transcript": identity["transcript"]}, identity["proof_b64u"])] + \
+            [("read_pairing_link", {"text": c["in"]}, c["out"]) for c in devices["links"]["read"]] + \
+            [("nearby", {k: c[k] for k in ("key", "day", "device")}, {"service": c["service"], "tag": c["tag"]}) for c in devices["nearby"]]
+    try:
+        wrong = []
+        for fn, args, want in cases:
+            got = query(x, "vector", "vector", fn=fn, **args).get("out")
+            if got != want:
+                wrong.append(f"{fn}({json.dumps(args, ensure_ascii=False)[:160]}) = {got!r}, expected {want!r}")
+        assert not wrong, f"{len(wrong)} of {len(cases)}:\n      " + "\n      ".join(wrong[:12])
+    finally:
+        x.quit()
+
+def scenario_away(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """16.2: a member that was off when another one was removed comes back by itself, whichever side dials. The one that was removed does not."""
+    a, gone, second, y = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp), port=free_port())
+                                  for impl, cmd, name in ((x_impl, x_cmd, "A"), (y_impl, y_cmd, "Gone"), (x_impl, x_cmd, "Second"), (y_impl, y_cmd, "Away"))]
+    try:
+        for p in (gone, second, y): pair_qr(a, p)
+        wait_until("four members", lambda: all(len(members(p)) == 4 for p in peers))
+        # The devices that joined earlier hear of the ones after them, and who they are.
+        time.sleep(1)
+        go_offline(gone, a)
+        go_offline(y, a)
+        a.mark()
+        a.send(cmd="remove", peer=gone.id)
+        wait_until("away and expected", lambda: member(a, y.id).get("waiting") is True and not member(a, y.id).get("repair"), timeout=15)
+        since = len(a.events)
+        a.expect("the others with the new key", lambda e: e["ev"] == "peer_up" and e["id"] == second.id, timeout=30)
+        gone.restart()
+        for _ in range(3):
+            gone.send(cmd="connect", host="127.0.0.1", port=a.port)
+            time.sleep(0.7)
+        assert not any(e["ev"] == "peer_up" and e["id"] == gone.id for e in a.events[since:]), "a removed device connected"
+        assert len(members(gone)) == 4, "a removed device was handed something"
+        gone.quit()
+        a.mark()
+        y.restart()
+        y.send(cmd="connect", host="127.0.0.1", port=a.port)
+        a.expect("back by itself", lambda e: e["ev"] == "peer_up" and e["id"] == y.id, timeout=30)
+        wait_until("nobody is removed any more", lambda: members(y) == {a.id, second.id, y.id})
+        deliver(a, y); deliver(y, a)
+        # The next time the other side finds it.
+        go_offline(y, a)
+        a.send(cmd="remove", peer=second.id)
+        second.expect("left", lambda e: e["ev"] == "left", timeout=15)
+        a.restart()
+        a.mark()
+        y.restart()
+        a.send(cmd="connect", host="127.0.0.1", port=y.port)
+        a.expect("found", lambda e: e["ev"] == "peer_up" and e["id"] == y.id, timeout=30)
+        assert members(y) == members(a) == {a.id, y.id}
+        deliver(a, y); deliver(y, a)
+        wait_until("nobody is expected any more", lambda: not member(a, y.id).get("waiting"))
+    finally:
+        for p in peers: p.quit()
+
+def scenario_both_removed(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """16.2: two devices each remove another one while they are apart, and find together without pairing."""
+    a, b, c, d = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp), port=free_port())
+                          for impl, cmd, name in ((x_impl, x_cmd, "A"), (y_impl, y_cmd, "B"), (x_impl, x_cmd, "C"), (y_impl, y_cmd, "D"))]
+    try:
+        for p in (b, c, d): pair_qr(a, p)
+        wait_until("four members", lambda: all(len(members(p)) == 4 for p in peers))
+        time.sleep(1)
+        for p in (c, d): go_offline(p, a)
+        go_offline(b, a)
+        a.send(cmd="remove", peer=c.id)
+        wait_until("removed", lambda: c.id not in members(a))
+        a.quit()
+        b.restart()
+        b.send(cmd="remove", peer=d.id)
+        wait_until("removed", lambda: d.id not in members(b))
+        b.restart()
+        a.restart()
+        apart = {a.gt, b.gt}
+        assert len(apart) == 2, "the key was not changed"
+        # They know each other's addresses and names, like devices that see each other on the network.
+        a.expect("together", lambda e: e["ev"] == "peer_up" and e["id"] == b.id, timeout=40)
+        wait_until("the same members", lambda: members(a) == members(b) == {a.id, b.id})
+        deliver(a, b); deliver(b, a)
+        for p in (c, d):
+            p.restart()
+            for q in (a, b): p.send(cmd="connect", host="127.0.0.1", port=q.port)
+        time.sleep(2)
+        assert members(a) == members(b) == {a.id, b.id}, "a removed device is back"
+        for p in (c, d): assert len(members(p)) == 4
+        # Each of the two removed devices may have known the key of the side that had not heard of its removal.
+        for p in (a, b): p.restart()
+        assert a.gt == b.gt and a.gt not in apart, "the key was not changed once more"
+    finally:
+        for p in peers: p.quit()
+
+def counts(peer):
+    c = query(peer, "count", "count")
+    return c["texts"], c["images"], c["pinned"], c["x"]
+
+def scenario_whole_history(x_impl, x_cmd, y_impl, y_cmd, tmp):
+    """16.3: a new device gets the whole history, a device that was away what it missed however old it is, and one that joined without the history can get it later."""
+    x, y, z = peers = [Peer(impl, cmd, name, state=tempfile.mkdtemp(dir=tmp), extra=["--retention", "0,0"])
+                       for impl, cmd, name in ((x_impl, x_cmd, "Has"), (y_impl, y_cmd, "New"), (x_impl, x_cmd, "Later"))]
+    try:
+        query(x, "fill", "filled", count=1300, days=300)
+        path = os.path.join(tmp, f"old-{x_impl}-{y_impl}.png"); open(path, "wb").write(os.urandom(90_000))
+        x.send(cmd="send_image", path=path, mime="image/png")
+        wait_until("image", lambda: counts(x)[1] == 1)
+        oldest = min((c for c in history_ids(x) if c["kind"] == "text"), key=lambda c: c["ts"])
+        x.send(cmd="pin", id=oldest["id"], pinned=True)
+        wait_until("pinned", lambda: counts(x)[2] == 1)
+        # With what the QR code holds since 1.9.
+        ticket = query(x, "ticket", "ticket")
+        start, _, values = ticket["link"].partition("#")
+        assert start == "https://ivlis-studio.github.io/nearclip/pair/" and ticket["uri"].startswith("nearclip://pair?"), ticket
+        y.send(cmd="pair_qr", uri=start + "#" + urlsplit(local_uri("nearclip://pair?" + values)).query)
+        done = y.expect("all of it", lambda e: e["ev"] == "history_progress" and e.get("done"), timeout=90)
+        assert done["peer"] == x.id, done
+        wait_until("the same", lambda: counts(x) == counts(y), timeout=30)
+        there = next(c for c in history_ids(y) if c["id"] == oldest["id"])
+        assert (there["text"], there["ts"], there.get("pinned")) == (oldest["text"], oldest["ts"], True), there
+        assert all(e.get("live") is False and not e.get("apply") for e in y.events if e["ev"] == "clip"), "something old was taken for new"
+        # Nothing comes twice.
+        y.restart()
+        y.send(cmd="connect", host="127.0.0.1", port=x.port)
+        y.expect("back", lambda e: e["ev"] == "peer_up", timeout=30)
+        deliver(x, y); deliver(y, x)
+        time.sleep(1)
+        assert not any(e["ev"] == "history_progress" and e.get("received") for e in y.events), "it came again"
+        # What both got while they were apart.
+        go_offline(x, y)
+        query(y, "fill", "filled", count=450, days=200)
+        y.send(cmd="delete", id=history_ids(y)[300]["id"])
+        x.restart()
+        x.send(cmd="connect", host="127.0.0.1", port=y.port)
+        wait_until("the same again", lambda: counts(x) == counts(y), timeout=60)
+        pair_qr(x, z, include_history=False)
+        text = deliver(x, z)
+        assert [c["text"] for c in history_ids(z)] == [text], "it did not want what was before"
+        z.send(cmd="whole_history")
+        wait_until("the third one, too", lambda: counts(z) == counts(x), timeout=60)
+    finally:
+        for p in peers: p.quit()
+
+def scenario_autofolders(impls, tmp):
+    """16.4 on A - B - C, where A and C never connect: rules travel, the device where something is copied applies them, and the newest change wins."""
+    a, b, c = peers = chain(impls, tmp)
+    def folder(peer, text):
+        entry = history_by_text(peer).get(text, {})
+        return entry.get("folder"), bool(entry.get("pinned"))
+    def folders(peer): return {i["id"]: i.get("folder") for i in query(peer, "autofolders", "autofolders")["items"]}
+    links, work = str(uuid.uuid4()), str(uuid.uuid4())
+    try:
+        a.send(cmd="autofolder", rule={"id": links, "at": 1, "folder": " Links\n", "kinds": ["link", "video"]})
+        a.send(cmd="autofolder", rule={"id": work, "at": 2, "folder": "Work", "kinds": ["link"], "words": ["github.com"]})
+        a.send(cmd="autofolder", rule={"id": str(uuid.uuid4()), "at": 3, "folder": "Nothing"})
+        for p in peers: wait_until("rules", lambda: folders(p) == {links: "Links", work: "Work"})
+        for p, q in ((c, a), (a, c), (b, c)):
+            texts = [f"https://GitHub.com/{tag()}", f"https://example.com/{tag()}", f"see github.com {tag()}"]
+            for text in texts: p.send(cmd="send_text", text=text)
+            wait_until("sorted", lambda: [folder(q, t) for t in texts] == [("Work", True), ("Links", True), (None, False)])
+        # What is known later, and what was there before.
+        text = f"https://example.org/{tag()}"
+        a.send(cmd="autofolder", rule={"id": links})
+        for p in peers: wait_until("deleted", lambda: not folders(p).get(links))
+        c.send(cmd="send_text", text=text)
+        wait_until("not sorted", lambda: folder(a, text) == (None, False) and text in history_by_text(a))
+        c.send(cmd="autofolder", rule={"id": work, "at": 2, "folder": "Work", "words": ["invoice", "example.org"]})
+        wait_until("changed", lambda: next(i for i in query(a, "autofolders", "autofolders")["items"] if i["id"] == work)["words"] == ["invoice", "example.org"])
+        assert query(a, "sort_history", "sorted", id=work)["count"] == 1
+        wait_until("sorted on C", lambda: folder(c, text) == ("Work", True))
+        link = f"https://example.net/{tag()}"
+        a.send(cmd="send_text", text=link)
+        wait_until("link", lambda: link in history_by_text(a))
+        a.send(cmd="title", id=history_by_text(a)[link]["id"], title="Your invoice")
+        wait_until("sorted by its title", lambda: folder(c, link) == ("Work", True))
+        for p in peers: p.quit()
+        b.restart()
+        assert folders(b)[work] == "Work" and not folders(b).get(links), "the rules were not stored"
+    finally:
+        for p in peers: p.quit()
+
+def scenario_take_back(impls, tmp):
+    """16.8 on A - B - C: what was taken back is gone everywhere, and every device clears its clipboard, also one that connects later."""
+    a, b, c = peers = chain(impls, tmp)
+    back = lambda id: lambda e: e.get("ev") == "taken_back" and id in e["ids"]
+    try:
+        text = f"wrong {tag()}"
+        c.mark()
+        a.send(cmd="send_text", text=text)
+        cid = c.expect("clip", is_clip(text=text))["id"]
+        for p in peers: p.mark()
+        a.send(cmd="delete", id=cid, back=True)
+        for p in peers:
+            p.expect("taken back", back(cid))
+            assert text not in history_by_text(p)
+        # Deleted is not taken back. That can still follow.
+        plain = f"plain {tag()}"
+        a.send(cmd="send_text", text=plain)
+        cid = c.expect("clip", is_clip(text=plain))["id"]
+        go_offline(c, b)
+        a.send(cmd="delete", id=cid)
+        wait_until("deleted", lambda: plain not in history_by_text(b))
+        assert not any(back(cid)(e) for p in (a, b) for e in p.events)
+        b.mark()
+        a.send(cmd="delete", id=cid, back=True)
+        b.expect("taken back after all", back(cid))
+        c.restart()
+        c.send(cmd="connect", host="127.0.0.1", port=b.port)
+        c.expect("taken back later", back(cid), timeout=30)
+        assert plain not in history_by_text(c)
+    finally:
+        for p in peers: p.quit()
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--impl", action="append", default=[], help="name=command")
     ap.add_argument("--only", default="")
     ap.add_argument("--scenarios", default="", help="comma-separated subset: pair,just-copied,code,clip-receipts,transfer,files,file-recovery,merge,merge-away,merge-known,merge-removed,rejoin,add-device,mesh,readd,remote,"
                                                     "clear,clear-pins,pins,refused,rich,sensitive,fileclip,repair,text-tools,open,battery,photo,image-text,check,"
-                                                    "vectors,source,folders,titles,rules,schedule,reception,backup-vectors,backup,keywords,link-pictures")
+                                                    "vectors,source,folders,titles,rules,schedule,reception,backup-vectors,backup,keywords,link-pictures,"
+                                                    "new-vectors,away,both-removed,whole-history,autofolders,take-back")
     ap.add_argument("--keep", action="store_true", help="keep temp state dirs")
     args = ap.parse_args()
     impls = detect()
@@ -2024,7 +2266,12 @@ def main():
         cases.append((f"rich text     {xi:>6} sends   {yi:<6}", scenario_rich, (xi, xc, yi, yc, tmp)))
         cases.append((f"sensitive     {xi:>6} sends   {yi:<6}", scenario_sensitive, (xi, xc, yi, yc, tmp)))
         cases.append((f"copied files  {xi:>6} copies  {yi:<6}", scenario_fileclip, (xi, xc, yi, yc, tmp)))
-        cases.append((f"repair        {xi:>6} rotates {yi:<6}", scenario_repair, (xi, xc, yi, yc, tmp)))
+        if is_old(xi) or is_old(yi):
+            cases.append((f"repair        {xi:>6} rotates {yi:<6}", scenario_repair, (xi, xc, yi, yc, tmp)))
+        else:
+            cases.append((f"away          {xi:>6} removes {yi:<6}", scenario_away, (xi, xc, yi, yc, tmp)))
+            cases.append((f"both removed  {xi:>6} and     {yi:<6}", scenario_both_removed, (xi, xc, yi, yc, tmp)))
+            cases.append((f"whole history {xi:>6} for     {yi:<6}", scenario_whole_history, (xi, xc, yi, yc, tmp)))
         cases.append((f"open link     {xi:>6} asks    {yi:<6}", scenario_open, (xi, xc, yi, yc, tmp)))
         cases.append((f"battery       {xi:>6} tells   {yi:<6}", scenario_battery, (xi, xc, yi, yc, tmp)))
         cases.append((f"photo         {xi:>6} sends   {yi:<6}", scenario_photo, (xi, xc, yi, yc, tmp)))
@@ -2035,6 +2282,8 @@ def main():
             cases.append((f"text tools    {xi:>6}", scenario_text_tools, (xi, xc, tmp)))
             cases.append((f"vectors       {xi:>6}", scenario_vectors, (xi, xc, tmp)))
             cases.append((f"backup files  {xi:>6}", scenario_backup_vectors, (xi, xc, tmp)))
+            if not is_old(xi):
+                cases.append((f"new vectors   {xi:>6}", scenario_new_vectors, (xi, xc, tmp)))
     if len(names) >= 3:
         for perm in itertools.permutations(names, 3):
             cases.append(("mesh forward  " + " -> ".join(p[0] for p in perm), scenario_mesh, (list(perm), tmp)))
@@ -2063,6 +2312,9 @@ def main():
         cases.append(("schedule      " + " - ".join(p[0] for p in perm), scenario_schedule, (list(perm), tmp)))
         cases.append(("keywords      " + " - ".join(p[0] for p in perm), scenario_keywords, (list(perm), tmp)))
         cases.append(("link pictures " + " - ".join(p[0] for p in perm), scenario_link_pictures, (list(perm), tmp)))
+        if not any(is_old(p[0]) for p in perm):
+            cases.append(("autofolders   " + " - ".join(p[0] for p in perm), scenario_autofolders, (list(perm), tmp)))
+            cases.append(("take back     " + " - ".join(p[0] for p in perm), scenario_take_back, (list(perm), tmp)))
     if args.scenarios:
         wanted = {"merge": scenario_merge, "merge-away": scenario_merge_away, "merge-known": scenario_merge_known,
                   "merge-removed": scenario_merge_removed, "rejoin": scenario_rejoin, "add-device": scenario_add_device, "pair": scenario_pair, "code": scenario_code, "transfer": scenario_transfer, "mesh": scenario_mesh,
@@ -2073,7 +2325,8 @@ def main():
                   "battery": scenario_battery, "photo": scenario_photo, "image-text": scenario_image_text, "check": scenario_check,
                   "vectors": scenario_vectors, "source": scenario_source, "folders": scenario_folders, "titles": scenario_titles, "rules": scenario_rules,
                   "schedule": scenario_schedule, "reception": scenario_reception, "backup-vectors": scenario_backup_vectors, "backup": scenario_backup,
-                  "keywords": scenario_keywords, "link-pictures": scenario_link_pictures}
+                  "keywords": scenario_keywords, "link-pictures": scenario_link_pictures, "new-vectors": scenario_new_vectors, "away": scenario_away,
+                  "both-removed": scenario_both_removed, "whole-history": scenario_whole_history, "autofolders": scenario_autofolders, "take-back": scenario_take_back}
         keep = {wanted[s] for s in args.scenarios.split(",") if s in wanted}
         cases = [c for c in cases if c[1] in keep]
     failed = 0

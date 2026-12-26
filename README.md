@@ -33,16 +33,17 @@
 </p>
 
 <!-- The film is a GitHub attachment, so it plays inline here. Source: promo/ -->
-https://github.com/user-attachments/assets/d8bc854c-e50d-4059-b01a-d28369d9fb0b
+https://github.com/user-attachments/assets/9a1a9f0b-0bbd-4262-9057-8b8ceb28529c
 
-<p align="center"><sub>39 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
+<p align="center"><sub>50 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
-## New in 1.8
+## New in 1.9
 
-Give an item your own words as **keywords** and find it by them on every device. Links show the title and the picture of
-their page. On a computer the history can open as one wide row of cards along the bottom of the screen, and you decide
-whether the item you pick is copied or pasted right away. The Mac has a new Settings window with a search. See the
-[1.8 release notes](docs/releases/1.8.0.md).
+**Search for what you remember**: “phone number yesterday” finds it, and one more click shows what else you copied
+around that time. Rules sort what you copy into folders by themselves, and what you copied by mistake can be **taken
+back** from all your devices. A new device can get the whole history, which now has room for 10,000 texts and links. Point
+the camera of your phone at the QR code, and it leads from the install to the connection. See the
+[1.9 release notes](docs/releases/1.9.0.md).
 
 ## Copy on one. Paste on any other.
 
@@ -56,9 +57,9 @@ everything is **end-to-end encrypted** with keys only your devices hold.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><img src="website/public/assets/media/pair-1-en.webp" alt="A Mac copies an address from a note; the Windows PC pastes it into a map search"><br><b>Mac → Windows PC</b><br><sub>The address in your notes, straight into the map on your PC.</sub></td>
-    <td width="33%" valign="top"><img src="website/public/assets/media/pair-2-en.webp" alt="A sign-in code on an Android phone fills the verification boxes in Safari on a Mac"><br><b>Android → Mac</b><br><sub>The sign-in code on your Galaxy — ⌘V and you're in.</sub></td>
-    <td width="33%" valign="top"><img src="website/public/assets/media/pair-3-en.webp" alt="An iPhone sends a photo with the Paste button; it lands in a chat on a Windows PC"><br><b>iPhone → Windows PC</b><br><sub>The photo you just took, Ctrl+V into a chat on your PC.</sub></td>
+    <td width="33%" valign="top"><img src="website/public/assets/media/pair-1-en.webp" alt="A line copied from a note on a Mac is pasted into a chat on a Windows PC"><br><b>Mac → Windows PC</b><br><sub>The line from your notes, straight into the chat on your PC.</sub></td>
+    <td width="33%" valign="top"><img src="website/public/assets/media/pair-2-en.webp" alt="A sign-in code texted to an Android phone fills the boxes of a page on a Windows PC"><br><b>Android → Windows PC</b><br><sub>A code texted to your phone, typed into the page on your PC with one click.</sub></td>
+    <td width="33%" valign="top"><img src="website/public/assets/media/pair-3-en.webp" alt="A remark sent from an iPhone pops up on a Windows PC in the middle of a presentation"><br><b>iPhone → Windows PC</b><br><sub>Something for a friend lands in your presentation? Take it back.</sub></td>
   </tr>
 </table>
 
@@ -72,7 +73,7 @@ everything is **end-to-end encrypted** with keys only your devices hold.
     <td align="center" valign="top" width="25%"><img src="website/public/assets/media/app-ios-en.webp" height="260" alt="Nearclip's history on an iPhone"><br><b>iPhone &amp; iPad</b><br><sub>Tap Paste to send · catches up the moment it opens</sub></td>
   </tr>
 </table>
-<p align="center"><sub>The same history in all four apps, as drawn in the launch film. Real screenshots are <a href="#screenshots">below</a> and in <a href="docs/screenshots">docs/screenshots</a>.</sub></p>
+<p align="center"><sub>The same history in all four apps. More screenshots are <a href="#screenshots">below</a>.</sub></p>
 
 | | macOS | Windows | Android | iOS / iPadOS |
 |---|---|---|---|---|
@@ -88,8 +89,9 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 
 - **Real-time sync** of text (up to 4 MB), links, colors and images (up to 32 MB, PNG or JPEG).
 - **Paste in order.** On a computer, copy a name, a number and an address one after another, then press ⌘V or Ctrl+V three
-  times. A small card shows what comes next and lets you skip, step back or reorder. It needs no permission and never reads
-  what you type. **Shortcuts for pinned items** paste a text you use often into any app.
+  times. A small card shows what comes next and lets you skip, step back or reorder. The lines of a text or the cells of a
+  table can be split and pasted one by one as well. It needs no permission and never reads what you type. **Shortcuts for
+  pinned items** paste a text you use often into any app.
 - **Copied files, ready to paste.** Copy files or a folder in Finder or File Explorer and paste them on your other
   computer (up to 200 MB at a time). Phones can receive them too. You choose the folder received files go to and how large
   they may be to arrive without asking, on Wi-Fi and on mobile data.
@@ -97,20 +99,27 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 - **Big images show up right away.** The copying device announces an image before it encodes it, so the others show
   *Receiving an image from iPhone…* with the size and a progress bar at once — in the toast on computers, as a card in
   the phone apps, as a quiet banner on Android in the background — and the same place turns into *Copied from iPhone*.
-- **One shared history** on every device: search, filters by kind, device and date, a large view, drag and drop, delete
-  everywhere with an undo. Clips from a computer show the app they came from, and links can show the title and the picture
-  of their page (off by default). **Pins and snippets** sync too, with the folders you sort them into. Snippets fill in
-  today's date, the time, the weekday or your last copied text when you copy them.
-- **Keywords.** Your own words for an item, like “account” for a bank number. Search finds it by them on every device. It
-  takes several words in any order, and Korean by its first consonants or while a syllable is still being typed.
+- **One shared history** on every device, with up to 10,000 texts and links and 1,000 images: search, filters by kind,
+  device and date, a large view, drag and drop, delete everywhere with an undo. Clips from a computer show the app they
+  came from, and links can show the title and the picture of their page (off by default). **Pins and snippets** sync too,
+  with the folders you sort them into. Snippets fill in today's date, the time, the weekday or your last copied text when
+  you copy them.
+- **Search for what you remember.** “Phone number”, “account number”, “yesterday” or “last week” find what fits, also
+  together. Add your own words to an item as **keywords**, like “rent” for a bank number, and every device finds it by
+  them. The search takes several words in any order, and Korean by its first consonants or while a syllable is still being
+  typed. From an item you found you can look at what was copied around it.
+- **Folders that fill themselves.** Set a rule, like links with github.com into Work, and what you copy goes there. A rule
+  can ask for kinds, words, the app and the device, and all your devices share the rules.
 - **A popup, or a row of cards.** On a computer the history opens as a small window or along the bottom of the screen. The
-  item you pick is copied, or pasted right into the app you were using. ⌥ or Alt does the other one, just that once.
+  item you pick is copied, or pasted right into the app you were using. ⌥ or Alt does the other one, just that once. With
+  the pin pressed the window stays open while you click one item after another into your document.
 - **Text in images.** Search your history for the words in a screenshot, or copy the text out of any image. It is
   recognized on your own devices (Vision on Apple devices, Windows.Media.Ocr on Windows, Tesseract on Android), which
   share the result with each other. QR codes in images open or copy the same way. Nothing is uploaded.
 - **Open on another device.** Send a link straight to the browser of another device, or start a call on your phone from
   a number on your computer. For a phone without Nearclip, show any text or link as a QR code.
-- **Undo.** When a copy from another device replaces what you had copied, one click puts yours back.
+- **Undo and take back.** When a copy from another device replaces what you had copied, one click puts yours back. What you
+  copied by mistake can be taken back within the hour, from all devices and from their clipboards.
 - **What each device gets.** Only links for the office PC, and only during working hours: set it once on any device and all
   of them keep to it.
 - **Backup.** History and pinned items in one file, encrypted with a password, to restore on any of your devices.
@@ -119,19 +128,22 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 - **Connection check.** Finds out why a device is not connected and shows the button that fixes it. The device list shows
   the battery of connected phones and laptops.
 - **Verification codes, where you type them.** When a text message (on Android, KakaoTalk too) brings a 4–8 digit code,
-  the phone sends just the code to your other devices, which ask *“A verification code arrived from iPhone. Copy it?”*
-  — nothing to tap on the phone, nothing pasted on its own. Android reads its messaging notifications (on by default;
-  Android 15 and later need a one-time allowance through Shizuku or adb); on iPhone a Shortcuts automation on Message
-  runs *Send Verification Code*.
+  the phone sends just the code to your other devices, which ask *“A verification code arrived from iPhone. Copy it?”* On
+  a computer, *Enter in Safari* types it right into the app in front. Nothing to tap on the phone, and nothing is entered
+  on its own. Android reads its messaging notifications (on by default; Android 15 and later need a one-time allowance
+  through Shizuku or adb); on iPhone a Shortcuts automation on Message runs *Send Verification Code*.
 - **No echo loops.** The same content copied again — by a screenshot tool that sets a picture twice, or by Link to
   Windows or Universal Clipboard putting back what Nearclip just wrote — is never sent around again.
-- **Pairing without accounts.** Scan a QR code with a phone, or pick a nearby computer and compare a 6-digit code on
-  both screens. Any paired device can add more.
+- **Pairing without accounts.** Point the camera of a phone at the QR code, and it leads from the install to the
+  connection. Between computers, pick one nearby and compare a 6-digit code on both screens. Any paired device can add more.
 - **Mesh sync.** Every device connects to every device it can reach and passes clips on, so partly connected networks
-  still converge. A device that was away catches up on the last 7 days when it comes back.
+  still converge. A device that was off gets everything it missed when it comes back, and a new one the whole history if you
+  want.
 - **Remote connection** (optional). Turn on *Sync across networks* and sign in with the same free Tailscale account on
   each device. Every app embeds its own Tailscale node — nothing else to install, no VPN profile. Wi-Fi stays preferred,
   and each device shows how it's connected: *Connected · Same network* or *Connected · Remote*.
+- **Nearby over Bluetooth** (beta, optional). Texts, codes and small images go to devices close by without any network. The
+  rest follows as soon as there is one.
 - **Private by design.** Items that password managers mark private are never synced (macOS
   `org.nspasteboard.ConcealedType`, Windows `ExcludeClipboardContentFromMonitorProcessing`, Android
   `EXTRA_IS_SENSITIVE`), computers can ignore apps, and every device can pause, also for just 15 minutes or an hour.
@@ -209,7 +221,8 @@ Requires iOS 17 or later.
 
 Open **Add device** on a device that's already set up:
 
-- **A phone**: scan the QR code with the Nearclip app (the camera app works too).
+- **A phone**: point its camera app at the QR code. It offers the app when Nearclip isn't there yet and connects when it is.
+  The scanner in Nearclip works too.
 - **A computer**: pick it under *Nearby* and check that both screens show the same 6-digit code.
 - **Guest or office Wi-Fi** that blocks discovery between devices: use *Connect by address*.
 - **Different networks**: turn on **Remote connection** on each device and sign in with the same free Tailscale account.
@@ -283,8 +296,8 @@ sandboxed (`apple/AppStore/Nearclip.entitlements`: network client and server, us
 compiles with `APPSTORE`, which leaves out "Paste right away" (sending ⌘V to another app); it keeps its data in its
 container, so it does not share pairing with the Developer ID build. Archive with a released Xcode and upload with
 `xcodebuild -exportArchive` (method `app-store-connect`, destination `upload`). Listing copy is in
-`docs/store/app-store.json`; the screenshots come from `apple/tools/appstore_shots.py` (iPhone and iPad simulators),
-`apple/tools/appstore_mac_shots.py` (the Mac app) and `promo/appstore.sh`, which frames them.
+`docs/store/app-store.json`; the pictures are made by `promo/stores.sh` from the screenshots of
+`apple/tools/store_screens_ios.py` (iPhone and iPad simulators) and `apple/tools/store_screens_mac.py` (the Mac app).
 
 **Android** — see [android/README.md](android/README.md); `android/scripts/build-release.sh` builds the R8 release and
 signs it with the release key. **Windows** — see [windows/README.md](windows/README.md) (`dotnet publish`, .NET 10 SDK
@@ -298,7 +311,7 @@ only, no Visual Studio needed).
 | Kotlin engine | `cd android && ./gradlew :core:test` |
 | C# engine | `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj` |
 | Tailnet bridge (Go, against an in-process control server) | `cd tailnet && go test ./...` |
-| **Cross-implementation interop** (Swift × Kotlin × C#, 303 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6 to 1.8) | `python3 tools/interop/run.py` |
+| **Cross-implementation interop** (Swift × Kotlin × C#, 336 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6 to 1.9) | `python3 tools/interop/run.py` |
 | iOS UI flow (onboarding → pair → catch-up → send; remote; licenses) | `xcodebuild test -scheme NearclipiOS …` (see `apple/iOSUITests`) |
 | Windows app on a desktop with mouse and keyboard (pairing, merging, every surface, screenshots; runs on Windows) | `python tools/acceptance/windows_ci.py --shots DIR` |
 | Mac app on a desktop with mouse and keyboard (pasting into TextEdit, Safari and Chrome, every surface, screenshots; for a Mac nobody is using) | `python3 tools/acceptance/mac_ci.py --shots DIR` |
@@ -314,11 +327,11 @@ only, no Visual Studio needed).
 <details>
 <summary><b>What has been verified</b></summary>
 
-- **Engines**: Swift 218 tests, Kotlin 241 tests, C# 478 tests, Go bridge tests: every value in `spec/` (protocol, verification
-  codes, links, colors, phone numbers, dates, photo locations, folder names, rules, pages of links, searches, backups) plus real localhost
-  pairing/sync scenarios, damaged and hostile data from other devices, and the tailnet dialing/discovery logic. The functions that all
-  three engines share were also compared with each other on random input.
-- **Interop**: `tools/interop/run.py` passes **303/303** scenarios across Swift × Kotlin × C# (QR and code pairing in every
+- **Engines**: Swift 274 tests, Kotlin 296 tests, C# 596 tests, Go bridge tests: every value in `spec/` (protocol, verification
+  codes, links, colors, phone numbers, dates, photo locations, folder names, rules, pages of links, searches, kinds of text, identities, backups)
+  plus real localhost pairing/sync scenarios, damaged and hostile data from other devices, and the tailnet dialing/discovery logic. The
+  functions that all three engines share were also compared with each other on random input.
+- **Interop**: `tools/interop/run.py` passes **336/336** scenarios across Swift × Kotlin × C# (QR and code pairing in every
   direction, live text in Korean + emoji, multi-chunk images, delete everywhere, catch-up after restart, removal,
   re-adding a removed device, 3-hop mesh forwarding in every permutation, image progress for every ordered pair, and
   remote: every ordered pair pairs on the LAN, comes back with remote connection on, finds the other through the
@@ -326,8 +339,13 @@ only, no Visual Studio needed).
   while a member is away or was removed before, links opened on another device, battery levels, text in images, photos
   without their location and the connection check. New with 1.7: folders, link titles, rules for a device, times of day, limits for
   files, backups and app names. New with 1.8: keywords, pictures of links, the search, and copies made a moment before the other device
-  connects. With 1.7 on some of the devices, 1,638 further runs pass, and a device keeps everything it has when it goes to 1.8, back to 1.7
-  and to 1.8 again.
+  connects. New with 1.9: members that were off while a device was removed, two that each removed one, the whole history, folders that fill
+  themselves, and taking back. With 1.8 on some of the devices 1,959 further runs pass, and a device keeps everything it has when it goes
+  to 1.9, back to 1.8 and to 1.9 again.
+- **1.9 in the real apps**: the Mac app on macOS 15 and 26 and the Windows app on a hosted Windows desktop, worked with real keys and a real
+  mouse: searching for "phone number" and "yesterday", the history around an item, a folder that fills itself, the cells of a table pasted in
+  order, a code from the phone entered into Safari and Edge, the history that stays open, and 9,000 items in it. The iPhone app ran in the
+  simulator, the Android app on Android 8, 11, 13 and 16. Bluetooth was only tried with simulated radios, on every pair of the engines.
 - **1.8 in the real apps**: the Mac app on macOS 15, 26 and 27 and the Windows app on a hosted Windows desktop, worked with real keys and a
   real mouse. Both looks of the history were tried: choosing and pasting into the app in front, Korean that is still being typed in the
   search and in keywords, cards dragged to folders and into other apps, and links with the picture of their page. They were also opened over
@@ -364,8 +382,8 @@ only, no Visual Studio needed).
   apps listed a peer that was not reachable over the LAN as *Connected · Remote* and received its clip. **Against the
   real Tailscale service**: the macOS app and the Android app signed in, listed each other as *Connected · Remote* after
   the LAN path was taken away, and synced both ways over a direct WireGuard path.
-- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 to 1.8 and verification codes from real SMS and KakaoTalk
-  on Samsung and Pixel phones among them); the history along the bottom with several screens and over full-screen apps; two genuinely different networks (NAT traversal
+- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 to 1.9 and verification codes from real SMS and KakaoTalk
+  on Samsung and Pixel phones among them); Bluetooth between real devices; Windows on ARM64; two genuinely different networks (NAT traversal
   across the internet and the DERP fallback); iPhone and Windows against the real Tailscale service; battery use.
 
 </details>
@@ -381,28 +399,37 @@ only, no Visual Studio needed).
 - Android 10+ only lets the foreground app read the clipboard: sending uses the app, the tile, the notification, Share
   or the text-selection menu, unless you turn on instant capture with Shizuku (restart Shizuku after a reboot on
   non-rooted phones; Android 12+ may show a clipboard-access notice per copy). Receiving works in the background.
-- Removing a device is cooperative; for a full key rotation, leave and pair the remaining devices again.
+- Removing a device changes the encryption key of the others. The removed device keeps the history it had until then. A
+  device with a version older than 1.9 that is off at that moment has to be paired again.
+- The Mac App Store edition can't paste into other apps or enter codes there, because the App Store doesn't allow it. It
+  copies, and the direct download does both.
+- Bluetooth is a beta. It may not work with every device, needs Android 12 or later, and on iPhone and iPad works only while Nearclip is open.
 - The Windows ZIP on GitHub isn't code-signed yet (SmartScreen warns on downloaded copies) and is a self-contained folder
   rather than an installer; the Microsoft Store version is signed and installs like any Store app. The Android APK is
   signed with Nearclip's release key — if you installed an earlier test build, uninstall it first.
 
 ## Screenshots
 
+<p align="center"><img src="docs/screenshots/mac-bar-en.webp" width="100%" alt="The history on a Mac as a row of cards along the bottom of the screen"><br><sub>Mac · the history along the bottom of the screen</sub></p>
+
 <table>
 <tr>
-<td align="center"><img src="docs/screenshots/macos/en-dark-panel.png" width="230" alt="macOS panel"><br><sub>macOS · menu bar panel (⌃⌘V)</sub></td>
-<td align="center"><img src="docs/screenshots/windows/en-dark-flyout.png" width="230" alt="Windows flyout"><br><sub>Windows · tray flyout (Win+Alt+V)</sub></td>
-<td align="center"><img src="docs/screenshots/android/en-light/01-history.png" width="180" alt="Android history"><br><sub>Android · history</sub></td>
-<td align="center"><img src="docs/screenshots/ios/en-06-home-history.png" width="180" alt="iPhone history"><br><sub>iPhone · history + Paste bar</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/mac-popup-en.webp" alt="The history in the popup of the Mac app"><br><sub>Mac · ⌃⌘V</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/windows-popup-en.webp" alt="The history in the popup of the Windows app"><br><sub>Windows · Win+Alt+V</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/android-history-en.webp" alt="The history on an Android phone"><br><sub>Android</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/iphone-history-en.webp" alt="The history on an iPhone"><br><sub>iPhone</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/screenshots/macos/ko-light-devices-remote.png" width="230" alt="macOS devices"><br><sub>macOS · Devices, a phone on another network</sub></td>
-<td align="center"><img src="docs/screenshots/windows/ko-dark-devices-remote.png" width="230" alt="Windows devices"><br><sub>Windows · Devices</sub></td>
-<td align="center"><img src="docs/screenshots/android/ko-dark/17-devices-remote.png" width="180" alt="Android devices"><br><sub>Android · My devices</sub></td>
-<td align="center"><img src="docs/screenshots/ios/ko-13-devices-remote.png" width="180" alt="iPhone devices"><br><sub>iPhone · Devices</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/windows-code-en.webp" alt="A code from the phone with a button that enters it in Microsoft Edge"><br><sub>Windows · a code from your phone, in one click</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/mac-queue-en.webp" alt="Four cells of a table, two of them pasted"><br><sub>Mac · the cells of a table, one by one</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/android-qr-en.webp" alt="The QR code that another phone scans to install and connect"><br><sub>Android · one QR code to install and connect</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/iphone-take-back-en.webp" alt="A notice that a copy went to three devices, with the button Take back"><br><sub>iPhone · take back what you just sent</sub></td>
 </tr>
 </table>
-<p align="center"><sub>Real captures from the apps (simulated peers; the remote ones with a test control server). Every screen, in light and dark, English and Korean: <a href="docs/screenshots">docs/screenshots</a>.</sub></p>
+
+<p align="center"><img src="docs/screenshots/windows-search-en.webp" width="100%" alt="The search for yesterday phone on Windows finds two items with a phone number"><br><sub>Windows · search for what you remember</sub></p>
+
+<p align="center"><sub>Real screens of the apps, with made-up names and numbers.</sub></p>
 
 ## Third-party software
 

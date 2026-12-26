@@ -5,8 +5,8 @@ import SwiftUI
 enum QRCode {
     static let iris = CIColor(red: 0.17, green: 0.20, blue: 0.55)
 
-    /// High error correction (level H) leaves room for the logo in the centre of a pairing code; dark iris modules on white.
-    static func cgImage(_ string: String, moduleSize: CGFloat = 12, level: String = "H", dark: CIColor = iris) -> CGImage? {
+    /// The error correction (level Q) leaves room for the logo in the centre of a pairing code; dark iris modules on white.
+    static func cgImage(_ string: String, moduleSize: CGFloat = 12, level: String = "Q", dark: CIColor = iris) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
         filter.correctionLevel = level

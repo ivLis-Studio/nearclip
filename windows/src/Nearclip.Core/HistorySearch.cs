@@ -2,16 +2,19 @@ using System.Runtime.CompilerServices;
 
 namespace Nearclip.Core;
 
-/// <summary>Finds items of the history while the user types (PROTOCOL.md §15.4). One of them can have megabytes of text, so they are gone through in the
+/// <summary>Finds items of the history while the user types (PROTOCOL.md §15.4, §16.7). One of them can have megabytes of text, so they are gone through in the
 /// background, and what came out for an item counts for as long as nothing about it changes. For one thread, to which every await comes back.</summary>
 public sealed class HistorySearch
 {
     /// <summary>What there is to go through of an item.</summary>
     /// <param name="Fields">The one that can be long comes last.</param>
     /// <param name="ImageText">Another field, of which the line that was found shows (DESIGN.md §8.6).</param>
-    public sealed record Item(string Id, IReadOnlyList<string> Keywords, IReadOnlyList<string> Fields, string? ImageText = null)
+    /// <param name="Clip">Tells what it is. Null: that stays hidden.</param>
+    /// <param name="Day">When it was copied.</param>
+    public sealed record Item(string Id, IReadOnlyList<string> Keywords, IReadOnlyList<string> Fields, string? ImageText = null, Clip? Clip = null, DateOnly Day = default)
     {
-        internal bool IsSame(Item other) => ImageText == other.ImageText && Keywords.SequenceEqual(other.Keywords) && Fields.SequenceEqual(other.Fields);
+        internal bool IsSame(Item other) => ImageText == other.ImageText && Day == other.Day && Clip?.Text == other.Clip?.Text && Keywords.SequenceEqual(other.Keywords) &&
+            Fields.SequenceEqual(other.Fields);
     }
 
     /// <param name="Rank">How well an item fits; null: it does not.</param>
@@ -21,7 +24,7 @@ public sealed class HistorySearch
     /// <summary>Long texts as the search takes them, for as long as they are in the history.</summary>
     static readonly ConditionalWeakTable<string, string> Composed = [];
 
-    string _text = "";
+    (string Text, DateOnly Today, int First) _asked = ("", default, 1);
     Dictionary<string, (Item Item, Result Result)> _known = [];
     CancellationTokenSource _looking = new();
 
@@ -30,11 +33,12 @@ public sealed class HistorySearch
 
     /// <summary>A result for each of the items: at once when all of them are known, else when the background is through with the others. Null: the next
     /// search has begun meanwhile.</summary>
-    public async Task<IReadOnlyList<Result>?> FindAsync(string text, IReadOnlyList<Item> items)
+    /// <param name="first">The day a week begins with, from 1 for Monday to 7.</param>
+    public async Task<IReadOnlyList<Result>?> FindAsync(string text, IReadOnlyList<Item> items, DateOnly today, int first)
     {
         _looking.Cancel();
         var over = (_looking = new()).Token;
-        if (text != _text) (_text, Query, _known) = (text, new SearchQuery(text), []);
+        if ((text, today, first) != _asked) (_asked, Query, _known) = ((text, today, first), new SearchQuery(text, today, first), []);
         var query = Query;
         var open = items.Where(i => !_known.TryGetValue(i.Id, out var known) || !known.Item.IsSame(i)).ToList();
         if (open.Count > 0)
@@ -51,7 +55,7 @@ public sealed class HistorySearch
     static Result Look(SearchQuery query, Item item)
     {
         var fields = item.Fields.Append(item.ImageText ?? "").Select(Compose).ToList();
-        var rank = query.Rank(item.Keywords.Select(Search.Compose).ToList(), fields);
+        var rank = query.Rank(item.Keywords.Select(Search.Compose).ToList(), fields, item.Clip is { } clip ? () => ItemKinds.Of(clip) : null, item.Day);
         return new(rank, rank is null || item.ImageText is null ? null : RecognizedText.Find(item.ImageText, query));
     }
 

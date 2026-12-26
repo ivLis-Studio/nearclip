@@ -1,17 +1,18 @@
-// Renders the Nearclip promo stage (index.html) to stills or video.
-//   node render.mjs --stills 3.4,4.9 [--lang ko] [--aspect h|v] [--dpr 1] [--blur]
-//   node render.mjs --video out/video-ko-h.mp4 [--lang ko] [--aspect h|v] [--dpr 2] [--fps 60] [--samples 4] [--workers 6]
-//   node render.mjs --events out/events-ko.json [--lang ko]
+// Renders the stage of the film (film/index.html) to stills or video.
+//   node render.mjs --stills 3.4,4.9 [--lang ko] [--aspect h|v] [--dpr 1] [--blur] [--dir /tmp/stills]
+//   node render.mjs --video out/video-ko-h.mp4 [--lang ko] [--aspect h|v] [--dpr 2 --scale 1920:1080] [--fps 60] [--step 4] [--most 32] [--from 2 --to 5] [--workers 4]
+//   node render.mjs --video out/video-ko-h.mp4 --again 13.5-17,28-39 …       draws only the pieces these seconds are in again and keeps the others (same --workers)
+//   node render.mjs --events out/events-ko-h.json [--lang ko] [--aspect h|v]      the sounds, for audio/score.py
+//   node render.mjs --eval "expression" [--lang ko] [--aspect h|v]                what the stage says about itself, for tuning
 //   node render.mjs --fonts                 (lists the Windows / Android faces found on this Mac)
-// --aspect v renders the 9:16 cut (1080×1920 CSS pixels × dpr) for Shorts, Reels and TikTok.
+// --aspect v renders the 9:16 cut (1080×1920 CSS pixels × dpr) for Shorts, Reels and TikTok. --page shows another page instead.
 import { chromium } from "playwright-core";
 import sharp from "sharp";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { FACES, serve } from "./tools/serve.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -23,65 +24,11 @@ const fps = +(opt.fps || 60);
 const aspect = opt.aspect === "v" ? "v" : "h";
 const W = aspect === "v" ? 1080 : 1920, H = aspect === "v" ? 1920 : 1080;
 
-// Windows (Segoe UI, Malgun Gothic) and Android (Roboto) faces aren't redistributable: read them from wherever this Mac
-// has them (Microsoft Office ships them); missing ones fall back in CSS.
-const office = path.join(os.homedir(), "Library/Group Containers/UBF8T346G9.Office");
-const word = "/Applications/Microsoft Word.app/Contents/Resources/DFonts";
-const scan = (dir, depth = 4) => {
-  const out = [];
-  const walk = (d, n) => {
-    let entries = [];
-    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory() && n > 0) walk(p, n - 1);
-      else if (e.isFile()) out.push(p);
-    }
-  };
-  walk(dir, depth);
-  return out;
-};
-const pool = [...scan(path.join(office, "SolutionPackages")), ...scan(path.join(office, "FontCache"), 5), ...scan(word, 0),
-  ...scan("/Library/Fonts", 0), ...scan(path.join(os.homedir(), "Library/Fonts"), 0)];
-const pick = (...patterns) => {
-  for (const re of patterns) { const hit = pool.find((p) => re.test(path.basename(p)) || re.test(p)); if (hit) return hit; }
-  return null;
-};
-const FACES = {
-  "segoe-300": pick(/^segoeui-light_.*\.woff2?$/i, /^segoeuil\.ttf$/i),
-  "segoe-400": pick(/^segoeui-regular_.*\.woff2?$/i, /^segoeui\.ttf$/i, /CloudFonts\/Segoe UI\/[^/]+\.ttf$/),
-  "segoe-600": pick(/^segoeui-semibold_.*\.woff$/i, /^Segoe-UI-Semibold_.*\.woff2$/i, /^seguisb\.ttf$/i),
-  "malgun-400": pick(/^malgun\.ttf$/i), "malgun-700": pick(/^malgunbd\.ttf$/i),
-  "roboto-400": null, "roboto-700": null,
-};
-// Office's cloud copies of Roboto have numeric names: read usWeightClass from the OS/2 table.
-const weightOf = (file) => {
-  const b = fs.readFileSync(file);
-  for (let i = 0, n = b.readUInt16BE(4); i < n; i++) {
-    const rec = 12 + i * 16;
-    if (b.toString("latin1", rec, rec + 4) === "OS/2") return b.readUInt16BE(b.readUInt32BE(rec + 8) + 4);
-  }
-  return 400;
-};
-for (const p of pool.filter((p) => /CloudFonts\/Roboto\/[^/]+\.ttf$/.test(p))) FACES[weightOf(p) >= 600 ? "roboto-700" : "roboto-400"] = p;
-const SERVED = {};
-for (const [name, file] of Object.entries(FACES)) if (file) SERVED["/winfonts/" + name] = file;
 if (opt.fonts) { for (const [name, file] of Object.entries(FACES)) console.log(name.padEnd(12), file || "— (falls back)"); process.exit(0); }
+const { origin, close } = await serve();
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".jpg": "image/jpeg",
-  ".json": "application/json", ".svg": "image/svg+xml", ".ttf": "font/ttf", ".woff": "font/woff", ".woff2": "font/woff2" };
-const server = http.createServer((req, res) => {
-  const pathname = decodeURIComponent(new URL(req.url, "http://x").pathname);
-  if (pathname === "/favicon.ico") { res.writeHead(204); res.end(); return; }
-  const file = SERVED[pathname] || path.join(here, pathname);
-  if ((!SERVED[pathname] && !file.startsWith(here)) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
-  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": "max-age=3600" });
-  fs.createReadStream(file).pipe(res);
-});
-await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const origin = "http://127.0.0.1:" + server.address().port;
 
-async function openPage(browser, url = "/index.html", size = { width: W, height: H }) {
+async function openPage(browser, url = opt.page || "/film/index.html", size = { width: W, height: H }) {
   const page = await browser.newPage({ viewport: size, deviceScaleFactor: dpr });
   page.on("pageerror", (e) => console.error("page error:", e.message));
   page.on("console", (m) => { if (m.type() === "error") console.error("console:", m.text()); });
@@ -98,12 +45,13 @@ async function frame({ page, cdp }, t) {
   return Buffer.from(data, "base64");
 }
 
-// Motion blur: average sub-frames across a 180° shutter centred on t. The stage can ask for more samples in
-// fast windows (window.MOTION_BLUR).
-let blurWindows = [];
+// Motion blur: average sub-frames across a 180° shutter centred on t. The stage says how fast it moves at every 1/60 s
+// (window.MOTION_SPEED, in CSS pixels per second), and there are as many samples as it takes for steps of at most --step pixels, up to --most.
 const baseSamples = +(opt.samples || 1);
+let speed = null;
+const step = +(opt.step || 3), most = +(opt.most || 16);
 function samplesAt(t) {
-  for (const w of blurWindows) if (t >= w.from && t < w.to) return Math.max(w.samples, baseSamples);
+  if (speed) return Math.max(baseSamples, Math.min(most, Math.ceil((speed[Math.min(speed.length - 1, Math.max(0, Math.round(t * 60)))] * dpr * 0.5) / fps / step)));
   return baseSamples;
 }
 async function blurredFrame(p, t) {
@@ -132,10 +80,16 @@ if (opt.events) {
   console.log(opt.events, data.events.length, "events");
 }
 
+// --eval "expression": what the stage says about itself, for tuning.
+if (opt.eval) {
+  const { page } = await openPage(browser);
+  console.log(JSON.stringify(await page.evaluate(opt.eval)));
+}
+
 if (opt.stills) {
   const p = await openPage(browser);
-  blurWindows = await p.page.evaluate(() => window.MOTION_BLUR || []);
-  const dir = path.join(here, opt.dir || "out/stills");
+  speed = await p.page.evaluate(() => window.MOTION_SPEED || null);
+  const dir = path.resolve(here, opt.dir || "out/stills");
   fs.mkdirSync(dir, { recursive: true });
   for (const t of String(opt.stills).split(",").map(Number)) {
     const out = path.join(dir, lang + (aspect === "v" ? "-v" : "") + "-" + t.toFixed(2) + ".png");
@@ -150,8 +104,10 @@ const crf = opt.crf || (dpr > 1 ? "14" : "15");
 if (opt.chunk) {
   const from = +opt.from, first = +opt.first, last = +opt.last;
   const p = await openPage(browser);
-  blurWindows = await p.page.evaluate(() => window.MOTION_BLUR || []);
+  speed = await p.page.evaluate(() => window.MOTION_SPEED || null);
   const ff = spawn("ffmpeg", ["-v", "error", "-y", "-f", "image2pipe", "-framerate", String(fps), "-c:v", "png", "-i", "-",
+    // The matrix has to be said in the filter, and so do the tags: this ffmpeg drops -color_primaries and -color_trc of filtered frames.
+    "-vf", "scale=" + (opt.scale || "iw:ih") + ":flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
     "-c:v", "libx264", "-preset", "slow", "-crf", crf, "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
     "-threads", "2", "-x264-params", "keyint=" + fps * 2, opt.chunk], { stdio: ["pipe", "inherit", "inherit"] });
   for (let f = first; f < last; f++) {
@@ -165,7 +121,7 @@ if (opt.chunk) {
 
 if (opt.video) {
   const from = +(opt.from || 0), to = +(opt.to || (await (await openPage(browser)).page.evaluate(() => window.DURATION)));
-  const total = Math.round((to - from) * fps);
+  let total = Math.round((to - from) * fps);
   const workers = Math.max(1, +(opt.workers || 6));
   const size = Math.ceil(total / (workers * 3));
   fs.mkdirSync(path.join(here, "out"), { recursive: true });
@@ -175,7 +131,16 @@ if (opt.video) {
   const queue = [];
   for (let first = 0, i = 0; first < total; first += size, i++) queue.push({ first, last: Math.min(total, first + size), file: path.join(tmp, "c" + String(i).padStart(3, "0") + ".mp4") });
   const files = queue.map((q) => q.file);
-  const pass = ["--lang", lang, "--aspect", aspect, "--dpr", String(dpr), "--fps", String(fps), "--samples", String(baseSamples), "--crf", crf, "--from", String(from)];
+  // Every piece begins with a key frame, so an existing film comes apart at exactly these frames.
+  if (opt.again) {
+    const again = String(opt.again).split(",").map((r) => r.split("-").map((s) => +s * fps)), run = (...a) => new Promise((ok, no) => spawn("ffmpeg", ["-v", "error", "-y", ...a], { stdio: "inherit" }).on("close", (c) => (c ? no(new Error("ffmpeg " + c)) : ok())));
+    await run("-i", opt.video, "-c", "copy", "-f", "segment", "-segment_frames", queue.slice(1).map((q) => q.first).join(","), "-reset_timestamps", "1", path.join(tmp, "c%03d.mp4"));
+    const keep = queue.filter((q) => !again.some(([a, z]) => a < q.last && z >= q.first));
+    for (const q of keep) queue.splice(queue.indexOf(q), 1);
+    console.log("drawing " + queue.length + " of " + files.length + " pieces again");
+  }
+  const pass = ["--lang", lang, "--aspect", aspect, "--dpr", String(dpr), "--fps", String(fps), "--samples", String(baseSamples), "--crf", crf, "--from", String(from), ...(opt.page ? ["--page", opt.page] : []), "--step", String(step), "--most", String(most), ...(opt.scale ? ["--scale", opt.scale] : [])];
+  if (opt.again) total = queue.reduce((n, q) => n + q.last - q.first, 0);
   async function worker() {
     while (queue.length) {
       const q = queue.shift();
@@ -212,5 +177,5 @@ if (opt.video) {
 }
 
 await browser.close();
-server.close();
+close();
 

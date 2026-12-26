@@ -1,5 +1,6 @@
 package studio.ivlis.nearclip.core.engine
 
+import studio.ivlis.nearclip.core.model.AutoFolder
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.DeviceRule
 import studio.ivlis.nearclip.core.model.Endpoint
@@ -8,7 +9,8 @@ import studio.ivlis.nearclip.core.model.RuleItem
 import studio.ivlis.nearclip.core.tailnet.PeerRoute
 import studio.ivlis.nearclip.core.tailnet.TailnetStatus
 
-data class TicketInfo(val uri: String, val expiresAt: Long, val hosts: List<String>, val port: Int)
+/** [link]: what the QR code holds, the address of a page with the same values (PROTOCOL §16.9). */
+data class TicketInfo(val uri: String, val link: String, val expiresAt: Long, val hosts: List<String>, val port: Int)
 
 /** [waiting], when merging: names of this group's members that are away and follow when they reconnect (PROTOCOL §5.3). */
 data class PairPromptInfo(
@@ -48,7 +50,7 @@ data class Battery(val level: Int, val charging: Boolean)
 data class MemberCheck(val id: String, val state: State, val route: PeerRoute? = null) {
     enum class State(val wire: String) {
         CONNECTED("connected"),
-        /** Follows a merge when it connects (§5.3). */
+        /** Was away and gets the current key when it connects (§5.3, §16.2). */
         WAITING("waiting"),
         /** Needs pairing again (§12.8). */
         PAIRING("pairing"),
@@ -98,9 +100,15 @@ sealed class EngineEvent {
      * that is newer than anything produced or applied here, so it should go to the system clipboard.
      */
     data class ClipAdded(val clip: Clip, val live: Boolean, val apply: Boolean, val local: Boolean, val sentTo: Int) : EngineEvent()
+    /** Clips of the earlier history of another device, many at once (PROTOCOL §16.3). Nothing of it is new or for the clipboard. */
+    data class ClipsCaughtUp(val clips: List<Clip>) : EngineEvent()
+    /** How far the earlier history of [peer] is here (PROTOCOL §16.3). [done]: that is all of it. */
+    data class HistoryReceived(val peer: String, val progress: HistoryProgress, val done: Boolean) : EngineEvent()
     /** Progress of a live image from another device (PROTOCOL §6.6). */
     data class Transfer(val transfer: IncomingTransfer) : EngineEvent()
     data class ClipsDeleted(val ids: List<String>) : EngineEvent()
+    /** These clips were taken back, here or on another device (PROTOCOL §16.8): a clipboard that still holds one of them is cleared. */
+    data class TakenBack(val ids: List<String>) : EngineEvent()
     /**
      * Every file of a copied batch arrived (PROTOCOL §12.7). [apply]: it was copied after the last clipboard action here and
      * syncing is on, so a computer puts the files on its clipboard.
@@ -122,6 +130,8 @@ sealed class EngineEvent {
     data class LinkPictureStored(val id: String, val sha: String) : EngineEvent()
     /** What the devices of the group get changed, here or on another device (PROTOCOL §14.5): all rules that are kept now. */
     data class RulesChanged(val rules: List<RuleItem>) : EngineEvent()
+    /** A folder that fills itself changed, here or on another device (PROTOCOL §16.4): all that there are now. */
+    data class AutoFoldersChanged(val rules: List<AutoFolder>) : EngineEvent()
     data class MembersChanged(val members: List<MemberRecord>) : EngineEvent()
     data class Left(val reason: String) : EngineEvent()
     data class TooLarge(val kind: String) : EngineEvent()
@@ -140,6 +150,8 @@ data class EngineSnapshot(
     val members: List<MemberRecord>,
     val online: Set<String>,
     val lastSeen: Map<String, Long>,
+    /** The history is still being read from the disk, which takes a moment when it is large. */
+    val isReading: Boolean,
     /** All local clips (every group), newest first. */
     val history: List<Clip>,
     val nearby: List<DiscoveredService>,
@@ -159,7 +171,7 @@ data class EngineSnapshot(
     val clipReceiptPeers: Set<String> = emptySet(),
     /** Members that need pairing again, with the reason (PROTOCOL §12.8: [Repair.REKEY] or [Repair.MISMATCH]). */
     val repair: Map<String, String> = emptyMap(),
-    /** Members that were away during a merge and follow when they connect (PROTOCOL §5.3). */
+    /** Members that were away while the key changed and get the current one when they connect (PROTOCOL §5.3, §16.2). */
     val waiting: Set<String> = emptySet(),
     /** Connected members that can be asked to open a link (PROTOCOL §13.2) and that this device sends to. */
     val openPeers: Set<String> = emptySet(),
@@ -167,6 +179,12 @@ data class EngineSnapshot(
     val batteries: Map<String, Battery> = emptyMap(),
     /** What the devices of the group get, by device id; without an entry everything (PROTOCOL §14.5). */
     val rules: Map<String, DeviceRule> = emptyMap(),
+    /** The folders that fill themselves, in the order in which they were made (PROTOCOL §16.4). */
+    val autoFolders: List<AutoFolder> = emptyList(),
+    /** This device joined without the history of the others and can still get it (PROTOCOL §16.3). */
+    val lacksHistory: Boolean = false,
+    /** While the earlier history of other devices comes in. */
+    val historyProgress: HistoryProgress? = null,
 ) {
     val me: MemberRecord? get() = members.firstOrNull { it.id == deviceId }
     val otherMembers: List<MemberRecord> get() = members.filter { it.id != deviceId && !it.removed }

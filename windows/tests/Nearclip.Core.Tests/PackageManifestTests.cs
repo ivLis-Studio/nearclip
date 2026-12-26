@@ -42,6 +42,15 @@ public sealed class PackageManifestTests
     }
 
     [Fact]
+    public void Bluetooth_IsDeclared()
+    {
+        var capabilities = Assert.Single(Manifest.Descendants(), e => e.Name.LocalName == "Capabilities").Elements().Select(e => (Kind: e.Name.LocalName, Name: (string?)e.Attribute("Name"))).ToList();
+        Assert.Contains(("DeviceCapability", "bluetooth"), capabilities);
+        // The schema wants those of devices after all others.
+        Assert.Equal(capabilities.OrderBy(c => c.Kind == "DeviceCapability"), capabilities);
+    }
+
+    [Fact]
     public void Texts_AreThereInEveryLanguage()
     {
         const string prefix = "ms-resource:";

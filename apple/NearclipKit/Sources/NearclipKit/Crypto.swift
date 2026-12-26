@@ -164,6 +164,12 @@ public struct EphemeralKey {
         let secret = try privateKey.sharedSecretFromKeyAgreement(with: pk)
         return secret.withUnsafeBytes { Data($0) }
     }
+
+    /// Shows the device that made the ephemeral key `peer` who this one is, with the key of its identity (PROTOCOL.md §16.2). That device gets the same
+    /// value from its ephemeral key and the public key of this identity. transcript: `TH` of §4.1.
+    func proof(to peer: Data, transcript: Data) throws -> Data {
+        NCCrypto.hmac(key: NCCrypto.derive(try sharedSecret(withX963: peer), "identity", 32), transcript)
+    }
 }
 
 /// AES-256-GCM with a per-direction counter nonce.

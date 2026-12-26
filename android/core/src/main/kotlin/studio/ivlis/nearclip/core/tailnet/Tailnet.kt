@@ -63,8 +63,8 @@ data class TailnetOptions(
     val netInfo: (() -> String?)? = null,
 )
 
-/** How a session reaches its peer (PROTOCOL §10.3). */
-enum class PeerRoute(val wire: String) { LAN("lan"), REMOTE("remote") }
+/** How a session reaches its peer (PROTOCOL §10.3). [NEARBY]: over Bluetooth, for texts, codes and small images only (§16.10). */
+enum class PeerRoute(val wire: String) { LAN("lan"), REMOTE("remote"), NEARBY("nearby") }
 
 /** Tailnet addresses: 100.64.0.0/10 and fd7a:115c:a1e0::/48. */
 object TailnetAddress {

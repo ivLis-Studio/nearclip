@@ -68,7 +68,11 @@ struct ClipCard: View {
         .overlay(shape.strokeBorder(Color.primary.opacity(isHovered ? 0.2 : 0.09)))
         .shadow(color: .black.opacity(isRaised ? 0.16 : 0.08), radius: isRaised ? 9 : 4, y: 2)
         .background {
-            if isSelected { RoundedRectangle(cornerRadius: radius + 5, style: .continuous).strokeBorder(Brand.iris, lineWidth: 3).padding(-6) }
+            if isSelected {
+                let ring = RoundedRectangle(cornerRadius: radius + 5, style: .continuous)
+                ring.fill(Brand.iris.opacity(state.glowing == item.id ? 0.4 : 0)).padding(-6)
+                ring.strokeBorder(Brand.iris, lineWidth: 3).padding(-6)
+            }
         }
     }
 
@@ -290,7 +294,8 @@ private struct CardContent: View {
     /// The shorter, the larger: a number or a code can be read at a glance.
     private func words(_ text: String, _ clip: Clip) -> some View {
         // Nothing after the beginning would be seen.
-        let shown = String(text.drop(while: \.isWhitespace).prefix(900)), isShort = shown.count <= 16 && !shown.contains(where: \.isNewline)
+        let shown = String(text.drop(while: \.isWhitespace).prefix(900)).replacingOccurrences(of: "\t", with: "   ")
+        let isShort = shown.count <= 16 && !shown.contains(where: \.isNewline)
         let size: CGFloat = isShort ? 22 : (shown.count <= 60 ? 15.5 : 13.5)
         return (clip.isSnippet ? Text(SnippetTokens.highlighted(shown)) : Text(verbatim: shown))
             .font(clip.isCode ? .system(size: 28, weight: .semibold).monospacedDigit() : .system(size: size, weight: isShort ? .medium : .regular))
@@ -493,7 +498,8 @@ final class AppIcons {
     func icon(_ name: String) -> NSImage? {
         if let known = icons[name] { return known }
         guard let url = places[name] else { return nil }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        // Safari stands in the folder as an alias, whose icon has an arrow.
+        let icon = NSWorkspace.shared.icon(forFile: url.resolvingSymlinksInPath().path)
         icons[name] = icon
         return icon
     }

@@ -55,7 +55,7 @@ class PrivacyTest {
     }
     @Test fun policyAndExpirySemantics() {
         val now=1_800_000_000_000L
-        val code=Clip(newId(),now,newId(),ClipKind.TEXT,text="1234",groupId="g",otp=true)
+        val code=Clip(newId(),now,newId(),ClipKind.TEXT,ClipText("1234"),groupId="g",otp=true)
         assertFalse(code.isExpired(now+179_999));assertTrue(code.isExpired(now+180_000))
         assertTrue(code.copy(ts=now+60_001).isExpired(now))
         assertFalse(code.copy(otp=false,ts=0).isExpired(now))

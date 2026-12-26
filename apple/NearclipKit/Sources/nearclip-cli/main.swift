@@ -7,7 +7,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 func errlog(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
 
 func usage() -> Never {
-    errlog("usage: nearclip-cli --state <dir> --name <name> [--port <n>] [--live-retry <seconds>] [--local-time <weekday,minute,second>] [--tailnet <dir> [--tailnet-control <url>]]")
+    errlog("usage: nearclip-cli --state <dir> --name <name> [--port <n>] [--live-retry <seconds>] [--local-time <weekday,minute,second>] [--retention <text,images>] [--tailnet <dir> [--tailnet-control <url>]]")
     exit(2)
 }
 
@@ -37,11 +37,13 @@ var stateDir: String?
 var name = "Nearclip CLI"
 var port: UInt16 = 0
 var platform = "cli"
+var model: String?
 var tailnetDir: String?
 var tailnetControl: String?
 var lanDial = true
 var blobPace = 0
 var liveRetry: Int64 = 0
+var retention = (textDays: 30, imageDays: 30)
 let localClock = LocalClock()
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let a = args.next() {
@@ -50,6 +52,7 @@ while let a = args.next() {
     case "--name": name = args.next() ?? name
     case "--port": port = UInt16(args.next() ?? "") ?? 0
     case "--platform": platform = args.next() ?? platform  // demos only: impersonate mac/win/android/ios
+    case "--model": model = args.next()  // demos only: "iPad", "iMac"
     case "--tailnet": tailnetDir = args.next()
     case "--tailnet-control": tailnetControl = args.next()
     case "--remote-only": lanDial = false  // demos: neither dial nor advertise LAN endpoints (like a phone on LTE)
@@ -59,6 +62,10 @@ while let a = args.next() {
         let time = (args.next() ?? "").split(separator: ",").compactMap { Int($0) }
         guard time.count == 3 else { usage() }
         localClock.say((time[0], time[1], time[2]))
+    case "--retention":
+        let days = (args.next() ?? "").split(separator: ",").compactMap { Int($0) }
+        guard days.count == 2 else { usage() }
+        retention = (days[0], days[1])
     default: usage()
     }
 }
@@ -90,7 +97,7 @@ func emit(_ obj: [String: Any]) {
 }
 
 @Sendable func storedJSON(_ sc: StoredClip, live: Bool?) -> [String: Any] {
-    var o = clipJSON(sc.clip, live: live)
+    var o = clipJSON(node.complete(sc), live: live)
     if sc.pinned { o["pinned"] = true }
     if let f = sc.folder { o["folder"] = f }
     if let t = sc.title { o["title"] = t }
@@ -126,12 +133,14 @@ if let tailnetDir {
 }
 let node: NearclipNode
 do {
-    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.8.0",
+    var config = NearclipNode.Config(stateDirectory: stateURL, deviceName: name, platform: platform, appVersion: "1.9.0",
                                      port: port, bonjour: false,
                                      secretStore: FileSecretStore(directory: stateURL.appendingPathComponent("secrets")),
                                      tailnet: tailnetOptions, liveRetry: liveRetry * 1000)
     config.lanDial = lanDial
+    config.model = model
     config.blobPace = blobPace
+    config.retention = retention
     // Tests see a member that missed a key rotation at once (PROTOCOL.md §12.8).
     config.repairGrace = 0
     let realTime = config.localTime
@@ -145,12 +154,13 @@ do {
 }
 if node.snapshot().deviceName != name { node.rename(name) }
 
-/// Members with `repair` when they need pairing again (§12.8).
+/// Members with `repair` when they need pairing again (§12.8), and `waiting` when they come back by themselves (§5.3, §16.2).
 @Sendable func membersJSON(_ list: [MemberRecord]) -> [[String: Any]] {
-    let repair = node.repairStatus()
+    let repair = node.repairStatus(), waiting = node.snapshot().waiting
     return list.map { m in
         var o = memberJSON(m)
         if let r = repair[m.id] { o["repair"] = r }
+        if waiting.contains(m.id) { o["waiting"] = true }
         return o
     }
 }
@@ -201,7 +211,7 @@ node.onEvent = { ev in
     case .ready(let p, let g, let gt):
         emit(["ev": "ready", "id": node.deviceId, "port": Int(p), "group": g, "gt": gt])
     case .ticket(let t):
-        emit(["ev": "ticket", "uri": t.uri])
+        emit(["ev": "ticket", "uri": t.uri, "link": t.link])
     case .pairCode(let code, _, let confirm, let merge):
         emit(["ev": "pair_sas", "sas": code, "confirmOffer": confirm, "merge": merge])
     case .pairPrompt(let p):
@@ -260,6 +270,22 @@ node.onEvent = { ev in
         remember(sc)
     case .clipsRestored(let clips):
         clips.forEach(remember)
+    case .clipsCaughtUp(let clips):
+        for sc in clips {
+            remember(sc)
+            var o = storedJSON(sc, live: false)
+            o["ev"] = "clip"
+            o["apply"] = false
+            emit(o)
+        }
+    case .historyProgress(let peer, let progress):
+        if let progress { emit(["ev": "history_progress", "peer": peer, "received": progress.received, "total": progress.total]) }
+    case .historyCaughtUp(let peer, let added):
+        emit(["ev": "history_progress", "peer": peer, "received": added, "total": added, "done": true])
+    case .takenBack(let ids):
+        emit(["ev": "taken_back", "ids": ids])
+    case .autoFoldersChanged:
+        emit(["ev": "autofolders", "items": json(node.autoFolderItems())])
     case .rulesChanged:
         emit(["ev": "rules", "items": json(node.ruleItems())])
     case .log(let s):
@@ -278,8 +304,9 @@ func quit() -> Never {
     exit(0)
 }
 
-/// Runs a function of §14.2 to §14.6 or §15.2 to §15.4; nil for one that does not exist.
+/// Runs a function of §14.2 to §14.6, §15.2 to §15.4 or §16; nil for one that does not exist.
 @Sendable func vector(_ fn: String, _ o: [String: Any]) -> Any? {
+    if let result = NearclipNode.vector(fn, o) { return result }
     let text = o["text"] as? String ?? "", rule = (o["rule"] as? [String: Any]).flatMap(GroupRules.cleanRule)
     switch fn {
     case "folder_name": return GroupRules.folderName(text)
@@ -384,6 +411,41 @@ func handle(_ cmd: String, _ o: [String: Any]) {
         else { localClock.say(nil) }
     case "retention":
         node.setRetention(textDays: o["text"] as? Int ?? 30, imageDays: o["images"] as? Int ?? 30)
+    case "whole_history":
+        node.getWholeHistory()
+    case "autofolder":
+        guard let rule = (o["rule"] as? [String: Any]).flatMap(AutoFolder.clean) else {
+            out.async { emit(["ev": "error", "msg": "bad rule"]) }
+            return
+        }
+        if rule.folder.isEmpty { node.deleteAutoFolder(rule.id) } else { node.setAutoFolder(rule) }
+    case "autofolders":
+        let items = json(node.autoFolderItems())
+        out.async { emit(["ev": "autofolders", "items": items]) }
+    case "sort_history":
+        let rules = node.autoFolders()
+        guard let rule = rules.first(where: { $0.id == o["id"] as? String }) else { return }
+        let ids = NearclipNode.items(of: node.snapshot().history, following: rule.id, of: rules)
+        node.sort(ids, into: rule)
+        out.async { emit(["ev": "sorted", "count": ids.count]) }
+    case "fill" where o["items"] is [[String: Any]]:
+        let ids = node.fill((o["items"] as? [[String: Any]] ?? []).map { item in
+            var filling = NearclipNode.Filling(at: (item["ts"] as? NSNumber)?.int64Value ?? 0)
+            (filling.text, filling.app, filling.src) = (item["text"] as? String ?? "", item["app"] as? String, item["src"] as? String)
+            if let path = item["path"] as? String {
+                (filling.image, filling.mime) = (FileManager.default.contents(atPath: path), item["mime"] as? String)
+                (filling.width, filling.height) = (item["w"] as? Int, item["h"] as? Int)
+            }
+            return filling
+        })
+        out.async { emit(["ev": "filled", "count": ids.count, "ids": ids]) }
+    case "fill":
+        let count = o["count"] as? Int ?? 0
+        node.fill(count, days: o["days"] as? Int ?? 1)
+        out.async { emit(["ev": "filled", "count": count]) }
+    case "count":
+        let c = node.historyCount()
+        out.async { emit(["ev": "count", "texts": c.texts, "images": c.images, "pinned": c.pinned, "x": c.digest]) }
     case "auto_receive":
         node.setAutoReceive(wifi: o["wifi"] as? Int64, mobile: o["mobile"] as? Int64)
     case "metered":
@@ -523,7 +585,8 @@ func handle(_ cmd: String, _ o: [String: Any]) {
     case "cancel_image":
         if let id = o["id"] as? String { node.cancelImage(id) }
     case "delete":
-        if let id = o["id"] as? String { node.delete(ids: [id]) }
+        guard let id = o["id"] as? String else { return }
+        if o["back"] as? Bool == true { node.takeBack(ids: [id]) } else { node.delete(ids: [id]) }
     case "remove":
         if let peer = o["peer"] as? String { node.removeMember(peer) }
     case "rename":

@@ -24,7 +24,8 @@ public sealed class MergeTests : IDisposable
 
     static bool AllHave(IEnumerable<TestPeer> peers, HashSet<string> ids) => peers.All(p => Active(p).SetEquals(ids));
 
-    static bool HasKey(TestPeer p, string group) => new FileSecretStore(Path.Combine(p.Dir, "secrets")).Load("group-key-" + group) is not null;
+    /// <summary>What a session with an old key needs is still there.</summary>
+    static bool HasKey(TestPeer p, string tag) => p.Secrets.Load("old-key-" + tag) is not null;
 
     static void GoOffline(TestPeer p, TestPeer from)
     {
@@ -43,7 +44,7 @@ public sealed class MergeTests : IDisposable
     }
 
     /// <summary>Both people agree: b's group moves into a's.</summary>
-    static PairPrompt Merge(TestPeer a, TestPeer b)
+    internal static PairPrompt Merge(TestPeer a, TestPeer b)
     {
         var prompt = Ask(a, b);
         Assert.True(prompt.Merge);
@@ -64,7 +65,7 @@ public sealed class MergeTests : IDisposable
         var everyone = peers.Select(p => p.Id).ToHashSet();
         Pair(x, a);
         Pair(y, b);
-        var old = b.Node.Snapshot().GroupId;
+        var (old, tag) = (b.Node.Snapshot().GroupId, b.Node.CurrentTag);
         GoOffline(y, b);
         var prompt = Merge(a, b);
         Assert.All(peers, p => Assert.Contains(p.Name, prompt.Name));
@@ -73,7 +74,8 @@ public sealed class MergeTests : IDisposable
         Assert.Equal([y.Id], b.Node.Snapshot().Waiting);
         Assert.Empty(a.Node.Snapshot().Waiting);
         Assert.Equal(MemberState.Waiting, (await b.Node.CheckConnectionsAsync()).Single(m => m.Id == y.Id).State);
-        Assert.True(HasKey(b, old), "the key the phone still uses is gone");
+        Assert.True(HasKey(b, tag), "the key the phone still uses is gone");
+        Assert.Null(b.Secrets.Load("group-key-" + old));
 
         // Also after the device that moved was restarted.
         b.Restart();
@@ -85,7 +87,7 @@ public sealed class MergeTests : IDisposable
         b.Wait<NodeEvent.PeerUp>("connected in the new group", e => e.Member.Id == y.Id, 30);
         Assert.Equal(a.Node.Snapshot().GroupId, y.Node.Snapshot().GroupId);
         Assert.Empty(b.Node.Snapshot().Waiting);
-        Until(() => !HasKey(b, old), "old key dropped");
+        Until(() => !HasKey(b, tag), "old key dropped");
         var clip = b.Node.SendText("after the merge")!;
         y.Wait<NodeEvent.ClipAdded>("sync", e => e.Clip.Id == clip.Id);
     }
@@ -145,22 +147,24 @@ public sealed class MergeTests : IDisposable
         Assert.All(peers, p => Assert.All(rules, r => Assert.Equal(r.Value, p.Node.RuleFor(r.Key))));
     }
 
-    /// <summary>The key of the group that was left opens nothing once somebody who knows it is removed.</summary>
+    /// <summary>The key of the group that was left opens nothing for somebody who was removed since. The others show who they are (§16.2).</summary>
     [Fact]
-    public void RemovingAMemberOfTheOldGroup_DropsItsKey()
+    public void RemovingAMemberOfTheOldGroup_LeavesItsKeyToTheOthers()
     {
         var (x, a, b, y, z) = (Peer("Windows"), Peer("A"), Peer("B"), Peer("Removed"), Peer("Late"));
         Pair(x, a);
         Pair(b, y);
         Pair(b, z);
-        var old = b.Node.Snapshot().GroupId;
+        var (old, tag) = (b.Node.Snapshot().GroupId, b.Node.CurrentTag);
         GoOffline(z, b);
         GoOffline(y, b);
         Assert.Equal(["Late", "Removed"], Merge(a, b).Waiting!.Order());
-        Assert.True(HasKey(b, old));
+        Assert.False(b.Node.OldKeyList.Single().NeedsProof);
         b.Node.RemoveMember(y.Id);
-        Until(() => !HasKey(b, old), "old key dropped");
-        Assert.Empty(b.Node.Snapshot().Waiting);
+        Until(() => b.Node.OldKeyList.All(k => k.NeedsProof), "a proof is needed");
+        Assert.True(HasKey(b, tag));
+        Assert.DoesNotContain(y.Id, b.Node.Snapshot().Waiting);
+        Assert.Contains(z.Id, b.Node.Snapshot().Waiting);
         b.Mark();
         y.Restart();
         y.Node.Connect("127.0.0.1", b.Port);
@@ -168,6 +172,10 @@ public sealed class MergeTests : IDisposable
         Assert.Equal(old, y.Node.Snapshot().GroupId);
         Assert.DoesNotContain(x.Id, Active(y));
         Assert.False(b.Saw<NodeEvent.PeerUp>(e => e.Member.Id == y.Id));
+        z.Restart();
+        z.Node.Connect("127.0.0.1", b.Port);
+        b.Wait<NodeEvent.PeerUp>("the late one", e => e.Member.Id == z.Id, 30);
+        Until(() => Active(z).SetEquals([x.Id, a.Id, b.Id, z.Id]), "nobody who was removed");
     }
 
     [Fact]

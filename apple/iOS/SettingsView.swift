@@ -6,6 +6,8 @@ struct SettingsView: View {
     let env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
+    /// The rule being made or changed (DESIGN.md §11.4).
+    @State private var rule: RuleDraft?
 
     var body: some View {
         let model = env.model
@@ -38,6 +40,12 @@ struct SettingsView: View {
                 ReceiveSections(model: model)
                 PrivacySection(model: model)
                 if model.remoteAvailable { RemoteSection(model: model) }
+                Section {
+                    NearbyToggle(model: model)
+                    if NearbyStatus.isNeeded(model) {
+                        NearbyStatus(model: model) { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }.font(.subheadline)
+                    }
+                }
                 CodeSection()
                 Section {
                     Toggle(isOn: $settings.copyLatestOnOpen) {
@@ -68,6 +76,7 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    if EarlierHistoryNote.isNeeded(model, isInSettings: true) { EarlierHistoryNote(model: model, isInSettings: true).font(.subheadline) }
                     RetentionPicker(model: model, isForImages: false)
                     RetentionPicker(model: model, isForImages: true)
                     HistoryToggles(model: model)
@@ -76,7 +85,17 @@ struct SettingsView: View {
                 } header: {
                     Text("History")
                 } footer: {
-                    Text("Clearing deletes unpinned clips on all of your devices.")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Pinned items stay until you unpin them. The history keeps up to 10,000 texts and links and 1,000 images.")
+                        Text("Clearing deletes unpinned clips on all of your devices.")
+                    }
+                }
+                Section {
+                    AutoFolderRows(model: model) { rule = $0 }
+                } header: {
+                    Text("Automatic folders")
+                } footer: {
+                    Text("What you copy goes into a folder by itself when it fits a rule. It gets pinned, so it stays until you delete it.")
                 }
                 BackupSection(model: model)
                 StorageSection(model: model)
@@ -106,6 +125,7 @@ struct SettingsView: View {
                 if let url = model.tailnetLoginURL { SafariView(url: url).ignoresSafeArea() }
             }
             .settingsDialogs(model)
+            .sheet(item: $rule) { AutoFolderEditor(model: model, draft: $0) }
         }
     }
 }

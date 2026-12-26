@@ -13,23 +13,33 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import studio.ivlis.nearclip.core.crypto.B64u
 import studio.ivlis.nearclip.core.crypto.Crypto
 import studio.ivlis.nearclip.core.crypto.Hex
+import studio.ivlis.nearclip.core.crypto.Identity
 import studio.ivlis.nearclip.core.crypto.P256
 import studio.ivlis.nearclip.core.crypto.concat
 import studio.ivlis.nearclip.core.crypto.utf8
+import studio.ivlis.nearclip.core.crypto.utf8Size
+import studio.ivlis.nearclip.core.model.AutoFolder
+import studio.ivlis.nearclip.core.model.AutoFolderItem
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ClipKind
+import studio.ivlis.nearclip.core.model.ClipText
 import studio.ivlis.nearclip.core.model.ContentKey
+import studio.ivlis.nearclip.core.model.DayDigest
 import studio.ivlis.nearclip.core.model.DeviceRule
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.Formats
 import studio.ivlis.nearclip.core.model.Group
 import studio.ivlis.nearclip.core.model.GroupRules
+import studio.ivlis.nearclip.core.model.HistoryDigest
 import studio.ivlis.nearclip.core.model.ImageLocation
 import studio.ivlis.nearclip.core.model.ImageText
+import studio.ivlis.nearclip.core.model.ItemKind
 import studio.ivlis.nearclip.core.model.LinkPicture
 import studio.ivlis.nearclip.core.model.LinkTitles
 import studio.ivlis.nearclip.core.model.MemberRecord
@@ -39,8 +49,10 @@ import studio.ivlis.nearclip.core.model.RuleKind
 import studio.ivlis.nearclip.core.model.Search
 import studio.ivlis.nearclip.core.model.SensitiveText
 import studio.ivlis.nearclip.core.model.SyncPolicy
+import studio.ivlis.nearclip.core.model.TextKinds
 import studio.ivlis.nearclip.core.model.Tombstone
 import studio.ivlis.nearclip.core.model.newId
+import studio.ivlis.nearclip.core.nearby.NearbyPlan
 import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.proto.Framing
 import studio.ivlis.nearclip.core.proto.HelloFrame
@@ -52,14 +64,15 @@ import studio.ivlis.nearclip.core.proto.SecureChannel
 import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
 import studio.ivlis.nearclip.core.proto.bool
+import studio.ivlis.nearclip.core.proto.int
 import studio.ivlis.nearclip.core.proto.normalizeId
 import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.obj
-import studio.ivlis.nearclip.core.proto.long
 import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.proto.strings
 import studio.ivlis.nearclip.core.proto.time
+import studio.ivlis.nearclip.core.store.ProtectedOnce
 import studio.ivlis.nearclip.core.store.Store
 import studio.ivlis.nearclip.core.tailnet.PeerRoute
 import studio.ivlis.nearclip.core.tailnet.TailnetAddress
@@ -77,6 +90,7 @@ import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Delayed
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -87,6 +101,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * The Nearclip engine (PROTOCOL.md): listener, member sessions, pairing, gossip, catch-up and history.
@@ -101,8 +116,8 @@ class NearclipEngine(
 ) {
     private class Backoff(val next: Long, val delay: Long)
     private class Ticket(val secret: ByteArray, val expiresAt: Long, val info: TicketInfo) { var failures = 0 }
-    /** [group]: the current one, or with [handover] a group this device merged out of (PROTOCOL §5.3). */
-    private class Creds(val id: String, val group: Group, val handover: Boolean = false)
+    /** What a member session is opened with: the current key, or the [old] one (PROTOCOL §5.3, §16.2). */
+    private class Creds(val tag: String, val authKey: ByteArray, val old: OldKey?)
 
     /** How to start pairing with a device (PROTOCOL §5.3). */
     private enum class PairingStart {
@@ -157,10 +172,19 @@ class NearclipEngine(
 
     // ---- persistent state (engine thread only) ----
     private val fileTransfers = FileTransfers(store, clock, { task -> io.execute(task) }, ::post)
+    private val protector = ProtectedOnce(store.keyProtector)
     private val st: PersistedState
     private var group: Group
-    private val history = ArrayList<Clip>()
-    private val index = HashMap<String, Clip>()
+    private val clipPieces = Pieces<Clip>(store, Persistence.CLIPS, most = 64, Persistence::weigh) { _, c -> Persistence.clipJson(c, store) }
+    private val history = History(clipPieces, HistoryLimits(config.maxTexts, config.maxTextBytes, config.maxImages))
+    private val deletionPieces = Pieces<Deletion>(store, Persistence.DELETIONS, most = 500, { 80 }, Deletions::json)
+    private val tombstones = Deletions(deletionPieces)
+    /** Side files that may not be safe on the disk yet. They have to be before the pieces that name them. */
+    private val unsynced = LinkedHashSet<String>()
+    /** There is still the one file of versions before 1.9. It goes when everything that was made from it is on the disk. */
+    private var hasOldFile = false
+    /** The history is still being read. Nothing else happens on the engine thread before that. */
+    private var isReading = true
 
     // ---- runtime state (engine thread only) ----
     @Volatile private var running = false
@@ -172,10 +196,14 @@ class NearclipEngine(
     private val sessions = LinkedHashSet<MemberSession>()
     private val online = LinkedHashMap<String, MemberSession>()
     private val dialing = HashSet<String>()
+    /** Those that are being dialed over Bluetooth (PROTOCOL §16.10). */
+    private val calling = HashSet<String>()
     private val backoff = HashMap<String, Backoff>()
     private val discovered = LinkedHashMap<String, DiscoveredService>()
-    /** Handovers to a member that did not show up in the current group afterwards: how many, and when (wall clock). */
+    /** Handovers to a member that did not show up with the current key afterwards: how many, and when (wall clock). */
     private val handovers = HashMap<String, Pair<Int, Long>>()
+    /** By device, what of its history was compared while Nearclip runs (PROTOCOL §16.3). */
+    private val compared = HashMap<String, ComparedHistory>()
     private var ticket: Ticket? = null
     private var codeInvite: CodeInvite? = null
     private val codeAttempts = ArrayDeque<Long>()
@@ -199,7 +227,8 @@ class NearclipEngine(
     private var tickTask: ScheduledFuture<*>? = null
     private var saveTask: ScheduledFuture<*>? = null
     private var persistDirty = false
-    private var historyDirty = false
+    /** Saving failed, on a full disk for example. */
+    private var savesAgain = false
     private var retentionDays = config.retentionDays
     private var imageRetentionDays = config.imageRetentionDays
     private var syncImages = config.syncImages
@@ -217,6 +246,9 @@ class NearclipEngine(
     @Volatile private var removesPhotoLocation = true
     private var lastPrune = 0L
     private var localAddresses = config.localAddresses()
+    /** When the last snapshot went out (monotonic), and whether one is due that had to wait. */
+    private var published = 0L
+    private var publishesLater = false
 
     // Remote connection (embedded Tailscale node, PROTOCOL §10).
     private var remoteEnabled = false
@@ -227,6 +259,8 @@ class NearclipEngine(
     private var tailnetPoll: ScheduledFuture<*>? = null
     private var interactive = true
     private val tailnetExec: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "nearclip-tailnet").apply { isDaemon = true } }
+
+    private val nearby = Nearby()
 
     // ---- outputs ----
     private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -242,13 +276,13 @@ class NearclipEngine(
 
     init {
         val now = clock()
-        val loaded = Persistence.loadState(store)
-        st = loaded ?: PersistedState(
+        st = Persistence.loadState(store, protector) ?: PersistedState(
             deviceId = newId(),
             deviceName = config.defaultName.trim().take(64).ifEmpty { "Nearclip" },
             groupId = "",
             groupKey = null,
             joinedAt = now,
+            identity = Identity.generate(),
         )
         deviceId = st.deviceId
         val key = st.groupKey
@@ -259,19 +293,56 @@ class NearclipEngine(
             st.members.clear()
             st.endpoints.clear()
             st.lastSeen.clear()
-            st.previous = emptyList()
+            st.oldKeys = emptyList()
+            st.added.clear()
+            st.shown.clear()
+            st.doubted.clear()
             Group.create(now).also { st.groupId = it.id; st.groupKey = it.key; st.joinedAt = now }
         }
-        for (c in Persistence.loadHistory(store)) if (index.put(c.id, c) == null) history.add(c)
         fileTransfers.receiveCopiedFiles = config.receiveCopiedFiles
         fileTransfers.onBatchComplete = ::onBatchComplete
-        fileTransfers.usesMobileData = { s -> metered && (meteredEverywhere || s == null || s.remote) }
+        fileTransfers.usesMobileData = { s -> metered && (meteredEverywhere || s == null || s.route == PeerRoute.REMOTE) }
         fileTransfers.takesFilesCopiedAt = { at -> ruleAllows(deviceId, RuleKind.FILE, at, GroupRules.SLACK_MINUTES) }
         ensureOwnRecord()
         persistDirty = true
-        writeNow()
         _state = MutableStateFlow(buildSnapshot())
         state = _state.asStateFlow()
+        // With ten thousand items this takes a second on a small phone, and the app should be on the screen by then (DESIGN §11.2).
+        post {
+            readHistory()
+            // The history of an older version is written anew.
+            writeNow(async = true)
+            isReading = false
+        }
+    }
+
+    /**
+     * Reads what is stored. Versions before 1.9 had the deletions in the state and all clips in one file: they go into pieces now (PROTOCOL §7), and the file
+     * goes when those are on the disk.
+     */
+    private fun readHistory() {
+        val now = clock()
+        val files = store.files().toHashSet()
+        tombstones.load(deletionPieces.load(Deletions::fromJson), now)
+        for ((id, deletion) in st.deletions) if (id !in tombstones) tombstones[id] = deletion.copy(ts = min(deletion.ts, now))
+        val shared = Persistence.Shared()
+        val clips = LinkedHashMap(clipPieces.load { o -> Persistence.clip(o, store, shared, files)?.let { it.id to it } })
+        // Nearclip ended before the files of the clips heard of a deletion.
+        for (id in clips.keys.filter { it in tombstones }) {
+            clips.remove(id)
+            clipPieces.remove(id)
+        }
+        val old = runCatching { Persistence.oldHistory(store, shared, files, unsynced) }.onFailure { log("the history of the last version is unreadable: ${it.message}") }
+        old.getOrNull()?.let { all ->
+            for (c in all) if (c.id !in clips && c.id !in tombstones) {
+                clips[c.id] = c
+                clipPieces.put(c.id, c)
+            }
+            hasOldFile = true
+        }
+        history.load(clips.values)
+        // Nearclip ended right after something was deleted, or before it was stored. What could not be read may still need its files.
+        if (old.isSuccess && !clipPieces.isIncomplete) saver.execute { for (name in files) if (name.substringBefore('.') !in history) store.delete(name) }
     }
 
     // =====================================================================================
@@ -305,7 +376,7 @@ class NearclipEngine(
         }
         val deadline = System.currentTimeMillis() + 1_500
         for (s in closing) s.awaitWriter(max(1, deadline - System.currentTimeMillis()))
-        try { call { writeNow() } } catch (_: RejectedExecutionException) {}
+        try { save() } catch (_: RejectedExecutionException) {}
         // Let the embedded node shut down cleanly (bounded by the bridge's own timeout).
         try { tailnetExec.submit {}.get(10, TimeUnit.SECONDS) } catch (_: Exception) {}
     }
@@ -313,7 +384,11 @@ class NearclipEngine(
     /** [stop] and release all threads. The engine cannot be restarted afterwards. */
     fun shutdown() {
         stop()
+        post { nearby.stop() }
         exec.shutdown()
+        // A save that is still to come would put this state over the one of another engine that has the folder by then. The array is a copy that no thread changes meanwhile.
+        exec.queue.toTypedArray().filter { (it as Delayed).getDelay(TimeUnit.NANOSECONDS) > 0 }.forEach(exec::remove)
+        try { exec.awaitTermination(3, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
         saver.shutdown()
         tailnetExec.shutdown()
         try { saver.awaitTermination(3, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
@@ -336,7 +411,7 @@ class NearclipEngine(
             call {
                 check(group.id == original) { "the paired group changed" }
                 requireFileDestination(peer)
-                fileTransfers.enqueue(id, size, sha, name, peer, group.id, online[peer])
+                fileTransfers.enqueue(id, size, sha, name, peer, group.id, fileSession(peer))
             }
         } catch (e: Exception) {
             fileTransfers.discardStage(id)
@@ -361,17 +436,20 @@ class NearclipEngine(
 
     private fun filePolicy(peer: String) = st.policies[peer] ?: SyncPolicy()
 
+    /** Files wait for a network (PROTOCOL §16.10). */
+    private fun fileSession(peer: String): MemberSession? = online[peer]?.takeIf { it.route != PeerRoute.NEARBY }
+
     /** Accepts an offered file, or one that waits for Wi-Fi, which then uses mobile data (PROTOCOL §14.6). */
     fun acceptFile(id: String): Boolean = call {
-        fileTransfers.accept(id, group.id, online::get) { st.members[it]?.removed == false && filePolicy(it).receive }
+        fileTransfers.accept(id, group.id, ::fileSession) { st.members[it]?.removed == false && filePolicy(it).receive }
     }
 
-    fun cancelFile(id: String) = call { fileTransfers.cancel(id, group.id, online::get) }
+    fun cancelFile(id: String) = call { fileTransfers.cancel(id, group.id, ::fileSession) }
     fun dismissFile(id: String) = call { fileTransfers.dismiss(id, group.id) }
     fun supportsFiles(peer: String): Boolean? = call { online[peer]?.supportsFiles }
     fun retryFile(id: String): Boolean = call {
         val peer = fileTransfers.list(group.id).firstOrNull { it.id == id }?.peer ?: return@call false
-        runCatching { requireFileDestination(peer); fileTransfers.retry(id, group.id, online[peer]) }.getOrDefault(false)
+        runCatching { requireFileDestination(peer); fileTransfers.retry(id, group.id, fileSession(peer)) }.getOrDefault(false)
     }
     fun hasReceivedFile(id: String): Boolean = call { fileTransfers.received(id) != null }
     fun deleteReceivedFile(id: String): Boolean = call { fileTransfers.deleteReceived(id) }
@@ -443,11 +521,11 @@ class NearclipEngine(
     /** Accepts a waiting copied batch as a whole; returns each file and whether it was accepted. */
     fun acceptBatch(batch: String): List<Pair<String, Boolean>> = call {
         val id = normalizeId(batch) ?: return@call emptyList()
-        fileTransfers.acceptBatch(id, group.id, online::get) { st.members[it]?.removed == false && filePolicy(it).receive }
+        fileTransfers.acceptBatch(id, group.id, ::fileSession) { st.members[it]?.removed == false && filePolicy(it).receive }
     }
 
     /** Declines a copied batch as a whole. */
-    fun declineBatch(batch: String): Int = call { normalizeId(batch)?.let { fileTransfers.declineBatch(it, group.id, online::get) } ?: 0 }
+    fun declineBatch(batch: String): Int = call { normalizeId(batch)?.let { fileTransfers.declineBatch(it, group.id, ::fileSession) } ?: 0 }
 
     /** "Receive copied files automatically" (PROTOCOL §12.7). */
     fun setReceiveCopiedFiles(on: Boolean) = post {
@@ -492,7 +570,7 @@ class NearclipEngine(
     /** Received files and images in history on this device (PROTOCOL §12.9). */
     fun storageUsage(): StorageUsage = call {
         val files = fileTransfers.library()
-        val images = history.filter { it.isImage }
+        val images = history.list.filter { it.isImage }
         StorageUsage(files.size, files.sumOf { it.size }, images.size, images.sumOf { it.size ?: 0L })
     }
 
@@ -500,13 +578,26 @@ class NearclipEngine(
     fun deleteAllReceivedFiles(): Int = call { fileTransfers.deleteAllReceived() }
 
     private fun filePeer(s: MemberSession): Boolean =
-        !paused && s.supportsFiles && online[s.peerId] === s && st.members[s.peerId]?.removed == false
+        !paused && s.supportsFiles && fileSession(s.peerId) === s && st.members[s.peerId]?.removed == false
 
     internal fun onFileChunk(s: MemberSession, id: String, index: Long, data: ByteArray) = call {
         if (filePeer(s)) fileTransfers.chunk(s, group.id, id, index, data, filePolicy(s.peerId).receive)
     }
 
     fun blobFile(clip: Clip): File = store.file(Persistence.blobFileName(clip))
+
+    /** An image without a copy of it on the disk, or null when it is gone. Any thread. */
+    fun image(clip: Clip): ByteArray? = runCatching { store.readFile(Persistence.blobFileName(clip)) }.getOrNull()
+
+    /** A clip of the history as it is now. Any thread. */
+    fun clip(id: String): Clip? = history[id]
+
+    /** The HTML and RTF of a text, from its files (PROTOCOL §12.5). Any thread. */
+    fun formats(clip: Clip): Formats {
+        fun read(name: String) = runCatching { store.readFile(name).toString(Charsets.UTF_8) }.getOrNull()
+        return if (!clip.hasFormats) Formats.NONE
+            else Formats(if (clip.hasHtml) read(Persistence.htmlFileName(clip.id)) else null, if (clip.hasRtf) read(Persistence.rtfFileName(clip.id)) else null)
+    }
 
     /**
      * [otp]: a verification code found in a message (PROTOCOL §6.7). [html] and [rtf] (b64u): the same text with its
@@ -519,15 +610,14 @@ class NearclipEngine(
     ): SendResult = call {
         if (text.isEmpty()) return@call SendResult(null, 0)
         if (paused) return@call SendResult(null, 0, paused = true)
-        val tooLarge = text.toByteArray(Charsets.UTF_8).size > Clip.MAX_TEXT_BYTES
+        val tooLarge = text.utf8Size() > Clip.MAX_TEXT_BYTES
         val code = otp && !tooLarge
         val sensitive = if (detectSensitive && !code) SensitiveText.detect(text) else null
         val now = clock()
         val c = Clip(
-            id = newId(), ts = now, src = deviceId, kind = ClipKind.TEXT, text = text,
+            id = newId(), ts = now, src = deviceId, kind = ClipKind.TEXT, body = ClipText(text),
             groupId = group.id, receivedAt = now, sourceName = st.deviceName, sourcePlatform = config.platform,
             localOnly = tooLarge, otp = code, recipients = recipient?.let { listOf(it) }, receipt = requestReceipt,
-            html = if (code) null else Clip.validHtml(html), rtf = if (code) null else Clip.validRtf(rtf),
             sensitive = sensitive, app = if (code || sensitive != null) null else Clip.validApp(app),
         )
         if (recipient != null && (st.members[recipient]?.removed != false || !filePolicy(recipient).permits(c, true) ||
@@ -536,7 +626,7 @@ class NearclipEngine(
             return@call SendResult(null, 0)
         }
         if (tooLarge) emit(EngineEvent.TooLarge(ClipKind.TEXT))
-        produce(c)
+        produce(c, formats = if (code) Formats.NONE else Formats.valid(html, rtf))
     }
 
     /**
@@ -550,7 +640,7 @@ class NearclipEngine(
      * everywhere (PROTOCOL §12.4, §14.1, §14.3, §15.2).
      */
     fun editSnippet(id: String, text: String): SendResult = call {
-        val old = normalizeId(id)?.let { index[it] }?.takeIf { it.snippet }
+        val old = normalizeId(id)?.let { history[it] }?.takeIf { it.snippet }
         val saved = produceSnippet(text, old)
         if (old != null && saved.clip != null) applyDeletes(listOf(Tombstone(old.id, clock())), from = null)
         saved
@@ -562,8 +652,8 @@ class NearclipEngine(
         val folder = old?.folder.orEmpty()
         val keywords = old?.keywords.orEmpty()
         val c = Clip(
-            id = newId(), ts = now, src = deviceId, kind = ClipKind.TEXT, text = text, groupId = group.id, receivedAt = now,
-            sourceName = st.deviceName, sourcePlatform = config.platform, localOnly = text.toByteArray(Charsets.UTF_8).size > Clip.MAX_TEXT_BYTES,
+            id = newId(), ts = now, src = deviceId, kind = ClipKind.TEXT, body = ClipText(text), groupId = group.id, receivedAt = now,
+            sourceName = st.deviceName, sourcePlatform = config.platform, localOnly = text.utf8Size() > Clip.MAX_TEXT_BYTES,
             pinned = true, pinTs = now, snippet = true, replaces = old?.id, folder = folder, folderTs = if (folder.isEmpty()) 0 else now,
             keywords = keywords, keywordsTs = if (keywords.isEmpty()) 0 else now,
         )
@@ -580,6 +670,8 @@ class NearclipEngine(
     ): SendResult {
         // [id]: from announceImage (PROTOCOL §6.6). Never reuse an id that already names a blob here.
         val announcedId = normalizeId(id)
+        // A file without an item is a leftover when the history is read, so that has to be over before.
+        call {}
         if (bytes.isEmpty() || paused) {
             if (announcedId != null) cancelImage(announcedId)
             return SendResult(null, 0, paused = paused)
@@ -606,7 +698,7 @@ class NearclipEngine(
             }
             val now = clock()
             var c = draft
-            if (index.containsKey(c.id) || st.tombstones.containsKey(c.id)) {
+            if (history.contains(c.id) || tombstones.contains(c.id)) {
                 c = c.copy(id = newId())
                 store.writeFile(Persistence.blobFileName(c), data)
                 store.delete(fileName)
@@ -641,7 +733,8 @@ class NearclipEngine(
     }
 
     /** Whether an image copied at [at] is announced to this peer. */
-    private fun hearsOfImage(s: MemberSession, at: Long) = filePolicy(s.peerId).let { it.send && it.images } && ruleAllows(s.peerId, RuleKind.IMAGE, at)
+    private fun hearsOfImage(s: MemberSession, at: Long) =
+        s.route != PeerRoute.NEARBY && filePolicy(s.peerId).let { it.send && it.images } && ruleAllows(s.peerId, RuleKind.IMAGE, at)
 
     /** The announced image will not be sent after all (unreadable, too large, replaced by a newer copy). */
     fun cancelImage(id: String) = post {
@@ -654,9 +747,10 @@ class NearclipEngine(
         for (s in online.values) if (hearsOfImage(s, announcedAt) && to(s)) s.sendJson(Msg.incomingCancel(id))
     }
 
-    fun delete(ids: Collection<String>) = post {
+    /** Deletes clips on every device. [back]: they are taken back, so clipboards that still hold one of them are cleared as well (PROTOCOL §16.8). */
+    fun delete(ids: Collection<String>, back: Boolean = false) = post {
         val now = clock()
-        applyDeletes(ids.mapNotNull { normalizeId(it) }.distinct().map { Tombstone(it, now) }, from = null)
+        applyDeletes(ids.mapNotNull { normalizeId(it) }.distinct().map { Tombstone(it, now, back) }, from = null)
     }
 
     /**
@@ -666,15 +760,14 @@ class NearclipEngine(
     fun clearHistory() = post { applyClear(newId(), clock(), from = null) }
 
     /** Pins or unpins a clip on every device (PROTOCOL §12.4). Codes and sensitive text cannot be pinned. */
-    fun setPinned(id: String, pinned: Boolean) = post { normalizeId(id)?.let { index[it] }?.let { pin(it, pinned) } }
+    fun setPinned(id: String, pinned: Boolean) = post { pin(listOfNotNull(normalizeId(id)?.let { history[it] }), pinned) }
 
-    private fun pin(c: Clip, pinned: Boolean) {
-        if (c.pinned == pinned || !c.pinnable) return
-        val updated = c.copy(pinned = pinned, pinTs = timeOfChange(c.pinTs), keptHere = c.keptHere && !pinned)
-        replaceClip(updated)
-        if (updated.groupId != group.id || !updated.shareable) return
+    private fun pin(clips: List<Clip>, pinned: Boolean) {
+        fun changed(c: Clip) = c.copy(pinned = pinned, pinTs = timeOfChange(c.pinTs), keptHere = c.keptHere && !pinned).also(::replaceClip)
+        val (restored, others) = clips.filter { it.pinned != pinned && it.pinnable }.partition { it.keptHere }
         // The other devices do not have a restored item before it is pinned (PROTOCOL §14.7).
-        if (c.keptHere) online.values.forEach { sendClip(it, updated, live = false) } else sendPins(listOf(updated), exclude = null)
+        for (c in restored.map(::changed)) if (c.groupId == group.id) online.values.forEach { sendClip(it, c, live = false) }
+        sendPins(others.map(::changed).filter { it.groupId == group.id }, exclude = null)
     }
 
     /**
@@ -683,7 +776,7 @@ class NearclipEngine(
      */
     fun setFolder(ids: Collection<String>, name: String) = post {
         val folder = GroupRules.folderName(name)
-        val changed = ids.mapNotNull { normalizeId(it) }.distinct().mapNotNull { index[it] }.filter { it.pinnable && it.folder != folder }
+        val changed = ids.mapNotNull { normalizeId(it) }.distinct().mapNotNull { history[it] }.filter { it.pinnable && it.folder != folder }
             .map { it.copy(folder = folder, folderTs = timeOfChange(it.folderTs)) }
         changed.forEach(::replaceFolder)
         passOnFolders(changed, from = null)
@@ -705,11 +798,11 @@ class NearclipEngine(
      */
     fun setKeywords(ids: Collection<String>, words: List<String>) = post {
         val keywords = Search.cleanKeywords(words)
-        val changed = ids.mapNotNull { normalizeId(it) }.distinct().mapNotNull { index[it] }.filter { it.pinnable && it.keywords != keywords }
+        val changed = ids.mapNotNull { normalizeId(it) }.distinct().mapNotNull { history[it] }.filter { it.pinnable && it.keywords != keywords }
             .map { it.copy(keywords = keywords, keywordsTs = timeOfChange(it.keywordsTs)) }
         changed.forEach(::replaceKeywords)
         passOnKeywords(changed, from = null)
-        if (keywords.isNotEmpty()) changed.forEach { pin(it, true) }
+        if (keywords.isNotEmpty()) pin(changed, true)
     }
 
     /**
@@ -757,18 +850,48 @@ class NearclipEngine(
         val cur = st.members[pid] ?: return@post
         val r = cur.copy(removed = true, updatedAt = timeOfChange(cur.updatedAt))
         st.members[pid] = r
-        prunePrevious()
+        forget(pid)
         pruneRules()
-        for (s in sessions.toList()) if (s.peerId == pid) s.bye("removed")
         for ((opid, o) in online) if (opid != pid && !o.supportsRekey) o.sendJson(Msg.members(listOf(r)))
-        st.endpoints.remove(pid)
-        backoff.remove(pid)
-        rotateAfterRemoval()
+        changeKey(Crypto.random(32), gone = setOf(pid))
         emit(EngineEvent.MembersChanged(memberList()))
     }
 
     /** This device leaves its group and starts a new, empty one (history is kept). */
     fun leaveGroup() = post { leave("leaving", announce = true) }
+
+    /** A text, or an [image], that was copied [at] some time on the member [src], or on this device. */
+    class Filling(
+        val at: Long, val text: String = "", val image: ByteArray? = null, val mime: String = "image/png", val width: Int? = null, val height: Int? = null,
+        val app: String? = null, val src: String? = null,
+    )
+
+    /** Stores these items and returns their ids. Nothing is sent. This is for tests, and for pictures of the app (PROTOCOL §9). */
+    fun fill(items: List<Filling>): List<String> = call {
+        val tokens = historyTokens()
+        val ids = items.map { item ->
+            val src = normalizeId(item.src) ?: deviceId
+            val member = st.members[src]
+            val text = Clip(
+                id = newId(), ts = item.at, src = src, kind = ClipKind.TEXT, body = ClipText(item.text), groupId = group.id, receivedAt = item.at,
+                sourceName = member?.name, sourcePlatform = member?.platform, historyFor = tokens, app = Clip.validApp(item.app),
+            )
+            val c = if (item.image == null) text else text.copy(
+                kind = ClipKind.IMAGE, body = null, mime = item.mime, size = item.image.size.toLong(), sha = Hex.encode(Crypto.sha256(item.image)),
+                w = item.width, h = item.height,
+            ).also { store.writeFile(Persistence.blobFileName(it), item.image) }
+            addToHistory(inFiles(c))
+            c.id
+        }
+        drop(history.surplus())
+        ids
+    }
+
+    /** So many short texts of this device, spread evenly over the last [days] days. */
+    fun fill(count: Int, days: Int) {
+        val now = clock()
+        fill(List(count) { i -> Filling(now - i * (days * DAY / count), "filled ${i + 1} of $count, ${newId().take(8)}") })
+    }
 
     // ---- backup (PROTOCOL §14.7) ----
 
@@ -777,7 +900,7 @@ class NearclipEngine(
      * once: as its pinned copy, or else as the newest.
      */
     private fun backupItems(images: Boolean): List<Clip> =
-        call { history.filter { it.pinnable && !it.localOnly && (if (it.isImage) images && store.hasFile(Persistence.blobFileName(it)) else true) } }
+        call { history.list.filter { it.pinnable && !it.localOnly && (if (it.isImage) images && store.hasFile(Persistence.blobFileName(it)) else true) } }
             .sortedByDescending { it.pinned }.distinctBy { ContentKey.of(it) ?: it.id }.sortedByDescending { it.orderingTs }
 
     private fun contents(items: List<Clip>): BackupContents = items.filter { it.isImage }.let { images ->
@@ -798,14 +921,14 @@ class NearclipEngine(
         val items = backupItems(includeImages).map { c -> members[c.src]?.let { c.copy(sourceName = it.name, sourcePlatform = it.platform) } ?: c }
         val writer = BackupWriter(out, password)
         writer.begin(clock(), config.appVersion, config.platform, contents(items))
-        fun weight(c: Clip) = 1024 + (c.size ?: c.text.orEmpty().length.toLong())
+        fun weight(c: Clip) = 1024 + (c.size ?: c.body?.bytes?.toLong() ?: 0)
         val total = items.sumOf(::weight)
         var done = 0L
         val written = ArrayList<Clip>(items.size)
         for (c in items) {
-            // A picture that cannot be read any more, or was deleted meanwhile, does not cost the user the rest.
+            // A picture or a text that cannot be read any more, or was deleted meanwhile, does not cost the user the rest.
             val picture = if (c.isImage) picture(c) else null
-            if ((picture != null || !c.isImage) && writer.item(c, picture)) written.add(c)
+            if ((picture ?: c.text) != null && writer.item(c, formats(c), picture)) written.add(c)
             done += weight(c)
             progress(done.toFloat() / total)
         }
@@ -813,8 +936,7 @@ class NearclipEngine(
         return contents(written)
     }
 
-    private fun picture(c: Clip): ByteArray? = runCatching { store.readFile(Persistence.blobFileName(c)) }.getOrNull()
-        ?.takeIf { it.size.toLong() == c.size && Hex.encode(Crypto.sha256(it)) == c.sha }
+    private fun picture(c: Clip): ByteArray? = image(c)?.takeIf { it.size.toLong() == c.size && Hex.encode(Crypto.sha256(it)) == c.sha }
 
     /**
      * Restores a backup that was checked. Runs on the caller's thread, item after item: when the file goes away half way, what was
@@ -823,17 +945,18 @@ class NearclipEngine(
     fun restoreBackup(backup: Backup, progress: (Float) -> Unit = {}): RestoreResult {
         // What the history holds, by content; a pinned item stands for all with the same.
         val here = HashMap<String, String>()
-        for (c in call { history.filter { it.pinnable } }.sortedByDescending { it.pinned }) ContentKey.of(c)?.let { here.putIfAbsent(it, c.id) }
+        for (c in call { history.list.filter { it.pinnable } }.sortedByDescending { it.pinned }) ContentKey.of(c)?.let { here.putIfAbsent(it, c.id) }
         var added = 0
         var known = 0
         var skipped = 0
-        backup.forEach(clock(), progress) { c, picture ->
+        backup.forEach(clock(), progress) { item ->
+            val c = item?.clip
             val key = c?.let(ContentKey::of)
-            if (c == null || key == null || c.isImage && picture == null) {
+            if (c == null || key == null || c.isImage && item.picture == null) {
                 skipped++
                 return@forEach
             }
-            val id = restore(c, picture, here[key])
+            val id = restore(item, here[key])
             if (id == null) known++ else {
                 added++
                 here[key] = id
@@ -844,27 +967,29 @@ class NearclipEngine(
     }
 
     /** Adds an item of a backup and returns its id, or null when it is here already: with its own id, or as [twin] with the same content. */
-    private fun restore(c: Clip, picture: ByteArray?, twin: String?): String? {
-        val there = call { (index[c.id] ?: twin?.let { index[it] })?.also { if (c.pinned) pinRestored(it, c) } != null }
+    private fun restore(item: BackupItem, twin: String?): String? {
+        val c = item.clip
+        val picture = item.picture
+        val there = call { (history[c.id] ?: twin?.let { history[it] })?.also { if (c.pinned) pinRestored(it, c) } != null }
         if (there) return null
         // Encrypting and writing a picture takes a moment, so it does not happen on the engine thread.
         if (picture != null) store.writeFile(Persistence.blobFileName(c), picture)
         return call {
-            if (index.containsKey(c.id)) return@call null // it came from another device meanwhile
+            if (history.contains(c.id)) return@call null // it came from another device meanwhile
             // The user deleted it on some device, and restoring it is the newer wish.
-            val fresh = if (st.tombstones.containsKey(c.id)) renamed(c, picture).also { store.delete(Persistence.blobFileName(c)) } else c
-            val item = withPendingChanges(fresh.copy(groupId = group.id, historyFor = historyTokens(), restoredAt = clock(),
-                imageText = if (readsImageText) c.imageText else null)).let { it.copy(keptHere = !it.pinned) }
-            addToHistory(item)
+            val fresh = if (tombstones.contains(c.id)) renamed(c, picture).also { store.delete(Persistence.blobFileName(c)) } else c
+            val restored = withPendingChanges(fresh.copy(groupId = group.id, historyFor = historyTokens(), restoredAt = clock(),
+                imageText = if (readsImageText) c.imageText else null)).let { inFiles(it.copy(keptHere = !it.pinned), item.formats) }
+            addToHistory(restored)
             // Pinned items go to the other devices like new snippets, the others stay here.
-            online.values.forEach { sendClip(it, item, live = false) }
-            item.id
+            online.values.forEach { sendClip(it, restored, live = false, item.formats) }
+            restored.id
         }
     }
 
-    /** [c] under an id that nobody has deleted, with its [picture], or with the one it has as a link. */
+    /** [c] under an id that nobody has deleted, with its [picture], or with its formats and the picture it has as a link. */
     private fun renamed(c: Clip, picture: ByteArray?): Clip {
-        val fresh = c.copy(id = newId(), pinTs = if (c.pinned) clock() else c.pinTs, renewed = true)
+        val fresh = inFiles(c.copy(id = newId(), body = c.text?.let { ClipText(it) }, pinTs = if (c.pinned) clock() else c.pinTs, renewed = true), formats(c))
         if (picture != null) store.writeFile(Persistence.blobFileName(fresh), picture)
         if (!c.hasLinkPicture) return fresh
         val moved = linkPicture(c)?.also { store.writeFile(Persistence.linkPictureFileName(fresh.id), it) }
@@ -876,7 +1001,7 @@ class NearclipEngine(
      * had any (PROTOCOL §15.2).
      */
     private fun pinRestored(here: Clip, c: Clip) {
-        pin(here, true)
+        pin(listOf(here), true)
         if (c.folderTs > 0) passOnFolders(listOfNotNull(applyFolder(here.id, FolderChange(c.folder, c.folderTs))), from = null)
         if (c.keywordsTs > 0 && here.keywordsTs == 0L) passOnKeywords(listOfNotNull(applyKeywords(here.id, KeywordsChange(c.keywords, c.keywordsTs))), from = null)
     }
@@ -896,13 +1021,22 @@ class NearclipEngine(
 
     /** How many days text with links and images are kept, 0 for ever (PROTOCOL §14.1). */
     fun setRetention(textDays: Int, imageDays: Int = textDays) = post {
-        if (textDays != retentionDays || imageDays != imageRetentionDays) passedOver.clear()
+        if (textDays != retentionDays || imageDays != imageRetentionDays) forgetWhatWasTurnedDown()
         retentionDays = textDays
         imageRetentionDays = imageDays
         prune()
     }
 
-    fun setSyncImages(on: Boolean) = post { syncImages = on }
+    fun setSyncImages(on: Boolean) = post {
+        if (on != syncImages) forgetWhatWasTurnedDown()
+        syncImages = on
+    }
+
+    /** This device keeps other clips from now on, so what it left out counts again. */
+    private fun forgetWhatWasTurnedDown() {
+        passedOver.clear()
+        compared.clear()
+    }
 
     /** "Remove location from photos" (PROTOCOL §13.5), on by default. */
     fun setRemovesPhotoLocation(on: Boolean) { removesPhotoLocation = on }
@@ -914,20 +1048,20 @@ class NearclipEngine(
     fun setReadsImageText(on: Boolean) = post {
         if (readsImageText == on) return@post
         readsImageText = on
-        if (!on) history.filter { it.imageText != null }.forEach { replaceClip(it.copy(imageText = null)) }
+        if (!on) history.list.filter { it.imageText != null }.forEach { replaceClip(it.copy(imageText = null)) }
     }
 
     /** Images of the current group that are stored here and were not read yet, newest first (PROTOCOL §13.4). */
     fun imagesWithoutText(limit: Int): List<Clip> = call {
         if (!readsImageText) return@call emptyList()
-        history.asSequence()
+        history.list.asSequence()
             .filter { it.isImage && it.groupId == group.id && it.imageText == null && store.hasFile(Persistence.blobFileName(it)) }
             .take(limit).toList()
     }
 
     /** Images in which nothing was found count as not read again, after the languages to read changed (DESIGN §9.17). */
     fun forgetEmptyImageTexts() = post {
-        history.filter { it.isImage && it.imageText == "" }.forEach { replaceClip(it.copy(imageText = null)) }
+        history.list.filter { it.isImage && it.imageText == "" }.forEach { replaceClip(it.copy(imageText = null)) }
     }
 
     /** Stores what this device read in an image, and shares it (PROTOCOL §13.4). The first result of an image stays. */
@@ -938,7 +1072,7 @@ class NearclipEngine(
 
     /** What {clipboard} in a snippet stands for (PROTOCOL §13.7). */
     fun newestText(): String? = call {
-        history.firstOrNull { it.groupId == group.id && it.isText && !it.snippet && !it.isCode && !it.isSensitive }?.text
+        history.list.firstOrNull { it.groupId == group.id && it.isText && !it.snippet && !it.isCode && !it.isSensitive }?.text
     }
 
     /** "Open links from my devices" (PROTOCOL §13.2), on by default. */
@@ -994,9 +1128,9 @@ class NearclipEngine(
         val tip = tailnetStatus.ip
         if (tailnetStatus.isRunning && tip != null && tip !in hosts) hosts.add(tip)
         val p = if (port > 0) port else config.port
-        val uri = PairingUri(deviceId, st.deviceName, config.platform, hosts, p, secret).build()
+        val uri = PairingUri(deviceId, st.deviceName, config.platform, hosts, p, secret)
         val expires = clock() + config.ticketLifetimeMs
-        val info = TicketInfo(uri, expires, hosts, p)
+        val info = TicketInfo(uri.build(), uri.link(), expires, hosts, p)
         ticket = Ticket(secret, expires, info)
         emit(EngineEvent.TicketCreated(info))
         info
@@ -1113,20 +1247,53 @@ class NearclipEngine(
         }
     }
 
+    // ---- Nearby over Bluetooth (PROTOCOL §16.10) ----
+
+    /** What to offer and to look for now. Null while syncing is paused or there is no other device. */
+    fun nearbyPlan(): NearbyPlan? = call {
+        val others = roster(deviceId).map { it.id }
+        if (!running || paused || others.isEmpty()) null
+        else NearbyPlan.of(group.key, clock(), deviceId, others, missing = others.filterTo(HashSet()) { it !in online },
+            near = online.values.filter { it.route == PeerRoute.NEARBY }.mapTo(HashSet()) { it.peerId })
+    }
+
+    /** Connects the bridge of the app, which listens on [port] of the loopback address. Returns the port for the connections that others open. */
+    internal fun setNearby(port: Int, token: String, met: (Int, String) -> Unit): Int = call {
+        val ss = nearby.start(port, token, met)
+        Thread({ acceptLoop(ss, PeerRoute.NEARBY) }, "nearclip-accept-bt").apply { isDaemon = true; start() }
+        ss.localPort
+    }
+
+    /** Takes the bridge away, and the sessions that ran over it. */
+    internal fun endNearby(token: String) = post {
+        if (nearby.stop(token)) for (s in sessions.toList()) if (s.route == PeerRoute.NEARBY) s.close()
+    }
+
+    /** A member was seen over Bluetooth. One that has just come close is dialed as if it had been discovered on a network (PROTOCOL §4.5). */
+    fun noteNearby(id: String) = post {
+        if (id == deviceId || !isMember(id) || !nearby.note(id) || id in online) return@post
+        later(if (deviceId < id) 0 else Nearby.TURN_MS) {
+            if (id in online || !nearby.isClose(id)) return@later
+            backoff.remove(id)
+            dialMember(id, dialCandidates(id))
+        }
+    }
+
     /**
      * The device's network changed (Wi-Fi ↔ cellular, wake, back in the foreground): drop sessions that went
      * silent, forget back-off and redial now (PROTOCOL §4.5, §10.4). [netInfo] is the Android interface report
-     * for the embedded node (tailnet/README.md).
+     * for the embedded node (tailnet/README.md). Sessions over Bluetooth have nothing to do with it (§16.10).
      */
-    fun networkChanged(netInfo: String? = null) = post {
+    fun networkChanged(netInfo: String? = null) = networkChanged(netInfo, System.currentTimeMillis())
+
+    /** [wall]: session activity is wall-clock time (MemberSession), independent of the engine clock. */
+    internal fun networkChanged(netInfo: String?, wall: Long) = post {
         localAddresses = config.localAddresses()
         if (tailnetServer != null) {
             tailnetExec.execute { if (netInfo != null) TailnetBridge.setNetwork(netInfo) else TailnetBridge.networkChanged() }
         }
         if (!running || paused) return@post
-        // Session activity is wall-clock time (MemberSession), independent of the engine clock.
-        val wall = System.currentTimeMillis()
-        for (s in online.values.toList()) if (wall - s.lastReceived > 20_000) s.close()
+        for (s in online.values.toList()) if (s.route != PeerRoute.NEARBY && wall - s.lastReceived > 20_000) s.close()
         backoff.clear()
         for (s in online.values) s.sendJson(Msg.PING)
         tick()
@@ -1192,6 +1359,16 @@ class NearclipEngine(
     }
 
     private fun publish() {
+        // The earlier history of another device comes by the thousand, and the app draws its list again for each snapshot (PROTOCOL §16.3).
+        val now = System.nanoTime()
+        if (now - published < PUBLISH_EVERY_MS * 1_000_000 && online.values.any { it.catchUp != null }) {
+            if (!publishesLater) {
+                publishesLater = true
+                later(PUBLISH_EVERY_MS) { publishesLater = false }
+            }
+            return
+        }
+        published = now
         try { _state.value = buildSnapshot() } catch (_: Throwable) {}
     }
 
@@ -1212,7 +1389,7 @@ class NearclipEngine(
     private val ownRecord: MemberRecord get() = st.members[deviceId] ?: freshOwnRecord(clock())
 
     private fun freshOwnRecord(now: Long) =
-        MemberRecord(deviceId, st.deviceName, config.platform, config.model, config.appVersion, now, now)
+        MemberRecord(deviceId, st.deviceName, config.platform, config.model, config.appVersion, now, now, key = st.identity.key)
 
     /**
      * The time of a change made here: now, or right after the last one when that came from a clock that is ahead. It stays within what
@@ -1224,11 +1401,11 @@ class NearclipEngine(
         val now = clock()
         var rec = st.members[deviceId] ?: freshOwnRecord(now)
         if (rec.name != st.deviceName || rec.platform != config.platform || rec.app != config.appVersion ||
-            rec.model != config.model || rec.removed || rec.updatedAt <= 0
+            rec.model != config.model || rec.key != st.identity.key || rec.removed || rec.updatedAt <= 0
         ) {
             rec = rec.copy(
                 name = st.deviceName, platform = config.platform, app = config.appVersion, model = config.model,
-                removed = false, updatedAt = timeOfChange(rec.updatedAt),
+                key = st.identity.key, removed = false, updatedAt = timeOfChange(rec.updatedAt),
             )
         }
         st.members[deviceId] = rec
@@ -1236,7 +1413,19 @@ class NearclipEngine(
 
     private fun memberList(): List<MemberRecord> = st.members.values.sortedWith(compareBy({ it.addedAt }, { it.id }))
 
+    /** Members as the others hear of them: without a key that is in doubt here (PROTOCOL §16.2). */
+    private fun told(members: List<MemberRecord> = memberList()): List<MemberRecord> = members.map { if (it.id in st.doubted) it.copy(key = null) else it }
+
+    /** What this device keeps about a member besides its record, once that is removed. */
+    private fun forget(id: String) {
+        st.endpoints.remove(id)
+        st.added.remove(id)
+        st.shown.remove(id)
+        st.doubted.remove(id)
+    }
+
     private fun buildSnapshot(): EngineSnapshot = EngineSnapshot(
+        isReading = isReading,
         deviceId = deviceId,
         deviceName = st.deviceName,
         platform = config.platform,
@@ -1246,7 +1435,7 @@ class NearclipEngine(
         online = online.keys.toSet(),
         clipReceiptPeers = online.values.filter { it.supportsClipReceipts }.map { it.peerId }.toSet(),
         lastSeen = HashMap(st.lastSeen),
-        history = ArrayList(history),
+        history = history.list,
         nearby = discovered.values.filter { it.groupTag != group.tag }
             .sortedWith(compareBy({ !it.pairingMode }, { it.name.lowercase() })),
         port = port,
@@ -1257,17 +1446,21 @@ class NearclipEngine(
         prompt = codeInvite?.prompt,
         joining = join != null,
         addresses = localAddresses,
-        routes = online.mapValues { if (it.value.remote) PeerRoute.REMOTE else PeerRoute.LAN },
+        routes = online.mapValues { it.value.route },
         remoteEnabled = remoteEnabled,
         tailnet = tailnetStatus,
-        fileTransfers = fileTransfers.list(group.id, online::get) { item ->
+        fileTransfers = fileTransfers.list(group.id, ::fileSession) { item ->
             filePolicy(item.peer).let { if (item.outgoing) it.send else it.receive }
         },
         repair = repairStates(clock()),
-        waiting = st.previous.flatMap { it.waiting }.filter { !online.containsKey(it) && handoverGroups(it).isNotEmpty() }.toSet(),
+        waiting = st.members.keys.filter { !online.containsKey(it) && followsByItself(it) }.toSet(),
         openPeers = online.values.filter { it.supportsOpen && filePolicy(it.peerId).send }.map { it.peerId }.toSet(),
         batteries = HashMap(batteries),
         rules = st.rules.values.filter { !it.rule.isEmpty }.associate { it.device to it.rule },
+        autoFolders = currentAutoFolders(),
+        lacksHistory = ownRecord.historyToken != null,
+        historyProgress = online.values.mapNotNull { it.catchUp?.progress }.filter { it.total > 0 }
+            .reduceOrNull { a, b -> HistoryProgress(a.received + b.received, a.total + b.total) },
     )
 
     /**
@@ -1280,9 +1473,9 @@ class NearclipEngine(
             if (m.id == deviceId || m.removed || online.containsKey(m.id)) continue
             val seen = discovered[m.id]?.takeIf { it.groupTag.isNotEmpty() && it.groupTag != group.tag }
             when {
-                // A member that is about to be handed the new group does not need pairing again (PROTOCOL §5.3).
-                seen != null -> if (!isReachable(seen)) out[m.id] = Repair.MISMATCH
-                missedRotation(m) && now - st.rekeyedAt >= config.repairGraceMs -> out[m.id] = Repair.REKEY
+                // A member that is handed the current key when it connects does not need pairing again (PROTOCOL §5.3, §16.2).
+                seen != null -> if (!isReachable(seen) || !followsByItself(m.id)) out[m.id] = Repair.MISMATCH
+                !followsByItself(m.id) && missedRotation(m) && now - st.rekeyedAt >= config.repairGraceMs -> out[m.id] = Repair.REKEY
             }
         }
         return out
@@ -1294,13 +1487,11 @@ class NearclipEngine(
 
     // ---- persistence ----
 
+    /** Returns when all that has changed is on the disk. */
+    internal fun save() = call { writeNow() }
+
     private fun markPersist() {
         persistDirty = true
-        scheduleSave()
-    }
-
-    private fun markHistory() {
-        historyDirty = true
         scheduleSave()
     }
 
@@ -1313,20 +1504,42 @@ class NearclipEngine(
         }
     }
 
+    /**
+     * Writes what has changed. The deletions go first, so that nothing that was deleted comes back when the rest fails, and the history of an older version
+     * goes when all that was made from it is on the disk (PROTOCOL §7).
+     */
     private fun writeNow(async: Boolean = false) {
         st.groupId = group.id
         st.groupKey = group.key
-        val stateText = if (persistDirty) Persistence.stateJson(st, store) else null
-        val historyText = if (historyDirty) Persistence.historyJson(history, store) else null
+        val deletions = deletionPieces.takeChanges()
+        val state = if (persistDirty) Persistence.stateJson(st, protector) else null
+        val clips = clipPieces.takeChanges()
+        val files = unsynced.toList()
+        val old = hasOldFile
         persistDirty = false
-        historyDirty = false
-        if (stateText == null && historyText == null) return
+        unsynced.clear()
+        hasOldFile = false
+        // Whoever waits for it also waits for what is still being written from before.
+        if (async && deletions.isEmpty() && state == null && clips.isEmpty() && files.isEmpty() && !old) return
         val work = Runnable {
             try {
-                stateText?.let { store.write(Persistence.STATE, it) }
-                historyText?.let { store.write(Persistence.HISTORY, it) }
+                deletions.forEach(deletionPieces::write)
+                state?.let { store.write(Persistence.STATE, it) }
+                store.sync(files)
+                clips.forEach(clipPieces::write)
+                if (old) store.remove(Persistence.HISTORY)
+                // The text of a clip that was deleted while this ran.
+                for (change in clips) for ((id, c) in change.records) if (Persistence.isLong(c) && id !in history) store.delete(Persistence.textFileName(id))
             } catch (e: Exception) {
-                log("saving state failed: ${e.message}")
+                log("saving failed: ${e.message}")
+                post {
+                    deletionPieces.putBack(deletions)
+                    clipPieces.putBack(clips)
+                    unsynced.addAll(files)
+                    if (state != null) persistDirty = true
+                    if (old) hasOldFile = true
+                    savesAgain = true
+                }
             }
         }
         try {
@@ -1339,79 +1552,73 @@ class NearclipEngine(
     // ---- history ----
 
     private fun addToHistory(c: Clip) {
-        if (index.containsKey(c.id)) return
-        var i = 0
-        while (i < history.size && history[i].orderingTs > c.orderingTs) i++
-        history.add(i, c)
-        index[c.id] = c
-        markHistory()
+        if (history.add(c)) scheduleSave()
     }
 
-    private fun removeFromHistory(id: String): Boolean {
-        val c = index.remove(id) ?: return false
-        history.removeAll { it.id == id }
-        if (c.isImage) store.delete(Persistence.blobFileName(c))
-        if (c.isText) {
-            store.delete(Persistence.textFileName(c.id))
-            store.delete(Persistence.htmlFileName(c.id))
-            store.delete(Persistence.rtfFileName(c.id))
-            store.delete(Persistence.linkPictureFileName(c.id))
-        }
-        markHistory()
-        return true
+    /** Returns the ids of those that were there. */
+    private fun removeFromHistory(ids: Collection<String>): List<String> {
+        val gone = history.remove(ids)
+        for (c in gone) Persistence.fileNames(c).forEach(store::delete)
+        if (gone.isNotEmpty()) scheduleSave()
+        return gone.map { it.id }
     }
 
     private fun replaceClip(updated: Clip) {
-        index[updated.id] = updated
-        val i = history.indexOfFirst { it.id == updated.id }
-        if (i >= 0) history[i] = updated
-        markHistory()
+        history.replace(updated)
+        scheduleSave()
+    }
+
+    /**
+     * [c] with its formats and a long text in files next to it, so that they are not kept in memory (PROTOCOL §12.5, §7). On a full disk it does without the
+     * formats, and the text stays in memory until there is room for it.
+     */
+    private fun inFiles(c: Clip, formats: Formats = Formats.NONE): Clip {
+        fun keep(name: String, data: String?) = data != null && runCatching { store.writeFile(name, data.utf8, durable = false) }.isSuccess
+        val out = if (formats.isEmpty) c else c.copy(hasHtml = keep(Persistence.htmlFileName(c.id), formats.html), hasRtf = keep(Persistence.rtfFileName(c.id), formats.rtf))
+        val name = Persistence.textFileName(c.id)
+        if (c.body?.isLong != true || !keep(name, c.text)) return out
+        unsynced.add(name)
+        return out.copy(body = c.body.inFile(Persistence.textIn(store, c.id)))
     }
 
     /** Clips ordered before this are not kept (PROTOCOL §14.1). */
     private fun retentionStart(image: Boolean, now: Long): Long =
         (if (image) imageRetentionDays else retentionDays).let { days -> if (days > 0) now - days * DAY else Long.MIN_VALUE }
 
+    /** Drops clips on this device only. */
+    private fun drop(ids: List<String>) {
+        val gone = removeFromHistory(ids)
+        if (gone.isNotEmpty()) emit(EngineEvent.ClipsDeleted(gone))
+    }
+
+    /** Codes and sensitive text whose time is over go from every device (PROTOCOL §11, §12.6). */
+    private fun dropExpired(now: Long) {
+        val expired = history.expired(now)
+        if (expired.isNotEmpty()) applyDeletes(expired.map { Tombstone(it.id, now) }, from = null)
+    }
+
+    /** Goes through the whole history, so once a minute. After a new clip only the oldest can be too much. */
     private fun prune() {
         val now = clock()
         lastPrune = now
-        val expired = history.filter { it.isExpired(now) }.map { Tombstone(it.id, now) }
-        if (expired.isNotEmpty()) applyDeletes(expired, null)
-        val drop = LinkedHashSet<String>()
-        for (c in history) if (!c.pinned && c.keptSince < retentionStart(c.isImage, now)) drop.add(c.id)
-        // Restored items have a limit of their own: they are older than the rest and would be the first to go (PROTOCOL §14.7).
-        val (restored, own) = history.filter { !it.pinned && it.id !in drop }.partition { it.restoredAt > 0 }
-        for (kept in listOf(own, restored)) for (c in kept.drop(config.maxItems)) drop.add(c.id)
-        for (id in drop) removeFromHistory(id)
-        val tombCutoff = now - 30 * DAY
-        if (expireTombstones(now)) markPersist()
-        st.clearMarker?.let { m ->
-            if (m.group != group.id || m.at < tombCutoff) {
-                st.clearMarker = null
-                markPersist()
-            }
+        dropExpired(now)
+        drop(history.list.filter { !it.pinned && it.keptSince < retentionStart(it.isImage, now) }.map { it.id })
+        drop(history.surplus())
+        expireTombstones(now)
+        if (st.clearMarker?.let { it.group != group.id || it.at < now - DELETIONS_KEPT } == true) {
+            st.clearMarker = null
+            markPersist()
         }
-        if (st.pendingPins.values.removeAll { it.at < tombCutoff } or st.pendingFolders.values.removeAll { it.at < tombCutoff } or
-            st.pendingKeywords.values.removeAll { it.at < tombCutoff }) markPersist()
-        if (drop.isNotEmpty()) emit(EngineEvent.ClipsDeleted(drop.toList()))
+        val month = now - 30 * DAY
+        if (st.pendingPins.values.removeAll { it.at < month } or st.pendingFolders.values.removeAll { it.at < month } or
+            st.pendingKeywords.values.removeAll { it.at < month } or
+            st.autoFolders.values.removeAll { it.rule.isDeleted && it.ts < now - DELETIONS_KEPT }) markPersist()
     }
 
-    /**
-     * Deletions are remembered for 30 days (PROTOCOL §6.3), and of very many only the newest: every device lists all it has in each
-     * inventory. Returns whether any went.
-     */
-    private fun expireTombstones(now: Long): Boolean {
-        // One from the future, as versions before 1.7 stored them, would never expire.
-        st.tombstones.replaceAll { _, ts -> minOf(ts, now) }
-        var expired = st.tombstones.values.removeAll { it < now - 30 * DAY }
-        if (st.tombstones.size > MAX_TOMBSTONES) {
-            val newest = st.tombstones.entries.sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
-            st.tombstones.keys.retainAll(newest.take(MAX_TOMBSTONES).mapTo(HashSet()) { it.key })
-            expired = true
-        }
-        // A clear tombstone goes with its tombstone (PROTOCOL §12.2).
-        if (expired) st.clearTombstones.retainAll(st.tombstones.keys)
-        return expired
+    /** Deletions are remembered for a year (PROTOCOL §16.3), and of very many only the newest (§6.3). */
+    private fun expireTombstones(now: Long) {
+        tombstones.expire(now - DELETIONS_KEPT, MAX_TOMBSTONES)
+        scheduleSave()
     }
 
     // =====================================================================================
@@ -1468,12 +1675,13 @@ class NearclipEngine(
         } ?: return
         server = ss
         port = ss.localPort
-        Thread({ acceptLoop(ss, viaTailnet = false) }, "nearclip-accept").apply { isDaemon = true; start() }
+        Thread({ acceptLoop(ss) }, "nearclip-accept").apply { isDaemon = true; start() }
         emit(EngineEvent.Ready(port, group.id, group.tag))
         startTailnetIfNeeded()
     }
 
-    private fun acceptLoop(ss: ServerSocket, viaTailnet: Boolean) {
+    /** [relayed]: what the connections run over when a bridge on this device passes them on. */
+    private fun acceptLoop(ss: ServerSocket, relayed: PeerRoute? = null) {
         while (!ss.isClosed) {
             val sock = try { ss.accept() } catch (_: IOException) { break }
             if (!running || paused) {
@@ -1482,7 +1690,7 @@ class NearclipEngine(
             }
             Conn.tune(sock)
             try {
-                io.execute { serveIncoming(Conn(sock), viaTailnet) }
+                io.execute { serveIncoming(Conn(sock), relayed) }
             } catch (_: RejectedExecutionException) {
                 try { sock.close() } catch (_: Exception) {}
             }
@@ -1498,7 +1706,7 @@ class NearclipEngine(
             // Inbound tailnet connections arrive here from the bridge (loopback only).
             ServerSocket().apply { bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 50) }.also { s ->
                 tailnetServer = s
-                Thread({ acceptLoop(s, viaTailnet = true) }, "nearclip-accept-tailnet").apply { isDaemon = true; start() }
+                Thread({ acceptLoop(s, PeerRoute.REMOTE) }, "nearclip-accept-tailnet").apply { isDaemon = true; start() }
             }
         } catch (e: IOException) {
             applyTailnet(TailnetStatus(state = "error", error = e.message))
@@ -1585,10 +1793,11 @@ class NearclipEngine(
         }
     }
 
+    /** A member that is only connected over Bluetooth is still dialed on networks (PROTOCOL §16.10). */
     private fun busy(pid: String): Boolean =
-        online.containsKey(pid) || dialing.contains(pid) || sessions.any { it.peerId == pid && !it.closed && !it.welcomed }
+        online[pid].let { it != null && it.route != PeerRoute.NEARBY } || dialing.contains(pid) || sessions.any { it.peerId == pid && !it.closed && !it.welcomed }
 
-    /** All ways to reach a member: the discovered service, remembered endpoints and its tailnet node. */
+    /** All ways to reach a member: the discovered service, remembered endpoints, its tailnet node and Bluetooth. */
     private fun dialCandidates(pid: String): List<DialCandidate> {
         val out = LinkedHashSet<Endpoint>()
         discovered[pid]?.takeIf { isReachable(it) }?.endpoints?.let { out.addAll(it) }
@@ -1599,7 +1808,7 @@ class NearclipEngine(
                 if (p.idPrefix == id8) runCatching { Endpoint(p.ip, EngineConfig.TAILNET_PORT) }.getOrNull()?.let { out.add(it) }
             }
         }
-        return candidatesFor(out.toList())
+        return candidatesFor(out.toList()) + listOfNotNull(if (pid in online) null else nearby.candidate(pid, deviceId))
     }
 
     /**
@@ -1620,10 +1829,10 @@ class NearclipEngine(
             val token = ts.token
             if (ts.isRunning && pp != null && token != null) {
                 out.add(DialCandidate(Endpoint("127.0.0.1", pp), e, "NCTN1 $token ${e.host}:${e.port}\n",
-                    EngineConfig.TAILNET_DELAY_MS, remote = true))
+                    EngineConfig.TAILNET_DELAY_MS, PeerRoute.REMOTE))
             }
             if (osTailnet == null) osTailnet = config.localAddresses().any { TailnetAddress.contains(it) }
-            if (osTailnet == true) out.add(DialCandidate(e, e, null, EngineConfig.TAILNET_DELAY_MS, remote = true))
+            if (osTailnet == true) out.add(DialCandidate(e, e, null, EngineConfig.TAILNET_DELAY_MS, PeerRoute.REMOTE))
         }
         if (out.isEmpty() && fallback && eps.isNotEmpty()) out.add(DialCandidate(eps[0], eps[0]))
         return out
@@ -1644,13 +1853,20 @@ class NearclipEngine(
         for (s in sessions.toList()) {
             if (s.closed) continue
             if (wall - s.lastSent >= config.keepAliveMs) s.sendJson(Msg.PING)
-            if (wall - s.lastReceived >= config.idleTimeoutMs) {
-                log("session ${s.shortPeer}: no traffic for ${config.idleTimeoutMs / 1000} s, closing")
+            val idle = if (s.route == PeerRoute.NEARBY) config.nearbyIdleTimeoutMs else config.idleTimeoutMs
+            if (wall - s.lastReceived >= idle) {
+                log("session ${s.shortPeer}: no traffic for ${idle / 1000} s, closing")
                 s.close()
             }
         }
-        if (now - lastPrune >= 60_000 || now < lastPrune || history.any { it.isExpired(now) }) prune()
-        prunePrevious()
+        dropExpired(now)
+        if (now - lastPrune >= 60_000 || now < lastPrune) prune()
+        pruneOldKeys()
+        startNextCatchUp()
+        if (savesAgain) {
+            savesAgain = false
+            scheduleSave()
+        }
         if (!running || paused) return
         for (m in st.members.values.toList()) {
             if (m.id == deviceId || m.removed || busy(m.id)) continue
@@ -1667,7 +1883,7 @@ class NearclipEngine(
 
     private fun considerDial(d: DiscoveredService) {
         if (!running || paused || busy(d.id) || st.members[d.id]?.removed == true || d.endpoints.isEmpty()) return
-        // A member still in a previous group does not recognize this device in discovery, so it will not dial first (§5.3).
+        // A member with an old key does not recognize this device in discovery, so it will not dial first (§5.3).
         if (deviceId < d.id || d.groupTag != group.tag) {
             dialMember(d.id, dialCandidates(d.id))
         } else {
@@ -1683,16 +1899,26 @@ class NearclipEngine(
         }
     }
 
-    /** [handover]: dial with a previous group's key (PROTOCOL §5.3); by default when the member is seen advertising that group. */
-    private fun dialMember(peerId: String?, targets: List<DialCandidate>, handover: Group? = null) {
-        if (!running || paused || targets.isEmpty()) return
-        var previous = handover
-        if (peerId != null) {
-            if (busy(peerId) || st.members[peerId]?.removed == true) return
-            dialing.add(peerId)
-            if (previous == null) previous = handoverGroups(peerId).firstOrNull { it.tag == discovered[peerId]?.groupTag }
+    /** [with]: dial with an old key (PROTOCOL §5.3, §16.2); by default when the member is seen advertising it. */
+    private fun dialMember(peerId: String?, targets: List<DialCandidate>, with: OldKey? = null) {
+        // Bluetooth has no part in the race on the networks: somebody else can answer at an address that the member had, and would win it.
+        val (near, others) = targets.partition { it.route == PeerRoute.NEARBY }
+        if (peerId == null || !busy(peerId)) dial(peerId, others, with, dialing)
+        if (peerId != null && near.isNotEmpty()) later(Nearby.DELAY_MS) {
+            if (peerId !in calling && sessions.none { it.peerId == peerId && !it.closed }) dial(peerId, near, with, calling)
         }
-        val creds = Creds(deviceId, previous ?: group, handover = previous != null)
+    }
+
+    /** [underway]: whoever is being dialed in the same way. */
+    private fun dial(peerId: String?, targets: List<DialCandidate>, with: OldKey?, underway: HashSet<String>) {
+        if (!running || paused || targets.isEmpty()) return
+        var old = with
+        if (peerId != null) {
+            if (st.members[peerId]?.removed == true) return
+            underway.add(peerId)
+            if (old == null) old = oldKeysOf(peerId).firstOrNull { it.tag == discovered[peerId]?.groupTag }
+        }
+        val creds = if (old != null) Creds(old.tag, old.authKey, old) else Creds(group.tag, group.authKey, null)
         try {
             io.execute {
                 var session: MemberSession? = null
@@ -1707,13 +1933,13 @@ class NearclipEngine(
                     log("dial ${peerId?.take(8) ?: targets.first().address}: ${e.message ?: e.javaClass.simpleName}")
                 }
                 post {
-                    if (peerId != null) dialing.remove(peerId)
+                    if (peerId != null) underway.remove(peerId)
                     if (mismatch && peerId != null) checks.forEach { it.mismatched.add(peerId) }
-                    if (session != null) attach(session) else if (mismatch && peerId != null) dialPrevious(peerId, creds)
+                    if (session != null) attach(session) else if (mismatch && peerId != null) dialNext(peerId, old)
                 }
             }
         } catch (_: RejectedExecutionException) {
-            if (peerId != null) dialing.remove(peerId)
+            if (peerId != null) underway.remove(peerId)
         }
     }
 
@@ -1722,23 +1948,22 @@ class NearclipEngine(
             conn.setReadTimeout(config.handshakeTimeoutMs)
             val eph = P256.generate()
             val nc = Crypto.random(16)
-            val helloC = Hello.member(creds.id, creds.group.tag, eph.publicX963, nc)
+            val helloC = Hello.member(deviceId, creds.tag, eph.publicX963, nc)
             conn.write(helloC)
             val resp = HelloFrame(conn.read())
             if (resp.t == "error") throw HandshakeError(resp.code ?: "error")
             if (resp.t != "hello" || resp.mode != "member") throw HandshakeError("protocol")
             if (resp.version != 1L) throw HandshakeError("version")
             val pid = resp.id ?: throw HandshakeError("protocol")
-            if (pid == creds.id) throw HandshakeError("self")
-            if (resp.groupTag != creds.group.tag) throw HandshakeError("group_mismatch")
+            if (pid == deviceId) throw HandshakeError("self")
+            if (resp.groupTag != creds.tag) throw HandshakeError("group_mismatch")
             val e = resp.ephemeral ?: throw HandshakeError("protocol")
             val z = P256.ecdh(eph.private, e)
             val th = Crypto.sha256(helloC, resp.raw)
-            val okm = Crypto.hkdf(z, creds.group.authKey, concat("nearclip-session".utf8, th), 64)
+            val okm = Crypto.hkdf(z, creds.authKey, concat("nearclip-session".utf8, th), 64)
             conn.setReadTimeout(SESSION_READ_TIMEOUT_MS)
             return MemberSession(this, conn, SecureChannel.fromOkm(okm, isClient = true), pid, isClient = true,
-                clientId = creds.id, groupId = creds.group.id, dialed = cand.address, remote = cand.remote,
-                handover = creds.group.takeIf { creds.handover })
+                clientId = deviceId, tag = creds.tag, Handshake(eph.private, e, th), dialed = cand.address, route = cand.route, old = creds.old)
         } catch (e: Exception) {
             conn.close()
             throw e
@@ -1746,22 +1971,23 @@ class NearclipEngine(
     }
 
     private fun attach(s: MemberSession) {
-        if (!running || paused || s.retired || (s.handover == null && s.groupId != group.id)) {
+        if (!running || paused || s.retired || (s.old == null && s.tag != group.tag)) {
             s.close()
             return
         }
         sessions.add(s)
         // Whoever does not read images here does not get results either (PROTOCOL §13.1).
         val features = if (readsImageText) Msg.FEATURES else Msg.FEATURES - Msg.IMAGE_TEXT
-        if (s.handover != null) {
-            // Only this device's own record: the peer must not mix the new group's members into its old list (§5.3).
-            s.sendJson(Msg.welcome(ownRecord, emptyList(), ownEndpoints(), features))
+        val proof = s.proofOf(st.identity)
+        if (s.old != null) {
+            // Only this device's own record: the peer must not mix the current members into its old list (§5.3).
+            s.sendJson(Msg.welcome(ownRecord, emptyList(), ownEndpoints(), features, proof, group.tag, moved = s.old.groupId != group.id))
             s.start()
             return
         }
         // Removal is decided after both welcomes are merged (PROTOCOL §4.3): a re-added device carries a newer
         // record of itself than a member that was offline while it was re-added.
-        s.sendJson(Msg.welcome(ownRecord, memberList(), ownEndpoints(), features))
+        s.sendJson(Msg.welcome(ownRecord, told(), ownEndpoints(), features, proof))
         s.start()
     }
 
@@ -1793,8 +2019,8 @@ class NearclipEngine(
         val dialed = s.dialed
         if (dialed != null) {
             eps.add(dialed)
-        } else if (!s.viaTailnet) {
-            // Never remember the loopback address of connections relayed by the tailnet bridge (PROTOCOL §10.1).
+        } else if (!s.isClient && !s.relayed) {
+            // Never remember the loopback address of connections relayed by a bridge (PROTOCOL §10.1).
             val host = s.conn.remoteHost
             val p = addrs.firstOrNull()?.port
             if (host != null && p != null) runCatching { Endpoint(host, p) }.getOrNull()?.let { eps.add(it) }
@@ -1815,7 +2041,7 @@ class NearclipEngine(
         try { exec.schedule({ conn.close() }, 2, TimeUnit.SECONDS) } catch (_: RejectedExecutionException) { conn.close() }
     }
 
-    private fun serveIncoming(conn: Conn, viaTailnet: Boolean) {
+    private fun serveIncoming(conn: Conn, relayed: PeerRoute?) {
         try {
             conn.setReadTimeout(config.handshakeTimeoutMs)
             val hello = try { HelloFrame(conn.read()) } catch (e: ProtocolException) { reject(conn, "bad_request"); return }
@@ -1825,10 +2051,12 @@ class NearclipEngine(
             val e = hello.ephemeral
             if (pid == null || e == null || e.size != 65) { reject(conn, "bad_request"); return }
             if (pid == deviceId) { conn.close(); return }
-            when (hello.mode) {
-                "member" -> serveMember(conn, hello, pid, e, viaTailnet)
-                "pair-qr" -> servePairQr(conn, hello, pid, e)
-                "pair-code" -> servePairCode(conn, hello, pid, e)
+            when {
+                hello.mode == "member" -> serveMember(conn, hello, pid, e, relayed)
+                // Anybody who is close can connect over Bluetooth. It is only for members (PROTOCOL §16.10).
+                relayed == PeerRoute.NEARBY -> reject(conn, "bad_request")
+                hello.mode == "pair-qr" -> servePairQr(conn, hello, pid, e)
+                hello.mode == "pair-code" -> servePairCode(conn, hello, pid, e)
                 else -> reject(conn, "bad_request")
             }
         } catch (e: Exception) {
@@ -1837,24 +2065,24 @@ class NearclipEngine(
         }
     }
 
-    private fun serveMember(conn: Conn, hello: HelloFrame, pid: String, e: ByteArray, viaTailnet: Boolean) {
+    private fun serveMember(conn: Conn, hello: HelloFrame, pid: String, e: ByteArray, relayed: PeerRoute?) {
         val creds = call {
             if (!running || paused) return@call null
-            val previous = if (hello.groupTag == group.tag) null else handoverGroups(pid).firstOrNull { it.tag == hello.groupTag }
-            Creds(deviceId, previous ?: group, handover = previous != null)
+            val old = if (hello.groupTag == group.tag) null else oldKeysOf(pid).firstOrNull { it.tag == hello.groupTag }
+            if (old != null) Creds(old.tag, old.authKey, old) else Creds(group.tag, group.authKey, null)
         } ?: run { conn.close(); return }
-        if (hello.groupTag != creds.group.tag) { reject(conn, "group_mismatch"); return }
+        if (hello.groupTag != creds.tag) { reject(conn, "group_mismatch"); return }
         val eph = P256.generate()
         val z = try { P256.ecdh(eph.private, e) } catch (_: Exception) { reject(conn, "bad_request"); return }
         val ns = Crypto.random(16)
-        val helloS = Hello.member(deviceId, creds.group.tag, eph.publicX963, ns)
+        val helloS = Hello.member(deviceId, creds.tag, eph.publicX963, ns)
         conn.write(helloS)
         val th = Crypto.sha256(hello.raw, helloS)
-        val okm = Crypto.hkdf(z, creds.group.authKey, concat("nearclip-session".utf8, th), 64)
+        val okm = Crypto.hkdf(z, creds.authKey, concat("nearclip-session".utf8, th), 64)
         conn.setReadTimeout(SESSION_READ_TIMEOUT_MS)
         val s = MemberSession(this, conn, SecureChannel.fromOkm(okm, isClient = false), pid, isClient = false,
-            clientId = pid, groupId = creds.group.id, dialed = null, viaTailnet = viaTailnet,
-            remote = viaTailnet || TailnetAddress.contains(conn.remoteHost), handover = creds.group.takeIf { creds.handover })
+            clientId = pid, tag = creds.tag, Handshake(eph.private, e, th), dialed = null, relayed = relayed != null,
+            route = relayed ?: if (TailnetAddress.contains(conn.remoteHost)) PeerRoute.REMOTE else PeerRoute.LAN, old = creds.old)
         post { attach(s) }
     }
 
@@ -1864,11 +2092,11 @@ class NearclipEngine(
 
     internal fun onSessionMessage(s: MemberSession, obj: JsonObject): BlobAssembly? = call {
         if (s.closed || s.retired) return@call null
-        if (s.handover != null) {
-            onHandoverMessage(s, s.handover, obj)
+        if (s.old != null) {
+            onOldKeyMessage(s, s.old, obj)
             return@call null
         }
-        if (s.groupId != group.id) {
+        if (s.tag != group.tag) {
             s.close()
             return@call null
         }
@@ -1879,7 +2107,7 @@ class NearclipEngine(
         }
         when (t) {
             "ping" -> { s.sendJson(Msg.PONG); null }
-            "pong" -> null
+            "pong" -> { s.pong(); null }
             "bye" -> {
                 handleBye(s, obj.str("reason") ?: "shutdown")
                 null
@@ -1890,16 +2118,12 @@ class NearclipEngine(
                     s.close()
                 }
                 null
+            } else if (s.awaitsKey) {
+                if (t == "rekey" || t == "group_merge") handleNewKey(s, obj)
+                null
             } else {
                 when (t) {
-                    "group_merge" -> {
-                        val id = normalizeId(obj.str("groupId"))
-                        val key = B64u.decodeOrNull(obj.str("key"))
-                        if (id != null && key != null && s.supportsMerge && online[s.peerId] === s && obj.str("previous") == group.tag)
-                            installMerge(id, key, parseMembers(obj), false)
-                        null
-                    }
-                    "rekey" -> { applyRekey(obj, s); null }
+                    "rekey", "group_merge" -> { handleNewKey(s, obj); null }
                     "clip" -> handleClip(s, obj)
                     "clip_receipt" -> { handleClipReceipt(s, obj); null }
                     "inv" -> { handleInventory(s, obj); null }
@@ -1916,8 +2140,12 @@ class NearclipEngine(
                         null
                     }
                     "incoming" -> { handleIncoming(s, obj); null }
-                    "open", "open_result", "status", "imgtext", "folder", "title", "rules", "keywords", "linkpic" -> {
+                    "open", "open_result", "status", "imgtext", "folder", "title", "rules", "keywords", "linkpic", "autofolders" -> {
                         if (online[s.peerId] === s) handleDeviceMessage(s, t, obj)
+                        null
+                    }
+                    "want_days", "days", "day", "wanted" -> {
+                        if (online[s.peerId] === s && s.supportsDays) handleDaysMessage(s, t, obj)
                         null
                     }
                     "error" -> { log("peer ${s.shortPeer} error: ${obj.str("code")} ${obj.str("msg") ?: ""}"); null }
@@ -1928,40 +2156,48 @@ class NearclipEngine(
     }
 
     internal fun onBlobComplete(s: MemberSession, asm: BlobAssembly) {
+        val c = asm.clip
+        val name = Persistence.blobFileName(c)
         try {
+            if (!call { takesImage(s, c, asm.live).also { if (!it) s.arriving.remove(c.id) } }) return
+            // Encrypting and writing a picture takes a moment, so it does not happen on the engine thread.
+            store.writeFile(name, asm.file.readBytes())
             call {
-                val id = asm.clip.id
-                if (s.retired || index.containsKey(id) || st.tombstones.containsKey(id) || s.groupId != group.id) {
-                    asm.file.delete()
-                    dropTransfer(id, s, "cancelled")
-                    return@call
-                }
-                val cleared = clearMarker()?.let { asm.clip.orderingTs <= it.at && !asm.clip.pinned } == true
-                val refused = refusal(asm.clip)
-                if (!canReceive(asm.clip) || !inHistoryScope(asm.clip, s, asm.live) || cleared || refused != null || passesOver(asm.clip)) {
-                    asm.file.delete()
-                    dropTransfer(id, s, "cancelled")
-                    // The settings changed while it was on its way (PROTOCOL §12.3).
-                    if (refused != null) refuse(s, asm.clip, refused)
-                    return@call
-                }
-                store.writeFile(Persistence.blobFileName(asm.clip), asm.file.readBytes())
-                asm.file.delete()
-                acceptClip(asm.clip, asm.live, s)
+                s.arriving.remove(c.id)
+                if (takesImage(s, c, asm.live)) acceptClip(c, Formats.NONE, asm.live, s)
+                if (c.id !in history) store.delete(name)
             }
+        } catch (e: IOException) {
+            log("cannot store image: ${e.message}")
+            onBlobDropped(s, c.id, "corrupt")
         } catch (_: RejectedExecutionException) {
+        } finally {
             asm.file.delete()
         }
+    }
+
+    /** Whether an image that has come is still wanted. The settings can have changed while it was on its way. */
+    private fun takesImage(s: MemberSession, c: Clip, live: Boolean): Boolean {
+        val known = s.retired || c.id in history || c.id in tombstones
+        val refused = if (known) null else refusal(c)
+        val cleared = clearMarker()?.let { c.orderingTs <= it.at && !c.pinned } == true
+        if (!known && refused == null && !cleared && canReceive(c) && inHistoryScope(c, s, live) && !passesOver(c)) return true
+        dropTransfer(c.id, s, "cancelled")
+        if (refused != null) refuse(s, c, refused)
+        return false
     }
 
     /** Reader thread: another chunk of a live image arrived (PROTOCOL §6.6). */
     internal fun onBlobProgress(s: MemberSession, clipId: String, received: Long) = post { noteProgress(clipId, received, s) }
 
     /** Reader thread: the session dropped an image transfer (bad chunk, checksum mismatch, too many at once). */
-    internal fun onBlobDropped(s: MemberSession, clipId: String, reason: String) = post { dropTransfer(clipId, s, reason) }
+    internal fun onBlobDropped(s: MemberSession, clipId: String, reason: String) = post {
+        if (s.arriving.remove(clipId)) s.missing.add(clipId)
+        dropTransfer(clipId, s, reason)
+    }
 
     /** Writer thread: the last chunk of an image is out. What the image says follows it (PROTOCOL §13.4). */
-    internal fun onBlobSent(s: MemberSession, clipId: String) = post { index[clipId]?.let { sendImageTexts(s, listOf(it)) } }
+    internal fun onBlobSent(s: MemberSession, clipId: String) = post { history[clipId]?.let { sendImageTexts(s, listOf(it)) } }
 
     internal fun onSessionClosed(s: MemberSession) = post {
         fileTransfers.disconnected(s)
@@ -1980,12 +2216,11 @@ class NearclipEngine(
                 backoff[s.peerId] = Backoff(clock() + delay, config.dialIntervalMs)
             }
         }
+        endCatchUp(s)
     }
 
     private fun handleBye(s: MemberSession, reason: String) {
-        if (reason == "removed" && s.groupId == group.id) {
-            leave("removed", announce = false)
-        }
+        if (reason == "removed") leave("removed", announce = false)
         s.close()
     }
 
@@ -2015,22 +2250,34 @@ class NearclipEngine(
         s.supportsTitles = "title1" in features
         s.supportsRules = "rules1" in features
         s.supportsKeywords = "keyword1" in features
-        s.supportsLinkPictures = "linkpic1" in features
+        // Both wait for a network (PROTOCOL §16.10).
+        s.supportsLinkPictures = "linkpic1" in features && s.route != PeerRoute.NEARBY
+        s.supportsDays = "days1" in features && s.route != PeerRoute.NEARBY
+        s.supportsAutoFolders = "autofolder1" in features
+        s.take(obj.str("proof"))
         s.welcomed = true
+        if (s.route == PeerRoute.NEARBY) nearby.met(s)
         rememberEndpoints(s, obj)
         mergeMembers(parseMembers(obj) + device, s)
-        if (s.closed || s.groupId != group.id) return
+        if (s.closed || s.tag != group.tag) return
         if (st.members[s.peerId]?.removed == true) {
             s.bye("removed")
             return
         }
+        // It has another key by now and gives it to this device, which then connects again (PROTOCOL §16.2).
+        if (obj.str("gt")?.let { it != group.tag } == true) {
+            awaitKey(s)
+            return
+        }
+        noteShown(s, device.key)
         if (!registerOnline(s)) return
         backoff.remove(s.peerId)
         sendBattery(s)
         // Before anything that a rule may keep from a device (PROTOCOL §14.5).
         if (s.supportsRules && st.rules.isNotEmpty()) s.sendJson(Msg.rules(st.rules.values.toList()))
+        if (s.supportsAutoFolders && st.autoFolders.isNotEmpty()) s.sendJson(Msg.autoFolders(st.autoFolders.values.toList()))
         sendInventory(s)
-        fileTransfers.connected(s, group.id, ::mayOffer)
+        if (s.route != PeerRoute.NEARBY) fileTransfers.connected(s, group.id, ::mayOffer)
         finishChecksWhenConnected()
     }
 
@@ -2044,17 +2291,23 @@ class NearclipEngine(
         followed(s.peerId)
         val existing = online[s.peerId]
         if (existing != null && existing !== s && !existing.closed) {
-            // PROTOCOL §4.4: keep the session whose client has the smaller deviceId.
-            if (s.clientId < existing.clientId) {
+            // PROTOCOL §4.4: keep the session whose client has the smaller deviceId. One on a network always takes the place of one over Bluetooth (§16.10).
+            val isOtherWay = (existing.route == PeerRoute.NEARBY) != (s.route == PeerRoute.NEARBY)
+            // The same one has called twice over Bluetooth. The one that was called tells connections apart by who calls, and has ended the first one by now.
+            val isAgain = !isOtherWay && s.route == PeerRoute.NEARBY && s.clientId == existing.clientId
+            if (if (isOtherWay) existing.route == PeerRoute.NEARBY else isAgain || s.clientId < existing.clientId) {
                 online[s.peerId] = s
                 s.registered = true
                 existing.registered = false
-                existing.bye("duplicate")
+                if (isAgain) existing.close() else existing.bye("duplicate")
                 st.lastSession[s.peerId] = clock()
                 markPersist()
+                if (isOtherWay) st.members[s.peerId]?.let { emit(EngineEvent.PeerUp(it, s.route)) }
                 return true
             }
             s.bye("duplicate")
+            // Who calls over Bluetooth has lost the other connection. As long as this side has not noticed that, it would turn all the calls away.
+            if (isOtherWay && !s.isClient) prove(existing)
             return false
         }
         online[s.peerId] = s
@@ -2063,17 +2316,19 @@ class NearclipEngine(
         st.lastSession[s.peerId] = clock()
         markPersist()
         val rec = st.members[s.peerId]
-        if (rec != null) emit(EngineEvent.PeerUp(rec, if (s.remote) PeerRoute.REMOTE else PeerRoute.LAN))
+        if (rec != null) emit(EngineEvent.PeerUp(rec, s.route))
         return true
     }
 
-    private fun rotateAfterRemoval() {
-        val message = kotlinx.serialization.json.buildJsonObject {
-            put("t", JsonPrimitive("rekey")); put("previous", JsonPrimitive(group.tag)); put("groupId", JsonPrimitive(group.id))
-            put("key", JsonPrimitive(B64u.encode(Crypto.random(32))))
-            put("members", kotlinx.serialization.json.JsonArray(memberList().map { it.toJson() }))
+    /** Asks whether somebody is still at the other end. A connection on which nobody answers is over. */
+    private fun prove(s: MemberSession) {
+        val asked = System.currentTimeMillis()
+        s.sendJson(Msg.PING)
+        later(Nearby.PROOF_MS) {
+            if (s.closed || s.lastReceived >= asked) return@later
+            log("session ${s.shortPeer}: no answer, closing")
+            s.close()
         }
-        applyRekey(message, null)
     }
 
     /**
@@ -2097,132 +2352,391 @@ class NearclipEngine(
     private fun canAccept(pid: String, p: Proposal) =
         if (p.merging) validMerge(pid, p.local, p.other, tokens = false) else p.rejoining || !hasOthers(pid)
 
-    /** Moves this device into another group: one its user approved, or one a member of its group approved for all of them. */
-    private fun installMerge(id: String, key: ByteArray, members: List<MemberRecord>, distribute: Boolean) {
+    /**
+     * Moves this device into another group: one its user approved, or one a member of its group approved for all of them. With [distribute] the members that are
+     * connected move, too. [isAgreed]: somebody was removed here, and the [members] are the ones that both sides know ([agreed]).
+     */
+    private fun installMerge(id: String, key: ByteArray, members: List<MemberRecord>, distribute: Boolean, isAgreed: Boolean = false) {
         val next = members.associateByTo(LinkedHashMap()) { it.id }
         if (id == group.id || next.size != members.size || key.size != 32 || next[deviceId]?.removed != false) return
         val old = roster()
         val now = clock()
-        // Added to the old group while the approving device was away: they come along, for new copies only.
-        for (m in old) if (m.id !in next) {
-            next[m.id] = m.copy(historyToken = newId(), addedAt = now, updatedAt = timeOfChange(m.updatedAt))
+        val gone = old.map { it.id }.filterTo(HashSet()) { next[it]?.removed == true }
+        // Once somebody was removed, the ones that were not added here can be made up (PROTOCOL §16.2).
+        val areSure = gone.isEmpty() && !isAgreed
+        for (m in old) {
+            val there = next[m.id]
+            if (there == null && (areSure || m.id in st.added)) {
+                // Added to the old group while the approving device was away: they come along, for new copies only.
+                next[m.id] = m.copy(historyToken = newId(), addedAt = now, updatedAt = timeOfChange(m.updatedAt), key = m.key.takeIf { areSure } ?: keyWhenPaired(m.id))
+            } else if (there != null && (areSure || m.id in st.shown)) {
+                next[m.id] = withKey(there, m)
+            }
         }
         val left = group
-        switchGroup(Group(id, key, now), leaving = PreviousGroup(left, now, old.map { it.id }.toSet(),
-            old.filter { it.id != deviceId && next[it.id]?.removed != true }.map { it.id }.toSet()))
+        // They are who they were in the old group.
+        val added = st.added.filterKeys { next[it]?.removed == false }
+        val shown = st.shown.filter { next[it]?.removed == false }
+        val doubted = st.doubted.filterKeys { next[it]?.removed == false }
+        switchGroup(Group(id, key, now), leaving = OldKey(left.id, left.tag, left.authKey, now,
+            waiting = old.map { it.id }.filterTo(HashSet()) { it != deviceId && next[it]?.removed == false }, members = old.mapTo(HashSet()) { it.id }, gone = gone))
+        st.added.putAll(added)
+        st.shown.addAll(shown)
+        st.doubted.putAll(doubted)
         st.members.clear()
         st.members.putAll(next)
         ensureOwnRecord()
-        prunePrevious()
+        pruneOldKeys()
         pruneRules()
         markPersist()
         writeNow()
         if (distribute) {
-            val message = Msg.groupMerge(left.tag, group, members)
-            for (m in old) online[m.id]?.takeIf { it.supportsMerge }?.sendJson(message)
+            val message = Msg.newKey(left.tag, group, told(members), merge = true)
+            for (s in online.values) if (s.supportsMerge && isWhoItSays(s)) s.sendJson(message)
         }
         for (s in sessions.toList()) { s.retired = true; s.bye("rekey") }
         dialing.clear()
+        calling.clear()
         backoff.clear()
         emit(EngineEvent.MembersChanged(memberList()))
         publish()
     }
 
-    private fun applyRekey(obj: JsonObject, source: MemberSession?) {
-        if (obj.str("previous") != group.tag || obj.str("groupId") != group.id) return
-        if (source != null && online[source.peerId] !== source) return
-        val key = runCatching { B64u.decode(obj.str("key") ?: "") }.getOrNull()?.takeIf { it.size == 32 } ?: return
-        val members = parseMembers(obj)
-        if (members.none { it.id == deviceId && !it.removed }) return
-        val removed = members.filter { it.removed }.map { it.id }.toSet()
-        // Persist before announcing the key. Never retain the old group key for offline recovery.
-        st.groupKey = key
-        // Members without a session from now on missed the rotation (PROTOCOL §12.8).
+    // ---- a new key for the group (PROTOCOL §11, §16.2) ----
+
+    /**
+     * Another [key] for the group, whose members are the ones here now. The last one is kept for those that are away. [gone]: who was removed. The members that
+     * are connected get the key at once, apart from [source], which has it.
+     *
+     * Nobody gets it at once when it comes from a device that was away itself or goes to one ([late]): whoever was removed has had time to connect here as
+     * somebody else. The others come back and show who they are.
+     */
+    private fun changeKey(key: ByteArray, gone: Set<String>, source: MemberSession? = null, late: Boolean = false) {
+        val last = group
+        group = Group(last.id, key, last.createdAt)
         st.rekeyedAt = clock()
-        for ((id, s) in online) if (id !in removed && (s === source || s.supportsRekey)) st.lastSession[id] = st.rekeyedAt
-        markPersist(); writeNow()
-        for ((id, s) in online) if (id !in removed && s !== source && s.supportsRekey) s.sendJson(obj)
-        group = Group(group.id, key, group.createdAt)
-        mergeMembers(members, source)
-        prunePrevious()
-        for (s in sessions.toList()) { s.retired = true; s.bye("rekey") }
+        st.oldKeys = (st.oldKeys.filter { it.tag != last.tag && it.tag != group.tag } +
+            OldKey(last.id, last.tag, last.authKey, st.rekeyedAt, waiting = roster(deviceId).mapTo(HashSet()) { it.id }, gone = gone)).takeLast(OldKey.MOST)
+        pruneOldKeys()
+        markPersist()
+        // It is stored before anybody else hears of it.
+        writeNow()
+        val message = Msg.newKey(last.tag, group, told(), merge = false)
+        for ((id, s) in online) {
+            if (s !== source) {
+                if (late || !s.supportsRekey || !isWhoItSays(s)) continue
+                s.sendJson(message)
+            }
+            // The others have missed it (PROTOCOL §12.8).
+            st.lastSession[id] = st.rekeyedAt
+        }
+        markPersist()
+        for (s in sessions.toList()) {
+            s.retired = true
+            s.bye(if (st.members[s.peerId]?.removed == true) "removed" else "rekey")
+        }
         backoff.clear()
         publish()
     }
 
-    // ---- members that have not followed a merge yet (PROTOCOL §5.3) ----
+    // ---- who a member is (PROTOCOL §16.2) ----
 
-    /** Previous groups [id] may still be in, oldest first. */
-    private fun handoverGroups(id: String): List<Group> {
-        if (st.previous.isEmpty() || st.members[id]?.removed != false) return emptyList()
-        // It keeps coming back with the old key: it cannot take the new group, so stop trying for a while.
-        val (count, last) = handovers[id] ?: (0 to 0L)
-        if (count >= HANDOVER_LIMIT && System.currentTimeMillis() - last < HOUR) return emptyList()
-        return st.previous.filter { id in it.waiting }.map { it.group }
+    /** The keys by which a member can show who it is: the one that is known, unless that is in doubt, and the one from when it was paired with this device. */
+    private fun keysOf(id: String): List<String> = listOfNotNull(st.members[id]?.key.takeIf { id !in st.doubted }, keyWhenPaired(id))
+
+    /** The key of a member when it was paired with this device, or null when it had none or was paired with another one. */
+    private fun keyWhenPaired(id: String): String? = st.added[id]?.ifEmpty { null }
+
+    /** This very device was paired with [id]. Nothing is more certain than the key it had then. */
+    private fun notePaired(id: String, key: String?) {
+        st.added[id] = key.orEmpty()
+        st.doubted.remove(id)
+        if (key != null) st.shown.add(id)
     }
 
-    /** Advertised with this group's tag, or with a previous group's tag by a member that can still follow. */
-    private fun isReachable(d: DiscoveredService) = d.groupTag == group.tag || handoverGroups(d.id).any { it.tag == d.groupTag }
+    /**
+     * The member [r] of a record or a list, with the key that counts: the one that [known] has shown itself, or else the one that comes. Versions before 1.9 leave
+     * it out.
+     */
+    private fun withKey(r: MemberRecord, known: MemberRecord): MemberRecord {
+        if (known.key == null || r.key == known.key) return r
+        if (r.key == null || r.id in st.shown) return r.copy(key = known.key)
+        st.doubted[r.id] = clock()
+        return r
+    }
 
-    /** The member did not accept the key it was dialed with: it may still use a group this device merged out of. */
-    private fun dialPrevious(pid: String, tried: Creds) {
-        val groups = handoverGroups(pid)
-        val next = if (tried.handover) groups.indexOfFirst { it.id == tried.group.id } + 1 else 0
-        val previous = groups.getOrNull(next)
-        if (previous != null) {
-            dialMember(pid, dialCandidates(pid), previous)
-        } else if (st.members[pid]?.let { clock() - it.addedAt in 0 until SETTLING_MS } == true) {
-            // It was added a moment ago and may still be storing the group it was given.
-            try {
-                exec.schedule({ runTask { dialMember(pid, dialCandidates(pid)) } }, 1, TimeUnit.SECONDS)
-            } catch (_: RejectedExecutionException) {
-            }
+    /**
+     * The peer says that [key] is the one of its identity, on a session with the current key of the group. Once it has shown that, no record brings another one. When
+     * it takes the place of another one, either the device was set up anew, or somebody who still is in the group speaks for it and wants to come back as this device
+     * after its own removal. Nobody can tell, so it is not given a key of the group by itself until it has been the same one for a while.
+     */
+    private fun noteShown(s: MemberSession, key: String?) {
+        val m = st.members[s.peerId]?.takeIf { key != null && s.hasShown(key) } ?: return
+        val now = clock()
+        when {
+            m.key != null && m.key != key -> st.doubted[m.id] = now
+            st.doubted[m.id]?.let { abs(now - it) > DOUBT_MS } == true -> st.doubted.remove(m.id)
+            m.id in st.shown -> return
+        }
+        st.shown.add(m.id)
+        st.members[m.id] = m.copy(key = key)
+        markPersist()
+    }
+
+    /** Whether the peer is the member it says it is, as far as this device can tell: it has shown it, or the key of its identity is not known here. */
+    private fun isWhoItSays(s: MemberSession): Boolean =
+        st.members[s.peerId]?.let { m -> !m.removed && (m.key == null || keysOf(m.id).any(s::hasShown)) } == true
+
+    /** The peer has another key and gives it to this device. Meanwhile it does not count as connected. */
+    private fun awaitKey(s: MemberSession) {
+        s.awaitsKey = true
+        later(KEY_TIMEOUT_MS) { if (s.awaitsKey) s.close() }
+    }
+
+    /**
+     * Another key for this group, or the one of a group this device moves to (PROTOCOL §5.3, §11, §16.2). It comes from a member of the group with that key, which
+     * has shown who it is there.
+     */
+    private fun handleNewKey(s: MemberSession, obj: JsonObject) {
+        val late = s.awaitsKey
+        if (!late && online[s.peerId] !== s || obj.str("previous") != s.tag) return
+        val key = B64u.decodeOrNull(obj.str("key"))?.takeIf { it.size == 32 } ?: return
+        val id = normalizeId(obj.str("groupId")) ?: return
+        val list = parseMembers(obj).associateBy { it.id }
+        val merge = id != group.id
+        // When both have left the group of the old key for the same one, it comes as a group_merge as well.
+        val fits = if (obj.str("t") == "group_merge") merge || s.old != null else !merge
+        if (!fits || list.size > MAX_MEMBERS || listOf(deviceId, s.peerId).any { list[it]?.removed != false }) return
+        if (list[s.peerId]?.key?.let(s::hasShown) == false) return
+        s.awaitsKey = false
+        if (s.old != null) {
+            takeOtherKey(s, s.old, Group(id, key, clock()), list, merge)
+            return
+        }
+        // Versions before 1.9 leave the keys of the members out.
+        if (late) forgetKeys(areListed = list[s.peerId]?.key != null)
+        if (merge) {
+            installMerge(id, key, list.values.toList(), distribute = false)
+        } else {
+            val before = roster(deviceId)
+            takeMembers(list)
+            changeKey(key, removedOf(before), source = s, late)
+            settleMembers(before)
         }
     }
 
-    private fun onHandoverMessage(s: MemberSession, from: Group, obj: JsonObject) {
+    private fun removedOf(members: List<MemberRecord>): Set<String> = members.map { it.id }.filterTo(HashSet()) { st.members[it]?.removed == true }
+
+    /**
+     * This device was away. Whoever was removed meanwhile can have told and shown it anything about the keys of the others, so only those in the list count that
+     * comes now, if it has any ([areListed]).
+     */
+    private fun forgetKeys(areListed: Boolean) {
+        st.shown.clear()
+        if (!areListed) return
+        st.doubted.clear()
+        st.members.replaceAll { id, m -> if (id == deviceId) m else m.copy(key = null) }
+    }
+
+    /**
+     * The members are the ones in the [list] that has come with a key. Somebody who was removed can have told this device anything before it heard of that: that
+     * there is one more, or that it was added again itself. So the list counts, whatever the times in the records say. Only the members that this very device was
+     * paired with stay, with the key they had then.
+     */
+    private fun takeMembers(list: Map<String, MemberRecord>) {
+        val next = LinkedHashMap<String, MemberRecord>()
+        for ((id, known) in st.members) if (id !in list) {
+            if (known.removed) next[id] = known else if (id in st.added) next[id] = known.copy(key = keyWhenPaired(id))
+        }
+        for ((id, r) in list) {
+            val known = st.members[id]
+            next[id] = when {
+                id == deviceId -> ownRecord
+                known == null -> r
+                r.removed -> r.copy(updatedAt = max(r.updatedAt, if (known.removed) known.updatedAt else timeOfChange(known.updatedAt)))
+                else -> withKey(r, known)
+            }
+        }
+        st.members.clear()
+        st.members.putAll(next)
+    }
+
+    /** What follows when the members are others than [before]. */
+    private fun settleMembers(before: List<MemberRecord>) {
+        val known = before.mapTo(HashSet()) { it.id }
+        // Whoever is new here has the current key (PROTOCOL §12.8).
+        for (m in roster(deviceId)) if (m.id !in known) st.lastSession[m.id] = clock()
+        for (id in known) if (!isMember(id)) forget(id)
+        markPersist()
+        pruneRules()
+        emit(EngineEvent.MembersChanged(memberList()))
+    }
+
+    /**
+     * Both sides have had a new key since the one of the session, and this one takes the [other] (PROTOCOL §16.2). With [merge] it is the one of another group. Each
+     * of them can have been told things by the devices that the other one had removed, so only those stay on whom both agree. Such a device can also know the key that
+     * has just come, whatever the list says about it, so the key is changed once more.
+     */
+    private fun takeOtherKey(s: MemberSession, old: OldKey, other: Group, list: Map<String, MemberRecord>, merge: Boolean) {
+        val gone = goneSince(old)
+        val before = roster(deviceId)
+        // When the others have only moved to another group, nobody was removed here who could have a part in that.
+        val isMove = merge && gone.isEmpty()
+        val members = if (isMove) list.values.toList() else agreed(list, s.peerId, gone, merge)
+        forgetKeys(areListed = true)
+        if (merge) {
+            installMerge(other.id, other.key, members, distribute = false, isAgreed = !isMove)
+        } else {
+            st.members.clear()
+            members.associateByTo(st.members) { it.id }
+            changeKey(other.key, removedOf(before), late = true)
+        }
+        // The peer has the key that has just come and none from before.
+        followed(s.peerId)
+        if (isMove) return
+        changeKey(Crypto.random(32), gone, late = true)
+        settleMembers(before)
+    }
+
+    /**
+     * The members that are active here and in the [list] of the [giver], with the key that both know or else the one from when they were paired with this device, and
+     * those that were paired with it. The others can be made up. Those of another group come back through the devices they were paired with.
+     */
+    private fun agreed(list: Map<String, MemberRecord>, giver: String, gone: Set<String>, merge: Boolean): List<MemberRecord> {
+        // Who is only removed there is so here as well.
+        val out = list.values.filterTo(ArrayList()) { it.removed && it.id !in st.members }
+        out.add(if (merge) list.getValue(deviceId) else ownRecord)
+        for (known in st.members.values) {
+            if (known.id == deviceId) continue
+            val r = list[known.id]
+            val isOut = known.id in gone || r?.removed == true
+            if (isOut || known.removed) {
+                // It stays out on every device, also where the last one heard that it was added again. A merge forgets who was removed in the old group before.
+                val latest = max(known.updatedAt, r?.updatedAt ?: 0)
+                if (isOut || !merge) out.add(known.copy(removed = true, updatedAt = if (known.removed && r?.removed != false) latest else timeOfChange(latest)))
+            } else if (r != null) {
+                val key = if (known.id == giver) r.key else if (r.key == known.key && known.id !in st.doubted) known.key else keyWhenPaired(known.id)
+                out.add((if (merge || r.updatedAt > known.updatedAt) r else known).copy(key = key))
+            } else if (!merge && known.id in st.added) {
+                // After a merge they come along (installMerge).
+                out.add(known.copy(key = keyWhenPaired(known.id)))
+            }
+        }
+        return out
+    }
+
+    // ---- members that were away when the key changed (PROTOCOL §5.3, §16.2) ----
+
+    /** Old keys that [id] may still have and gets the current one for, oldest first. */
+    private fun oldKeysOf(id: String): List<OldKey> {
+        val m = st.members[id]?.takeIf { !it.removed && st.oldKeys.isNotEmpty() } ?: return emptyList()
+        // It keeps coming back with the old key: it cannot take the new one, so stop trying for a while.
+        val (count, last) = handovers[id] ?: (0 to 0L)
+        if (count >= HANDOVER_LIMIT && System.currentTimeMillis() - last < HOUR) return emptyList()
+        val canShow = keysOf(m.id).isNotEmpty()
+        return st.oldKeys.filter { m.id in it.waiting && (canShow || !it.needsProof) }
+    }
+
+    /** Whether a member that is not connected gets the current key as soon as it is. When its own key is in doubt, nobody can say. */
+    private fun followsByItself(id: String): Boolean = oldKeysOf(id).any { id !in st.doubted || !it.needsProof }
+
+    /**
+     * Advertised with the current tag, or by a member that can still follow: with the tag of an old key, or with any when it can show who it is, because it can
+     * have changed the key itself.
+     */
+    private fun isReachable(d: DiscoveredService): Boolean =
+        d.groupTag == group.tag || oldKeysOf(d.id).any { it.tag == d.groupTag || keysOf(d.id).isNotEmpty() }
+
+    /** The member did not accept the key it was dialed with, so it may still have an old one. [tried]: the old one that was used. */
+    private fun dialNext(pid: String, tried: OldKey?) {
+        val keys = oldKeysOf(pid)
+        val next = keys.getOrNull(keys.indexOfFirst { it.tag == tried?.tag } + 1)
+        if (next != null) {
+            dialMember(pid, dialCandidates(pid), next)
+        } else if (st.members[pid]?.let { clock() - it.addedAt in 0 until SETTLING_MS } == true) {
+            // It was added a moment ago and may still be storing the group it was given.
+            later(1_000) { dialMember(pid, dialCandidates(pid)) }
+        }
+    }
+
+    /** A session with an old key only passes on the current one. */
+    private fun onOldKeyMessage(s: MemberSession, old: OldKey, obj: JsonObject) {
         when (obj.str("t")) {
             "ping" -> s.sendJson(Msg.PONG)
             "bye" -> s.close()
             "welcome" -> if (!s.welcomed) {
                 s.welcomed = true
-                rememberEndpoints(s, obj)
-                val features = obj.arr("features")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-                handOver(s, from, supported = "merge1" in features)
+                s.take(obj.str("proof"))
+                handOver(s, old, obj)
             }
+            "rekey", "group_merge" -> if (s.awaitsKey) handleNewKey(s, obj)
         }
     }
 
-    /** Gives a member that still uses a previous group the current one. It reconnects with the new key. */
-    private fun handOver(s: MemberSession, from: Group, supported: Boolean) {
+    /** Gives a member that has shown who it is the current key. It connects again with that. */
+    private fun handOver(s: MemberSession, old: OldKey, welcome: JsonObject) {
         val pid = s.peerId
-        if (handoverGroups(pid).none { it.id == from.id }) { s.bye("shutdown"); return }
+        val known = oldKeysOf(pid).firstOrNull { it.tag == old.tag }
+        val theirs = welcome.str("gt")
+        val isShown = keysOf(pid).any(s::hasShown)
+        // Without the right proof nothing it says counts: the real member is still away.
+        if (known == null || !isShown && (known.needsProof || theirs != null)) {
+            s.bye("shutdown")
+            return
+        }
+        rememberEndpoints(s, welcome)
+        if (theirs == group.tag) {
+            // Somebody else has given it the key, and what was seen of it on the network is from before that. With that tag the two would only ever meet like this.
+            discovered.computeIfPresent(pid) { _, seen -> seen.copy(groupTag = group.tag) }
+            backoff.remove(pid)
+            s.bye("rekey")
+            return
+        }
+        val moved = known.groupId != group.id
+        // It has another key by now, too. When only one of the two is in another group, both belong there. Otherwise the key with the greater tag stays.
+        if (theirs != null && (if ((welcome.bool("moved") == true) == moved) GroupRules.isGreater(theirs, group.tag) else !moved)) {
+            awaitKey(s)
+            return
+        }
         handovers[pid] = ((handovers[pid]?.first ?: 0) + 1) to System.currentTimeMillis()
         // Versions before 1.5 cannot change groups. They follow after an update.
-        if (!supported) { s.bye("shutdown"); return }
-        s.sendJson(Msg.groupMerge(from.tag, group, memberList()))
+        if ((if (moved) "merge1" else "rekey1") in welcome.arr("features")?.strings().orEmpty()) s.sendJson(Msg.newKey(old.tag, group, membersFor(old), merge = moved))
         s.bye("rekey")
         backoff[pid] = Backoff(clock() + 1_000, config.dialIntervalMs)
     }
 
-    /** [id] is connected in the current group: nothing left to hand over. */
-    private fun followed(id: String) {
-        handovers.remove(id)
-        if (st.previous.none { id in it.waiting }) return
-        st.previous = st.previous.map { it.copy(waiting = it.waiting - id) }
-        markPersist()
-        prunePrevious()
+    /** Who was removed since [old] was the current key and has not come back with a newer one. */
+    private fun goneSince(old: OldKey): Set<String> = st.oldKeys.dropWhile { it.tag != old.tag }.flatMapTo(HashSet()) { it.gone }
+
+    /**
+     * The members as a device hears of them that still has [old]. Whoever was removed since is out, also when a record says that it was added again, or when the
+     * group this device has moved to does not know it.
+     */
+    private fun membersFor(old: OldKey): List<MemberRecord> {
+        val gone = goneSince(old)
+        val now = clock()
+        return told().map { if (it.id in gone && !it.removed) it.copy(removed = true, updatedAt = timeOfChange(it.updatedAt)) else it } +
+            (gone - st.members.keys).map { MemberRecord(it, name = "", platform = "", addedAt = now, updatedAt = now, removed = true) }
     }
 
-    /** Drops previous groups nobody waits in, expired ones, and at once those a removed device still knows the key of. */
-    private fun prunePrevious() {
-        if (st.previous.isEmpty()) return
+    /** [id] is connected with the current key: nothing left to hand over. */
+    private fun followed(id: String) {
+        handovers.remove(id)
+        if (st.oldKeys.none { id in it.waiting || id in it.gone }) return
+        st.oldKeys = st.oldKeys.map { it.copy(waiting = it.waiting - id, gone = it.gone - id) }
+        markPersist()
+        pruneOldKeys()
+    }
+
+    /** Forgets old keys nobody waits for and expired ones. Whoever is removed does not wait any more, whatever a record says later. */
+    private fun pruneOldKeys() {
+        if (st.oldKeys.isEmpty()) return
         val now = clock()
-        val kept = st.previous
-            .map { g -> g.copy(waiting = g.waiting.filter { st.members[it]?.removed == false }.toSet()) }
-            .filter { g -> g.waiting.isNotEmpty() && now - g.mergedAt <= PreviousGroup.LIFETIME_MS && g.members.none { st.members[it]?.removed == true } }
-        if (kept == st.previous) return
-        st.previous = kept
+        val kept = st.oldKeys
+            .map { k -> k.copy(waiting = k.waiting.filterTo(HashSet(), ::isMember), gone = k.gone + k.members.filter { st.members[it]?.removed == true }) }
+            .filter { it.waiting.isNotEmpty() && now - it.since <= it.lifetime }
+        if (kept == st.oldKeys) return
+        st.oldKeys = kept
         markPersist()
     }
 
@@ -2232,17 +2746,21 @@ class NearclipEngine(
     fun setPolicy(id: String, policy: SyncPolicy) = call {
         val old = filePolicy(id)
         st.policies[id] = policy
+        compared.clear()
         markPersist()
         writeNow()
         online[id]?.takeIf(::filePeer)?.let { fileTransfers.policyChanged(it, group.id, old, policy, ::mayOffer) }
         reconsiderFiles()
     }
-    private fun canSend(c: Clip, s: MemberSession) = !c.isExpired(clock()) &&
+    private fun canSend(c: Clip, s: MemberSession) = !c.isExpired(clock()) && (s.route != PeerRoute.NEARBY || Nearby.fits(c)) &&
         (c.recipients == null || (s.supportsPolicies && c.isAddressedTo(s.peerId))) &&
         (st.members[s.peerId]?.historyToken?.let { c.historyFor?.contains(it) == true } ?: true) &&
         (st.policies[s.peerId] ?: studio.ivlis.nearclip.core.model.SyncPolicy()).permits(c, true) && ruleAllows(s.peerId, c)
     private fun canReceive(c: Clip) = !c.isExpired(clock()) && c.isAddressedTo(deviceId) &&
         (st.policies[c.src] ?: studio.ivlis.nearclip.core.model.SyncPolicy()).permits(c, false)
+
+    /** Over Bluetooth only what was copied in the last hour goes, also when it is passed on from another device (PROTOCOL §16.10). */
+    private fun isRecentFor(s: MemberSession, c: Clip) = s.route != PeerRoute.NEARBY || c.orderingTs >= clock() - Nearby.AGE_MS
 
     private fun inHistoryScope(c: Clip, s: MemberSession, live: Boolean): Boolean {
         val token = ownRecord.historyToken ?: return true
@@ -2253,7 +2771,7 @@ class NearclipEngine(
     private fun historyTokens(): List<String> = st.members.values.filter { !it.removed }.mapNotNull { it.historyToken }
 
     /** [live] false: a snippet, sent as history and not a clipboard action (PROTOCOL §12.4). */
-    private fun produce(original: Clip, live: Boolean = true): SendResult {
+    private fun produce(original: Clip, live: Boolean = true, formats: Formats = Formats.NONE): SendResult {
         val peers = st.members.values.filter { !it.removed && it.id != deviceId }
         val permitted = peers.filter { (st.policies[it.id] ?: studio.ivlis.nearclip.core.model.SyncPolicy()).permits(original, true) }
         val byHand = original.receipt && (original.recipients?.size ?: permitted.size) == 1
@@ -2265,7 +2783,8 @@ class NearclipEngine(
             (original.receipt && allowed.size == 1) || allowed.size != peers.size -> scoped.copy(recipients = allowed)
             else -> scoped
         }
-        val c = addressed.copy(receipt = addressed.receipt && !addressed.localOnly && addressed.recipients?.size == 1)
+        val whole = addressed.copy(receipt = addressed.receipt && !addressed.localOnly && addressed.recipients?.size == 1)
+        val c = inFiles(if (live) inItsFolder(whole) else whole, formats)
         if (!c.isCode && live) {
             st.newestLocalTs = clock()
             lastCopy = c.id to st.newestLocalTs
@@ -2275,45 +2794,65 @@ class NearclipEngine(
         var sent = 0
         if (!c.localOnly) {
             for (s in online.values) {
-                if (sendClip(s, c, live)) sent++
+                if (sendClip(s, c, live, formats)) sent++
             }
         }
         emit(EngineEvent.ClipAdded(c, live = live, apply = false, local = true, sentTo = sent))
-        prune()
-        return SendResult(index[c.id] ?: c, sent, tooLarge = c.localOnly)
+        drop(history.surplus())
+        return SendResult(history[c.id] ?: c, sent, tooLarge = c.localOnly)
     }
 
-    private fun sendClip(s: MemberSession, c: Clip, live: Boolean): Boolean {
-        if (s.closed || !c.shareable || !canSend(c, s)) return false
-        fun age() = clock().let { now -> now - c.orderingTs.coerceIn(now - 30 * DAY, now) }
-        val pin = s.supportsPins
-        val folder = s.supportsFolders
-        val keywords = s.supportsKeywords
+    private fun sendClip(s: MemberSession, c: Clip, live: Boolean, formats: Formats? = null): Boolean {
+        if (s.closed || !c.shareable || !canSend(c, s) || !isRecentFor(s, c)) return false
         if (c.isImage) {
-            if (!store.hasFile(Persistence.blobFileName(c))) return false
-            val message = { Msg.clip(c, live, age(), pin, folder, keywords) }
+            val name = Persistence.blobFileName(c)
+            if (!store.hasFile(name)) return false
             // As history the clip comes with its picture and not with all the others that were asked for: versions before 1.7 lose what
             // is announced beyond 16.
-            s.sendImage(c.id, c.size ?: 0, { blobFile(c) }, atOnce = live, message)
+            s.sendImage(c.id, { store.readFile(name).also { check(it.size.toLong() == c.size) } }, atOnce = live) { checkNotNull(clipMessage(s, c, live, Formats.NONE)) }
         } else {
-            var msg = Msg.clip(c, live, age(), pin, folder, keywords)
-            // Formats are dropped rather than the clip when the message would not fit a frame (PROTOCOL §3, §12.5).
-            val rough = (c.text?.length ?: 0) + (c.html?.length ?: 0) + (c.rtf?.length ?: 0)
-            if (rough > 2 * 1024 * 1024 && (c.html != null || c.rtf != null) && Wire.encode(msg).size + 64 > Framing.MAX_FRAME) {
-                msg = Msg.clip(c, live, age(), pin, folder, keywords, c.copy(html = null, rtf = null).wireJson())
-            }
-            s.sendJson(msg)
+            s.sendJson(clipMessage(s, c, live, formats ?: formats(c)) ?: return false)
             sendTitles(s, listOf(c))
             sendLinkPictures(s, listOf(c))
         }
         return true
     }
 
+    /** Null when its text is gone, because the clip was deleted meanwhile. Any thread. */
+    private fun clipMessage(s: MemberSession, c: Clip, live: Boolean, formats: Formats): JsonObject? {
+        if (c.isText && c.text == null) return null
+        val now = clock()
+        fun message(with: Formats) = Msg.clip(c, live, now - c.orderingTs.coerceIn(now - s.maxAge, now), s.supportsPins, s.supportsFolders, s.supportsKeywords, with)
+        val whole = message(if (s.route == PeerRoute.NEARBY) Nearby.formats(c, formats) else formats)
+        // Formats are dropped rather than the clip when the message would not fit a frame (PROTOCOL §3, §12.5).
+        val rough = (c.body?.bytes ?: 0) + (formats.html?.length ?: 0) + (formats.rtf?.length ?: 0)
+        return if (rough > 2 * 1024 * 1024 && !formats.isEmpty && Wire.encode(whole).size + 64 > Framing.MAX_FRAME) message(Formats.NONE) else whole
+    }
+
+    /**
+     * Sends a clip that was asked for. A text is read and written when it is its turn, because there can be thousands (PROTOCOL §16.3), and is left out when it
+     * is gone by then.
+     */
+    private fun sendHistory(s: MemberSession, c: Clip) {
+        if (c.isImage || isJustCopied(c)) {
+            sendClip(s, c, live = isJustCopied(c))
+            return
+        }
+        if (!canSend(c, s) || !isRecentFor(s, c)) return
+        s.sendLater {
+            val stored = history[c.id]?.takeIf { !it.isExpired(clock()) }
+            val message = stored?.let { clipMessage(s, it, live = false, formats(it)) }
+            if (message == null) emptyList() else listOfNotNull(message, stored.title?.takeIf { s.supportsTitles }?.let { Msg.title(listOf(stored)) })
+        }
+        sendLinkPictures(s, listOf(c))
+    }
+
     private fun handleClip(s: MemberSession, obj: JsonObject): BlobAssembly? {
         val live = obj.bool("live") ?: false
         val now = clock()
         val parsed = Clip.fromWire(obj.obj("clip"), group.id, now) ?: return null
-        val order = obj.long("ageMs")?.let { now - it.coerceIn(0L, 30 * DAY) } ?: parsed.ts.coerceIn(0L, now)
+        s.missing.remove(parsed.id)
+        val order = obj.long("ageMs")?.let { now - it.coerceIn(0L, s.maxAge) } ?: parsed.ts.coerceIn(0L, now)
         // The sender's pin state travels with the clip (PROTOCOL §12.4).
         val pin = obj.obj("pin")?.let { p -> p.bool("pinned")?.let { pinned -> p.time("ts")?.let { ts -> pinned to ts } } }
         // So does its folder (§14.3).
@@ -2326,13 +2865,13 @@ class NearclipEngine(
             pinned = pin?.first ?: false, pinTs = pin?.second ?: 0, folder = folder?.name.orEmpty(), folderTs = folder?.ts ?: 0,
             keywords = keywords?.words.orEmpty(), keywordsTs = keywords?.ts ?: 0,
         )
-        if (st.tombstones.containsKey(c.id) || c.isExpired(now) || !c.isAddressedTo(deviceId) || !inHistoryScope(c, s, live)) return null
+        if (tombstones.contains(c.id) || c.isExpired(now) || !c.isAddressedTo(deviceId) || !inHistoryScope(c, s, live)) return null
         refusal(c)?.let { reason ->
-            if (!index.containsKey(c.id)) refuse(s, c, reason)
+            if (!history.contains(c.id)) refuse(s, c, reason)
             if (c.isImage) s.requested.add(c.id)
             return null
         }
-        index[c.id]?.let { known ->
+        history[c.id]?.let { known ->
             sendClipReceipt(s, known)
             if (pin != null) applyPin(known.id, pin.first, pin.second)?.let { sendPins(listOf(it), exclude = s) }
             if (folder != null) passOnFolders(listOfNotNull(applyFolder(known.id, folder)), from = s)
@@ -2347,14 +2886,15 @@ class NearclipEngine(
             return null
         }
         if (c.isText) {
-            acceptClip(c, live, s)
+            acceptClip(c, Formats.fromWire(obj.obj("clip")!!), live, s)
             return null
         }
         if (live) startTransfer(c, s)
+        s.arriving.add(c.id)
         return BlobAssembly(c, live, store::newTempFile)
     }
 
-    private fun acceptClip(c: Clip, live: Boolean, from: MemberSession) {
+    private fun acceptClip(c: Clip, formats: Formats, live: Boolean, from: MemberSession) {
         if (!canReceive(c)) return
         transfers.remove(c.id)
         val src = st.members[c.src]
@@ -2363,13 +2903,15 @@ class NearclipEngine(
             sourceName = src?.name ?: c.sourceName, sourcePlatform = src?.platform ?: c.sourcePlatform, localOnly = false,
         )
         val told = stored
-        stored = withPendingChanges(stored)
+        stored = inFiles(withPendingChanges(stored), formats)
         addToHistory(stored)
         if (stored.receipt && stored.src == from.peerId && from.supportsClipReceipts) {
             writeNow()
             sendClipReceipt(from, stored)
         }
-        for (o in online.values) if (o !== from) sendClip(o, stored, live)
+        // Clips of the earlier history are not forwarded: the other devices compare theirs again at the end (PROTOCOL §16.3).
+        val isEarlier = !live && from.catchUp?.expected?.remove(c.id) == true
+        if (!isEarlier) for (o in online.values) if (o !== from) sendClip(o, stored, live, formats)
         // A remembered change is newer than what the sender knew: tell it too.
         if ((stored.pinned != told.pinned || stored.pinTs != told.pinTs) && from.supportsPins && canSend(stored, from)) from.sendJson(Msg.pin(listOf(stored)))
         if (stored.folder != told.folder || stored.folderTs != told.folderTs) sendFolders(from, listOf(stored))
@@ -2381,8 +2923,8 @@ class NearclipEngine(
             st.newestLocalTs = c.orderingTs
             markPersist()
         }
-        emit(EngineEvent.ClipAdded(stored, live, apply, local = false, sentTo = 0))
-        prune()
+        if (isEarlier) noteEarlier(from, stored) else emit(EngineEvent.ClipAdded(stored, live, apply, local = false, sentTo = 0))
+        drop(history.surplus())
     }
 
     fun noteClipboardWritten() = post {
@@ -2394,7 +2936,7 @@ class NearclipEngine(
     internal fun clipboardOrder(): Long = call { st.newestLocalTs }
 
     fun retryClip(id: String): Boolean = call {
-        val c = index[id] ?: return@call false
+        val c = history[id] ?: return@call false
         val peer = c.recipients?.singleOrNull() ?: return@call false
         val session = online[peer] ?: return@call false
         val sent = !paused && c.groupId == group.id && c.src == deviceId && c.receipt && !c.delivered &&
@@ -2428,7 +2970,7 @@ class NearclipEngine(
         val refused = obj.str("refused")
         if (!(s.supportsClipReceipts || refused != null && s.supportsRefusals) || online[s.peerId] !== s) return
         val id = normalizeId(obj.str("id")) ?: return
-        val sent = index[id] ?: return
+        val sent = history[id] ?: return
         if (!sent.receipt || sent.delivered || sent.groupId != group.id || sent.src != deviceId ||
             sent.recipients?.singleOrNull() != s.peerId) return
         // A refusal is kept until a retry; a positive receipt replaces it.
@@ -2452,7 +2994,7 @@ class NearclipEngine(
         val policy = st.policies[s.peerId] ?: studio.ivlis.nearclip.core.model.SyncPolicy()
         if (!policy.receive || !policy.images || obj.str("kind") != ClipKind.IMAGE || !syncImages) return
         if (!ruleAllows(deviceId, RuleKind.IMAGE, clock(), GroupRules.SLACK_MINUTES)) return
-        if (transfers.containsKey(id) || index.containsKey(id) || st.tombstones.containsKey(id)) return
+        if (transfers.containsKey(id) || history.contains(id) || tombstones.contains(id)) return
         transfers[id] = Transfer(s.peerId, 0, 0, hashSetOf(s.sid), clock())
         emitTransfer(id, IncomingTransfer.State.PREPARING)
     }
@@ -2500,45 +3042,47 @@ class NearclipEngine(
 
     private fun sendInventory(s: MemberSession) {
         val now = clock()
-        val eligible = history.asSequence().filter { it.groupId == group.id && it.shareable && canSend(it, s) }
-        val regular = eligible.filter { it.orderingTs >= now - 7 * DAY }.take(200).toList()
+        // Over Bluetooth only the last ones (PROTOCOL §16.10).
+        val isNearby = s.route == PeerRoute.NEARBY
+        val eligible = history.list.asSequence().filter { it.groupId == group.id && it.shareable && canSend(it, s) }
+        val regular = eligible.filter { it.orderingTs >= now - if (isNearby) Nearby.AGE_MS else 7 * DAY }.take(if (isNearby) Nearby.CLIPS else 200).toList()
         // pin1: every pinned clip and every recent pin change beyond the regular entries (PROTOCOL §12.4).
-        val pinned = if (!s.supportsPins) emptyList() else {
+        val pinned = if (!s.supportsPins || isNearby) emptyList() else {
             val taken = regular.mapTo(HashSet()) { it.id }
             eligible.filter { it.id !in taken && (it.pinned || it.pinTs > 0 && it.pinTs >= now - 30 * DAY) }
                 .sortedByDescending { it.pinTs }.take(500).toList()
         }
-        val clips = (regular + pinned).map { c ->
-            buildJsonObject {
-                put("id", c.id)
-                put("ts", c.orderingTs)
-                // So that the receiver can go by its retention for images before it asks (PROTOCOL §14.1).
-                if (c.isImage) put("k", ClipKind.IMAGE)
-                if (s.supportsClear) put("ageMs", (now - c.orderingTs).coerceAtLeast(0))
-                if (s.supportsPins && c.pinTs > 0) {
-                    put("pinned", c.pinned)
-                    put("pinTs", c.pinTs)
-                }
-                if (s.supportsFolders && c.folderTs > 0) {
-                    put("folder", c.folder)
-                    put("folderTs", c.folderTs)
-                }
-                if (s.supportsImageText && c.imageText != null) put("txt", c.imageText.isNotEmpty())
-                if (s.supportsTitles && c.title != null) put("ttl", true)
-                if (s.supportsKeywords && c.keywordsTs > 0) {
-                    put("words", JsonArray(c.keywords.map(::JsonPrimitive)))
-                    put("wordsTs", c.keywordsTs)
-                }
-                if (s.supportsLinkPictures && c.hasLinkPicture) put("pic", true)
-            }
-        }
         // Tombstones of a clear stay out for clear1 peers: the marker clears there and keeps their pins (PROTOCOL §12.2).
-        val dels = st.tombstones.filter { it.value >= now - 30 * DAY && !(s.supportsClear && it.key in st.clearTombstones) }
-            .map { Tombstone(it.key, it.value) }
-        val clear = clearMarker()?.takeIf { s.supportsClear }?.let { m ->
+        val dels = tombstones.since(now - if (isNearby) Nearby.AGE_MS else 30 * DAY, cleared = !s.supportsClear)
+        // Others would take an older marker for one of 30 days ago (PROTOCOL §16.3).
+        val clear = clearMarker()?.takeIf { s.supportsClear && now - it.at <= s.maxAge }?.let { m ->
             buildJsonObject { put("id", m.id); put("ageMs", (now - m.at).coerceAtLeast(0)) }
         }
-        s.sendJson(Msg.inv(clips, dels, clear))
+        s.sendJson(Msg.inv((regular + pinned).map { entry(it, s, now) }, dels, clear, if (s.supportsDays) HistoryDigest.all(daysFor(s)) else null))
+    }
+
+    /** What an inventory says about a clip. */
+    private fun entry(c: Clip, s: MemberSession, now: Long): JsonObject = buildJsonObject {
+        put("id", c.id)
+        put("ts", c.orderingTs)
+        // So that the receiver can go by its retention for images before it asks (PROTOCOL §14.1).
+        if (c.isImage) put("k", ClipKind.IMAGE)
+        if (s.supportsClear) put("ageMs", (now - c.orderingTs).coerceAtLeast(0))
+        if (s.supportsPins && c.pinTs > 0) {
+            put("pinned", c.pinned)
+            put("pinTs", c.pinTs)
+        }
+        if (s.supportsFolders && c.folderTs > 0) {
+            put("folder", c.folder)
+            put("folderTs", c.folderTs)
+        }
+        if (s.supportsImageText && c.imageText != null) put("txt", c.imageText.isNotEmpty())
+        if (s.supportsTitles && c.title != null) put("ttl", true)
+        if (s.supportsKeywords && c.keywordsTs > 0) {
+            put("words", JsonArray(c.keywords.map(::JsonPrimitive)))
+            put("wordsTs", c.keywordsTs)
+        }
+        if (s.supportsLinkPictures && c.hasLinkPicture) put("pic", true)
     }
 
     private class InvEntry(
@@ -2552,85 +3096,265 @@ class NearclipEngine(
         obj.obj("clear")?.let { handleClear(s, it) }
         val marker = clearMarker()
         // A pinned clip the marker covers stays: its deletion may come from a clear where it was not pinned (PROTOCOL §12.2).
-        // Live del messages still delete pinned clips (§12.4).
-        applyDeletes(parseIdTs(obj, "dels").filter { d -> marker == null || index[d.id]?.let { it.pinned && it.orderingTs <= marker.at } != true }, s)
+        // Live del messages still delete pinned clips (§12.4), and so does taking back (§16.8).
+        applyDeletes(parseIdTs(obj, "dels").filter { d -> marker == null || d.back || history[d.id]?.let { it.pinned && it.orderingTs <= marker.at } != true }, s)
+        compare(s, obj, isWhole = false) { request(s, it) }
+        obj.str("all")?.let { all -> if (s.supportsDays && online[s.peerId] === s) lookFurther(s, all) }
+    }
+
+    /**
+     * Takes over what the entries of a message say about the clips that are here, sends what the peer lacks about them, and calls [want] with the ids of those that
+     * this device lacks. [isWhole]: they are all clips of a day, and not just the last ones (PROTOCOL §16.3).
+     */
+    private fun compare(s: MemberSession, obj: JsonObject, isWhole: Boolean, want: (List<String>) -> Unit) {
+        val marker = clearMarker()
         val now = clock()
-        val entries = obj.arr("clips")?.objects().orEmpty().mapNotNull { o ->
+        val entries = obj.arr("clips")?.objects().orEmpty().take(CatchUp.DAY_ENTRIES).mapNotNull { o ->
             val id = normalizeId(o.str("id")) ?: return@mapNotNull null
             InvEntry(id, o.long("ts") ?: return@mapNotNull null, o.long("ageMs"), o.bool("pinned"), o.time("pinTs"),
                 folderChange(o.str("folder"), o.time("folderTs")), o.str("k") == ClipKind.IMAGE, o.bool("txt"), o.bool("ttl") == true,
                 keywordsChange(o.arr("words"), o.time("wordsTs")), o.bool("pic") == true)
         }.distinctBy { it.id } // each entry can be answered with a title or a text that is much longer
         // Pin state of the clips stored here (PROTOCOL §12.4).
-        val pins = entries.mapNotNull { e -> if (e.pinned != null && e.pinTs != null && index.containsKey(e.id)) applyPin(e.id, e.pinned, e.pinTs) else null }
+        val pins = entries.mapNotNull { e -> if (e.pinned != null && e.pinTs != null && history.contains(e.id)) applyPin(e.id, e.pinned, e.pinTs) else null }
         if (pins.isNotEmpty()) sendPins(pins, exclude = s)
         // And their folders (§14.3).
-        passOnFolders(entries.mapNotNull { e -> if (e.folder != null && index.containsKey(e.id)) applyFolder(e.id, e.folder) else null }, from = s)
+        passOnFolders(entries.mapNotNull { e -> if (e.folder != null && history.contains(e.id)) applyFolder(e.id, e.folder) else null }, from = s)
         // And their keywords (§15.2).
-        passOnKeywords(entries.mapNotNull { e -> if (e.keywords != null && index.containsKey(e.id)) applyKeywords(e.id, e.keywords) else null }, from = s)
+        passOnKeywords(entries.mapNotNull { e -> if (e.keywords != null && history.contains(e.id)) applyKeywords(e.id, e.keywords) else null }, from = s)
         // Images the peer has not read and this device has (PROTOCOL §13.4).
-        sendImageTexts(s, entries.filter { it.hasText != true }.mapNotNull { e -> index[e.id]?.takeIf { e.hasText == null || it.imageText != "" } })
+        sendImageTexts(s, entries.filter { it.hasText != true }.mapNotNull { e -> history[e.id]?.takeIf { e.hasText == null || it.imageText != "" } })
         // Links whose title the peer does not have (PROTOCOL §14.4).
-        sendTitles(s, entries.filter { !it.hasTitle }.mapNotNull { index[it.id] })
+        sendTitles(s, entries.filter { !it.hasTitle }.mapNotNull { history[it.id] })
         if (ownRecord.historyToken != null && !s.supportsFreshHistory) return
-        if (s.supportsClipReceipts) entries.forEach { entry -> index[entry.id]?.let { sendClipReceipt(s, it) } }
-        val want = entries.filter { e ->
-            if (index.containsKey(e.id) || st.tombstones.containsKey(e.id) || e.id in s.requested) return@filter false
+        if (s.supportsClipReceipts) entries.forEach { entry -> history[entry.id]?.let { sendClipReceipt(s, it) } }
+        if (isWhole) {
+            // The peer was away for longer than a deletion is listed. What a clear has deleted here is only still there because it is pinned (PROTOCOL §12.2, §16.3).
+            val deleted = entries.filter { tombstones[it.id]?.cleared == false }
+            if (deleted.isNotEmpty()) s.sendJson(Msg.del(deleted.mapNotNull { tombstones.tombstone(it.id) }))
+        }
+        // A full history does not ask for what would be the first to go.
+        val oldest = if (isWhole) listOf(false, true).associateWith { history.oldestWhenFull(image = it) } else emptyMap()
+        want(entries.filter { e ->
+            // What was asked for, or is on its way, comes by itself.
+            if (history.contains(e.id) || tombstones.contains(e.id) || e.id in s.requested || e.id in s.arriving) return@filter false
             // Turned down before: because of this device's rule, or as too old, which does not count for a pinned clip.
             if (passedOver[e.id]?.let { byRule -> byRule || e.pinned != true } == true) return@filter false
             // Pinned clips are requested beyond retention and the clear marker (PROTOCOL §12.2, §12.4).
             if (e.pinned == true) return@filter true
-            val order = e.ageMs?.let { now - it.coerceIn(0L, 30 * DAY) } ?: minOf(e.ts, now)
+            val order = e.ageMs?.let { now - it.coerceIn(0L, s.maxAge) } ?: minOf(e.ts, now)
             // Versions before 1.7 do not say which clips are images: those that are kept for one of the kinds are asked for.
             val start = if (e.image || s.supportsRules) retentionStart(e.image, now) else minOf(retentionStart(true, now), retentionStart(false, now))
-            order >= start && (marker == null || order > marker.at)
-        }.map { it.id }.distinct()
-        s.requested.addAll(want)
-        for (ids in want.chunked(WANTED)) s.sendJson(Msg.want(ids))
+            order >= start && (marker == null || order > marker.at) && oldest[e.image].let { it == null || order > it }
+        }.map { it.id })
         // Links whose picture the peer does not have, after everything else (PROTOCOL §15.3).
-        sendLinkPictures(s, entries.filter { !it.hasPicture }.mapNotNull { index[it.id] })
+        sendLinkPictures(s, entries.filter { !it.hasPicture }.mapNotNull { history[it.id] })
+    }
+
+    /** Asks for clips. [mark]: what the peer answers after the last one (PROTOCOL §16.3). */
+    private fun request(s: MemberSession, ids: List<String>, mark: Int? = null) {
+        s.requested.addAll(ids)
+        s.missing.addAll(ids)
+        val parts = ids.chunked(WANTED)
+        parts.forEachIndexed { i, part -> s.sendJson(Msg.want(part, mark.takeIf { i == parts.lastIndex })) }
     }
 
     private fun handleWant(s: MemberSession, obj: JsonObject) {
         val ids = obj.arr("ids")?.mapNotNull { normalizeId((it as? JsonPrimitive)?.contentOrNull) }.orEmpty()
         // An inventory lists up to 200 clips and 500 pinned ones (PROTOCOL §12.4).
         for (id in ids.take(1000).distinct()) {
-            val c = index[id] ?: continue
-            if (c.groupId != group.id || !c.shareable) continue
-            if (c.isImage && (c.size ?: 0) > if (s.supportsFiles) FileTransfers.AUTO_LIMIT.toLong() else Clip.MAX_CATCHUP_IMAGE_BYTES) continue
-            sendClip(s, c, live = isJustCopied(c))
+            val c = history[id] ?: continue
+            if (c.groupId == group.id && c.shareable && isCatchUpSize(c, s)) sendHistory(s, c)
         }
+        (obj["mark"] as? JsonPrimitive)?.takeIf { s.supportsDays && it.content.length <= 40 }?.let { mark -> s.sendLater { listOf(Msg.wanted(mark)) } }
+    }
+
+    /** Larger images do not go out as history. */
+    private fun isCatchUpSize(c: Clip, s: MemberSession) =
+        !c.isImage || (c.size ?: 0) <= if (s.supportsFiles) FileTransfers.AUTO_LIMIT.toLong() else Clip.MAX_CATCHUP_IMAGE_BYTES
+
+    // ---- the whole history (PROTOCOL §16.3) ----
+
+    /** What the peer could get as history. */
+    private fun offeredTo(s: MemberSession): List<Clip> = history.list.filter { it.groupId == group.id && it.shareable && isCatchUpSize(it, s) && canSend(it, s) }
+
+    private fun daysFor(s: MemberSession): List<DayDigest> = HistoryDigest.days(offeredTo(s))
+
+    /** Gets the whole history of the others on a device that joined without it. False when none of them is connected that can send it: then nothing has changed. */
+    fun getWholeHistory(): Boolean = call {
+        val peers = online.values.filter { it.supportsDays }
+        if (peers.isEmpty()) return@call false
+        if (ownRecord.historyToken != null) {
+            val me = ownRecord.copy(historyToken = null, updatedAt = timeOfChange(ownRecord.updatedAt))
+            st.members[deviceId] = me
+            compared.clear()
+            markPersist()
+            for (o in online.values) o.sendJson(Msg.members(listOf(me)))
+            emit(EngineEvent.MembersChanged(memberList()))
+        }
+        peers.forEach { lookFurther(it, all = null) }
+        true
+    }
+
+    /** Looks for what is missing of the earlier history of a peer. [all]: one value for all it has for this device, null when that is not known. */
+    private fun lookFurther(s: MemberSession, all: String?) {
+        // The inventory can be from before this device asked for everything.
+        if (all == null || s.nextCatchUp.let { it == null || it.all != null }) s.nextCatchUp = CatchUp(all)
+        startNextCatchUp()
+    }
+
+    /** One peer after the other, because most of what the next one has is here by then. */
+    private fun startNextCatchUp() {
+        val now = System.nanoTime()
+        for (s in online.values) {
+            val running = s.catchUp ?: continue
+            val isMoving = now - running.movedAt < CatchUp.PATIENCE_NS || s.arriving.isNotEmpty() && System.currentTimeMillis() - s.lastReceived < config.keepAliveMs
+            if (isMoving) return
+            leaveCatchUp(s, running)
+        }
+        for (s in online.values) {
+            val next = s.nextCatchUp ?: continue
+            s.nextCatchUp = null
+            if (next.all != null && (next.all == compared[s.peerId]?.all || next.all == HistoryDigest.all(daysFor(s)))) continue
+            next.movedAt = now
+            s.catchUp = next
+            s.sendJson(Msg.wantDays())
+            return
+        }
+    }
+
+    private fun handleDaysMessage(s: MemberSession, type: String, obj: JsonObject) {
+        if (type == "want_days") {
+            handleWantDays(s, obj)
+            return
+        }
+        val c = s.catchUp ?: return
+        c.movedAt = System.nanoTime()
+        when (type) {
+            "days" -> if (c.days == null) {
+                val here = daysFor(s).associateBy { it.day }
+                val known = compared[s.peerId]?.days.orEmpty()
+                val now = clock()
+                // One day more, because the clock of another device gave a clip its day.
+                val first = HistoryDigest.dayOf(max(0, min(retentionStart(false, now), retentionStart(true, now)))) - 1
+                val days = obj.arr("items")?.objects().orEmpty().take(CatchUp.MAX_DAYS).mapNotNull { o ->
+                    DayDigest(o.long("d") ?: return@mapNotNull null, o.int("n") ?: return@mapNotNull null, o.str("x") ?: return@mapNotNull null)
+                }.filter { it.day >= first && it.count > 0 && it.value != here[it.day]?.value && it.value != known[it.day] }.distinctBy { it.day }
+                c.begin(days.sortedByDescending { it.day }, missing = days.sumOf { (it.count - (here[it.day]?.count ?: 0)).coerceIn(0, MOST_IN_A_DAY) })
+                askForDays(s, c)
+            }
+            "day" -> {
+                val day = obj.long("d")
+                if (day !in c.open) return
+                // As many as a history can have, whatever the peer lists.
+                if (c.wanted.size < 2 * (config.maxTexts + config.maxImages)) compare(s, obj, isWhole = true) { c.wanted.addAll(it) }
+                if (obj.bool("last") != true) return
+                c.open.remove(day)
+                if (c.open.isNotEmpty()) return
+                if (c.wanted.isEmpty()) {
+                    finishDays(s, c)
+                } else {
+                    c.expected.addAll(c.wanted)
+                    request(s, c.wanted, ++c.mark)
+                }
+            }
+            "wanted" -> if (c.open.isEmpty() && c.wanted.isNotEmpty() && obj.int("mark") == c.mark) finishDays(s, c)
+        }
+    }
+
+    private fun handleWantDays(s: MemberSession, obj: JsonObject) {
+        val list = obj.arr("list")
+        if (list == null) {
+            s.sendJson(Msg.days(daysFor(s).take(CatchUp.MAX_DAYS)))
+            return
+        }
+        val wanted = list.mapNotNull { (it as? JsonPrimitive)?.longOrNull }.take(100).toSortedSet(reverseOrder())
+        val clips = offeredTo(s).groupBy { HistoryDigest.dayOf(it.ts) }
+        val now = clock()
+        for (day in wanted) {
+            val parts = clips[day].orEmpty().chunked(CatchUp.DAY_ENTRIES).ifEmpty { listOf(emptyList()) }
+            parts.forEachIndexed { i, part -> s.sendJson(Msg.day(day, part.map { entry(it, s, now) }, last = i == parts.lastIndex)) }
+        }
+    }
+
+    private fun askForDays(s: MemberSession, c: CatchUp) {
+        val days = c.nextDays()
+        if (days.isNotEmpty()) {
+            s.sendJson(Msg.wantDays(days.map { it.day }))
+            return
+        }
+        compared.getOrPut(s.peerId) { ComparedHistory() }.all = c.all
+        leaveCatchUp(s, c, done = true)
+        // What came is not forwarded, so the others compare theirs again.
+        if (c.received > 0) for (o in online.values) if (o !== s && o.supportsDays) sendInventory(o)
+        startNextCatchUp()
+    }
+
+    /** Also when something did not come: the peer does not have it any more, and asking again changes nothing. */
+    private fun finishDays(s: MemberSession, c: CatchUp) {
+        val days = compared.getOrPut(s.peerId) { ComparedHistory() }.days
+        c.asked.forEach { days[it.day] = it.value }
+        askForDays(s, c)
+    }
+
+    /** A clip of the earlier history has come. The app hears of many at once, because it draws its list again each time. */
+    private fun noteEarlier(s: MemberSession, stored: Clip) {
+        val c = s.catchUp ?: return
+        c.arrived.add(stored)
+        c.received++
+        c.movedAt = System.nanoTime()
+        if (c.movedAt - c.reportedAt >= REPORT_EVERY_NS) report(s, c, done = false)
+    }
+
+    private fun report(s: MemberSession, c: CatchUp, done: Boolean) {
+        c.reportedAt = System.nanoTime()
+        val clips = c.arrived.filter { it.id in history }
+        c.arrived = ArrayList()
+        if (clips.isNotEmpty()) emit(EngineEvent.ClipsCaughtUp(clips))
+        // Whoever asked for it also hears that there was nothing.
+        if (c.received > 0 || done && c.all == null) emit(EngineEvent.HistoryReceived(s.peerId, if (done) HistoryProgress(c.received, c.received) else c.progress, done))
+    }
+
+    private fun leaveCatchUp(s: MemberSession, c: CatchUp, done: Boolean = false) {
+        s.catchUp = null
+        report(s, c, done)
+    }
+
+    /** The session has ended. When not everything has come that was asked for, nobody knows any more which days it was from. */
+    private fun endCatchUp(s: MemberSession) {
+        if (s.missing.isNotEmpty() || s.arriving.isNotEmpty()) compared.remove(s.peerId)
+        s.catchUp?.let { leaveCatchUp(s, it) }
+        startNextCatchUp()
     }
 
     private fun applyDeletes(items: List<Tombstone>, from: MemberSession?) {
         val now = clock()
         val fresh = ArrayList<Tombstone>()
-        val removed = HashSet<String>()
         val back = ArrayList<Clip>()
         for (it in items) {
-            if (st.tombstones.containsKey(it.id)) continue
+            // It can also be taken back after it was deleted, because a clipboard may still hold it (PROTOCOL §16.8).
+            val known = tombstones[it.id]
+            if (known != null && (known.back || !it.back)) continue
             // Deleted there before it was restored here, which is the newer wish: it goes on under a new id (PROTOCOL §14.7). A deletion
             // of the new id is newer whatever it says, because the clock of the other device may be behind.
-            index[it.id]?.takeIf { c -> from != null && c.restoredAt > it.ts && !c.renewed }?.let { c ->
+            history[it.id]?.takeIf { c -> from != null && c.restoredAt > it.ts && !c.renewed }?.let { c ->
                 val picture = if (c.isImage) picture(c) else null
                 if (picture != null || !c.isImage) back.add(renamed(c, picture).also(::addToHistory))
             }
-            val deletion = Tombstone(it.id, minOf(it.ts, now))
-            st.tombstones[it.id] = deletion.ts
-            st.pendingPins.remove(it.id)
-            st.pendingFolders.remove(it.id)
-            st.pendingKeywords.remove(it.id)
-            if (removeFromHistory(it.id)) removed.add(it.id)
+            val deletion = Tombstone(it.id, known?.ts ?: min(it.ts, now), it.back)
+            tombstones[it.id] = Deletion(deletion.ts, deletion.back)
+            if (listOf(st.pendingPins, st.pendingFolders, st.pendingKeywords).count { p -> p.remove(it.id) != null } > 0) markPersist()
             fresh.add(deletion)
         }
         if (fresh.isEmpty()) return
+        val removed = removeFromHistory(fresh.map { it.id }).toHashSet()
         expireTombstones(now)
-        markPersist()
         // One that is forgotten right away and took nothing away here does not go on. It would be new to every device again each time it
         // comes back, and travel in circles for ever.
-        val news = fresh.filter { it.id in removed || st.tombstones.containsKey(it.id) }
+        val news = fresh.filter { it.id in removed || tombstones.contains(it.id) }
         if (news.isNotEmpty()) for (o in online.values) if (o !== from) o.sendJson(Msg.del(news))
         emit(EngineEvent.ClipsDeleted(fresh.map { it.id }))
+        if (fresh.any { it.back }) emit(EngineEvent.TakenBack(fresh.filter { it.back }.map { it.id }))
         for (c in back) if (c.groupId == group.id) online.values.forEach { sendClip(it, c, live = false) }
     }
 
@@ -2644,7 +3368,7 @@ class NearclipEngine(
     /** A clear marker from another device, as a message or in its inventory. */
     private fun handleClear(s: MemberSession, obj: JsonObject) {
         val id = normalizeId(obj.str("id")) ?: return
-        val at = clock() - (obj.long("ageMs") ?: 0L).coerceIn(0L, 30 * DAY)
+        val at = clock() - (obj.long("ageMs") ?: 0L).coerceIn(0L, s.maxAge)
         val current = clearMarker()
         if (current != null && (current.id == id || at <= current.at)) return
         applyClear(id, at, s)
@@ -2657,22 +3381,17 @@ class NearclipEngine(
      */
     private fun applyClear(id: String, at: Long, from: MemberSession?) {
         val now = clock()
-        val fresh = ArrayList<Tombstone>()
-        for (c in history.toList()) {
-            if (c.groupId != group.id || c.pinned || c.keptSince > at) continue
-            st.tombstones[c.id] = now
-            st.clearTombstones.add(c.id)
-            removeFromHistory(c.id)
-            fresh.add(Tombstone(c.id, now))
-        }
+        val gone = removeFromHistory(history.list.filter { it.groupId == group.id && !it.pinned && it.keptSince <= at }.map { it.id })
+        for (cid in gone) tombstones[cid] = Deletion(now, cleared = true)
+        expireTombstones(now)
         st.clearMarker = ClearMarker(id, at, group.id)
         markPersist()
         for (o in online.values) {
             if (o === from) continue
             if (o.supportsClear) o.sendJson(Msg.clear(id, (now - at).coerceAtLeast(0)))
-            else if (fresh.isNotEmpty()) o.sendJson(Msg.del(fresh))
+            else if (gone.isNotEmpty()) o.sendJson(Msg.del(gone.map { Tombstone(it, now) }))
         }
-        if (fresh.isNotEmpty()) emit(EngineEvent.ClipsDeleted(fresh.map { it.id }))
+        if (gone.isNotEmpty()) emit(EngineEvent.ClipsDeleted(gone))
     }
 
     // ---- pins (PROTOCOL §12.4) ----
@@ -2705,9 +3424,9 @@ class NearclipEngine(
 
     /** Applies a pin item; returns the clip when the item won. Items for clips that are not here yet are remembered. */
     private fun applyPin(id: String, pinned: Boolean, ts: Long): Clip? {
-        val c = index[id]
+        val c = history[id]
         if (c == null) {
-            if (!st.tombstones.containsKey(id)) rememberPin(id, pinned, ts)
+            if (!tombstones.contains(id)) rememberPin(id, pinned, ts)
             return null
         }
         if (c.groupId != group.id || !c.pinnable || !pinWins(c, pinned, ts)) return null
@@ -2746,9 +3465,9 @@ class NearclipEngine(
 
     /** Applies a folder item; returns the clip when the item won. Items for clips that are not here yet are remembered. */
     private fun applyFolder(id: String, change: FolderChange): Clip? {
-        val c = index[id]
+        val c = history[id]
         if (c == null) {
-            if (!st.tombstones.containsKey(id)) rememberFolder(id, change)
+            if (!tombstones.contains(id)) rememberFolder(id, change)
             return null
         }
         if (c.groupId != group.id || !c.pinnable || !folderWins(c, change.name, change.ts)) return null
@@ -2793,9 +3512,9 @@ class NearclipEngine(
 
     /** Applies a change of keywords, which pins nothing; returns the clip when it won. Those for clips that are not here yet are remembered. */
     private fun applyKeywords(id: String, change: KeywordsChange): Clip? {
-        val c = index[id]
+        val c = history[id]
         if (c == null) {
-            if (!st.tombstones.containsKey(id)) rememberKeywords(id, change)
+            if (!tombstones.contains(id)) rememberKeywords(id, change)
             return null
         }
         if (c.groupId != group.id || !c.pinnable || !keywordsWin(c, change.words, change.ts)) return null
@@ -2860,6 +3579,9 @@ class NearclipEngine(
                 }, from = s)
             }
             "rules" -> if (s.supportsRules) keepRules(obj.arr("items")?.objects().orEmpty().take(MAX_RULES).mapNotNull { RuleItem.fromJson(it) }, from = s)
+            "autofolders" -> if (s.supportsAutoFolders) {
+                keepAutoFolders(obj.arr("items")?.objects().orEmpty().take(MAX_AUTO_FOLDERS).mapNotNull { AutoFolderItem.fromJson(it) }, from = s)
+            }
             "keywords" -> if (s.supportsKeywords) {
                 passOnKeywords(obj.arr("items")?.objects().orEmpty().take(KEYWORD_ITEMS).mapNotNull { o ->
                     val id = normalizeId(o.str("id")) ?: return@mapNotNull null
@@ -2898,7 +3620,7 @@ class NearclipEngine(
 
     /** An image of this group without a text. Everything else in an imgtext message is ignored (PROTOCOL §13.4). */
     private fun unreadImage(id: String?): Clip? =
-        normalizeId(id)?.let { index[it] }?.takeIf { readsImageText && it.isImage && it.groupId == group.id && it.imageText.isNullOrEmpty() }
+        normalizeId(id)?.let { history[it] }?.takeIf { readsImageText && it.isImage && it.groupId == group.id && it.imageText.isNullOrEmpty() }
 
     /** Stores new results and passes them on. The first text of an image stays: another device may read more languages than the one that found none. */
     private fun keepImageTexts(items: List<Pair<String, String>>, from: MemberSession?) {
@@ -2910,6 +3632,7 @@ class NearclipEngine(
             emit(EngineEvent.ImageTextStored(id, text))
         }
         for (s in online.values) if (s !== from) sendImageTexts(s, stored)
+        sortLater(stored)
     }
 
     /** Sends the results of those [clips] that have one and that the peer may receive. */
@@ -2923,7 +3646,7 @@ class NearclipEngine(
 
     /** A link of this group without a title. Everything else in a title message is ignored. */
     private fun untitledLink(id: String?): Clip? =
-        normalizeId(id)?.let { index[it] }?.takeIf { it.groupId == group.id && it.title == null && it.isLink }
+        normalizeId(id)?.let { history[it] }?.takeIf { it.groupId == group.id && it.title == null && it.isLink }
 
     /** Stores new titles and passes them on. */
     private fun keepTitles(items: List<Pair<String, String>>, from: MemberSession?) {
@@ -2935,6 +3658,7 @@ class NearclipEngine(
             emit(EngineEvent.TitleStored(id, title))
         }
         for (s in online.values) if (s !== from) sendTitles(s, stored)
+        sortLater(stored)
     }
 
     /** Sends the titles of those [clips] that have one and that the peer may receive. */
@@ -2948,7 +3672,7 @@ class NearclipEngine(
 
     /** A link of this group without a picture. Everything else that comes with one is ignored. */
     private fun unpicturedLink(id: String?): Clip? =
-        normalizeId(id)?.let { index[it] }?.takeIf { it.groupId == group.id && !it.hasLinkPicture && it.isLink }
+        normalizeId(id)?.let { history[it] }?.takeIf { it.groupId == group.id && !it.hasLinkPicture && it.isLink }
 
     /** Stores the picture of a link next to the images, and passes it on. */
     private fun keepLinkPicture(link: Clip, jpeg: ByteArray, from: MemberSession?) {
@@ -3006,7 +3730,7 @@ class NearclipEngine(
             changed[r.device] = r
         }
         if (changed.isEmpty()) return
-        if (deviceId in changed) passedOver.clear()
+        if (deviceId in changed) forgetWhatWasTurnedDown()
         markPersist()
         for (s in online.values) if (s !== from && s.supportsRules) s.sendJson(Msg.rules(changed.values.toList()))
         emit(EngineEvent.RulesChanged(st.rules.values.toList()))
@@ -3017,6 +3741,81 @@ class NearclipEngine(
         if (!st.rules.keys.retainAll(::isMember)) return
         markPersist()
         emit(EngineEvent.RulesChanged(st.rules.values.toList()))
+    }
+
+    // ---- folders that fill themselves (PROTOCOL §16.4) ----
+
+    /** In the order in which they were made. */
+    private fun currentAutoFolders(): List<AutoFolder> = st.autoFolders.values.map { it.rule }.filter { !it.isDeleted }.sortedWith(compareBy({ it.at }, { it.id }))
+
+    /** The rules this device keeps, with the time of the last change, also those that were deleted. */
+    fun autoFolders(): List<AutoFolderItem> = call { st.autoFolders.values.toList() }
+
+    /** Sets a rule on every device, or deletes the one with its id when it has no folder. What is in the folder stays there. */
+    fun setAutoFolder(rule: AutoFolder) = post {
+        // As it will be on the other devices, which refuse a rule that asks for nothing.
+        val clean = AutoFolder.clean(rule.toJson()) ?: return@post
+        val old = st.autoFolders[clean.id]
+        if (clean != old?.rule && (old != null || !clean.isDeleted)) keepAutoFolders(listOf(AutoFolderItem(timeOfChange(old?.ts ?: 0), clean)), from = null)
+    }
+
+    /** Keeps the rules that win over the ones here, and passes them on. */
+    private fun keepAutoFolders(items: List<AutoFolderItem>, from: MemberSession?) {
+        val changed = ArrayList<AutoFolderItem>()
+        for (item in items) {
+            val known = st.autoFolders[item.rule.id]
+            if (!item.wins(known)) continue
+            if (known == null && st.autoFolders.size >= MAX_AUTO_FOLDERS) {
+                // The oldest deletion makes room. When there is none, there are more rules than anybody has.
+                val oldest = st.autoFolders.values.filter { it.rule.isDeleted }.minByOrNull { it.ts } ?: continue
+                st.autoFolders.remove(oldest.rule.id)
+            }
+            st.autoFolders[item.rule.id] = item
+            changed.add(item)
+        }
+        if (changed.isEmpty()) return
+        markPersist()
+        for (s in online.values) if (s !== from && s.supportsAutoFolders) s.sendJson(Msg.autoFolders(changed))
+        emit(EngineEvent.AutoFoldersChanged(currentAutoFolders()))
+    }
+
+    /** What was just copied here, in the folder of the rule it follows. */
+    private fun inItsFolder(c: Clip): Clip {
+        val rule = if (c.pinnable) AutoFolder.choose(currentAutoFolders(), AutoFolder.itemOf(c)) else null
+        return if (rule == null) c else c.copy(pinned = true, pinTs = c.ts, folder = rule.folder, folderTs = c.ts)
+    }
+
+    /**
+     * The same for clips from here when the text in an image or the title of a link has become known, unless the pin or the folder was changed since they were
+     * copied.
+     */
+    private fun sortLater(clips: List<Clip>) {
+        val rules = currentAutoFolders()
+        if (rules.isEmpty()) return
+        for (c in clips) if (c.src == deviceId && c.pinnable && !c.snippet && !c.keptHere && c.pinTs == c.folderTs && (c.pinTs == 0L || c.pinTs == c.ts)) {
+            AutoFolder.choose(rules, AutoFolder.itemOf(c))?.let { sort(listOf(c.id), it.folder) }
+        }
+    }
+
+    /**
+     * Applies the rule [id] to what is there already, and returns how many clips follow it (PROTOCOL §16.4). Runs on the caller's thread, because it looks at the whole
+     * history. [kinds]: what a clip is, for an app that knows it already.
+     */
+    fun sortHistory(id: String, kinds: (Clip) -> Set<ItemKind> = TextKinds::of): Int {
+        val (list, rules) = call { history.list to currentAutoFolders() }
+        val rule = rules.firstOrNull { it.id == id.lowercase() } ?: return 0
+        val clips = following(list, rule, rules, kinds)
+        // In parts, so that the engine can do other things in between.
+        for (part in clips.chunked(FOLDER_ITEMS)) post { sort(part.map { it.id }, rule.folder) }
+        return clips.size
+    }
+
+    /** Puts clips into a folder and pins them, as a change of now. */
+    private fun sort(ids: List<String>, folder: String) {
+        val changed = ids.mapNotNull { history[it] }.filter { it.folder != folder }.map { it.copy(folder = folder, folderTs = timeOfChange(it.folderTs)) }
+        changed.forEach(::replaceFolder)
+        passOnFolders(changed, from = null)
+        pin(ids.mapNotNull { history[it] }, true)
     }
 
     // ---- connection check (PROTOCOL §13.6) ----
@@ -3032,8 +3831,8 @@ class NearclipEngine(
         check.completion(roster(deviceId).map { m ->
             val session = online[m.id]
             when {
-                session != null -> MemberCheck(m.id, MemberCheck.State.CONNECTED, if (session.remote) PeerRoute.REMOTE else PeerRoute.LAN)
-                handoverGroups(m.id).isNotEmpty() -> MemberCheck(m.id, MemberCheck.State.WAITING)
+                session != null -> MemberCheck(m.id, MemberCheck.State.CONNECTED, session.route)
+                followsByItself(m.id) -> MemberCheck(m.id, MemberCheck.State.WAITING)
                 m.id in repair || m.id in check.mismatched -> MemberCheck(m.id, MemberCheck.State.PAIRING)
                 discovered[m.id]?.groupTag == group.tag -> MemberCheck(m.id, MemberCheck.State.BLOCKED)
                 else -> MemberCheck(m.id, MemberCheck.State.MISSING)
@@ -3043,47 +3842,69 @@ class NearclipEngine(
 
     // ---- members ----
 
-    private fun parseMembers(obj: JsonObject): List<MemberRecord> =
-        obj.arr("members")?.objects()?.mapNotNull { MemberRecord.fromJson(it) }.orEmpty()
+    /** Checking a record takes a moment, so no more of them than one that is too much. */
+    private fun parseMembers(obj: JsonObject, name: String = "members"): List<MemberRecord> =
+        obj.arr(name)?.objects().orEmpty().take(MAX_MEMBERS + 1).mapNotNull { MemberRecord.fromJson(it) }
 
     private fun mergeMembers(incoming: List<MemberRecord>, from: MemberSession?) {
         val changed = ArrayList<MemberRecord>()
+        // What the one that sent them has wrong.
+        val corrected = ArrayList<MemberRecord>()
         var mustLeave = false
+        val now = clock()
         for (r in incoming) {
             // One without a time that counts, or of more members than any group has (PROTOCOL §0).
             if (r.updatedAt <= 0 || st.members.size >= MAX_MEMBERS && r.id !in st.members) continue
             if (r.id == deviceId) {
-                if (r.removed && r.updatedAt >= ownRecord.updatedAt) mustLeave = true
+                val own = ownRecord
+                if (r.removed && r.updatedAt >= own.updatedAt) mustLeave = true
+                // The others know another key of this device, one it had before or one that somebody made up. They only take the right one with a later time (§16.2).
+                else if (r.key != null && r.key != own.key && now - own.updatedAt > CORRECTION_MS) {
+                    corrected.add(own.copy(addedAt = timeOfChange(max(own.addedAt, r.addedAt)), updatedAt = timeOfChange(max(own.updatedAt, r.updatedAt))))
+                }
                 continue
             }
-            val merged = MemberRecord.merge(st.members[r.id], r) ?: continue
+            val known = st.members[r.id]
+            if (known?.removed == true && !r.removed && r.updatedAt > max(now + CLOCKS_APART_MS, known.updatedAt + 1)) {
+                // It was removed, and a record says that it was added again long after today. No clock is that wrong, so the removal has to win everywhere (§16.2).
+                corrected.add(known.copy(updatedAt = timeOfChange(r.updatedAt)))
+                continue
+            }
+            val merged = MemberRecord.merge(known, r)?.let { if (known == null) it else withKey(it, known) } ?: continue
+            if (merged == known) continue
             // A member that joins (or rejoins) now uses the current key (PROTOCOL §12.8).
-            if (st.members[r.id]?.removed != false && !merged.removed) st.lastSession[r.id] = clock()
+            if (known?.removed != false && !merged.removed) st.lastSession[r.id] = now
             st.members[r.id] = merged
             changed.add(merged)
         }
+        for (r in corrected) st.members[r.id] = r
+        if (corrected.isNotEmpty()) from?.sendJson(Msg.members(corrected))
+        changed.addAll(corrected)
         if (changed.isNotEmpty()) {
             markPersist()
-            prunePrevious()
+            pruneOldKeys()
             pruneRules()
             for (r in changed) if (r.removed) {
                 for (s in sessions.toList()) if (s.peerId == r.id) s.bye("removed")
-                st.endpoints.remove(r.id)
+                forget(r.id)
             }
-            for ((pid, o) in online) if (o !== from && st.members[pid]?.removed != true) o.sendJson(Msg.members(changed))
+            for ((pid, o) in online) if (o !== from && st.members[pid]?.removed != true) o.sendJson(Msg.members(told(changed)))
             emit(EngineEvent.MembersChanged(memberList()))
         }
         if (mustLeave) leave("removed", announce = false)
     }
 
     /**
-     * [leaving]: the group this device merges out of, kept so that its other members can follow (PROTOCOL §5.3). Without it,
-     * keys of earlier groups are dropped as well.
+     * [leaving]: the key of the group this device merges out of, kept so that its other members can follow (PROTOCOL §5.3). Without it,
+     * earlier keys are dropped as well.
      */
-    private fun switchGroup(g: Group, leaving: PreviousGroup? = null) {
-        st.previous = if (leaving == null) emptyList()
-            else (st.previous.filter { it.group.id != g.id && it.group.id != leaving.group.id } + leaving).takeLast(PreviousGroup.LIMIT)
+    private fun switchGroup(g: Group, leaving: OldKey? = null) {
+        st.oldKeys = if (leaving == null) emptyList() else (st.oldKeys.filter { it.tag != g.tag && it.tag != leaving.tag } + leaving).takeLast(OldKey.MOST)
         handovers.clear()
+        compared.clear()
+        st.added.clear()
+        st.shown.clear()
+        st.doubted.clear()
         group = g
         fileTransfers.discardInactive(g.id)
         st.groupId = g.id
@@ -3104,6 +3925,7 @@ class NearclipEngine(
         online.clear()
         batteries.keys.toList().forEach(::forgetBattery)
         dialing.clear()
+        calling.clear()
         backoff.clear()
     }
 
@@ -3150,15 +3972,13 @@ class NearclipEngine(
         }
     }
 
-    private fun parseRoster(obj: JsonObject): List<MemberRecord> = obj.arr("roster")?.objects()?.mapNotNull { MemberRecord.fromJson(it) }.orEmpty()
-
     private fun parseProposal(plain: ByteArray, pid: String): Proposal? {
         if (plain.isEmpty() || plain[0] != Plain.TYPE_JSON) return null
         val obj = try { Wire.parseObject(plain, 1) } catch (_: Exception) { return null }
         val t = obj.str("t")
         if (t != "pair_offer" && t != "pair_request") return null
         val device = MemberRecord.fromJson(obj.obj("device"))?.copy(id = pid) ?: return null
-        val roster = parseRoster(obj)
+        val roster = parseMembers(obj, "roster")
         val theirs = obj.str("group")?.lowercase()
         return call {
             // A request that lists other devices of another group is an offer: joining here would cut them off (§5.3).
@@ -3291,7 +4111,7 @@ class NearclipEngine(
             }
             when (accepted) {
                 true -> if (offer) {
-                    val incoming = if (merging) local.map { it.copy(historyToken = newId()) } else emptyList()
+                    val incoming = if (merging) told(local).map { it.copy(historyToken = newId()) } else emptyList()
                     val op = JoinOp("offer", name, incoming.firstOrNull { it.id == deviceId }?.historyToken ?: newId())
                     val refused = call(refusal)
                     val record = if (refused != null) null else call {
@@ -3319,7 +4139,11 @@ class NearclipEngine(
                                 incoming.all { r -> r.id in shared || acceptedGroup.members.any { it.id == r.id && it.historyToken == r.historyToken } }) {
                                 val old = group.id
                                 installMerge(acceptedGroup.groupId, acceptedGroup.key, acceptedGroup.members, true)
-                                if (group.id != old) emit(EngineEvent.Paired(group.id, pid, req.name, req.platform, joined = false))
+                                if (group.id != old) {
+                                    notePaired(pid, acceptedGroup.device.key)
+                                    markPersist()
+                                    emit(EngineEvent.Paired(group.id, pid, req.name, req.platform, joined = false))
+                                }
                             } else {
                                 log("merge does not match what was approved")
                             }
@@ -3357,22 +4181,27 @@ class NearclipEngine(
         }
         val now = clock()
         val existing = st.members[pid]
-        val r = rec.copy(id = pid, addedAt = now, updatedAt = timeOfChange(existing?.updatedAt ?: 0), removed = false)
+        // Later than any pairing before, so that everybody takes the key it has now (PROTOCOL §16.2).
+        val r = rec.copy(id = pid, addedAt = timeOfChange(existing?.addedAt ?: 0), updatedAt = timeOfChange(existing?.updatedAt ?: 0), removed = false)
         val added = listOf(r) + incoming.filter { it.id != pid }.map { m ->
             val known = st.members[m.id]
             // Listed in both groups: the device may be in this one, so the token it uses here stays (PROTOCOL §5.3).
-            if (known?.removed == false) (if (m.updatedAt > known.updatedAt) m else known).copy(historyToken = known.historyToken, addedAt = known.addedAt)
-            else m.copy(addedAt = now, updatedAt = maxOf(m.updatedAt, timeOfChange(known?.updatedAt ?: 0)))
+            if (known?.removed == false) (if (m.updatedAt > known.updatedAt) m else known).copy(historyToken = known.historyToken, addedAt = known.addedAt, key = known.key ?: m.key)
+            else m.copy(addedAt = timeOfChange(known?.addedAt ?: 0), updatedAt = maxOf(m.updatedAt, timeOfChange(known?.updatedAt ?: 0)))
         }
         for (m in added) {
             st.members[m.id] = m
             st.lastSession[m.id] = now
+            if (m.id !in st.doubted) st.added[m.id] = m.key.orEmpty()
         }
+        notePaired(pid, r.key)
+        // Whoever was removed before is a member again.
+        st.oldKeys = st.oldKeys.map { k -> k.copy(gone = k.gone - added.map { it.id }.toSet()) }
         markPersist()
         for ((opid, o) in online) if (opid != pid) o.sendJson(Msg.members(added))
         emit(EngineEvent.MembersChanged(memberList()))
         emit(EngineEvent.Paired(group.id, pid, r.name, r.platform, joined = initiated))
-        return Msg.pairAccept(group.id, group.key, ownRecord, memberList())
+        return Msg.pairAccept(group.id, group.key, ownRecord, told())
     }
 
     // =====================================================================================
@@ -3492,7 +4321,7 @@ class NearclipEngine(
                 op.sas = sas
                 emit(EngineEvent.PairSas(sas, peerName, platform))
             }
-            Triple(start, group.id, roster(pid))
+            Triple(start, group.id, told(roster(pid)))
         }
         val offer = start == PairingStart.OFFER
         val request = if (start == PairingStart.JOIN) Msg.pairRequest(me)
@@ -3508,7 +4337,7 @@ class NearclipEngine(
             return parsePairResult(reply).also { if (it.device.id != pid) throw PairError("wrong_device") }
         }
         val peer = MemberRecord.fromJson(reply.obj("device"))?.copy(id = pid)?.takeIf { it.historyToken != null } ?: throw PairError("protocol")
-        val other = parseRoster(reply)
+        val other = parseMembers(reply, "roster")
         val merging = other.isNotEmpty()
         val approval = CompletableFuture<Boolean>()
         call {
@@ -3561,9 +4390,10 @@ class NearclipEngine(
             val cur = st.members[r.id]
             if (cur == null || r.updatedAt > cur.updatedAt || (r.updatedAt == cur.updatedAt && r.removed)) st.members[r.id] = r
         }
+        notePaired(inviter, accept.device.key)
         val mine = st.members[deviceId]
         st.members[deviceId] = (mine ?: freshOwnRecord(now)).copy(
-            name = st.deviceName, platform = config.platform, model = config.model, app = config.appVersion,
+            name = st.deviceName, platform = config.platform, model = config.model, app = config.appVersion, key = st.identity.key,
             removed = false, updatedAt = timeOfChange(mine?.updatedAt ?: 0), historyToken = op.historyToken,
         )
         pruneRules()
@@ -3608,7 +4438,34 @@ class NearclipEngine(
          */
         internal const val MAX_TOMBSTONES = 20_000
         internal const val MAX_MEMBERS = 1000
+        /** How long deletions and the clear marker are remembered (PROTOCOL §16.3). */
+        private const val DELETIONS_KEPT = 365 * DAY
+        /** How long a device that has another key may take to give it to this one (PROTOCOL §16.2). */
+        private const val KEY_TIMEOUT_MS = 15_000L
+        /** So far apart the clocks of two devices can be at most: one that is ahead by more is not believed that somebody was added again. */
+        private const val CLOCKS_APART_MS = 2 * DAY
+        /** This device says at most so often that the others know a wrong key of it. */
+        private const val CORRECTION_MS = 60_000L
+        /** So long a member with another key than before is not given a key of the group by itself (PROTOCOL §16.2). */
+        private const val DOUBT_MS = 30 * DAY
+        /** Folders that fill themselves, deleted ones included (PROTOCOL §16.4). */
+        private const val MAX_AUTO_FOLDERS = 200
+        /** The most that one day of another device counts for the progress. */
+        private const val MOST_IN_A_DAY = 100_000
+        private const val PUBLISH_EVERY_MS = 200L
+        private const val REPORT_EVERY_NS = 250_000_000L
         private const val BATTERY_STEP = 5
         private const val BATTERY_INTERVAL_MS = 60_000L
+
+        /**
+         * The clips that [rule], one of the [rules], would put into its folder: those that follow it and were never in a folder (PROTOCOL §16.4). It goes through all
+         * of them, so not on the thread of the interface.
+         */
+        fun following(clips: List<Clip>, rule: AutoFolder, rules: Collection<AutoFolder>, kinds: (Clip) -> Set<ItemKind> = TextKinds::of): List<Clip> = clips.filter { c ->
+            if (!c.pinnable || c.snippet || c.folderTs > 0) return@filter false
+            val item = AutoFolder.itemOf(c, kinds(c))
+            // Most fit no rule at all.
+            rule.fits(item) && AutoFolder.choose(rules, item)?.id == rule.id
+        }
     }
 }

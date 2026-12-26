@@ -35,8 +35,8 @@ node tools/shot.mjs <url> <out.png> [width] [height] [fullPage] [light|dark] [wa
 - Download buttons link to `releases/latest/download/<file>`, so the release assets keep these names:
   `Nearclip-macOS.zip`, `Nearclip-Windows-x64.zip`, `Nearclip-Windows-arm64.zip`, `Nearclip-Android.apk`, `Nearclip-iOS.ipa`.
 - `public/assets/media/` is made by `tools/media.sh` from the promo film (`promo/`): the 16:9 and 9:16 cuts with their
-  posters, stills of the demos and of the four apps (rendered by `promo/render.mjs` at 2×), the social card and the icons
-  from `design/out`. `tools/make-qr.mjs` writes the QR code (it opens this site), `tools/make-icons.mjs` the icon set.
+  posters, three moments of the film, the four apps (real screenshots, put together by `promo/stores.sh`), the social card and the
+  icons from `design/out`. `tools/make-qr.mjs` writes the QR code (it opens this site), `tools/make-icons.mjs` the icon set.
 - Icons are [Lucide](https://lucide.dev) (ISC). Type is [Pretendard](https://github.com/orioncactus/pretendard) (OFL 1.1),
   served from `public/assets/fonts/pretendard` as its dynamic subset (only the pieces a page uses are downloaded).
 

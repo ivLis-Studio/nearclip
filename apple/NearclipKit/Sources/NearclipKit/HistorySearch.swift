@@ -11,31 +11,50 @@ public struct HistorySearch: Sendable {
         case beginning
         /// Every word is somewhere in the item.
         case content
+        /// Some words only fit by what they mean (§16.7): the kind of the item or its day.
+        case meaning
     }
 
     private let words: [Word]
     /// The words of the search without the # that keywords show in front.
     private let tags: [Word]
     private let whole: Word
+    /// The words with what they mean; empty when none means anything. A day is the time from its beginning to its end.
+    private let terms: [(words: [Word], kind: TextKind?, time: Range<Int64>?)]
 
-    public init(_ query: String) {
+    public init(_ query: String, now: Int64 = nowMs(), calendar: Calendar = .current) {
         let parts = query.unicodeScalars.split(whereSeparator: GroupRules.isSpace).map(String.init)
         words = parts.map(Word.init)
         tags = words.map(\.tag)
         whole = Word(parts.joined(separator: " ")).tag
+        let today = CivilDay(Date(timeIntervalSince1970: Double(now) / 1000), in: calendar)
+        let terms = SearchTerm.terms(parts, today: today, first: (calendar.firstWeekday + 5) % 7 + 1)
+        self.terms = terms.allSatisfy { $0.meaning == nil } ? [] : terms.map { term in
+            let words = term.words.map(Word.init)
+            switch term.meaning {
+            case .kind(let kind): return (words, kind, nil)
+            case .days(let days): return (words, nil, days.lowerBound.start(in: calendar)..<days.upperBound.advanced(by: 1).start(in: calendar))
+            case nil: return (words, nil, nil)
+            }
+        }
     }
 
     public var isEmpty: Bool { words.isEmpty }
 
-    /// How well an item with these keywords and fields fits; nil when it does not.
-    public func rank(keywords: [String], fields: [String]) -> Rank? {
+    /// How well an item with these keywords and fields fits; nil when it does not. kinds: what it is, only asked for when the search is about
+    /// that. at: its ordering time.
+    public func rank(keywords: [String], fields: [String], kinds: @autoclosure () -> [TextKind] = [], at: Int64 = 0) -> Rank? {
         guard !isEmpty else { return nil }
         let names = keywords.map(Word.folded)
         if names.contains(whole.scalars) { return .keyword }
         if keywords.contains(where: { whole.begins($0) }) { return .beginning }
-        return zip(words, tags).allSatisfy { word, tag in
-            keywords.contains { tag.found(in: $0) != nil } || fields.contains { word.found(in: $0) != nil }
-        } ? .content : nil
+        func isIn(_ word: Word) -> Bool {
+            let tag = word.tag
+            return keywords.contains { tag.found(in: $0) != nil } || fields.contains { word.found(in: $0) != nil }
+        }
+        if words.allSatisfy(isIn) { return .content }
+        guard !terms.isEmpty else { return nil }
+        return terms.allSatisfy { $0.time?.contains(at) == true || $0.kind.map(kinds().contains) == true || $0.words.allSatisfy(isIn) } ? .meaning : nil
     }
 
     /// Whether a keyword is one of those that were looked for.
@@ -46,6 +65,13 @@ public struct HistorySearch: Sendable {
 
     /// What one word stands for in a text; nil when it is not in there.
     public static func find(_ word: String, in text: String) -> String? { Word(word).found(in: text).map { String($0.text[$0.range]) } }
+
+    /// A text as it is compared: composed, without capitals and with the usual letters and digits for full-width ones.
+    static func fold(_ text: String) -> String {
+        var out = String.UnicodeScalarView()
+        for c in Word.folded(text) { Unicode.Scalar(c).map { out.append($0) } }
+        return String(out)
+    }
 
     // MARK: Keywords (§15.2)
 

@@ -37,6 +37,9 @@ tasks.test {
     systemProperty("nearclip.linkTitles", rootProject.file("../spec/link-titles.json").absolutePath)
     systemProperty("nearclip.search", rootProject.file("../spec/search.json").absolutePath)
     systemProperty("nearclip.backupVectors", rootProject.file("../spec/backup-vectors.json").absolutePath)
+    systemProperty("nearclip.kinds", rootProject.file("../spec/kinds.json").absolutePath)
+    systemProperty("nearclip.meaning", rootProject.file("../spec/meaning.json").absolutePath)
+    systemProperty("nearclip.devices", rootProject.file("../spec/devices.json").absolutePath)
     testLogging {
         events("passed", "failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

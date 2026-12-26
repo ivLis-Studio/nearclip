@@ -68,6 +68,7 @@ import studio.ivlis.nearclip.core.tailnet.PeerRoute
 import studio.ivlis.nearclip.runtime.DeviceInfo
 import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.components.DeviceAvatar
+import studio.ivlis.nearclip.ui.components.Form
 import studio.ivlis.nearclip.ui.components.SectionHeader
 import studio.ivlis.nearclip.ui.components.SettingsGroup
 import studio.ivlis.nearclip.ui.components.SettingsRow
@@ -161,6 +162,7 @@ fun DevicesScreen(
                     )
                 }
             }
+            item("nearby") { NearbySection(rt, isMissing = !snapshot.paused && others.any { it.id !in snapshot.online }, Modifier.padding(top = 12.dp)) }
             item("add") {
                 Button(
                     onClick = onAddDevice,
@@ -246,7 +248,7 @@ private fun ThisDeviceCard(name: String, onRename: () -> Unit, rule: String?, on
         Column {
             Row(Modifier.padding(start = 20.dp, top = 20.dp, bottom = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 DeviceAvatar(
-                    platform = "android",
+                    platform = Form.own(LocalContext.current),
                     size = 56.dp,
                     container = MaterialTheme.colorScheme.primary,
                     content = MaterialTheme.colorScheme.onPrimary,
@@ -304,6 +306,7 @@ private fun DeviceRow(
         !online -> Format.lastSeen(context, lastSeen, now)
         route == PeerRoute.REMOTE -> stringResource(R.string.connected_remote)
         route == PeerRoute.LAN -> stringResource(R.string.connected_same_network)
+        route == PeerRoute.NEARBY -> stringResource(R.string.connected_nearby)
         else -> stringResource(R.string.connected)
     }
     val model = m.model?.takeIf { it.isNotBlank() } ?: Format.platformName(context, m.platform)
@@ -334,7 +337,7 @@ private fun DeviceRow(
             }
         },
         leading = {
-            DeviceAvatar(m.platform, online = online, container = MaterialTheme.colorScheme.secondaryContainer)
+            DeviceAvatar(Form.of(m), online = online, container = MaterialTheme.colorScheme.secondaryContainer)
         },
         subtitle = {
             Column {

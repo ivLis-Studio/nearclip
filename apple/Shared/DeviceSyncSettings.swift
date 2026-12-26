@@ -11,6 +11,9 @@ struct DeviceSyncSettings: View {
     var body: some View {
         NavigationStack {
             Form {
+                if model.route(member.id) == .nearby {
+                    Section { Label("Files and larger images follow once both share a network.", systemImage: "wave.3.right").foregroundStyle(.secondary) }
+                }
                 Section {
                     Toggle("Send to this device", isOn: $policy.send).accessibilityIdentifier("policy.send")
                     Toggle("Receive from this device", isOn: $policy.receive).accessibilityIdentifier("policy.receive")

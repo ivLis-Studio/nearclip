@@ -24,14 +24,14 @@ class LinkTitleReader(
 ) {
     /** A clip was made on this phone. */
     fun onCopied(clip: Clip) {
-        val link = clip.text ?: return
         if (!isOn() || !clip.isLink || clip.snippet || clip.isCode || clip.isSensitive || clip.localOnly) return
+        val link = clip.text ?: return
         val address = LinkTitles.addressToRead(link) ?: return
         scope.launch(Dispatchers.Default) { preview(clip.id, link, address) }
     }
 
     private suspend fun preview(id: String, link: String, address: String) {
-        val copies = engine.state.value.history.filter { it.text == link && it.id != id }
+        val copies = engine.state.value.history.filter { it.body?.start == link && it.id != id }
         copies.firstNotNullOfOrNull { it.title }?.let { engine.setTitle(id, it) }
         // Somebody has looked for its picture, here or on another device, so the page is not opened again.
         val read = copies.firstOrNull { it.linkPicture != null }
@@ -50,7 +50,7 @@ class LinkTitleReader(
         val first = pages.read(address)
         if (first is PageReader.Answer.Page) return first
         delay(retryMs)
-        if (!isOn() || engine.state.value.history.none { it.id == id }) return null
+        if (!isOn() || engine.clip(id) == null) return null
         return pages.read(address) as? PageReader.Answer.Page
     }
 }

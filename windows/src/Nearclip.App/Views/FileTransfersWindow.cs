@@ -1,4 +1,3 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Nearclip.App.Controls;
@@ -31,7 +30,7 @@ internal sealed class FileTransfersWindow : Window
         root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         root.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         var header = new StackPanel { Spacing = 8 };
-        header.Children.Add(new TextBlock { Text = Title, FontSize = 24, FontWeight = FontWeights.SemiBold });
+        header.Children.Add(new TextBlock { Text = Title, FontSize = 24, FontWeight = Loc.Strong });
         _device.Header = Loc.S("Files_Device");
         _device.DisplayMemberPath = nameof(MemberRecord.Name);
         _device.SelectionChanged += (_, _) => UpdateActions();
@@ -106,7 +105,7 @@ internal sealed class FileTransfersWindow : Window
     {
         var items = files.ToList();
         if (items.Count == 0) return;
-        _list.Children.Add(new TextBlock { Text = Loc.S(library ? "Files_Library" : "Files_Title"), FontWeight = FontWeights.SemiBold });
+        _list.Children.Add(new TextBlock { Text = Loc.S(library ? "Files_Library" : "Files_Title"), FontWeight = Loc.Strong });
         var batches = new HashSet<string>();
         foreach (var item in items)
         {
@@ -117,7 +116,7 @@ internal sealed class FileTransfersWindow : Window
                 continue;
             }
             var column = new StackPanel { Spacing = 6 };
-            column.Children.Add(new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            column.Children.Add(new TextBlock { Text = item.Name, FontWeight = Loc.Strong, TextTrimming = TextTrimming.CharacterEllipsis });
             var peer = _model.Members.FirstOrDefault(m => m.Id == item.Peer)?.Name ?? Loc.S("Files_Unknown");
             column.Children.Add(new TextBlock { Text = $"{peer} · {Format.Bytes(item.Size)}", TextTrimming = TextTrimming.CharacterEllipsis });
             if (item.Status == "active" && item.Size > 0)
@@ -182,7 +181,7 @@ internal sealed class FileTransfersWindow : Window
         column.Children.Add(new TextBlock
         {
             Text = Loc.F("Batch_Row", Math.Max(first.BatchCount, files.Count), peer, Format.Bytes(first.BatchTotal)),
-            FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
+            FontWeight = Loc.Strong, TextWrapping = TextWrapping.Wrap,
         });
         column.Children.Add(new TextBlock
         {
@@ -310,7 +309,8 @@ internal sealed class FileTransfersWindow : Window
         {
             XamlRoot = ((FrameworkElement)Content).XamlRoot,
             RequestedTheme = ((FrameworkElement)Content).ActualTheme,
-            Title = Loc.S("Files_DeleteTitle"),
+            Language = Loc.FontLanguage,
+            Title = Emphasis.Title(Loc.S("Files_DeleteTitle")),
             Content = Loc.S("Files_DeleteBody"),
             PrimaryButtonText = Loc.S("Files_Delete"),
             CloseButtonText = Loc.S("Cancel"),

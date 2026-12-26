@@ -48,7 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             node = try NearclipNode(config: .init(stateDirectory: dir, deviceName: MacSystem.computerName, platform: "mac",
                                                   model: MacSystem.model, appVersion: MacSystem.appVersion, port: port,
-                                                  bonjour: true, secretStore: MacSystem.secretStore(dir), tailnet: tailnet, liveRetry: 60_000))
+                                                  bonjour: true, secretStore: MacSystem.secretStore(dir), tailnet: tailnet, liveRetry: 60_000,
+                                                  retention: (settings.retentionText, settings.retentionImages)))
         } catch {
             let alert = NSAlert()
             alert.messageText = String(localized: "Nearclip couldn't start")
@@ -83,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toast.isQuiet = { [weak self] in self?.queue.isOpen == true }
         panel = HistoryPanelController(model: model, windows: windows, queue: queue, shortcuts: shortcuts, settings: macSettings)
         windows.openHistory = { [weak self] in self?.panel.show(anchor: nil) }
+        queueCard.areaAboveBar = { [weak self] screen in self?.panel.areaAboveBar.flatMap { screen.frame.intersects($0) ? $0 : nil } }
         status = StatusItemController(model: model, panel: panel, windows: windows, queue: queue, shortcuts: shortcuts)
         model.onReceive = { [weak self] sc in self?.toast.show(sc) }
         model.onShownTransfer = { [weak self] t in self?.toast.transfer(t) }

@@ -27,9 +27,14 @@ internal sealed class PasteInOrder : ICopyList
     bool _putting;
     IntPtr _front;
     int _looks;
+    /// <summary>How many items were done when <see cref="FirstPieces"/> were added.</summary>
+    int _doneBefore;
 
     /// <summary>The open list; null: pasting works as always.</summary>
     public PasteQueue? Queue { get; private set; }
+
+    /// <summary>So many pieces of a text are in the list, because it had more than there is room for. Until the next paste (DESIGN.md §11.8).</summary>
+    public int? FirstPieces { get; private set; }
 
     /// <summary>The list has a use for what is copied. Once everything is pasted only the card is still there for a moment, and the last item
     /// until the app is through with it.</summary>
@@ -66,29 +71,44 @@ internal sealed class PasteInOrder : ICopyList
     /// <summary>Opens a list with these items of the history, or adds them to the open one.</summary>
     public void Start(IEnumerable<ClipItem> items)
     {
-        if (Queue is null)
-        {
-            Queue = new PasteQueue(Now);
-            _earlier = _model.HandOverClipboard();
-            _held = null;
-            _clipboard.List = this;
-            _look.Start();
-        }
+        var queue = Open();
         foreach (var item in items)
-            if (FromHistory(item.Clip) is { } clip && !Queue.Add(clip, Now))
+            if (FromHistory(item.Clip) is { } clip && !queue.Add(clip, Now))
             {
                 // More than fit. Nothing else is on the clipboard, so the list goes on with those that did.
-                Queue.Continue(Now);
+                queue.Continue(Now);
                 break;
             }
         Update();
+    }
+
+    /// <summary>The same with the lines or cells of a text, one paste each (DESIGN.md §11.8).</summary>
+    public void StartSplit(ClipItem item)
+    {
+        var (sc, pieces) = (item.Clip, _model.Pieces(item));
+        if (sc.IsExpired(Clock.NowMs()) || pieces.Count == 0) return;
+        var queue = Open();
+        var added = queue.AddPieces(pieces.Select(text => new QueuedClip(new Clip(Ids.New(), Clock.NowMs(), "", "text", Text: text, Sensitive: sc.Clip.Sensitive), ContentKey.Text(text),
+            expiresAt: sc.Clip.IsSensitive ? sc.ExpiresAt : null)), Now);
+        (FirstPieces, _doneBefore) = (added > 0 && added < pieces.Count ? added : null, queue.DoneCount);
+        Update();
+    }
+
+    PasteQueue Open()
+    {
+        if (Queue is not null) return Queue;
+        _earlier = _model.HandOverClipboard();
+        _held = null;
+        _clipboard.List = this;
+        _look.Start();
+        return Queue = new PasteQueue(Now);
     }
 
     /// <summary>An item of the history with a copy of its content.</summary>
     QueuedClip? FromHistory(StoredClip sc)
     {
         if (sc.IsExpired(Clock.NowMs())) return null;
-        var clip = _model.Filled(sc.Clip);
+        var clip = _model.Filled(_model.Node.WithFormats(sc).Clip);
         var picture = clip.IsImage ? Task.Run(() => _model.Node.ReadBlob(sc.Id) ?? throw new IOException("the picture is gone")) : null;
         return new QueuedClip(clip, ContentKey.Of(clip) ?? clip.Id, picture, clip.IsSensitive ? sc.ExpiresAt : null);
     }
@@ -110,12 +130,14 @@ internal sealed class PasteInOrder : ICopyList
         _clipboard.List = null;
         _clipboard.Prepare(null);
         Queue = null;
+        FirstPieces = null;
         Changed?.Invoke();
         _ = GiveBackAsync();
     }
 
     void Update()
     {
+        if (Queue?.DoneCount != _doneBefore) FirstPieces = null;
         if (Queue is { State: PasteQueueState.Done })
         {
             if (!_close.IsRunning) _close.Start();
@@ -182,7 +204,8 @@ internal sealed class PasteInOrder : ICopyList
     {
         if (Queue is not { } queue) return;
         Look();
-        if (_gesture.IsHidden) _gesture.Acted(Now - Native.SinceInput(), inFront: Native.ProcessOf(Native.GetOpenClipboardWindow()) == Native.ProcessOf(_front));
+        _gesture.InputAt = Now - Native.SinceInput();
+        if (_gesture.IsHidden) _gesture.Acted(_gesture.InputAt, inFront: Native.ProcessOf(Native.GetOpenClipboardWindow()) == Native.ProcessOf(_front));
         // The app is waiting for the content. The card can show the paste a moment later.
         if (queue.Asked(_gesture, all, Now)) _ui.TryEnqueue(Update);
     }

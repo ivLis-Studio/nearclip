@@ -2,19 +2,26 @@ package studio.ivlis.nearclip.ui.home
 
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.ContentKey
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * History as rows (DESIGN §4.4): the same content copied more than once shows once, as its newest copy, pinned when any
- * copy is; pinning or deleting the row covers every copy.
+ * copy is; pinning or deleting the row covers every copy. Making it goes through the whole history, so not on the main thread (§11.2).
  */
 class ClipGroups private constructor(
-    val clips: List<Clip>, private val ids: Map<String, Set<String>>, private val receipts: Map<String, List<Clip>>, private val pictures: Map<String, Clip>,
+    val clips: List<Clip>,
+    /** The row of every clip. */
+    private val places: Map<String, Int>,
+    /** Every clip behind a row that has more than one. */
+    private val copies: Map<String, Set<String>>,
+    private val receipts: Map<String, List<Clip>>,
+    private val pictures: Map<String, Clip>,
 ) {
     /** Every clip id behind a row. */
-    fun idsOf(clip: Clip): Set<String> = ids[clip.id] ?: setOf(clip.id)
+    fun idsOf(clip: Clip): Set<String> = copies[clip.id] ?: setOf(clip.id)
 
     /** The row that shows the clip [id], which may be an older copy of the same content by now. */
-    fun rowOf(id: String): Clip? = clips.firstOrNull { it.id == id } ?: clips.firstOrNull { id in idsOf(it) }
+    fun rowOf(id: String): Clip? = places[id]?.let(clips::get)
 
     fun receiptsOf(clip: Clip): List<Clip> = receipts[clip.id].orEmpty()
 
@@ -22,35 +29,35 @@ class ClipGroups private constructor(
     fun pictured(clip: Clip): Clip? = pictures[clip.id]
 
     companion object {
-        /** Content keys by clip id (composition runs on the main thread only). */
-        private val keys = object : LinkedHashMap<String, String>(256, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 4096
-        }
+        /** Content keys by clip id. More than a history has: most of them are gone by then. */
+        private val keys = ConcurrentHashMap<String, String>()
+        private const val MOST_KEYS = 30_000
 
-        private fun keyOf(c: Clip): String = keys.getOrPut(c.id) { ContentKey.of(c) ?: ("id:" + c.id) }
+        private fun keyOf(c: Clip): String = keys[c.id] ?: (ContentKey.of(c) ?: ("id:" + c.id)).also {
+            if (keys.size > MOST_KEYS) keys.clear()
+            keys[c.id] = it
+        }
 
         /** [history] is newest first. */
         fun of(history: List<Clip>, groupId: String? = null, deviceId: String? = null): ClipGroups {
             val index = HashMap<String, Int>()
             val clips = ArrayList<Clip>(history.size)
-            val ids = ArrayList<LinkedHashSet<String>>(history.size)
-            val receipts = HashMap<String, MutableMap<String, Clip>>()
+            val places = HashMap<String, Int>()
+            /** By row: the ids of the others behind it. */
+            val others = HashMap<Int, ArrayList<String>>()
+            val receipts = HashMap<Int, LinkedHashMap<String, Clip>>()
             val pictures = HashMap<String, Clip>()
             for (c in history) {
-                val key = keyOf(c)
-                if (c.receipt && c.src == deviceId && c.groupId == groupId) {
-                    val peer = c.recipients?.singleOrNull()
-                    if (peer != null) receipts.getOrPut(key) { linkedMapOf() }.putIfAbsent(peer, c)
-                }
-                val i = index[key]
-                if (i == null) {
-                    index[key] = clips.size
+                val i = index.getOrPut(keyOf(c)) { clips.size }
+                places[c.id] = i
+                val peer = c.recipients?.singleOrNull()
+                if (c.receipt && c.src == deviceId && c.groupId == groupId && peer != null) receipts.getOrPut(i) { LinkedHashMap() }.putIfAbsent(peer, c)
+                if (i == clips.size) {
                     clips.add(c)
-                    ids.add(linkedSetOf(c.id))
                     if (c.hasLinkPicture) pictures[c.id] = c
                     continue
                 }
-                ids[i].add(c.id)
+                others.getOrPut(i) { ArrayList() }.add(c.id)
                 val row = clips[i]
                 // The row is in the folder that one of its pinned copies was put into last (DESIGN §9.5).
                 if (c.pinned && (!row.pinned || c.folderTs > row.folderTs)) clips[i] = clips[i].copy(pinned = true, folder = c.folder, folderTs = c.folderTs)
@@ -62,8 +69,8 @@ class ClipGroups private constructor(
                 if (c.hasLinkPicture) pictures.putIfAbsent(row.id, c)
             }
             return ClipGroups(
-                clips, clips.indices.associate { clips[it].id to ids[it] },
-                clips.associate { it.id to receipts[keyOf(it)]?.values?.toList().orEmpty() }, pictures,
+                clips, places, others.entries.associate { (i, ids) -> clips[i].id to ids.toSet() + clips[i].id },
+                receipts.entries.associate { (i, sent) -> clips[i].id to sent.values.toList() }, pictures,
             )
         }
     }

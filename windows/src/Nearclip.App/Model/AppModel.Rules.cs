@@ -16,12 +16,12 @@ internal sealed partial class AppModel
         RuleSummary.Of(Rules.GetValueOrDefault(device), IsComputer(platform), Loc.S, CultureInfo.CurrentUICulture, Format.Regional);
 
     /// <summary>Names of the devices that do not keep to rules because their Nearclip is older; null when all do.</summary>
-    public string? DevicesWithoutRules
+    public string? DevicesWithoutRules => OlderDevices(NearclipNode.RulesVersion);
+
+    /// <summary>The names of the other devices with a Nearclip from before this version; null: there are none.</summary>
+    public string? OlderDevices(string version)
     {
-        get
-        {
-            var names = OtherMembers.Where(m => GroupRules.IsOlder(m.App, NearclipNode.RulesVersion)).Select(m => DeviceNameOf(m.Id)).ToList();
-            return names.Count == 0 ? null : string.Join(", ", names);
-        }
+        var names = OtherMembers.Where(m => GroupRules.IsOlder(m.App, version)).Select(m => DeviceNameOf(m.Id)).ToList();
+        return names.Count == 0 ? null : string.Join(", ", names);
     }
 }

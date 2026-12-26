@@ -51,13 +51,13 @@ fun PlainQrCode(content: String, description: String, modifier: Modifier = Modif
 }
 
 /**
- * QR code as specified in DESIGN §4.2: Iris modules on white, rounded quiet zone, app glyph in the centre.
- * Error correction H keeps the code readable with the logo on top.
+ * The address of a pairing code as a QR code (DESIGN §4.2): Iris modules on white, rounded quiet zone, app glyph in the centre. Error correction Q
+ * keeps it readable with the logo on top, and the modules large enough for a camera now that the address is a longer one (§11.10).
  */
 @Composable
 fun QrCode(content: String, description: String, modifier: Modifier = Modifier, moduleColor: Color = Brand.Iris) {
     val matrix = remember(content) {
-        Encoder.encode(content, ErrorCorrectionLevel.H, mapOf(EncodeHintType.CHARACTER_SET to "UTF-8")).matrix
+        Encoder.encode(content, ErrorCorrectionLevel.Q, emptyMap<EncodeHintType, Any>()).matrix
     }
     val glyph = rememberVectorPainter(ImageVector.vectorResource(R.drawable.ic_nearclip_glyph))
     Canvas(

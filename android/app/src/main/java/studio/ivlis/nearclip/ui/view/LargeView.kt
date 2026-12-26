@@ -97,11 +97,11 @@ class LargeViewActions(
 
 /**
  * One item of the history on the whole screen (DESIGN §9.3): text to select from, or a picture to zoom into, with where it comes from
- * above and what can be done with it below. [pagePicture]: of the page behind a link (§10.3).
+ * above and what can be done with it below. [picture]: the file of an image, off the main thread. [pagePicture]: of the page behind a link (§10.3).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LargeView(clip: Clip, sourceName: String, picture: File?, pagePicture: PagePicture?, qrCode: String?, actions: LargeViewActions, onBack: () -> Unit) {
+fun LargeView(clip: Clip, sourceName: String, picture: (() -> File)?, pagePicture: PagePicture?, qrCode: String?, actions: LargeViewActions, onBack: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -182,7 +182,7 @@ fun LargeView(clip: Clip, sourceName: String, picture: File?, pagePicture: PageP
         when {
             masked -> Masked(clip, Modifier.padding(padding))
             picture != null -> ZoomableImage(
-                picture, stringResource(R.string.image_from, sourceName),
+                clip.id, picture, stringResource(R.string.image_from, sourceName),
                 // From edge to edge, and darker than the page, so that the edges of a white picture show.
                 Modifier
                     .fillMaxSize()
@@ -196,7 +196,10 @@ fun LargeView(clip: Clip, sourceName: String, picture: File?, pagePicture: PageP
 
 @Composable
 private fun LargeText(clip: Clip, pagePicture: PagePicture?, onCopy: (String) -> Unit, modifier: Modifier) {
-    val text = clip.text.orEmpty()
+    // A long one is read from the disk (§11.2). Until then it shows how it begins.
+    val text by produceState(clip.body?.start.orEmpty(), clip.id) {
+        if (clip.body?.isLong == true) withContext(Dispatchers.IO) { clip.text }?.let { value = it }
+    }
     val look = remember(clip.id) { ClipLook.of(clip) }
     // The shorter a text, the larger its letters: a number can be read out from across the table.
     val style = when {
@@ -224,7 +227,7 @@ private fun LargeText(clip: Clip, pagePicture: PagePicture?, onCopy: (String) ->
         }
         SelectableText(
             text, style, onCopy, (if (hasPage) Modifier else Modifier.weight(1f)).fillMaxWidth(), padding = 20.dp,
-            accents = remember(clip.id) { if (clip.snippet) TextTools.placeholders(text) else emptyList() },
+            accents = remember(clip.id, text) { if (clip.snippet) TextTools.placeholders(text) else emptyList() },
         )
     }
 }
@@ -263,14 +266,15 @@ private fun Masked(clip: Clip, modifier: Modifier) {
 
 /** "Characters: 12,480 · Lines: 310", or "1080 × 2400 · 1.2 MB". Counting a long text takes a moment. */
 @Composable
-private fun infoOf(clip: Clip, picture: File?): String {
+private fun infoOf(clip: Clip, picture: (() -> File)?): String {
     val context = LocalContext.current
     val resources = LocalResources.current
     val info by produceState(" ", clip.id, resources) {
         value = withContext(Dispatchers.Default) {
             if (picture != null) {
-                val size = Formatter.formatShortFileSize(context, clip.size ?: picture.length())
-                ImageTools.bounds(picture)?.let { (width, height) -> "$width × $height · $size" } ?: size
+                val file = picture()
+                val size = Formatter.formatShortFileSize(context, clip.size ?: file.length())
+                ImageTools.bounds(file)?.let { (width, height) -> "$width × $height · $size" } ?: size
             } else {
                 val (characters, lines) = countsOf(clip.text.orEmpty())
                 resources.getString(R.string.view_text_info, Format.number(context, characters), Format.number(context, lines))

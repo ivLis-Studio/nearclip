@@ -16,6 +16,8 @@ public struct ShareSeed: Codable, Sendable {
     public var pausedUntil: Int64?
     /// "Remove location from photos" (PROTOCOL.md §13.5). Seeds from 1.5 do not have it: on.
     public var removesPhotoLocation: Bool?
+    /// The key of the device's identity (PROTOCOL.md §16.2).
+    var identity: Data?
 
     /// The seed is as old as the last time the app was open: a timed pause may be over by now.
     public var isPaused: Bool { paused && pausedUntil.map { $0 > nowMs() } ?? true }
@@ -36,8 +38,11 @@ public extension NearclipNode {
         try seed.state.write(to: directory.appendingPathComponent("state.json"), options: [.atomic])
         let secrets = MemorySecretStore()
         try secrets.save(seed.groupKey, account: "group-key-" + seed.groupId)
-        let node = try NearclipNode(config: .init(stateDirectory: directory, deviceName: seed.deviceName, platform: "ios", model: seed.model, appVersion: seed.appVersion,
-                                               port: 0, bonjour: true, secretStore: secrets))
+        if let identity = seed.identity { try secrets.save(identity, account: "identity-key") }
+        var config = Config(stateDirectory: directory, deviceName: seed.deviceName, platform: "ios", model: seed.model, appVersion: seed.appVersion,
+                            port: 0, bonjour: true, secretStore: secrets)
+        config.comparesHistory = false
+        let node = try NearclipNode(config: config)
         if let remote = seed.remote { node.borrowShareRoute(remote) }
         node.setRemovesPhotoLocation(seed.removesPhotoLocation ?? true)
         // It is only there to send: nothing in it opens links or searches images.

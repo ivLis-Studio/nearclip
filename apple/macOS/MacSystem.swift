@@ -54,7 +54,12 @@ enum MacSystem {
     }
 
     /// "MacBook (Mac15,7)" or "Mac (Mac14,13)" — the prefix drives the laptop/desktop glyph on other devices.
-    static var model: String { (hasInternalBattery ? "MacBook" : "Mac") + " (" + hardwareModel + ")" }
+    static var model: String {
+        #if DEBUG
+        if let model = ProcessInfo.processInfo.environment["NC_MODEL"] { return model }
+        #endif
+        return (hasInternalBattery ? "MacBook" : "Mac") + " (" + hardwareModel + ")"
+    }
 
     static var teamIdentifier: String? {
         var code: SecCode?
@@ -165,12 +170,37 @@ enum MacSystem {
     /// The same once the keys of a shortcut are released, because held down they would be a part of it. Waits a second at most.
     @MainActor
     static func pasteIntoFrontAppWhenReleased(patience: Int = 50, then done: @escaping @MainActor () -> Void) {
-        let held = NSEvent.modifierFlags.intersection([.command, .option, .control, .shift])
-        guard !held.isEmpty, patience > 0 else {
+        whenReleased(patience) {
             pasteIntoFrontApp()
-            return done()
+            done()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { pasteIntoFrontAppWhenReleased(patience: patience - 1, then: done) }
+    }
+
+    @MainActor
+    private static func whenReleased(_ patience: Int = 50, _ go: @escaping @MainActor () -> Void) {
+        let held = NSEvent.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard !held.isEmpty, patience > 0 else { return go() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { whenReleased(patience - 1, go) }
+    }
+
+    /// The digits of a verification code with the keys of the number pad, which are the same on every keyboard, into the app in front (DESIGN.md §11.9). One after
+    /// another, because many pages have a field for each. Needs Accessibility.
+    @MainActor
+    static func type(digits: String, then done: @escaping @MainActor () -> Void) {
+        let pad = [kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3, kVK_ANSI_Keypad4, kVK_ANSI_Keypad5, kVK_ANSI_Keypad6, kVK_ANSI_Keypad7,
+                   kVK_ANSI_Keypad8, kVK_ANSI_Keypad9]
+        let keys = digits.compactMap(\.wholeNumberValue).map { CGKeyCode(pad[$0]) }
+        func press(_ i: Int) {
+            guard i < keys.count else { return done() }
+            let source = CGEventSource(stateID: .combinedSessionState)
+            for isDown in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: keys[i], keyDown: isDown)
+                event?.flags = .maskNumericPad
+                event?.post(tap: .cgAnnotatedSessionEventTap)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { press(i + 1) }
+        }
+        whenReleased { press(0) }
     }
 
     // MARK: Login item

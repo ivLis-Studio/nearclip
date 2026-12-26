@@ -67,7 +67,7 @@ public sealed partial class NearclipNode
         if (_store.Get(id) is not { } sc)
         {
             var pending = _store.State.PendingKeywords;
-            if (_store.State.Tombstones.ContainsKey(id) || (pending.GetValueOrDefault(id) is { } known && !KeywordsWin(words, ts, known.Words, known.Ts))) return null;
+            if (_store.IsDeleted(id) || (pending.GetValueOrDefault(id) is { } known && !KeywordsWin(words, ts, known.Words, known.Ts))) return null;
             pending[id] = new PendingKeywords(words, ts, Now());
             KeepNewest(pending, p => p.At);
             return null;

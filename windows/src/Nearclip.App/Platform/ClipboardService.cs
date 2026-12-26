@@ -564,12 +564,17 @@ internal sealed class ClipboardService
     }
 
     /// <summary>Takes the item of a list off the clipboard. False: something else is there by now, or the clipboard is busy.</summary>
-    public bool Withdraw()
+    public bool Withdraw() => Empty(() => Native.GetClipboardOwner() == _window.Handle);
+
+    /// <summary>The same for what Nearclip read or wrote last, because it was taken back (PROTOCOL.md §16.8).</summary>
+    public bool Clear() => Empty(() => _lastKey is not null && Native.GetClipboardSequenceNumber() == _lastKeySeq);
+
+    bool Empty(Func<bool> isStillThere)
     {
         if (!Open()) return false;
         try
         {
-            if (Native.GetClipboardOwner() != _window.Handle) return false;
+            if (!isStillThere()) return false;
             Native.EmptyClipboard();
         }
         finally { Native.CloseClipboard(); }

@@ -43,9 +43,10 @@ struct AddDevicePane: View {
         VStack(spacing: 12) {
             Text("Scan to add a phone")
                 .font(.system(size: 15, weight: .semibold))
+                .multilineTextAlignment(.center)
             ZStack {
                 if let t = model.ticket {
-                    QRCodeView(text: t.uri, size: compact ? 190 : 210)
+                    QRCodeView(text: t.link, size: compact ? 190 : 210)
                         .transition(.opacity)
                         .id(t.uri)
                 } else {
@@ -56,11 +57,12 @@ struct AddDevicePane: View {
                 }
             }
             .animation(.easeOut(duration: 0.25), value: model.ticket?.uri)
-            Text("Use your phone's camera or the Nearclip app.")
+            Text("Scan it with the phone’s camera. If Nearclip isn’t there yet, the page to get it opens.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(width: 230)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 250)
             if let t = model.ticket {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     let left = max(0, Int(t.expiresAt.timeIntervalSince(ctx.date)))

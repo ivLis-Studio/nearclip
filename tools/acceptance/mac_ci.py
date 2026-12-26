@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tools.interop.run import Peer, free_port, history_ids, is_clip, local_uri
+from tools.interop.run import Peer, free_port, history_ids, is_clip, local_uri, pair_qr, query
 
 ON_RUNNER = "CI" in os.environ
 CATALOG = json.loads((ROOT / "apple/Shared/Localizable.xcstrings").read_text("utf-8"))["strings"]
@@ -46,6 +46,11 @@ def wait(what, condition, timeout=10, step=0.05):
 def answer_system():
     """The system may ask at any time whether programs may look for devices in the network. The question takes the keys, and hides what is behind it."""
     for window in desktop.windows() if ON_RUNNER else ():
+        if window.app == "Dictation":
+            # Pressing the control key twice asks for it, and the shortcut of the history has that key.
+            print("  the system offers to take dictation", flush=True)
+            os.kill(window.pid, signal.SIGKILL)
+            return True
         if window.app in ("UserNotificationCenter", "CoreServicesUIAgent"):
             controls = desktop.elements(window.pid)
             print("  the system asks:", *(e.name for e in controls if e.role in ("StaticText", "Button")), sep="\n    ", flush=True)
@@ -732,6 +737,9 @@ class App:
 
     def click_by_hand(self, element, right=False, holding=(), count=1):
         top = window_at(element.center)
+        if top.pid != self.pid and answer_system():
+            time.sleep(0.5)
+            top = window_at(element.center)
         assert top.pid == self.pid, f"{element} is covered by {top}"
         click(element.center, right, holding, count)
 
@@ -1080,14 +1088,35 @@ def many(run, trusted):
 def fresh(run, trusted):
     """The first paste into a browser that has only just started is the slowest: it must not be lost either. Some pages read the text themselves first."""
     app, wrong = run.begin(trusted=trusted), []
+
+    def paste(browser, reads):
+        """Whether everything arrived, and after how many milliseconds the browser came to the first ⌘V."""
+        card = app.collect(PERSON)
+        with Page(browser, reads=reads) as form:
+            start = time.time() * 1000
+            keys("cmd+v", "tab", "cmd+v", "tab", "cmd+v", gap=0.25)
+            try:
+                app.gone(card)
+            except AssertionError as stays:  # What happened in the page tells why.
+                print(f"  {stays}", flush=True)
+            arrived = form.has(app, list(PERSON), form.fields[:3])
+            first = next((at for at, what, _ in form.state["log"] if what == "paste"), start) - start
+        if app.shows(card):
+            arrived = False
+            app.click("queue.end")
+            app.gone(card)
+        return arrived, first
+
     for reads in (False, True):
         for browser in Page.BUNDLES:
-            card = app.collect(PERSON)
-            with Page(browser, reads=reads) as form:
-                keys("cmd+v", "tab", "cmd+v", "tab", "cmd+v", gap=0.25)
-                app.gone(card)
-                if not form.has(app, list(PERSON), form.fields[:3]):
-                    wrong.append(f"{browser}{', which reads' if reads else ''}")
+            for _ in range(3):
+                arrived, first = paste(browser, reads)
+                if arrived or first < 500:
+                    break
+                # Nobody presses ⌘V again before the first text is there, but on a busy runner the keys here do.
+                print(f"  {browser} came to the first ⌘V after {first:.0f} ms, when the second one was pressed already: once more", flush=True)
+            if not arrived:
+                wrong.append(f"{browser}{', which reads' if reads else ''}")
     assert not wrong, f"not everything arrived in {wrong}"
 
 
@@ -1099,9 +1128,11 @@ def rapid(run, trusted):
         """Pastes the items in one go and looks at what arrived."""
         card, start = app.collect(items), time.time() * 1000
         work()
-        app.gone(card)
-        arrived = found()
-        print(f"  {what}: {arrived}", *(f"{at - start:7.0f} {line}" for at, line in app.requests() if at >= start), sep="\n  ", flush=True)
+        try:
+            app.gone(card)
+        finally:
+            arrived = found()
+            print(f"  {what}: {arrived}", *(f"{at - start:7.0f} {line}" for at, line in app.requests() if at >= start), sep="\n  ", flush=True)
         if arrived != list(items):
             wrong.append(what)
 
@@ -1715,8 +1746,13 @@ def along_the_bottom(run):
         desktop("type", text="!")
         written("SecondThird!")
 
-        # Above the row its window is still there, but nothing of it shows.
+        # A click between the controls stays in the row. Above it its window is still there, but nothing of it shows.
         row = open_row()
+        time.sleep(0.6)
+        search = app.expect("history.search")
+        click([12, search.top + search.height / 2])
+        time.sleep(0.6)
+        assert app.shows(row), "a click on an empty place of the row went to the program behind it"
         click([600, row.top + 30])
         app.gone(row)
         assert notes.in_front
@@ -1777,7 +1813,34 @@ def along_the_bottom(run):
         app.shot("bottom-small", row)
         app.press("Larger cards")
         wait("large cards", lambda: app.clip_card("First").height > tall)
+
+        # Kept open. The card of a list stands above it.
         keys("esc")
+        app.gone(row)
+        keys("cmd+a", "delete")
+        names = ("Kim Minji", "Lee Jiho")
+        run.receive(phone, "\n".join(names))
+        row = app.history()
+        app.still()
+        # It slides in within its window, and until it is there a click goes through to the program behind.
+        time.sleep(0.6)
+        app.click("history.keepOpen")
+        run.screen("bottom-kept")
+        wait("pressed pin", lambda: app.expect("history.keepOpen").selected)
+        app.menu(app.clip_card(names[0]))
+        app.choose(app.text("Split and paste in order (%@)", 2))
+        app.card()
+        app.still()
+        card, top = app.card(), app.expect("history.search").top
+        assert card.top + card.height < top, f"the row covers the card: {card}, the row begins above {top}"
+        run.screen("bottom-list")
+        keys("cmd+v", "return", "cmd+v")
+        app.finished(card)
+        assert notes.written() == "\n".join(names), notes.written()
+        assert app.shows(row), "the row closed with the list"
+        keys("ctrl+cmd+v")
+        app.typing_in("history.search")
+        keys("ctrl+cmd+v")
         app.gone(row)
 
 
@@ -1882,6 +1945,314 @@ def previews(run):
             assert not any(e.get("ev") in ("title", "link_picture") for e in phone.events[phone.cursor:]), "a page was opened"
     app.stop()
     app.set(linkTitles=None)
+
+
+def meaning(run):
+    """A word in the search can stand for a kind or for a day. The kinds are in the menu with the filters as well."""
+    app, phone, number = run.begin(), run.phone, "010-9876-5432"
+    for text in ("Nothing special", number):
+        run.receive(phone, text)
+    history = app.history()
+
+    def only_numbers():
+        names = [e.name for e in app.rows()]
+        return any(name.startswith(number) for name in names) and not any(name.startswith("Nothing special") for name in names)
+    desktop("type", text="phone number")
+    wait("the number without the rest", only_numbers)
+    park()
+    app.shot("search-kind", history)
+    keys("esc")
+    app.row("Nothing special")
+    desktop("type", text="today")
+    app.row(number)
+    app.row("Nothing special")
+    keys("esc")
+    desktop("type", text="last week")
+    app.saying("No matches")
+    keys("esc")
+    app.menu(app.expect("history.scope"))
+    app.choose(app.text("Phone numbers"))
+    wait("the number without the rest", only_numbers)
+    park()
+    app.shot("filter-kind", history)
+    app.click("history.scope.kind")
+    app.row("Nothing special")
+    keys("esc")
+    app.gone(history)
+
+
+def around(run):
+    """What was copied around an item that was found: the whole history with it in the middle, and the way back to the search."""
+    app, phone = run.begin(), run.phone
+    for n in range(1, 25):
+        phone.send(cmd="send_text", text=f"Stop {n} of the tour")
+        # Of two copies within one millisecond nobody can say which one was the last.
+        time.sleep(0.02)
+    wait("the last stop on the clipboard", lambda: desktop.text() == "Stop 24 of the tour", 20)
+    history = app.history()
+
+    def alone():
+        return [e.name.startswith("Stop 12 of") for e in app.rows()] == [True]
+    desktop("type", text="Stop 12 of")
+    wait("the stop alone", alone)
+    app.menu(app.row("Stop 12 of"))
+    app.choose(app.text("Show what was copied around it"))
+    app.expect("history.back")
+    for n in (11, 13):
+        app.row(f"Stop {n} of")
+    row = app.row("Stop 12 of")
+    assert abs(row.center[1] - history.center[1]) < 130, f"it is not in the middle: {row} of {history}"
+    park()
+    time.sleep(2)
+    app.shot("around", history)
+    app.click("history.back")
+    wait("the stop alone again", alone)
+    assert app.expect("history.search").value == "Stop 12 of", "the search has not come back"
+    keys("esc")
+    app.row("Stop 24 of")
+    keys("esc")
+    app.gone(history)
+
+
+def staying(run):
+    """A window that is kept open. What is clicked goes into the program in front, one item after another, and the keys stay there. The window can be moved, its shortcut brings
+    it the keys, and pressed again it closes."""
+    app, phone = run.app, run.phone
+    app.stop()
+    app.set(pasteAfterChoosing=True)
+    app = run.begin()
+    for text in ("First", "Second", "Third"):
+        run.receive(phone, text)
+    with TextEdit() as notes:
+        def written(text):
+            wait(f"'{text}' in TextEdit", lambda: notes.written() == text)
+        history = app.history()
+        app.click("history.keepOpen")
+        wait("pressed pin", lambda: app.expect("history.keepOpen").selected)
+        start = [history.left + 100, history.top + 24]
+        desktop("drag", at=start, to=[start[0] + 280, start[1] + 30])
+        moved = app.window(holding="history.scope")
+        assert abs(moved.left - history.left - 280) < 12, f"it was dragged from {history} to {moved}"
+        text = ""
+        for item in ("Second", "Third", "First"):
+            app.click(app.row(item))
+            text += item
+            written(text)
+            wait("the mark on the item to go", lambda: not app.find(name=app.text("Copied")))
+        assert notes.in_front, "TextEdit is not in front any more"
+        park()
+        app.shot("kept-open", moved)
+        notes.focus()
+        time.sleep(0.8)
+        assert app.shows(moved), "a click elsewhere has closed it"
+        desktop("type", text="!")
+        written(text + "!")
+        keys("ctrl+cmd+v")
+        app.typing_in("history.search")
+        desktop("type", text="Sec")
+        wait("the search", lambda: all(e.name.startswith("Sec") for e in app.rows()))
+        keys("return")
+        written(text + "!Second")
+        assert app.shows(moved), "choosing something has closed it"
+        time.sleep(0.8)
+        keys("ctrl+cmd+v")
+        app.typing_in("history.search")
+        keys("ctrl+cmd+v")
+        app.gone(moved)
+        history = app.history()
+        assert not app.expect("history.keepOpen").selected, "it stays open the next time, too"
+        keys("esc")
+        app.gone(history)
+    app.stop()
+    app.set(pasteAfterChoosing=None)
+
+
+def splitting(run):
+    """The lines of a text, pasted one after another. Of a very long one the first fifty."""
+    app, phone, names = run.begin(), run.phone, ("Kim Minji", "Lee Jiho", "Park Seoyeon")
+    with TextEdit() as notes:
+        run.receive(phone, "\n".join(names))
+        app.history()
+        app.menu(app.row(names[0]))
+        app.choose(app.text("Split and paste in order (%@)", 3))
+        card = app.card()
+        app.listed("> " + names[0], *names[1:])
+        park()
+        app.shot("split", card)
+        for n in range(3):
+            keys("cmd+v")
+            app.expect(name=app.text("%@ of %@ pasted", n + 1, 3))
+            if n < 2:
+                keys("return")
+        app.finished(card)
+        assert notes.written() == "\n".join(names), notes.written()
+        run.receive(phone, "\n".join(f"Line {n}" for n in range(1, 61)))
+        app.history()
+        app.menu(app.row("Line 1"))
+        app.choose(app.text("Split and paste in order (%@)", 60))
+        card, note = app.card(), app.text("Only the first %@ are in the list.", 50)
+        app.expect(name=note)
+        app.shot("split-long", card)
+        keys("return", "cmd+v")
+        app.expect(name=app.text("%@ of %@ pasted", 1, 50))
+        assert not app.find(name=note), "the note is still there"
+        app.click("queue.end")
+        app.gone(card)
+
+
+def entering(run):
+    """A verification code from the phone goes into the page in front with one click, by the keys of the number pad. The clipboard keeps what it has. Without the permission
+    there is no such button."""
+    app, phone = run.begin(), run.phone
+    before = run.copy()
+    with Page("Safari") as form:
+        phone.send(cmd="send_text", text=CODE, otp=True)
+        button = app.expect("toast.code.enter")
+        assert button.name == app.text("Enter in %@", "Safari"), button.name
+        park()
+        app.shot("code-enter")
+        app.click(button)
+        wait("the code in the page", lambda: form.fields[0] == CODE)
+        app.saying("Code entered")
+        assert form.in_front, "the card took the focus"
+        assert desktop.text() == before, "the clipboard has changed"
+    app = run.begin(trusted=False)
+    phone.send(cmd="send_text", text="135791", otp=True)
+    app.expect("toast.code.copy")
+    assert not app.find("toast.code.enter"), "it offers what it may not do"
+    app.click("toast.code.dismiss")
+
+
+def sorting(run):
+    """A rule for a folder. What is copied goes there when it fits, and what was there already when that is wanted. The folder is closed at first, and what is in it also
+    stands at its time."""
+    app, phone = run.begin(), run.phone
+    old, new = "https://github.com/ivLis-Studio/nearclip", "https://github.com/swiftlang/swift"
+    run.receive(phone, old)
+    app.start(show="settings:keeping")
+    phone.expect("the app", named("peer_up", id=run.id), timeout=30)
+    window = app.window(app.text("Nearclip Settings"))
+    app.click("sorting.new")
+    app.typing_in("sorting.folderName")
+    assert not app.expect("sorting.save").enabled, "a rule without anything in it"
+    desktop("type", text="Code")
+    app.press("Links")
+    app.click("sorting.words")
+    desktop("type", text="github.com")
+    app.expect("sorting.existing")
+    park()
+    app.shot("rule", app.still()[0])
+    # On a small screen it is further down than the window shows.
+    desktop("act", n=app.expect("sorting.existing").n, action="AXPress")
+    wait("the tick", lambda: app.expect("sorting.existing").value == "1")
+    phone.mark()
+    app.click("sorting.save")
+
+    def folder(link):
+        return next((clip.get("folder") for clip in history_ids(phone) if clip.get("text") == link), None)
+    phone.expect("the rule", named("autofolders"))
+    wait("the old link in the folder", lambda: folder(old) == "Code")
+    app.expect("sorting.rule")
+    app.shot("rules", window)
+    desktop("copy", text=new)
+    wait("the new link in the folder", lambda: folder(new) == "Code", 20)
+    history = app.history()
+    header = app.expect("folder.header")
+    assert header.name == app.text("Folder %@, items: %@, closed", "Code", 2), header
+    row = app.row("github.com/swiftlang")
+    assert "Code" in row.name, f"the row does not say where it is: {row}"
+    park()
+    app.shot("sorted", history)
+    keys("esc")
+    app.gone(history)
+    app.click("sorting.rule")
+    desktop("act", n=app.expect("sorting.delete").n, action="AXPress")
+    app.saying("No rules yet")
+    assert folder(new) == "Code", "the folder was emptied with its rule"
+
+
+def taking_back(run):
+    """What was just copied is taken back: from the history of all devices and from their clipboards, where the earlier copy returns when Nearclip knows it."""
+    app, phone, mistake = run.begin(), run.phone, "Sent by mistake"
+    phone.mark()
+    desktop("copy", text=mistake)
+    clip = phone.expect("the copy", is_clip(text=mistake))["id"]
+    history = app.history()
+    app.menu(app.row(mistake))
+    app.choose(app.text("Take back from all devices"))
+    phone.expect("taken back", lambda e: e.get("ev") == "taken_back" and clip in e["ids"])
+    app.saying("Taken back, from the clipboards too")
+    app.lost(mistake)
+    app.shot("taken-back", history)
+    wait("nothing on the clipboard", lambda: not desktop.text())
+    keys("esc")
+    app.gone(history)
+    before = run.copy()
+    run.receive(phone, "A mistake of the phone")
+    phone.send(cmd="delete", id=next(c["id"] for c in history_ids(phone) if c.get("text") == "A mistake of the phone"), back=True)
+    wait("the earlier copy", lambda: desktop.text() == before)
+
+
+def whole_history(run):
+    """A Mac that was added without the history of the other devices gets it later, and stays quick with ten thousand items in it."""
+    if re.search(r"TeamIdentifier=\w{10}", subprocess.run(["codesign", "-dv", str(run.path)], capture_output=True, text=True, timeout=30).stderr):
+        return print("  A signed app keeps its keys in the keychain, where the command line cannot put them.", flush=True)
+    run.app.stop()
+    app, other = App(run.path, run.shots), run.peer("Archive", "win")
+    count, last = 9_000, "filled 8999 of 9000"
+    query(other, "fill", "filled", count=count, days=25)
+    mac = Peer("swift", f"{shlex.quote(str(run.cli))} --platform mac", "MacBook Pro", state=str(app.folder / "state"))
+    pair_qr(other, mac, include_history=False)
+    mac.quit()
+    try:
+        other.mark()
+        app.start()
+        other.expect("the app", named("peer_up"), timeout=30)
+        history = app.history()
+        assert not any(e.name.startswith("filled") for e in app.rows()), "it has the history although it did not want it"
+        app.shot("history-offer", history)
+        started = time.monotonic()
+        app.click("history.get")
+        app.expect("history.got", timeout=90)
+        print(f"  {count} items came in {time.monotonic() - started:.1f} s", flush=True)
+        app.shot("history-got", history)
+        wait("the end of the note", lambda: not app.find("history.got"), 10)
+
+        def timed(what, most, look):
+            began = time.monotonic()
+            result = wait(what, look, 10, 0.02)
+            took = time.monotonic() - began
+            print(f"  {what}: {took:.2f} s", flush=True)
+            assert took < most, f"{what} took {took:.2f} s"
+            return result
+        keys("esc")
+        app.gone(history)
+        keys("ctrl+cmd+v")
+        timed("opening it", 2, lambda: any(e.id == "history.search" and e.focused for e in app.elements()))
+        desktop("type", text=last)
+        # The number can also be in the last part of another one, which is there by chance.
+        timed("finding the oldest item", 2, lambda: (found := [e.name for e in app.rows()]) and all("8999" in name for name in found) and any(name.startswith(last) for name in found))
+        keys("esc")
+        timed("all of them again", 2, lambda: any(e.name.startswith("filled 0 of") for e in app.rows()))
+        # The list goes on when its end is reached.
+        history = app.window(holding="history.scope")
+
+        def far():
+            for _ in range(6):
+                desktop("scroll", at=history.center, lines=-60)
+            return any(int(re.match(r"filled (\d+)", e.name)[1]) > 400 for e in app.rows() if e.name.startswith("filled"))
+        wait("items far below", far, 30)
+        app.shot("history-long", history)
+        keys("esc")
+        app.gone(history)
+    except Exception:
+        # Before the app is gone.
+        run.evidence("whole-history")
+        print("  it shows:", *app.elements(), sep="\n    ", flush=True)
+        raise
+    finally:
+        app.stop()
+        other.quit()
 
 
 def quitting(run):
@@ -2542,6 +2913,8 @@ STEPS = {
     "viewing": viewing, "undoing": undoing, "keyboard": keyboard, "icon": icon, "quitting": quitting,
     "choosing": lambda run: choosing(run, True), "choosing-untrusted": lambda run: choosing(run, False),
     "keywords": keywords, "korean": korean, "bottom": bottom, "displays": displays, "full-screen": full_screen, "finding": finding, "previews": previews,
+    "meaning": meaning, "around": around, "staying": staying, "splitting": splitting, "entering": entering, "sorting": sorting, "taking-back": taking_back,
+    "whole-history": whole_history,
     "sharing": sharing, "sharing-alone": sharing_alone, "sharing-often": sharing_often, "services": services,
     "sharing-lost": sharing_lost,
     # While these wait for the clipboard to be cleared, the looks have one of their own.

@@ -60,9 +60,12 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Nearclip uses Bluetooth to reach your other devices close by when they share no network.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nearclip._tcp</string>
+		<string>_nearclip-p2p._tcp</string>
 	</array>
 	<key>NSCalendarsUsageDescription</key>
 	<string>Nearclip adds a date from your history to your calendar when you choose Add to calendar.</string>

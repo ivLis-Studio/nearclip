@@ -90,6 +90,9 @@ object Format {
     /** "12,480", or "12.480" in German. */
     fun number(context: Context, value: Int): String = NumberFormat.getIntegerInstance(locale(context)).format(value)
 
+    /** "MacBook Pro, Office PC, and iPad". */
+    fun list(context: Context, names: List<String>): String = android.icu.text.ListFormatter.getInstance(locale(context)).format(names)
+
     /** "5:31 PM" or "17:31", as the phone is set. */
     fun time(context: Context, ts: Long): String = android.text.format.DateFormat.getTimeFormat(context).format(Date(ts))
 
@@ -144,6 +147,9 @@ object Format {
         val isLink = GroupRules.isLink(if (address.startsWith("www.", ignoreCase = true)) "https://$address" else address)
         return if (isLink) LinkTitles.legible(text) else text
     }
+
+    /** A line for a list. A tab is hardly wider than a hair there, and the cells of a table would run together. */
+    fun spaced(line: String): String = line.replace("\t", "   ")
 }
 
 /** How a clip is presented in the history (DESIGN §4.4 row rules). */
@@ -162,7 +168,10 @@ sealed interface ClipLook {
 
         fun of(clip: Clip): ClipLook {
             if (clip.isImage) return Image
-            val text = clip.text ?: ""
+            val body = clip.body
+            // A long text is neither a color nor a link, and stays in its file (§11.2).
+            if (body?.isLong == true) return Text(preview(body.start))
+            val text = body?.start.orEmpty()
             TextTools.color(text)?.let { c ->
                 val code = text.trim()
                 return ColorCode(if (code.startsWith("#")) code.uppercase() else code, Color(c.r, c.g, c.b, c.a), c)
@@ -186,7 +195,7 @@ sealed interface ClipLook {
         /** The first lines that say something. They are looked for at the beginning only, however long the text is. */
         private fun preview(text: String): String {
             val from = text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
-            return text.substring(from, minOf(text.length, from + 4_000)).lineSequence().map { it.trimEnd() }.filter { it.isNotEmpty() }.take(3).joinToString("\n").take(400)
+            return text.substring(from, minOf(text.length, from + 4_000)).lineSequence().map { Format.spaced(it.trimEnd()) }.filter { it.isNotEmpty() }.take(3).joinToString("\n").take(400)
         }
     }
 }

@@ -95,7 +95,7 @@
   <data name="Toast_CopyAgain" xml:space="preserve"><value>{0}에서 다시 복사해 보세요.</value></data>
   <data name="Add_QrAccessible" xml:space="preserve"><value>연결 QR 코드</value></data>
   <data name="Add_ScanTitle" xml:space="preserve"><value>스캔해서 휴대폰 추가</value></data>
-  <data name="Add_ScanBody" xml:space="preserve"><value>휴대폰 카메라나 Nearclip 앱으로 스캔하세요.</value></data>
+  <data name="Add_ScanBody" xml:space="preserve"><value>휴대폰 카메라로 찍으세요. 아직 Nearclip이 없으면 설치 페이지가 열려요.</value></data>
   <data name="Add_Address" xml:space="preserve"><value>{0} · 포트 {1}</value></data>
   <data name="Add_NewCode" xml:space="preserve"><value>{0} 후 새 코드</value></data>
   <data name="Add_ReadyToPair" xml:space="preserve"><value>연결 대기 중</value></data>
@@ -205,7 +205,7 @@
   <data name="Dev_EmptyBody" xml:space="preserve"><value>휴대폰이나 다른 컴퓨터를 추가해 동기화를 시작하세요.</value></data>
   <data name="Remove_Ellipsis" xml:space="preserve"><value>제거…</value></data>
   <data name="Remove_Title" xml:space="preserve"><value>‘{0}’ 기기를 제거할까요?</value></data>
-  <data name="Remove_Body" xml:space="preserve"><value>이 기기와의 동기화를 해제하고 암호화 키를 교체합니다. 오프라인이거나 이전 버전을 사용하는 기기는 다시 연결해야 합니다.</value></data>
+  <data name="Remove_Body" xml:space="preserve"><value>이 기기와의 동기화를 끊고 암호화 키를 바꿔요. 다른 기기는 지금 꺼져 있어도 나중에 저절로 맞춰져요. 1.9 이전 버전만 다시 연결하면 돼요.</value></data>
   <data name="Remove" xml:space="preserve"><value>제거</value></data>
   <data name="Priv_PasswordManagers" xml:space="preserve"><value>암호 관리자</value></data>
   <data name="Priv_Skip" xml:space="preserve"><value>암호 및 비공개 항목 건너뛰기</value></data>
@@ -218,7 +218,7 @@
   <data name="Hist_7Days" xml:space="preserve"><value>7일</value></data>
   <data name="Hist_30Days" xml:space="preserve"><value>30일</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>영구 보관</value></data>
-  <data name="Hist_KeepBody" xml:space="preserve"><value>고정한 클립은 고정을 해제할 때까지 보관됩니다. 기록은 최대 1,000개까지 보관합니다.</value></data>
+  <data name="Hist_KeepBody" xml:space="preserve"><value>고정한 항목은 고정을 풀 때까지 남아요. 기록은 텍스트와 링크 10,000개, 이미지 1,000장까지 보관해요.</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>클립</value></data>
   <data name="Hist_ClearSection" xml:space="preserve"><value>관리</value></data>
   <data name="Hist_ClearButton" xml:space="preserve"><value>지우기…</value></data>
@@ -297,8 +297,7 @@
   <data name="Files_PolicyPause" xml:space="preserve"><value>이 기기의 동기화 설정으로 일시정지됨</value></data>
   <data name="Files_PeerPause" xml:space="preserve"><value>상대 기기에서 일시정지됨</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>연결 확인 중…</value></data>
-  <data name="Pair_ImportHistory" xml:space="preserve"><value>최근 클립보드 기록 가져오기</value></data>
-  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>끄면 연결 이후에 복사한 항목만 동기화합니다.</value></data>
+  <data name="Pair_ImportHistory" xml:space="preserve"><value>지금까지의 기록도 모두 가져오기</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>{0}에서 받음</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>{0} 수신 대기 중</value></data>
   <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>{0}에서 도착 확인을 지원하지 않음</value></data>
@@ -455,7 +454,7 @@
   <data name="ZoomIn" xml:space="preserve"><value>확대</value></data>
   <data name="ZoomOut" xml:space="preserve"><value>축소</value></data>
   <data name="ZoomFit" xml:space="preserve"><value>창에 맞추기</value></data>
-  <data name="FilterButton" xml:space="preserve"><value>기기와 날짜로 거르기</value></data>
+  <data name="FilterButton" xml:space="preserve"><value>종류, 기기, 날짜로 거르기</value></data>
   <data name="FilterDevice" xml:space="preserve"><value>기기</value></data>
   <data name="FilterAllDevices" xml:space="preserve"><value>모든 기기</value></data>
   <data name="FilterDate" xml:space="preserve"><value>날짜</value></data>
@@ -560,7 +559,7 @@
   <data name="KeywordsInfo" xml:space="preserve"><value>이 키워드로 검색해도 찾을 수 있어요. 오래돼도 지워지지 않게 고정되고, 내 모든 기기에 적용돼요.</value></data>
   <data name="KeywordsRemove" xml:space="preserve"><value>‘{0}’ 키워드 빼기</value></data>
   <data name="KeywordsCommas" xml:space="preserve"><value>쉼표로 나눠 쓰세요</value></data>
-  <data name="SearchHint" xml:space="preserve"><value>내용이나 키워드 검색</value></data>
+  <data name="SearchHint" xml:space="preserve"><value>검색 (전화번호, 어제…)</value></data>
   <data name="SettingLinkPreviews" xml:space="preserve"><value>링크 미리보기</value></data>
   <data name="SettingLinkPreviewsInfo" xml:space="preserve"><value>이 기기에서 링크를 복사하면 그 페이지를 한 번 열어 제목과 사진을 가져와요. 로그인 링크처럼 한 번만 열릴 수 있는 링크는 열지 않아요.</value></data>
   <data name="WindowPage" xml:space="preserve"><value>기록 창</value></data>
@@ -587,4 +586,56 @@
   <data name="ChooseOncePaste" xml:space="preserve"><value>{0}를 누르면 그때만 바로 붙여넣어요.</value></data>
   <data name="ChooseOnceCopy" xml:space="preserve"><value>{0}를 누르면 그때만 복사만 해요.</value></data>
   <data name="KeysFilter" xml:space="preserve"><value>다음 필터, 이전 필터</value></data>
+  <data name="PairImportInfo" xml:space="preserve"><value>끄면 이 기기는 지금부터 복사하는 것만 받아요.</value></data>
+  <data name="HistoryGet" xml:space="preserve"><value>이전 기록 가져오기</value></data>
+  <data name="HistoryGetInfo" xml:space="preserve"><value>이 기기를 추가하기 전에 복사한 것까지 다른 기기에서 모두 받아요.</value></data>
+  <data name="HistoryGetting" xml:space="preserve"><value>기록 가져오는 중… {1}개 중 {0}개</value></data>
+  <data name="HistoryGot" xml:space="preserve"><value>기록을 모두 가져왔어요</value></data>
+  <data name="HistoryGetOffline" xml:space="preserve"><value>먼저 다른 기기 하나를 연결하세요.</value></data>
+  <data name="SortingTitle" xml:space="preserve"><value>폴더 자동 정리</value></data>
+  <data name="SortingInfo" xml:space="preserve"><value>복사한 항목이 규칙에 맞으면 저절로 폴더에 들어가요. 고정되기 때문에 직접 지울 때까지 남아 있어요.</value></data>
+  <data name="SortingNone" xml:space="preserve"><value>아직 규칙이 없어요</value></data>
+  <data name="SortingExample" xml:space="preserve"><value>예: 색상은 ‘색상’ 폴더로, github.com 링크는 ‘개발’ 폴더로</value></data>
+  <data name="SortingNew" xml:space="preserve"><value>새 규칙</value></data>
+  <data name="SortingEdit" xml:space="preserve"><value>규칙 바꾸기</value></data>
+  <data name="SortingFill" xml:space="preserve"><value>자동으로 채우기…</value></data>
+  <data name="SortingWords" xml:space="preserve"><value>들어 있는 말</value></data>
+  <data name="SortingWordsHint" xml:space="preserve"><value>github.com, 영수증</value></data>
+  <data name="SortingApps" xml:space="preserve"><value>복사한 앱</value></data>
+  <data name="SortingDevices" xml:space="preserve"><value>복사한 기기</value></data>
+  <data name="SortingAny" xml:space="preserve"><value>상관없음</value></data>
+  <data name="SortingAllFit" xml:space="preserve"><value>여기서 고른 조건에 모두 맞는 항목만 들어가요.</value></data>
+  <data name="SortingNeeds" xml:space="preserve"><value>폴더와 조건을 하나 이상 고르세요.</value></data>
+  <data name="SortingExisting" xml:space="preserve"><value>지금 있는 항목도 정리하기 ({0}개)</value></data>
+  <data name="SortingDelete" xml:space="preserve"><value>규칙 지우기</value></data>
+  <data name="SortingDeleteInfo" xml:space="preserve"><value>이미 폴더에 들어간 항목은 그대로 있어요.</value></data>
+  <data name="SortingOldDevices" xml:space="preserve"><value>{0}에서 복사한 것은 Nearclip 1.9로 업데이트한 다음부터 정리돼요.</value></data>
+  <data name="FilterKind" xml:space="preserve"><value>종류</value></data>
+  <data name="FilterAnyKind" xml:space="preserve"><value>모든 종류</value></data>
+  <data name="KindPhone" xml:space="preserve"><value>전화번호</value></data>
+  <data name="KindEmail" xml:space="preserve"><value>이메일</value></data>
+  <data name="KindAddress" xml:space="preserve"><value>주소</value></data>
+  <data name="KindAccount" xml:space="preserve"><value>계좌번호</value></data>
+  <data name="KindDate" xml:space="preserve"><value>날짜</value></data>
+  <data name="KindColor" xml:space="preserve"><value>색상</value></data>
+  <data name="KeepOpen" xml:space="preserve"><value>창 열어 두기</value></data>
+  <data name="ShowAround" xml:space="preserve"><value>앞뒤로 복사한 것 보기</value></data>
+  <data name="AroundBack" xml:space="preserve"><value>검색 결과로 돌아가기</value></data>
+  <data name="SplitQueue" xml:space="preserve"><value>나눠서 순서대로 붙여넣기 ({0}개)</value></data>
+  <data name="SplitFirst" xml:space="preserve"><value>처음 {0}개만 목록에 넣었어요.</value></data>
+  <data name="CodeEnter" xml:space="preserve"><value>{0}에 입력</value></data>
+  <data name="CodeEnterHere" xml:space="preserve"><value>바로 입력</value></data>
+  <data name="CodeEntered" xml:space="preserve"><value>인증번호를 입력했어요</value></data>
+  <data name="TakeBack" xml:space="preserve"><value>모든 기기에서 거두기</value></data>
+  <data name="TakenBack" xml:space="preserve"><value>거두었어요. 클립보드에서도 지워요</value></data>
+  <data name="TakenBackOld" xml:space="preserve"><value>거두었어요. {0}의 클립보드에는 남아 있을 수 있어요.</value></data>
+  <data name="NearbyTitle" xml:space="preserve"><value>블루투스로 가까이서 연결</value></data>
+  <data name="NearbyInfo" xml:space="preserve"><value>같은 네트워크가 아니어도 가까이 있는 기기와 텍스트, 인증번호, 작은 이미지를 블루투스로 주고받아요. 두 기기에서 모두 켜 주세요.</value></data>
+  <data name="NearbyWaits" xml:space="preserve"><value>파일과 큰 이미지는 같은 네트워크에 연결되면 보내요.</value></data>
+  <data name="NearbyLooking" xml:space="preserve"><value>내 기기를 찾고 있어요…</value></data>
+  <data name="NearbyOff" xml:space="preserve"><value>블루투스가 꺼져 있어요.</value></data>
+  <data name="NearbyDenied" xml:space="preserve"><value>Nearclip에 블루투스 권한이 없어요.</value></data>
+  <data name="NearbyUnsupported" xml:space="preserve"><value>이 기기에서는 쓸 수 없어요.</value></data>
+  <data name="ConnectedNearby" xml:space="preserve"><value>연결됨 · 블루투스</value></data>
+  <data name="Beta" xml:space="preserve"><value>베타</value></data>
 </root>

@@ -526,7 +526,7 @@ public sealed class KeywordTests : IDisposable
         Assert.Equal(new[] { link + ".bin", image + ".bin", text + ".txt", text + ".fmt" }.Order(), Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order());
         Assert.Null(a.Node.ReadBlob(link));
         Assert.NotNull(a.Node.ReadBlob(image));
-        Assert.Equal((300_000, "<b>x</b>"), Find(a, text).Clip is var clip ? (clip.Text!.Length, clip.Html) : default);
+        Assert.Equal((300_000, "<b>x</b>"), a.Node.WithFormats(Find(a, text)).Clip is var clip ? (clip.Text!.Length, clip.Html) : default);
         // A device that asks for the link gets it without the picture.
         using var peer = Member(a);
         peer.Send(WireJson.Want([link]));

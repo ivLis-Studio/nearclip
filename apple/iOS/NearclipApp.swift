@@ -41,12 +41,18 @@ enum ClipboardKind { case text, link, image }
 enum AppRoute: Hashable { case devices }
 
 struct Toast: Identifiable, Equatable {
+    enum Action: Equatable {
+        /// Puts back what the arriving clip replaced (DESIGN.md §8.3).
+        case undo
+        /// Takes back what was just sent (DESIGN.md §11.11).
+        case takeBack(String)
+    }
+
     let id = UUID()
     var text: String
     var symbol: String
     var tint: Color = Brand.iris
-    /// Offers to put back what the arriving clip replaced (DESIGN.md §8.3).
-    var undo = false
+    var action: Action?
 }
 
 /// App-wide state that is specific to iOS (sheets, lifecycle, clipboard detection).
@@ -90,10 +96,12 @@ final class AppEnvironment {
         let env = ProcessInfo.processInfo.environment
         let tailnet = TailnetOptions(directory: dir.appendingPathComponent("tailnet", isDirectory: true),
                                      controlURL: env["NC_TAILNET_CONTROL"], testMode: env["NC_TAILNET_CONTROL"] != nil)
+        let retention = (settings.retentionText, settings.retentionImages)
         func makeNode(_ store: SecretStore) throws -> NearclipNode {
             try NearclipNode(config: .init(stateDirectory: dir, deviceName: IOSSystem.defaultName, platform: "ios",
                                            model: IOSSystem.model, appVersion: IOSSystem.appVersion, port: 45821,
-                                           bonjour: true, secretStore: store, tailnet: tailnet, liveRetry: 60_000))
+                                           bonjour: true, secretStore: store, tailnet: tailnet, liveRetry: 60_000,
+                                           retention: retention))
         }
         let node: NearclipNode
         if let n = try? makeNode(KeychainSecretStore()) {
@@ -110,7 +118,7 @@ final class AppEnvironment {
         model.onReceive = { [weak self] sc in
             guard let self else { return }
             self.show(Toast(text: String(localized: "Copied from \(self.model.sourceName(sc))"), symbol: "arrow.down.doc.fill",
-                            undo: self.model.replaced?.by == sc.id))
+                            action: self.model.replaced?.by == sc.id ? .undo : nil))
         }
         model.onNotice = { [weak self] notice in
             let tint = notice.tone == .warning ? Brand.warning : (notice.tone == .success ? Brand.online : Brand.iris)
@@ -200,6 +208,7 @@ final class AppEnvironment {
             model.checkPause()
             model.node.setPaused(settings.paused)
             model.node.nudge()
+            model.nearbyDevices.run(settings.nearby)
             model.refresh()
             model.armCopyNewest()
             checkClipboard()
@@ -210,6 +219,7 @@ final class AppEnvironment {
             guard started else { return }
             model.commitDeletion()
             model.imageReader.active = false
+            model.nearbyDevices.run(false)
             exportShareContext()
             // The share extension can borrow the remote route. Keep it briefly when leaving the UI.
             let needsRemoteGrace = settings.remoteEnabled && (model.tailnet.isRunning || model.tailnetSigningIn)
@@ -501,15 +511,16 @@ final class AppEnvironment {
 
     private func confirmSent() {
         sentTask?.cancel()
+        let action = model.lastSent.map(Toast.Action.takeBack)
         sentTask = Task { [weak self] in
             // When Nearclip has just opened, the other devices are only about to connect.
             for _ in 0..<12 where self?.model.connectedCount == 0 { try? await Task.sleep(for: .milliseconds(250)) }
             guard !Task.isCancelled, let self else { return }
             let n = self.model.connectedCount
             if n == 0 {
-                self.show(Toast(text: String(localized: "Saved — it syncs when your devices are nearby"), symbol: "clock.arrow.circlepath", tint: .secondary))
+                self.show(Toast(text: String(localized: "Saved — it syncs when your devices are nearby"), symbol: "clock.arrow.circlepath", tint: .secondary, action: action))
             } else {
-                self.show(Toast(text: n == 1 ? String(localized: "Queued for 1 device") : String(localized: "Queued for \(n) devices"), symbol: "paperplane.fill"))
+                self.show(Toast(text: n == 1 ? String(localized: "Sent to 1 device") : String(localized: "Sent to \(String(n)) devices"), symbol: "paperplane.fill", action: action))
             }
         }
     }
@@ -534,6 +545,14 @@ final class AppEnvironment {
 
     /// Copies several texts together; the model says how many (DESIGN.md §8.2).
     func copyTogether(_ items: [ClipItem]) { model.copyTogether(items) }
+
+    /// The button of a notice.
+    func act(on action: Toast.Action) {
+        switch action {
+        case .undo: undoReplaced()
+        case .takeBack(let id): model.takeBack(ids: [id])
+        }
+    }
 
     /// Undo after "Copied from …" (DESIGN.md §8.3).
     func undoReplaced() {
@@ -610,7 +629,8 @@ final class AppEnvironment {
         withAnimation(.spring(duration: 0.35)) { toast = t }
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(t.undo ? 5 : 2.2))
+            let seconds = switch t.action { case .undo: 5.0; case .takeBack: 10.0; case nil: 2.2 }
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.25)) { self?.toast = nil }
         }
@@ -716,6 +736,11 @@ final class IOSClipboard: ClipboardWriter {
         }
         defaults.removeObject(forKey: "sensitiveUntil")
         guard isThere, settings.clearSensitive else { return }
+        clear()
+    }
+
+    /// Leaves nothing there.
+    func clear() {
         UIPasteboard.general.items = []
         remember(nil)
         markSeen()

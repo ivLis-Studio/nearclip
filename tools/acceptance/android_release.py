@@ -64,8 +64,8 @@ def says(what):
 
 
 def is_search(n):
-    """The search field of the history. Until 1.7 it had another name."""
-    return any(name in (n.text, n.desc) for name in (t("search_hint"), "Search history"))
+    """The search field of the history. It had another name in 1.8, and another one before."""
+    return any(name in (n.text, n.desc) for name in (t("search_hint"), "Search text or keywords", "Search history"))
 
 
 class Phone:
@@ -472,6 +472,9 @@ class Release:
 
     def update(self):
         p = self.phone
+        # Running, also when the step before has failed.
+        p.open()
+        p.leave()
         self.peer.mark()
         p.install(self.args.new)
         print("  now", p.version(), flush=True)
@@ -578,6 +581,11 @@ class Release:
         p.find(chip)
         assert p.has_row(theirs) and not p.has_row(mine), "the filter by device does not filter"
         p.tap(t("filter_button"))
+        # The days are at the end of the menu, below the devices.
+        x, y = p.find(PEER).middle
+        p.sh(f"input swipe {x} {y} {x} {y // 3} 500")
+        time.sleep(1)
+        p.shot("filter-menu-end")
         p.tap(t("filter_day"))
         p.find(t("ok"))
         p.shot("filter-day")
@@ -608,13 +616,18 @@ class Release:
         p.type(" 2")
         p.tap(t("save"))
         self.peer.expect("the new name", lambda e: e.get("ev") == "folder" and e.get("name") == "Release 2", timeout=30)
+
+        def is_header(n):
+            """An item has the name of its folder, too, but no menu next to it."""
+            return n.label == "Release 2" and any(m.label == t("more_actions") and abs(m.middle[1] - n.middle[1]) < 20 for m in p.nodes())
         p.history()
-        p.reach("Release 2")
-        p.tap("Release 2")
-        time.sleep(1)
-        assert not p.has_row(text), "the folder did not fold up"
-        p.tap("Release 2")
-        p.row(text)
+        p.touch(*p.reach(is_header, "the folder").middle)
+        # Closed. What is in it stands at its time now, with the name of the folder.
+        p.reach(lambda n: text in n.desc and n.desc.endswith("Release 2"), "the item below the folder")
+        p.shot("folder-closed")
+        p.history()
+        p.touch(*p.reach(is_header, "the folder").middle)
+        assert not p.row(text).desc.endswith("Release 2"), "the folder did not open again"
         p.tap(t("more_actions"))
         p.tap(t("folder_delete"))
         p.find(t("folder_deleted"))
@@ -962,6 +975,8 @@ def main():
     phone.sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; cmd statusbar collapse; settings put system screen_off_timeout 1800000")
     for kind in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
         phone.sh(f"settings put global {kind} 0")
+    # A slow emulator says that its launcher isn't responding, and the dialog takes the keys. What happens to Nearclip is in the log. Android reads this when the look changes.
+    phone.sh("settings put global hide_error_dialogs 1; cmd uimode night yes; cmd uimode night no")
     release = Release(phone, args)
     release.run()
     failed = (["apk"] if faults else []) + release.failed

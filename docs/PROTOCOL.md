@@ -174,6 +174,7 @@ member can produce that frame.
 If a session with peer P completes while another session with P is open, keep the session whose
 **client has the lexicographically smaller deviceId** and close the other after sending
 `{"t":"bye","reason":"duplicate"}`. Both sides apply the same rule and therefore agree.
+A session over Bluetooth (16.10) always gives way to one over a network.
 
 ### 4.5 Dialing policy (SHOULD)
 
@@ -199,7 +200,8 @@ sessions and are closed once the result is delivered; the joiner then opens a no
 ### 5.1 QR pairing
 
 The inviter creates a **ticket**: 16 random bytes `T`, valid for 10 minutes, single use. Only the
-most recent ticket is valid. It shows a QR code with the URI
+most recent ticket is valid. It shows a QR code with the URI (since 1.9 with the address of a page, and valid for 30
+minutes: 16.9)
 
 ```
 nearclip://pair?v=1&id=<inviter id>&nm=<name>&pf=<platform>&h=<ip1>,<ip2>&p=<port>&s=<b64u(T)>
@@ -320,7 +322,7 @@ group's `members` and the ones still `waiting`, which it has not seen in the new
   member may still be storing the group it was given.
 * A previous group and its key are deleted when nobody is waiting, 30 days after the merge, when this device
   leaves or joins another group by pairing, and **at once when one of its `members` is removed**: the removed device
-  knows that key and could otherwise ask for the current one.
+  knows that key and could otherwise ask for the current one. Since 1.9 members show who they are instead (16.2).
 
 **Errors.** `group_changed`: a list changed between offer and approval, try again. `busy`: a pairing is already in
 progress. `group_conflict` comes from 1.5.0, which refuses a merge when a member of the moving group is offline, was
@@ -365,7 +367,7 @@ All are JSON messages (type byte `0x01`); `t` is the message type.
 | `snippet` | text | `true`: text the user saved in the app rather than copied (optional, 12.4) |
 
 For `image` the `clip` message is followed (possibly interleaved with other messages) by
-`ceil(size / 1 MiB)` chunk frames with indexes `0 … n-1` in order. The receiver assembles them, checks
+`ceil(size / 1 MiB)` chunk frames with indexes `0 … n-1` in order (smaller ones over Bluetooth, 16.10). The receiver assembles them, checks
 `size` and `sha`, and only then accepts the clip. If the session closes mid-transfer the partial blob
 is discarded.
 
@@ -434,7 +436,7 @@ uses the original clip id. An existing clip can be acknowledged during inventory
 {"t":"del","items":[{"id":"…","ts":1792800000000}]}
 ```
 
-`ts` is the deletion time. The receiver deletes the clips, records tombstones (kept 30 days) and
+`ts` is the deletion time. The receiver deletes the clips, records tombstones (section 7) and
 forwards the message to its other sessions if at least one id was new to it. Clearing history is
 described in 12.2 (peers without `clear1` receive the resulting `del`). Pins sync between `pin1` peers
 (12.4); older peers keep them local.
@@ -580,8 +582,8 @@ count bounded by the chunk index space and available storage. No Nearclip server
 | Catch-up images | ≤ 30,000,000 bytes for peers advertising `file1`, otherwise ≤ 16 MiB |
 | Automatic file reception | user settings (14.6), by default ≤ 30,000,000 bytes and ≤ 10,000,000 bytes over mobile data. Larger files require approval. |
 | Inventory | newest 200 clips ≤ 7 days old |
-| Tombstones | kept 30 days |
-| Local history | default 1 000 unpinned clips / 30 days (user setting, separate for images since 1.7) |
+| Tombstones | listed for 30 days and kept 365 days (before 1.9: 30 days) |
+| Local history | default 30 days (user setting, separate for images since 1.7). At most 10,000 texts with links, 100,000,000 bytes of text without its formats, and 1,000 images, pinned ones not counted (before 1.9: 1,000 clips) |
 | Formatted text | `html` ≤ 2 MiB UTF-8, `rtf` ≤ 2 MiB decoded; larger formats are dropped, the plain text still syncs |
 | Sensitive text | deleted 10 minutes after its local ordering time on every device |
 | Copied files | a batch of ≤ 20 files and ≤ 200,000,000 bytes; receivers take a batch automatically up to the limits of 14.6 |
@@ -593,7 +595,8 @@ count bounded by the chunk index space and available storage. No Nearclip server
   from ephemeral ECDH (forward secrecy) bound to the group key (members) or to the pairing secret.
 * Visible on the network: hello frames (ephemeral public keys, nonces, device ids, group tag; device
   name and platform in code pairing) and DNS-SD records (name, platform, id, group tag).
-* QR tickets expire after 10 minutes and are single use.
+* QR tickets expire after 30 minutes (before 1.9: 10 minutes) and are single use.
+* With "Nearby over Bluetooth" on, others can see that a device is there, under a name that changes every day (16.10).
 * Items that password managers mark as concealed/transient MUST NOT be synced: macOS
   `org.nspasteboard.ConcealedType` / `org.nspasteboard.TransientType` / `org.nspasteboard.AutoGeneratedType`;
   Windows `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0,
@@ -608,7 +611,7 @@ Every implementation ships a headless peer that `tools/interop/run.py` drives:
       [--tailnet <dir> [--tailnet-control <url>]]  # remote connection (section 10) with its own state dir
 ```
 
-The Swift CLI also takes demo flags: `--platform <mac|win|android|ios>` (look like that device),
+The Swift CLI also takes demo flags: `--platform <mac|win|android|ios>` and `--model <name>` (look like that device, the others take these two as well),
 `--remote-only` (neither dial nor advertise LAN endpoints, like a phone on mobile data) and `--pace <bytes/s>`
 (send image chunks at that rate, like a slow network, so the receiving side's progress can be seen).
 
@@ -714,7 +717,7 @@ Section 14 adds these commands and events:
 | `rule` | `device`, optional `kinds`, `when` | set what a device gets (14.5) |
 | `rules` | | emit `rules` |
 | `local_time` | `weekday`, `minute`, `second` | from now on this device's clock says it is this local time (it keeps running); without fields the real one. `--local-time 1,540,0` does it at the start |
-| `retention` | `text`, `images` | days to keep, 0 for ever (14.1) |
+| `retention` | `text`, `images` | days to keep, 0 for ever (14.1). `--retention 0,0` does it at the start (since 1.9), before anything is dropped |
 | `auto_receive` | `wifi`, `mobile` | bytes taken without asking, 0 for none, `null` for any size (14.6) |
 | `metered` | `on` | treat every session as one over mobile data |
 | `backup` | `path`, `password`, optional `images` (default `true`) | write a backup (14.7), emit `backup` |
@@ -760,6 +763,40 @@ Section 15 adds these commands and events:
 | `clip`, `history` | additionally `keywords` (not empty) and `linkPicture` (the SHA-256 of the JPEG in hex) when present |
 | `keywords` | `id`, `words`: the keywords of a stored clip changed, here or on another device |
 | `link_picture` | `id`, `sha`: a picture was stored |
+
+Section 16 adds these commands and events:
+
+| Command | Fields | Effect |
+|---|---|---|
+| `delete` | optional `back` | take the item back (16.8) |
+| `whole_history` | | get the whole history of the others on a device that joined without it (16.3) |
+| `autofolder` | `rule` | set a rule, or delete it when it has no `folder` (16.4), emit `autofolders` |
+| `autofolders` | | emit `autofolders` |
+| `sort_history` | `id` | apply a rule to what is there already, emit `sorted` with `count` |
+| `fill` | `count`, `days` | store that many short texts as if they had been copied here, spread evenly over the last `days` days. Nothing is sent. Emit `filled` with `count` |
+| `fill` | `items` | the same with these items: `text`, or `path` with `mime`, `w` and `h` for an image, then `ts`, and optionally `app` and `src`, the id of the member it was copied on. Emit `filled` with `count` and `ids`, in the same order |
+| `count` | | emit `count` |
+
+| `fn` of `vector` | Arguments |
+|---|---|
+| `kinds`, `pieces`, `read_pairing_link` | `text` |
+| `clean_autofolder`, `autofolder_key` | `rule` |
+| `choose_autofolder` | `rules`, `item`, with the id of the rule or `null` as `out` |
+| `terms` | `query`, `today`, `first` |
+| `rank_item` | `query`, `item`, `today`, `first`: `rank` of `spec/meaning.py` |
+| `digests` | `clips` |
+| `proof` | `private`, `transcript` (hex), `ephemeral` (b64u) |
+| `pairing_link` | `uri` |
+| `nearby` | `key` (hex), `day`, `device`, with `service` and `tag` in `out` |
+
+| Event | Fields |
+|---|---|
+| `ticket` | additionally `link`, the content of the QR code (16.9). `uri` keeps the old form |
+| `members` | each member additionally carries `waiting: true` while it follows by itself (5.3, 16.2) |
+| `history_progress` | `peer`, `received`, `total` while the history of another device comes in (16.3), with `done: true` at the end |
+| `taken_back` | `ids`: this device clears them from its clipboard (16.8) |
+| `autofolders` | `items`: the rules this device keeps, as in the message. Also emitted when one changes |
+| `count` | `texts`, `images`, `pinned` (the first two without pinned ones) and `x`, the `all` of 16.3 over everything in the history |
 
 With `--tailnet`, the CLI starts the embedded node as soon as its listener is up (node state in the given
 directory, verbose node logs in `<dir>/tailnet.log`). `--tailnet-control` points it at a test control
@@ -829,7 +866,7 @@ In addition to 4.5, a network change tells the node (`NCTailnetNetworkChanged`; 
 
 All implementations expire `otp` text clips at `ts + 180000`, even when pinned, and refuse codes with `ts > now + 60000`. Pruning broadcasts ordinary deletion tombstones. Receipt, forwarding, inventory and copy actions also enforce expiry rather than depending on a timely timer tick. Clients predating these checks cannot provide this guarantee.
 
-Device removal rotates the group key. A `rekey` message contains `previous` (the old group tag), `groupId`, `key` (base64url of the new 32-byte key) and the updated `members`. It travels only inside an already registered member session. A receiver checks the old tag and group, verifies it remains a member, persists the key, forwards the message to eligible registered sessions excluding removed peers, installs the new derived tag/auth key, then closes old sessions. Fresh handshakes use the new key. Old keys are not kept for recovery. Offline peers and peers without `rekey1` require re-pairing; simultaneous independent rotations may also require re-pairing. Group members remain trusted administrators; this does not make previously shared information retractable.
+Device removal rotates the group key. A `rekey` message contains `previous` (the old group tag), `groupId`, `key` (base64url of the new 32-byte key) and the updated `members`. It travels only inside an already registered member session. A receiver checks the old tag and group, verifies it remains a member, persists the key, forwards the message to eligible registered sessions excluding removed peers, installs the new derived tag/auth key, then closes old sessions. Fresh handshakes use the new key. Members that were offline get it later when they can show who they are (16.2). Others, among them all peers from before 1.9, require re-pairing. Group members remain trusted administrators; this does not make previously shared information retractable.
 
 The local disk envelope is unrelated to the wire protocol: `NCV1 || nonce[12] || ciphertext || tag[16]`, AES-256-GCM with the file's basename as associated data. Each installation uses its own local-history key, separate from the rotatable sync key.
 
@@ -855,7 +892,7 @@ device never received. Pinned clips (12.4) stay.
 ```
 
 * Every device keeps at most one **clear marker** per group: `{id, at}` with `at` in its own clock, persisted, dropped after
-  30 days or on a group change.
+  30 days (365 since 1.9, 16.3) or on a group change.
 * The clearing device creates `{id: new UUID, at: now}` and applies it. **Applying** a marker deletes every unpinned clip of
   the current group whose local ordering time (6.1) is ≤ `at`, records tombstones with `ts = now`, stores the marker, and
   sends `{"t":"clear","id":…,"ageMs":now - at}` to every other open `clear1` session and
@@ -1004,8 +1041,8 @@ member as needing pairing again (`repair`) while it is not connected and either
 
 * `rekey`: this device installed a rotated key at `rekeyedAt`, the member has not had a session since, and at least 30 s
   have passed (so devices that only reconnect are not flagged); or
-* `mismatch`: DNS-SD shows a service with the member's id and a different group tag, unless it is a previous group's
-  tag and the member is still waiting there (5.3).
+* `mismatch`: DNS-SD shows a service with the member's id and a different group tag, unless it is the tag of a previous
+  group or an old key and the member is still waiting there (5.3, 16.2).
 
 Apps show "Reconnect needed" with a way to pair it again. The state clears when the member connects.
 
@@ -1262,7 +1299,7 @@ checked before anything is restored.
    once per item: nobody knew the new id before, so a deletion of it always counts.
 3. The item belongs to the current group, with the tokens of the current members in `historyFor`, and keeps its ordering time. Retention counts from
    the moment it was restored. The clear marker (12.2) does not keep it out, but a later "Clear history" includes it. Restored items do not count
-   toward the limit of 1,000 items, so that they do not push out what is there. A device may keep at most 1,000 of them.
+   toward the limits of section 7, so that they do not push out what is there. A device may keep as many of them again.
 4. Pinned items are sent like new snippets (12.4) with their pin and folder. `pinTs` is the one of the backup, or now for a new id. Other
    restored items stay on this device: they are not in `inv` and are not sent. One that is pinned later is sent as a whole.
 
@@ -1346,3 +1383,191 @@ their codes (`legible` in `spec/link_titles.py`): "대한민국" finds `https://
 * Korean is compared the way it is typed. The last syllable stands for everything it can still become, so "계ㅈ" and "계조" find "계좌" and "각" finds
   "가구". A consonant stands for every syllable that begins with it: "ㄱㅈ" finds "계좌". The two letters of "ㄳ" count one by one.
 * Items with a keyword that is exactly the search come first, then those with one that begins with it, then the others, each in their usual order.
+
+## 16. Additions in 1.9
+
+### 16.1 Features
+
+`welcome.features` additionally advertises `identity1` (16.2), `days1` (16.3) and `autofolder1` (16.4). The messages of 16.3 and 16.4 travel only on the registered
+session with a peer that advertised the feature. Older peers ignore the new fields below (section 0).
+
+### 16.2 Members that were away when the key changed (`identity1`)
+
+Removing a device changes the key of the group (section 11). Until 1.8 every member that was off at that moment had to be paired again. The removed device
+knows the old key, so knowing it is not enough to be given the new one: a member also has to show who it is.
+
+* Every installation has a P-256 key pair, its **identity**. It is made at the first start and kept like the group key. The public key is in the member record as
+  `"key"` (b64u of the 65 bytes).
+* Merging records (1.1) treats `key` by itself. The one that is known stays. Only a record with a later `addedAt` brings another one, which means that the device was
+  paired again. A record without a key takes none away. A key that was not known is taken from any record of that device, also from one that is not newer, and is
+  passed on with the record: versions before 1.9 leave it out when they pass records on. A device that hears of another key of its own sends its record with a later
+  `addedAt` and `updatedAt`, at most once a minute.
+* Every `welcome` carries `"proof"`: `proof` in `spec/devices.py` of the own identity key, the ephemeral key of the peer and `TH` (4.1), with vectors in
+  `spec/devices.json`. On a session that uses an old key it also carries `"gt"`, the tag of the sender's current key, when that is another one, and `"moved":true` when that
+  is the key of another group.
+* **Shown keys.** A key that a member has shown with the right `proof` on a session with the current key of the group is its key, whatever is known, and no record brings
+  another one after that. The device keeps this for itself. So whoever says that a member has another key cannot come back as that one where the real one has been seen.
+* **Paired here.** A device also remembers whom it was itself paired with, on either side, and the key that one had then, until it is removed, or the device leaves the group or joins another one
+  by pairing. When the whole group moves to another one (5.3), it stays.
+* **Keys in doubt.** When a shown key, or the one in a record, takes the place of another one, the device was set up anew, or somebody who still is in the group speaks for it to come back as
+  that one after its own removal. Nobody can tell. Until the member shows the same key again on a session with the current key at least 30 days later, or is paired here, the device leaves that
+  key out of the records it sends, because the others would take it for certain, and does not give a new key for it. The one from when the member was paired here still counts. `repair` (12.8) names
+  such a member when it has missed a new key.
+* **Old keys.** A device that installs a new key for its group keeps the tag and the `authKey` of the one before, with `waiting`, the members of the new list without
+  itself, and `gone`, the ones that the new list removes. A member leaves `waiting` when it opens a session with the current key, and for good when it is removed. Nobody
+  comes back into a `waiting`, whatever a record says.
+* A member `hello` with the tag of an old key is answered with that key when the member is waiting there and its `key` is known. A waiting member with a known key that answers
+  `group_mismatch`, or shows another tag than the current one in DNS-SD, is dialed with it. As in 5.3, the session only hands over the group: a `welcome` with an empty `members` list,
+  then, **if the `proof` in the peer's `welcome` is right** for the key known here or the one from when it was paired here, a `rekey` with the old tag in `previous` and the current
+  key and members, then `bye`. It is a `group_merge` when this device has moved to another group in the meantime. Its list has everybody who is `gone` from the old key of the session
+  on as removed, also those that the group does not know. The limit of 6 handovers in an hour counts what was given, and no session without the right proof.
+* The peer sees `gt` in the `welcome`. It does not count the session as a connection, waits up to 15 s for the message and takes it when it is an active member of the list, the sender
+  is one, too, and has shown the key that it has in the list. A `group_merge` on such a session can also be for the group that the peer is in already, when both have left the one of the
+  old key for it.
+* When both `welcome`s of a session with an old key have the tag of the current key of the other one, somebody else has given it to the member meanwhile. Its tag in DNS-SD can still be the
+  one from before. The session ends with `bye`, and the two connect again with the current key, whatever is advertised.
+* **Both have a new key**, because each removed a device while the other was away. Then both `welcome`s have `gt`. When exactly one of them has `moved`, that one sends its group, or
+  else the one with the greater tag in byte order. The other one takes it as above.
+* **The members that come with a key.** Somebody who was removed can have told a device anything before it heard of that: that a member has another key, that there is one more, or that
+  it was added again itself. So the list that a device gets while it waits for a key replaces its records, whatever the times say, and it forgets what it was shown and what it doubted. Of the
+  members that the list lacks only those stay that were paired here, with the key they had then. A member that is removed in the list is removed here, with a time after the one known here, also
+  in the list of an ordinary `rekey`.
+* When both had a new key, only those stay who are active in both lists, with the key that both have or else the one from when they were paired here, and those who were paired here. Whoever is
+  `gone` from the old key of the session on is out. Members of another group that are not known here come back through the devices they were paired with. Then the key is always **changed once
+  more**, because one of them can know the one that has just come. When nobody is `gone` here and the other one has moved to another group, it is only that move (5.3), and the key stays.
+* A key that comes from a device that was away, or goes to one, is not passed on to the members that are connected at that moment. Their sessions end, and they come back and show who
+  they are. In any case a `rekey` or `group_merge` only goes to members that have shown the key that is known of them, or have none.
+* A record that brings a removed member back with a time more than 2 days ahead is refused: the removal gets a later time and goes back to the sender.
+* An old key is deleted when nobody waits for it, after 365 days, and when the device leaves or joins another group by pairing. At most 16 are kept. The previous groups of 5.3 are
+  no longer deleted when one of their members is removed: from then on they need a proof as well.
+* `repair` (12.8) does not name members that are waiting and have a known key. They come back by themselves.
+
+### 16.3 The whole history (`days1`)
+
+An inventory (6.2) covers the last days. Devices with `days1` also compare everything else, so that a device that was away for long, or a new one, gets all of it. The day of a
+clip is `floor(ts / 86,400,000)`, from its time at the origin, which is the same everywhere.
+
+* `inv` carries `"all"`, the value `all` of `digests` in `spec/devices.py` (vectors in `spec/devices.json`), over every clip that the sender could send to the peer as history:
+  of the current group, allowed for the peer (6.2, section 11, 14.5), no restored item that stays here (14.7) and no image above the limit for catch-up.
+* After everything else for an `inv`, a device compares `all` with the same value over what it could send to the peer, and with the last one of this peer it has finished with. If it is
+  neither, it looks for what is missing:
+
+```json
+{"t":"want_days"}
+{"t":"days","items":[{"d":20812,"n":34,"x":"1931cff225970927"}]}
+{"t":"want_days","list":[20812,20811]}
+{"t":"day","d":20812,"clips":[{"id":"…","ts":1798200000000,"ageMs":4200000}],"last":true}
+{"t":"want","ids":["…"],"mark":7}
+{"t":"wanted","mark":7}
+```
+
+* `want_days` without a list is answered with the days, newest first and at most 5,000. The device leaves out the days before its retention begins, and those whose `x` is its own for
+  that day or the one it has finished with. Of the others it asks for at most 14 at a time, with at most 1,000 clips together or one day, the newest first.
+* `day` has the entries of an inventory, at most 1,000 in a message and `last` in the last one of the day. They are treated like those of an `inv`, with two differences. An id with a
+  tombstone is answered with a `del`, so that a deletion also reaches a device that was away for longer than tombstones are listed. That does not go for a clear tombstone (12.2): the clip is
+  still pinned there. And a device whose history is full (section 7) does not ask for unpinned clips that are older than all it has of that kind.
+* What is missing is requested with `want`, with a `mark` of the device's choice in the last one. The peer answers `wanted` with it after the last clip of that message. Only then the
+  device asks for the next days. What was finished with is remembered while the app runs.
+* What the device has requested from this session, and an image that is on its way in it, is not requested again, neither for a day nor after another `inv`. When the session ends before all of it has
+  come, the device forgets what it has finished with for this peer.
+* Clips that come this way are not forwarded (6.1). When something new came, the device sends its other `days1` sessions a new `inv` in the end.
+* Between `days1` peers, ages (6.1, 12.1) count up to 3,650 days instead of 30. Tombstones and the clear marker are kept for 365 days. `inv` still lists the tombstones of the last 30
+  days, and a marker that is older only goes to `days1` peers, because others would take it for one of 30 days ago.
+* **A new device** that joins without a `historyToken` (6.2) gets the whole history this way. One that joined with a token can drop it later: it sends its record without the token to all sessions,
+  and then `want_days`.
+
+### 16.4 Folders that fill themselves (`autofolder1`)
+
+A rule puts what is copied into a folder (14.3), and pins it: colors into "Colors", links with "github.com" into "Work".
+
+```json
+{"t":"autofolders","items":[{"id":"<uuid>","ts":1798200000000,"at":1798200000000,"folder":"Work","kinds":["link"],"words":["github.com"],"apps":["Safari"],"src":["<device id>"]}]}
+```
+
+* `kinds`, `words`, `apps` and `src` (devices it was copied on) are optional, and at least one is there. All that are there have to fit, of each list one thing. `ts` is the time of the last change,
+  `at` the one when the rule was made. An item without `folder` says that the rule was deleted.
+* `clean_autofolder`, `autofolder_key`, `fits_autofolder` and `choose_autofolder` in `spec/kinds.py` are the reference, with vectors in `spec/kinds.json`. Of several rules that fit counts the one that
+  names more, then the one that was made first.
+* Every device keeps the rules and sends them all right after those of 14.5, and a changed one at once. The one with the greater `ts` wins, of two with the same `ts` the one with the greater
+  key, and is forwarded to the other `autofolder1` sessions. A local change sets `ts = max(now, ts + 1)`. A device keeps at most 200, and deleted ones for 365 days. A device that joins or
+  merges into a group takes the union.
+* The device on which something is copied applies them, before it sends the clip: a folder and a pin of that moment, which travel with the clip like any others (12.4, 14.3). What it learns later
+  about its own clips, the text in an image or the title of a link, counts too, unless the pin or the folder was changed since. Codes, sensitive text and snippets are left alone.
+* A user can apply a rule to what is there already. That is a change of the pin and the folder of every clip that follows this rule and never was in a folder.
+
+### 16.5 What a text is
+
+`kinds` in `spec/kinds.py`: a text is a `link`, or it is `text` and can also be or contain a `color`, an `email` address, a `phone` number, an `address`, a `date` and the number of a bank
+`account` (Korean ones next to the name of a bank or a word such as "계좌", and IBANs). The search (16.7), the filters and the rules of 16.4 use it. The kind of an image is `image`. Nothing of it is sent.
+
+### 16.6 Pieces of a text
+
+`pieces` in `spec/kinds.py` takes a text apart for pasting in order (DESIGN 9.1): with tabs in it into its cells, row by row, otherwise into its lines, without the empty ones.
+
+### 16.7 Words that mean something in the search
+
+`terms` and `rank` in `spec/meaning.py`, with vectors in `spec/meaning.json`, add to 15.4 that words and phrases can stand for a kind ("전화번호", "phone number") or for days ("어제", "last week",
+"12월 24일"), in all languages of the app at once. An item fits when every word is found as before, or its kind or its day is the one that is meant. Items that only fit this way come after the
+others. The day of an item is the one of its ordering time in the time zone of the device, and a week begins as in the user's calendar.
+
+### 16.8 Taking back
+
+"Take back" deletes items on all devices and also clears them from the clipboards that still hold them. The items in `del` carry `"back":true` then, and so do their tombstones in `inv`, so that a
+device that connects later does the same. A device keeps the mark with the tombstone and passes it on.
+
+A receiver clears its clipboard when it holds one of these items: the last thing Nearclip put there or, on the device where it was copied, the last thing that was copied, and the system reports
+no change since (14.8). Where it knows what was there before (DESIGN 8.3), it puts that back. This counts also when the history no longer has the item. Versions before 1.9 only delete the item.
+
+### 16.9 One QR code
+
+A phone without Nearclip can do nothing with `nearclip://`. The QR code of 5.1 therefore holds the address of a page, with the same values behind the `#`, where no server gets them:
+
+```
+https://ivlis-studio.github.io/nearclip/pair/#v=1&id=…&nm=…&pf=…&h=…&p=…&s=…
+```
+
+* The page offers the app for the phone and a button that opens `nearclip://pair?…` with these values. It loads nothing from elsewhere and sends nothing.
+* Scanners inside the apps, and everything else that takes a pairing address, take both forms (`read_pairing_link` in `spec/devices.py`). Scanners of versions before 1.9 only know the old one. With them the
+  camera app of the phone works, which opens the page.
+* A ticket is valid for 30 minutes instead of 10, because the app may have to be installed first.
+
+### 16.10 Nearby over Bluetooth
+
+Optional, **off by default** and marked as beta. Members that share no network can reach each other over Bluetooth Low Energy when they are close, for texts, codes and small images. It is
+another way for the bytes of section 3, so everything on it is encrypted as always. Bluetooth itself pairs nothing.
+
+**Finding each other.** Times are days of UTC, `day = floor(now / 86,400,000)`.
+
+* A device advertises a connectable GATT service with the UUID `nearby_service(groupKey, day)` (`spec/devices.py`). It changes every day, so that nobody can follow a device by it. With it goes its tag
+  `nearby_tag(groupKey, day, deviceId)`, 8 hex digits: as the service data of that UUID (the 4 bytes), or as the local name where the system offers nothing else (Apple).
+* It looks for the services of yesterday, today and tomorrow, and finds the member by the tag. One without a tag is connected to find out.
+* Phones and tablets only do any of this while the app is open, except that Android also advertises, at low power, while its background service runs and a member is missing. Computers look while a
+  member is not connected. A device looks and advertises only while its setting is on and it has other members.
+
+**The connection.** The one that looks is the client. The service has two characteristics:
+
+| Characteristic | UUID | Properties |
+|---|---|---|
+| to the advertiser | `565e3c95-d789-4111-a0a4-c9bc1471e5e3` | write with response |
+| from the advertiser | `7e1e7ff5-a826-4d92-8337-16901388f425` | notify |
+
+* After connecting, the client asks for a large MTU where it can, subscribes to the second one and starts with its `hello`. The bytes of the TCP stream of section 3 are cut into values of at most
+  `min(MTU - 3, 512)` bytes, of which the first is a counter from 0 that starts again after 255. When the counter jumps, the connection is closed.
+  A value with nothing behind the counter, or an empty one, ends the connection: an advertiser cannot do that itself on every system. The client then disconnects.
+* The apps connect it to the engine like the tailnet (10.1): the bridge for Bluetooth listens on a port of the loopback address. A line `NCBT1 <token> <member id>\n` asks for a connection to a member that
+  was found, with the answers of 10.1, and what others open arrives at the engine's own loopback listener.
+* Such a session has the route `nearby`. The dialing policy of 4.5 applies, but it is dialed on its own, 2 s after the networks: somebody else can answer at an address that the member had, and would
+  win a race with it. Of two devices that have just seen each other the one with the greater `deviceId` waits 3 s, so that the other one calls first. The 15 s for the handshake begin when the
+  connection stands. It is only for members: a `hello` for pairing is answered with the error `bad_request`.
+* When a member has another session, the one over Bluetooth is closed as `duplicate`, whoever opened it (4.4). A device that is called this way then asks with a `ping` on the other session, and ends
+  that when nothing comes for 5 s: whoever calls over Bluetooth has lost it. When the same device calls a second time, the newer session stays: an advertiser tells connections apart by who calls. A
+  member that is only connected this way is still dialed on networks like one that is not connected.
+* A device without a tag is a guess. When the `hello` says that it is another member, the engine tells the bridge, which remembers it as that one.
+
+**What goes over it.** Texts and images of at most 200,000 bytes that were copied in the last hour, also when they are passed on from another device. HTML and RTF only when the text and they stay within that size
+together. `inv` lists at most 20 clips and the deletions, both of the last hour, and has no `all`. File transfers, copied files and pictures of links wait
+for a network. What was left out arrives with the next session on one. What a `want` asks for goes one clip at a time, each followed by a `ping`, and the next one after the `pong`: so something that is copied
+meanwhile does not wait behind all of it. The chunks of an image have 16 KiB. A long text is one frame, which can take a slow phone a minute, so such a session ends after 120 s of silence and not after 45.
+
+**Between Apple devices** the listener, the browser and the connections also use the peer-to-peer Wi-Fi of the system (`includePeerToPeer`) for 60 s after an Apple member was found over Bluetooth, and
+while a session uses it. Everything goes over such a session as on any network.

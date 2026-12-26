@@ -15,6 +15,7 @@ import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.EngineSnapshot
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.runtime.Nearclip
+import studio.ivlis.nearclip.service.finishLater
 import studio.ivlis.nearclip.ui.ClipLook
 import studio.ivlis.nearclip.ui.Format
 import studio.ivlis.nearclip.ui.MainActivity
@@ -28,7 +29,7 @@ import studio.ivlis.nearclip.ui.home.ClipGroups
  */
 class RecentWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
-        render(context, Nearclip.get(context).widgetContent(), manager, appWidgetIds)
+        finishLater(context) { runtime -> render(context, runtime.widgetContent(), manager, appWidgetIds) }
     }
 
     data class Item(val id: String, val title: String)
@@ -102,7 +103,7 @@ class RecentWidget : AppWidgetProvider() {
             val look = if (page != null) ClipLook.of(c) else null
             // What the page is called, and where it is (DESIGN §9.7).
             if (look is ClipLook.Link) return page + "\n" + look.address
-            return Format.legible(c.text.orEmpty()).trim().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString("\n").take(200)
+            return Format.legible(c.body?.start.orEmpty()).trim().lines().map { Format.spaced(it.trim()) }.filter { it.isNotEmpty() }.take(2).joinToString("\n").take(200)
         }
     }
 }
@@ -111,9 +112,10 @@ class RecentWidget : AppWidgetProvider() {
 class WidgetCopyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra(EXTRA_CLIP_ID) ?: return
-        val copied = Nearclip.get(context).copyFromWidget(id)
-        // Android 13 and later confirm a copy themselves.
-        if (copied && Build.VERSION.SDK_INT < 33) Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+        finishLater(context) { runtime ->
+            // Android 13 and later confirm a copy themselves.
+            if (runtime.copyFromWidget(id) && Build.VERSION.SDK_INT < 33) Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+        }
     }
 
     companion object {

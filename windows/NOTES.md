@@ -585,3 +585,133 @@ yet. The runner draws no shadow for any window, and it has one screen and no tou
 Not explained: within a few minutes 3 of 31 runs of all unit tests on the Mac failed in one test each. Where the reason was seen, a node had not answered the first message of a `ScriptedMember` within 10 s,
 in `ReceiveNow_GoesOnOverMobileData_AlsoAfterARestart` and in `ManyLargePictures_AreNeverInMemoryTogether`, which runs alone. It is neither a port that another program has as well nor a busy processor:
 both were tried.
+
+## 1.9: PROTOCOL §16 in the engine and the CLI (2026-12-26)
+
+New in Core: `NearclipNode.OldKeys.cs` (who a device is, old keys, handing over), `NearclipNode.Days.cs` (the whole history), `NearclipNode.FolderRules.cs` and `AutoFolders.cs`,
+`ItemKinds.cs`, `SearchMeaning.cs`, `HistoryDigest.cs`, `NearbyNames.cs` and `Pieces.cs` (things with an id in many small files).
+
+Decisions / interpretations:
+
+- A device that was removed knows the old key, all ids and the public identities, and can talk to members that have not heard of it. So a replaced key lets in only who is named in the list that came with the
+  new one, or was paired on this very device, each with the identity it had then (`OldKey.Known`). What is heard later adds nobody. A handover names only them and who is gone, and a new key goes to a
+  connected member only when it has shown the identity in the list. A member before 1.9 cannot show one: it gets a new key while it is connected and has to be paired again otherwise, as before.
+- When both sides have a new key, the one with the lower tag takes the other one's. If it has removed somebody itself, it changes the key once more, because that device may know the one it takes, or have
+  made it. A device that moved to another group always hands that over, whatever the tags say: it cannot go back.
+- The last old key is tried first. When the peer shows the tag of a key that was replaced here as well, the session is opened again with that one. Handovers count, and addresses are remembered, only after a
+  right proof, so that nobody else can use up the six of an hour.
+- `State.ReplacedTag` says that a change of the key has begun. When the group still has that key at the start, the change is made again.
+- The history is on the disk in pieces of up to 64 items, the deletions in pieces of up to 512. Deletions are written first, then the pieces, then `state.json`, and files are deleted last. A piece that cannot be
+  read costs what is in it, its file stays, and no picture or text is cleaned up then. `history.json` is read once and goes when everything is in the pieces.
+- HTML and RTF are only on the disk (`NearclipNode.WithFormats`). Everything that copies, drags, sends or shows them has to ask for them.
+- Days are compared with one device after another, because they have much in common. What was compared to its end is remembered until the session ends too early or a setting changes that decides what is
+  welcome. It is not passed on item by item: the other devices get an inventory at the end and look for themselves.
+- A session reads the next message when the last one is done. Until 1.8 it read as fast as the network was, so that a whole history waited in memory, and the app with it.
+- `PasteQueue`: an app may ask up to 1.5 s after the keys when they went down after the item was put there, nobody has asked for it before, and there was no input since. Moving the mouse counts as input,
+  because GetLastInputInfo does not say what it was.
+
+Verified on the Mac: unit tests (542), interop with itself (46/46), with Swift in both directions (239/240, the other one is Swift with itself) and with 1.8 (217/217), the type check of the app. A state folder of
+1.8 with 1,000 items, pictures, long texts, formats, a clear and deletions was taken over by the 1.9 CLI, which was killed one to four times meanwhile (12 rounds): nothing was missing, and nothing came back.
+
+Measured on the Mac with 10,000 texts (91 with 100 KB of HTML, 10 of a megabyte) and 1,000 pictures of 200 KB: the engine starts in 0.1 s. A copy takes less than a millisecond and writes 41 KB, a deletion 66 KB.
+Search: 72 ms for the first letter, about 20 ms for the next ones, 0.4 s the first time a kind is asked for, all but 2 to 10 ms of it in the background. Another device has all of it, with 200 MB of
+pictures, after 1.5 s, and its engine answers within 13 ms meanwhile (up to 0.6 s before the change above). 65 s without anything to do take 45 ms of processor.
+
+The failures of single tests that 1.8 could not explain (see above) came from the port after all. A listener for all addresses can get one that another program has on 127.0.0.1, and connections there reach that
+program: one test peer had the 50876 of a Java process. The kernel hands ports out in order, so that only happens after a round through all of them. `TestPeer` takes one that is free on 127.0.0.1.
+
+## 1.9: DESIGN §11 in the app (2026-12-26)
+
+New: `Model/HistoryItems.cs`, `HistoryList.cs`, `HistoryFinder.cs` and `HistoryScope.cs` (the history without anything on the UI thread that goes through all of it), `Model/AppModel.Earlier.cs` and
+`Views/EarlierNote.cs` (the earlier history), `Views/SettingsPages.Folders.cs`, `SortingEditor.cs` and `FolderChoice.cs` (rules for folders), `Views/HistoryWindow.Around.cs`, and `Controls/ActiveBackdrop.cs` in
+place of `ActiveMicaBackdrop.cs`. Core got `PasteQueue.AddPieces` and `FinishCatchUp`: the next device begins before the last one says that it is done, so that the progress has no gap.
+
+Decisions / interpretations:
+
+- An item never changes. When something about one of its copies is new, `HistoryItems` makes another one, so a list sees which of its rows are different by comparing them. `HistoryList.Exchange` changes only
+  those, one after another, in an observable list of observable groups. Scrolled down, the panel keeps the rows that are in view (`KeepItemsInView`). At its beginning the list shows what comes first.
+- 150 rows are made at first, and 300 more when the end is 40 away. Ctrl+A, the arrow keys and the large view also reach items that have no row yet.
+- What has to look at all items is asked in the background, one question after another. The list stays as it was until then, and only the last answer shows. A quick one (all, or the pinned ones) comes at once.
+- How long to keep things is told to the engine before it starts. Its first clean-up would use 30 days otherwise.
+- What is chosen goes to the window that is in front at that moment (`FrontApp`), and not to the one from when the history was opened: it can stay open while the user goes from one program to the next. The
+  shortcut gives an open history the keys, and closes it when it has them already. A click on the icon closes it.
+- The popup is moved by its header, and only while it stays open. Where it is let go of, all of it is on the screen, in the size that belongs there.
+- A code is entered with the keys of the number pad, which are the same on every keyboard, 20 ms apart, because many pages have a field for each digit. When another window comes to the front it stops, and the
+  code is still offered. There is no button for that over the desktop, the taskbar, Nearclip itself, or a program with more rights.
+- Taking back empties the clipboard only while its sequence number is that of the copy. What was there before comes back when Nearclip knows it.
+- The rules say what is in the folders. With App lock on, their page counts as the history, and an open editor closes with it.
+- Acrylic turns into one color by itself without the transparency effects, in battery saver and in contrast themes. In a session from another PC the app does that, and `WM_WTSSESSION_CHANGE` says when it moves.
+  The tints let through so little that usual texts have 4.5:1 over white and over black. For the accent color and for warnings that took other colors (`IrisTextBrush`, `WarningBrush`), and rows and cards are
+  more solid than the window (`RowPlateBrush`).
+- The QR code for pairing has the error correction Q, and its white edge belongs to the tile. So a camera sees larger modules, although the link is longer now.
+- The spell checker of Windows underlined names in the search. Only the snippet editor has it.
+- Right after the start the history can open before its content is loaded, and nothing in it can have the cursor then. So it goes there once more when the search box is loaded.
+- In the editor for rules the line with the number of items that are there already keeps its place while there are none. It comes a moment after a choice, and the dialog grew and moved away under the pointer.
+- To scroll to an item that has no row yet, WinUI makes one and asks how large it is when there is room without an end, in both directions. An answer without an end makes the layout fail ("Unspecified error",
+  0x80004005, out of `ScrollIntoView` or the next `UpdateLayout`), and that ends the app. A card is as high as the row, so it did that: since 1.8 with an arrow key or Ctrl+1 after the wheel had gone far away,
+  and then with the way around an item. Now it answers with the height that the row had last (`ClipCardView.HeightIn`).
+- A list guesses how large the rows are that it has never made, and forgets where it is told to go while it still moves. So the way to the middle for the way around an item (`ShowInMiddleAsync`) first
+  brings the item into view from above, which makes the rows before it, and goes on with the next frame. It stays there only without `ShowsScrollingPlaceholders`: an empty row that stands in for one that is
+  not made yet is 2 px high, the list guessed its length with those too, and up to half a second later it moved away under what was in view.
+- `PasteGesture`: V also counts when Ctrl was down at the last look and both are up at this one. When the app was held up for a moment, a paste was not seen, and the list brought the same item again.
+- Once in a while Windows does not tell a folder that a card was dropped on it, and tells the row that nobody took it, although the folder had just said that it would: it hears that the card has left. That
+  happened twice in some 150 drops on the runner. So the row looks for itself then (`Card_DropCompleted`), and the second time the card was in its folder: with the mouse button up and a folder under the mouse
+  it goes there. With Esc the button is still down, and once the row is out of the way there is no folder under the mouse.
+- Esc that ends a drag also comes to the window, before it hears that the drag is over. It closed the history. Now it does nothing else until it is up again.
+- WinUI takes the characters that the font of the app lacks from the one that belongs to the language of an element, and that is the first language of Windows unless somebody says so: an app without a package cannot
+  change it. So with the app in Chinese on an English Windows they came from Yu Gothic UI, and those that it lacks from a third font, thin also in bold words. Every window gets the language in `ApplyTheme`, menus
+  take it from what they belong to, and dialogs and tooltips are told (`Loc.FontLanguage`). An app in English, Spanish or German has no opinion on these characters, so the first language of Windows still counts
+  there. The calendar reads its language when it is made. Latin letters stay in Segoe UI Variable. Windows itself draws the menu of the tray icon and the name of a folder under a dragged card, without a language.
+- At a weight of 600 Windows takes the light face of YaHei, JhengHei and Malgun, and draws it twice: such words look thinner than those around them. Up to 550 it takes the regular face, and from 650 the bold one. So
+  in Chinese and Korean what stands out is bold instead of semi-bold (`Loc.Strong`, in XAML `Emphasis.IsStrong`). Yu Gothic UI has a semi-bold face.
+
+Verified on the Mac: the type check and the XAML check, unit tests (596), the interop scenarios for this part with itself and with Swift (32/32), the contrast of every text over white and over black, the QR code
+with ZXing, and the model of the app with stand-ins for WinUI and real engines (318 checks of 1.8, 234 new ones). With 11,000 items a new copy takes 0.03 ms on the UI thread, a search 16 to 37 ms and a filter
+2 to 9 ms in the background.
+
+Seen on the runner: every step of 1.8 with the new lists, and the pictures for the stores in seven languages. Steps for the rest: `meaning`, `around`, `staying`, `splitting`, `entering`, `sorting`,
+`taking_back`, `whole_history` (9,000 items), `through`, `fonts` (Chinese, Japanese and Korean), and `largest_text` (225 % in German, Spanish and Korean). Windows does not tell from which font a character comes, so
+`fonts` lays the letters of each font that it can be over those in the picture.
+
+Two things about tests. A window as large as the screen hides the taskbar, also when it is behind all others and never has the keys, so `Backdrop` leaves the place of the taskbar free. And with the offer of the
+earlier history above it, the list begins so low that the wheel over the middle of the popup does not reach it: the steps start with the offer closed.
+
+Acrylic is one solid color on the runner, as there is no graphics card, and on a virtual display with 3840 × 2160 too. So `through-forced` does the same once more at the very end, with `ForceEffectMode`
+(HKLM\SOFTWARE\Microsoft\Windows\Dwm, not documented by Microsoft) and a new start of dwm.exe. Then the desktop shows through both looks in light and dark, and the text is easy to read over a bright and over a dark
+picture. With the transparency effects off nothing does, and on again it is back. The log of the app says what Windows decided ("see-through windows: Active" or "Fallback").
+
+Open: the see-through windows with a graphics card, battery saver, a session from another PC, moving the popup between screens, fingers, and all of it on Windows 10.
+
+## 1.9: the connection over Bluetooth (PROTOCOL §16.10, DESIGN §11.12) (2026-12-26)
+
+Core, without any call of Windows: `NearclipNode.Nearby.cs` (who is missing, when to dial, what goes over it), `NearbyBridge.cs` (between the engine and the connections), `NearbyValues.cs` (the stream in counted
+values), `NearbyFinder.cs` (which device is which member) and `NearbyNames.cs` (service and tag of a day). App: `Platform/BluetoothRadio.cs` has all calls of Windows, `Model/AppModel.Nearby.cs` turns it on and
+off, and `Views/SettingsPages.Nearby.cs` is the section on the devices page. The package declares the capability `bluetooth`.
+
+What is different on Windows:
+
+- One loop in `BluetoothRadio` looks every three seconds, and starts and ends everything. An error, or no answer within 12 s, means "not now": it is tried again later.
+- After sleep Windows can say that the scan and the service still run when they do not, and not every PC says that it woke up. So everything starts again when the loop stood still for 30 s, and once when a
+  device that was connected has not come back within 30 s. A scan that has heard nothing for 30 s starts again by itself.
+- The tag goes into the service data, which exists since Windows 10 1903, and only when there is room for it. A device without a tag is connected to find out who it is. The engine tells the finder (`Met`), and
+  from then on that counts like a tag. Until then such devices take turns, and none is called as long as it can only be one that is connected already (`CanBeMissing`).
+- A PC that was called cannot disconnect. It sends the value that asks for that, and answers what still comes with an error. A PC that has called disconnects by letting go of everything that belongs to the device.
+- Windows says which device has written, but not over which connection. When the same one calls again, the new connection takes the place of the old one, in the bridge and in the engine (`RegisterOnline`).
+- The scan has no filter: Windows applies it to each packet by itself, and the tag often comes in another one than the service. It only runs while a member is missing, and not while a connection is being made.
+- Before Windows 10 2004 nobody says what kind of address a device has, so it is connected with the address alone. An x64 process on ARM64 gets no list of radios, and does not notice that Bluetooth is off.
+- Bluetooth is slow, and the connection to the bridge takes megabytes at once. So the history goes one item at a time (`AskForPong`), and a new copy waits for one of them at most. Images go in pieces of 16 KB,
+  and the time for the handshake counts from when the connection is there (`Opened`). A long text is one frame, so a session only ends after 120 s of silence, and a network that changes does not end it. The
+  bridge hears every piece of such a frame. For it, a device is gone after 45 s.
+- Bluetooth has a dial of its own (`DialNearby`). In the race on the networks the first address that takes the connection wins, and somebody else can be there by now, or a program for a VPN that takes every
+  connection. Bluetooth was never tried then. The networks among themselves still have that problem, as before.
+- When a phone leaves the network, a PC only notices after 45 s of silence, and until then it turned the calls over Bluetooth away as duplicates. Now such a call makes it ask on the old connection (`Prove`),
+  which is over when nobody answers for 5 s.
+- Nobody can pair over it: `ServerHello` answers with `bad_request`.
+
+Verified on the Mac: unit tests (596), interop with itself (46/46) and with Kotlin and Swift (336/336, before `Prove` was added), the type check of the app with the versions of Windows that its calls need.
+`BluetoothRadio.cs` itself ran with real engines against stand-ins for the Bluetooth of Windows, which are not in the repository: sleep, Bluetooth off, the adapter taken out, no permission, calls that hang, three
+PCs without tags, and 90 s of all that at random. With other stand-ins it was also connected to the real Android app, over the virtual radio of an emulator (android/NOTES.md).
+
+Not tested: nothing of this has run on Windows with an adapter yet. What is said about Windows above was read or is assumed, and the stand-ins do just that, so a real PC can still behave differently. Open are
+whether PCs and phones find each other, whether there is room for the tag, how fast it is, sleep and Modern Standby, the permission turned off in the settings, an adapter that cannot offer a service,
+Windows 10, and x64 on ARM64.

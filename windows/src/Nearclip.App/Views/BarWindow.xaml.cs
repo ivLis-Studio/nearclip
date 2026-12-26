@@ -1,5 +1,5 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
-using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -38,10 +38,11 @@ public sealed partial class BarWindow : HistoryWindow
     {
         InitializeComponent();
         _window = WindowHelper.Hwnd(this);
-        // It keeps its colors while the program in front has the keys already.
-        if (MicaController.IsSupported()) SystemBackdrop = new ActiveMicaBackdrop();
+        WindowHelper.SeeThrough(this);
         WindowHelper.AddShadow(this);
         Picks.IsWide = true;
+        Earlier.MakeLow();
+        Earlier.Used += () => Search.Focus(FocusState.Programmatic);
         Middle.ButtonWords = SnippetWords;
         Name(SnippetButton, Loc.S("NewSnippet"));
         NameUndo(UndoButton);
@@ -51,7 +52,7 @@ public sealed partial class BarWindow : HistoryWindow
         KeepFocusIn(KeywordLine);
         FollowEdge();
         ShowSize();
-        Use(Root, Search, FilterButton, Chips, List, Empty, Locked, Picks, DropArea, SettingsButton, MoreButton);
+        Use(Root, Search, FilterButton, Chips, List, Empty, Locked, Picks, DropArea, KeepOpenButton, SettingsButton, MoreButton, AroundBackButton);
     }
 
     // ------------------------------------------------------------------ its place
@@ -79,8 +80,9 @@ public sealed partial class BarWindow : HistoryWindow
         Native.GetCursorPos(out var pointer);
         var screen = Native.MonitorInfoFor(pointer);
         var all = screen.rcMonitor;
-        var isCovered = Native.GetWindowRect(_front, out var front) && front.Left <= all.Left && front.Top <= all.Top && front.Right >= all.Right && front.Bottom >= all.Bottom &&
-            Native.ClassOf(_front) is not ("Progman" or "WorkerW");
+        var app = FrontApp.Window;
+        var isCovered = Native.GetWindowRect(app, out var front) && front.Left <= all.Left && front.Top <= all.Top && front.Right >= all.Right && front.Bottom >= all.Bottom &&
+            Native.ClassOf(app) is not ("Progman" or "WorkerW");
         _place = isCovered ? all : screen.rcWork;
         var under = all with { Top = all.Bottom, Bottom = all.Bottom + all.Height / 2 };
         _below = (all.Bottom, Native.MonitorFromRect(ref under, Native.MONITOR_DEFAULTTONULL) != IntPtr.Zero);
@@ -131,11 +133,7 @@ public sealed partial class BarWindow : HistoryWindow
     async Task ComeUpAsync()
     {
         var way = Interlocked.Increment(ref _way);
-        var drawn = new TaskCompletionSource();
-        void Drawn(object? sender, RenderedEventArgs e) => drawn.TrySetResult();
-        CompositionTarget.Rendered += Drawn;
-        await Task.WhenAny(drawn.Task, Task.Delay(120));
-        CompositionTarget.Rendered -= Drawn;
+        await Motion.DrawnAsync();
         if (way == _way) await SlideAsync(isIn: true);
     }
 
@@ -145,7 +143,7 @@ public sealed partial class BarWindow : HistoryWindow
         _dialogs.AppWindow.Hide();
         // The program in front has the keys while the row is still on its way.
         var front = Native.GetForegroundWindow();
-        if (Windows.Any(window => WindowHelper.Hwnd(window) == front)) Native.SetForegroundWindow(_front);
+        if (Windows.Any(window => WindowHelper.Hwnd(window) == front)) Native.SetForegroundWindow(FrontApp.Window);
         if (!await SlideAsync(isIn: false) || IsOpen) return;
         AppWindow.Hide();
         Forget();
@@ -293,7 +291,21 @@ public sealed partial class BarWindow : HistoryWindow
             kind == FilterPinned ? HistoryFilter.Pinned : HistoryFilter.All);
     }
 
-    private protected override void ShowAllKinds() => FilterAll.IsChecked = true;
+    private protected override string? ChosenFolder => _folder;
+
+    private protected override void ShowKind(HistoryFilter filter, string? folder)
+    {
+        _folder = folder;
+        var choice = Pills.FirstOrDefault(pill => pill.Folder == folder)?.Button ?? filter switch
+        {
+            HistoryFilter.Text => FilterText,
+            HistoryFilter.Links => FilterLinks,
+            HistoryFilter.Images => FilterImages,
+            HistoryFilter.Pinned => FilterPinned,
+            _ => FilterAll,
+        };
+        choice.IsChecked = true;
+    }
 
     private protected override string ChangeFilter(int step)
     {
@@ -315,9 +327,9 @@ public sealed partial class BarWindow : HistoryWindow
     }
 
     /// <summary>A button for every folder, with the number of its items.</summary>
-    void ShowFolders()
+    private protected override void ShowChoices()
     {
-        var folders = Model.Folders.Select(name => (Name: name, Count: Model.Items.Count(i => i.Folder == name))).ToList();
+        var folders = Model.Folders.Select(name => (Name: name, Model.History.In(name).Count)).ToList();
         if (folders.SequenceEqual(_folders)) return;
         _folders = folders;
         if (_folder is not null && !folders.Any(f => f.Name == _folder))
@@ -340,22 +352,14 @@ public sealed partial class BarWindow : HistoryWindow
     // ------------------------------------------------------------------ the cards
 
     /// <summary>Newest first: pinned items stand at their time. Where only those show, they are in the order of their folders as in the popup.</summary>
-    private protected override async Task<List<ClipItem>?> ItemsAsync()
-    {
-        ShowFolders();
-        if (await base.ItemsAsync() is not { } items) return null;
-        if (_folder is { } folder) return items.Where(i => i.Folder == folder).ToList();
-        return Filter != HistoryFilter.Pinned || Searching ? items :
-            [.. items.Where(i => i.Folder.Length == 0), .. Model.Folders.SelectMany(name => items.Where(i => i.Folder == name))];
-    }
+    private protected override HistoryList Arrange(IHistoryItems items, int room) =>
+        HistoryList.Plain(Searching || Filter != HistoryFilter.Pinned ? items.All : _folder is { } folder ? items.In(folder) : items.In("").Concat(items.Folders.SelectMany(items.In)), room);
 
-    private protected override List<object> Fill(List<ClipItem> items)
+    private protected override void ShowRows(ObservableCollection<ClipGroup> groups)
     {
         ShowArriving();
         _goal = default;
-        List<object> cards = [.. items];
-        List.ItemsSource = cards;
-        return cards;
+        base.ShowRows(groups);
     }
 
     /// <summary>An image on its way from another device comes first, and shows how far it is.</summary>
@@ -368,7 +372,7 @@ public sealed partial class BarWindow : HistoryWindow
 
     void ShowArriving()
     {
-        var shows = Model.ShownTransfer is not null && !Searching && Filter is HistoryFilter.All or HistoryFilter.Images;
+        var shows = Model.ShownTransfer is not null && !Searching && !IsAround && Filter is HistoryFilter.All or HistoryFilter.Images;
         if (shows != List.Header is not null) List.Header = shows ? _arriving : null;
     }
 
@@ -455,8 +459,9 @@ public sealed partial class BarWindow : HistoryWindow
         StatusText.Text = Model.StatusLine;
         StatusDot.Style = Themed.Style(Model.ConnectedCount > 0 ? "DotOnline" : "DotOffline");
         ShowHints();
-        var most = Model.DeletedText is not null ? DeletedBar : Model.Notice is not null ? NoticeBar : Model.Replaced is not null ? ReplacedBar : Model.Settings.Paused ? PausedBar : StatusBar;
-        foreach (var bar in new[] { DeletedBar, NoticeBar, ReplacedBar, PausedBar, StatusBar }) Show(bar, bar == most);
+        Panel most = Model.DeletedText is not null ? DeletedBar : Model.Notice is not null ? NoticeBar : Model.Replaced is not null ? ReplacedBar : Model.Settings.Paused ? PausedBar :
+            Earlier.Refresh() ? Earlier : StatusBar;
+        foreach (var bar in new Panel[] { DeletedBar, NoticeBar, ReplacedBar, PausedBar, Earlier, StatusBar }) Show(bar, bar == most);
         Show(SnippetButton, OffersSnippet);
         // The folders need the room while a card is on its way to one of them.
         Show(News, _dragged is null);

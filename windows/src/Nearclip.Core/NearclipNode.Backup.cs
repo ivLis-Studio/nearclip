@@ -50,7 +50,7 @@ public sealed partial class NearclipNode
             // One picture that is gone or broken must not spoil the file.
             var picture = sc.Clip.IsImage ? IntactPicture(sc) : null;
             if (sc.Clip.IsImage && picture is null) continue;
-            if (!writer.WriteJson(BackupEntry(sc)) && !(sc.Clip.HasFormats && writer.WriteJson(BackupEntry(sc with { Clip = sc.Clip with { Html = null, Rtf = null } })))) continue;
+            if (!writer.WriteJson(BackupEntry(WithFormats(sc))) && !(sc.HasFormats && writer.WriteJson(BackupEntry(sc)))) continue;
             if (picture is not null) writer.WritePicture(sc.Id, picture);
             written.Add(sc);
         }
@@ -134,7 +134,7 @@ public sealed partial class NearclipNode
         }
         var now = Now();
         // Deleted on some device: restoring it is the newer wish, under an id nobody has deleted.
-        var renewed = _store.State.Tombstones.ContainsKey(clip.Id);
+        var renewed = _store.IsDeleted(clip.Id);
         if (renewed) clip = clip with { Id = Ids.New() };
         var order = Math.Clamp(item.At, 0, now);
         var restored = new StoredClip(Address(clip with { Recipients = null, Receipt = null }, order), GroupId, false, order,
@@ -174,10 +174,11 @@ public sealed partial class NearclipNode
         var picture = sc.Clip.IsImage || sc.HasLinkPicture ? _store.ReadBlob(sc.Id) : null;
         if (sc.Clip.IsImage && picture is null) return;
         var now = Now();
-        var clip = sc.Clip with { Id = Ids.New(), Recipients = null };
+        var clip = _store.WithFormats(sc) with { Id = Ids.New(), Recipients = null };
         var renewed = KeepRestored(sc with
         {
             Clip = Address(clip, sc.OrderingTs), PinTs = sc.PinTs > 0 ? now : 0, FolderTs = sc.FolderTs > 0 ? now : 0, KeywordsTs = sc.KeywordsTs > 0 ? now : 0, Renewed = true,
+            HasFormats = false,
         }, picture);
         Emit(new NodeEvent.ClipAdded(renewed, false, false, true));
     }

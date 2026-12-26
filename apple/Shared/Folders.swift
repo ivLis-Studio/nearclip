@@ -85,9 +85,12 @@ private extension Set where Element == String? {
 struct FolderActions: View {
     let model: AppModel
     let name: String
+    /// Opens the rule that fills the folder, or a new one (DESIGN.md §11.4).
+    var fill: (RuleDraft) -> Void
     var rename: () -> Void
 
     var body: some View {
+        Button("Fill automatically…", systemImage: "wand.and.stars") { fill(model.draft(for: name)) }
         Button("Rename folder…", systemImage: "pencil", action: rename)
         Button(role: .destructive) { model.deleteFolder(name) } label: {
             Label("Delete folder", systemImage: "trash")

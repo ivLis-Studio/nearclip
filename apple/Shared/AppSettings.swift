@@ -51,6 +51,10 @@ final class AppSettings {
     var receiveMobile: Int64? { didSet { defaults.set(receiveMobile ?? -1, forKey: "receiveMobile") } }
     /// Folders of pinned items that are closed on this device (DESIGN.md §9.5).
     var closedFolders: Set<String> { didSet { defaults.set(Array(closedFolders), forKey: "closedFolders") } }
+    /// The offer to get the earlier history of the other devices was closed (DESIGN.md §11.3).
+    var historyOfferClosed: Bool { didSet { defaults.set(historyOfferClosed, forKey: "historyOfferClosed") } }
+    /// "Nearby over Bluetooth" (DESIGN.md §11.12).
+    var nearby: Bool { didSet { defaults.set(nearby, forKey: "nearby") } }
     /// Where received files go (DESIGN.md §9.13): a bookmark of the folder, nil to keep them in Nearclip, its name, and since
     /// when files go to a folder (Unix ms).
     var filesFolder: Data? { didSet { defaults.set(filesFolder, forKey: "filesFolder") } }
@@ -118,6 +122,8 @@ final class AppSettings {
         receiveWifi = limit("receiveWifi")
         receiveMobile = limit("receiveMobile")
         closedFolders = Set(defaults.stringArray(forKey: "closedFolders") ?? [])
+        historyOfferClosed = defaults.bool(forKey: "historyOfferClosed")
+        nearby = defaults.bool(forKey: "nearby")
         filesFolder = defaults.data(forKey: "filesFolder")
         filesFolderName = defaults.string(forKey: "filesFolderName") ?? ""
         filesFolderSince = defaults.double(forKey: "filesFolderSince")

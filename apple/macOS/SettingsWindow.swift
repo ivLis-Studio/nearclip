@@ -56,6 +56,8 @@ final class SettingsNavigation {
     private(set) var highlight: String?
     /// A backup that was opened in Finder, for the sheet on the page about storage (DESIGN.md §9.11).
     var restoring: BackupSource?
+    /// The rule being made or changed on the same page (§11.4).
+    var rule: RuleDraft?
 
     func show(_ page: SettingsPage) {
         (query, highlight) = ("", nil)
@@ -279,6 +281,9 @@ struct SettingsItem: Identifiable {
     static let remote = SettingsItem(id: "remote", page: .devices, title: String(localized: "Sync across networks"),
                                      detail: String(localized: "Keeps your devices connected on different networks — home, office or mobile data. Uses a free Tailscale account; clips stay end-to-end encrypted."),
                                      words: "remote connection vpn 원격 연결 외부")
+    static let nearby = SettingsItem(id: "nearby", page: .devices, title: String(localized: "Nearby over Bluetooth"),
+                                     detail: String(localized: "Without a shared network, texts, codes and small images go to devices close by over Bluetooth. Turn it on on both."),
+                                     words: "bluetooth offline 블루투스 근처 오프라인")
     static let check = SettingsItem(id: "check", page: .devices, title: String(localized: "Check connection"),
                                     detail: String(localized: "If a device doesn’t connect, this finds out why."), words: "problem offline 문제 안 돼요 진단")
     static let name = SettingsItem(id: "name", page: .devices, title: String(localized: "Name"), detail: String(localized: "Your other devices see this name."), words: "rename 이름")
@@ -318,6 +323,9 @@ struct SettingsItem: Identifiable {
     static let storage = SettingsItem(id: "storage", page: .keeping, title: String(localized: "Storage"), words: "space size delete received files 용량 비우기")
     static let retentionText = SettingsItem(id: "retentionText", page: .keeping, title: String(localized: "Keep text and links for"), words: "days delete retention 기간 삭제")
     static let retentionImages = SettingsItem(id: "retentionImages", page: .keeping, title: String(localized: "Keep images for"), words: "days delete retention 기간 삭제")
+    static let earlier = SettingsItem(id: "earlier", page: .keeping, title: String(localized: "Get the earlier history"), words: "whole import 전체 기록 가져오기")
+    static let sorting = SettingsItem(id: "sorting", page: .keeping, title: String(localized: "Automatic folders"),
+                                      detail: String(localized: "What you copy goes into a folder by itself when it fits a rule. It gets pinned, so it stays until you delete it."), words: "rule filter sort 규칙 분류 정리 자동")
     static let searchImages = SettingsItem(id: "searchImages", page: .keeping, title: String(localized: "Search text in images"),
                                            detail: String(localized: "Reads the text in copied images on your devices. Nothing is uploaded."), words: "ocr 인식")
     static let backup = SettingsItem(id: "backup", page: .keeping, title: String(localized: "Backup"),
@@ -348,8 +356,8 @@ struct SettingsItem: Identifiable {
                                         detail: String(localized: "Turn on Nearclip there once, then you can send from any app."), words: "extension 확장")
     static let about = SettingsItem(id: "about", page: .general, title: String(localized: "About"), words: "version update license 버전 업데이트 라이선스 오픈소스")
 
-    static let all = [tiles, remote, check, name, ownRule, leave, look, choose, cardSize, linkPreviews, rememberApp, pause, images, sendFiles, photoLocation, cleanLinks, autoApply, toasts,
-                      openLinks, receiveFiles, receiveWifi, receiveMobile, filesFolder, storage, retentionText, retentionImages, searchImages, backup, clear, sensitive, clearSensitive,
+    static let all = [tiles, remote, nearby, check, name, ownRule, leave, look, choose, cardSize, linkPreviews, rememberApp, pause, images, sendFiles, photoLocation, cleanLinks, autoApply, toasts,
+                      openLinks, receiveFiles, receiveWifi, receiveMobile, filesFolder, storage, retentionText, retentionImages, sorting, searchImages, backup, clear, sensitive, clearSensitive,
                       hideInCapture, appLock, ignored, access, encryption, historyKeys, queueKeys, itemKeys, atLogin, shareMenu, about]
         .filter { MacSystem.offersPaste || $0.id != choose.id }
 }

@@ -1,4 +1,3 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -21,7 +20,7 @@ internal sealed class KeywordEditor
 
     readonly ClipItem _item;
     readonly Panel _chips;
-    readonly TextBox _field = new() { MaxLength = MaxInput, TextWrapping = TextWrapping.Wrap };
+    readonly TextBox _field = new() { MaxLength = MaxInput, TextWrapping = TextWrapping.Wrap, IsSpellCheckEnabled = false };
     readonly Composition _typing;
     string[] _keywords;
     /// <summary>What is in the field was added while an input method was still at it, which would write it once more into an empty field.</summary>
@@ -67,7 +66,7 @@ internal sealed class KeywordEditor
         var growth = WindowHelper.Growth;
         var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         heading.Children.Add(new FontIcon { Glyph = "\uE8EC", FontSize = 14, Style = Themed.Style("IconIris") });
-        heading.Children.Add(new TextBlock { Text = Loc.S("KeywordsTitle"), FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = Loc.S("KeywordsTitle"), FontWeight = Loc.Strong });
         title.MaxWidth = 220 * growth;
         heading.Children.Add(title);
         _field.TextWrapping = TextWrapping.NoWrap;

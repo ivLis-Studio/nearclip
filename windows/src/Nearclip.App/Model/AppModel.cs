@@ -23,7 +23,13 @@ internal enum ModelChange
     Settings = 256, Network = 512, Identity = 1024, Remote = 2048, Transfers = 4096, Battery = 8192,
     /// <summary>Text recognized or a QR code found in an image: only search and the item's own view show it.</summary>
     ImageText = 16384,
-    All = 0x7FFF,
+    /// <summary>A folder of pinned items was opened or closed.</summary>
+    Folders = 32768,
+    /// <summary>The rules of folders that fill themselves (DESIGN.md §11.4).</summary>
+    FolderRules = 65536,
+    /// <summary>How far the earlier history of the other devices is (DESIGN.md §11.3).</summary>
+    Earlier = 131072,
+    All = 0x3FFFF,
 }
 
 /// <summary>The UI-facing state of the engine (port of apple/Shared/AppModel.swift). UI thread only.</summary>
@@ -68,20 +74,18 @@ internal sealed partial class AppModel
 
     public string DeviceId { get; }
     public string DeviceName { get; private set; } = "";
-    string _groupId = "";
     public string Platform { get; }
     public List<MemberRecord> Members { get; private set; } = [];
     public HashSet<string> Online { get; private set; } = [];
     public Dictionary<string, long> LastSeen { get; private set; } = [];
-    public List<StoredClip> History { get; private set; } = [];
+    public HistoryItems History { get; }
     public IReadOnlyList<FileTransfer> FileTransfers { get; private set; } = [];
-    public List<ClipItem> Items { get; private set; } = [];
+    /// <summary>All of the history, newest first.</summary>
+    public IReadOnlyList<ClipItem> Items => History.All;
     /// <summary>Members that need pairing again: <c>rekey</c> or <c>mismatch</c> (PROTOCOL.md §12.8).</summary>
     public Dictionary<string, string> Repair { get; private set; } = [];
     /// <summary>Sensitive items the user chose to show (until the history closes).</summary>
     readonly HashSet<string> _revealed = [];
-    /// <summary><see cref="ContentKey.Of"/> per clip id, so history rows of the same content group cheaply.</summary>
-    readonly Dictionary<string, string?> _keys = new();
     public List<NearbyDevice> Nearby { get; private set; } = [];
     public int Port { get; private set; }
     public List<string> Addresses { get; private set; } = [];
@@ -129,6 +133,10 @@ internal sealed partial class AppModel
         _undoTimer.Interval = TimeSpan.FromSeconds(5);
         _undoTimer.IsRepeating = false;
         _undoTimer.Tick += (_, _) => CommitDeletion();
+        _hereTimer = ui.CreateTimer();
+        _hereTimer.Interval = TimeSpan.FromSeconds(5);
+        _hereTimer.IsRepeating = false;
+        _hereTimer.Tick += (_, _) => { IsHistoryHere = false; Raise(ModelChange.Earlier); };
         ImageReader = new ImageTextReader(node);
         QrCodes = new QrCodeReader(node, secrets);
         QrCodes.Found += () => _ui.TryEnqueue(() => Raise(ModelChange.ImageText));
@@ -136,9 +144,16 @@ internal sealed partial class AppModel
         var snap = node.Snapshot();
         DeviceId = snap.DeviceId;
         Platform = snap.Platform;
+        History = new HistoryItems(DeviceId, _deleting, _leavingFolder);
         Apply(snap);
         CheckPause();
-        node.Event += e => _ui.TryEnqueue(() => Handle(e));
+        node.Event += e =>
+        {
+            // A text can have megabytes, and of the history of another device there are a thousand at a time.
+            if (e is NodeEvent.ClipAdded { Clip: var added }) HistoryItems.KeyOf(added);
+            else if (e is NodeEvent.HistoryAdded { Clips: var clips }) foreach (var clip in clips) HistoryItems.KeyOf(clip);
+            _ui.TryEnqueue(() => Handle(e));
+        };
     }
 
     public void Start()
@@ -153,6 +168,7 @@ internal sealed partial class AppModel
         _node.SetPaused(Settings.Paused);
         _node.SetRemoteEnabled(Settings.RemoteEnabled);
         _node.Start();
+        RunNearby();
         _ = NameFilesFolderAsync();
         // Plaintext copies from earlier runs: clipboard exports older than a day, calendar files, and every drag-out copy
         // (no drop is running before the app is).
@@ -175,11 +191,9 @@ internal sealed partial class AppModel
     {
         FileTransfers = _node.FileTransfers();
         DeviceName = snap.DeviceName;
-        _groupId = snap.GroupId;
         Members = snap.Members.ToList();
         Online = snap.Online.ToHashSet();
         LastSeen = snap.LastSeen.ToDictionary();
-        History = snap.History.ToList();
         Nearby = snap.Nearby.ToList();
         Port = snap.Port;
         Addresses = snap.Addresses.ToList();
@@ -188,7 +202,10 @@ internal sealed partial class AppModel
         Tailnet = snap.Tailnet;
         Repair = snap.Repair.ToDictionary();
         Rules = snap.Rules.ToDictionary(r => r.Device, r => r.Rule);
-        RebuildItems();
+        FolderRules = snap.FolderRules;
+        snap.History.AsParallel().ForAll(clip => HistoryItems.KeyOf(clip));
+        History.Load(snap.History, snap.GroupId);
+        LookAhead();
     }
 
     void Raise(ModelChange change) => Changed?.Invoke(change);
@@ -203,7 +220,7 @@ internal sealed partial class AppModel
 
     public PeerRoute? Route(string id) => Online.Contains(id) && Routes.TryGetValue(id, out var r) ? r : null;
 
-    /// <summary>"Connected · Same network" / "Connected · Remote" (DESIGN.md §4.7).</summary>
+    /// <summary>"Connected · Same network" / "Connected · Remote" (DESIGN.md §4.7) / "Connected · Bluetooth" (§11.12).</summary>
     public string ConnectionText(string id)
     {
         if (!Online.Contains(id)) return Format.LastSeen(LastSeen.TryGetValue(id, out var seen) ? seen : null);
@@ -211,6 +228,7 @@ internal sealed partial class AppModel
         {
             PeerRoute.Remote => Loc.S("Connected_Remote"),
             PeerRoute.Lan => Loc.S("Connected_SameNetwork"),
+            PeerRoute.Nearby => Loc.S("ConnectedNearby"),
             _ => Loc.S("Connected"),
         };
     }
@@ -309,54 +327,28 @@ internal sealed partial class AppModel
         return Format.PlatformGlyph(m?.Platform ?? "", m?.Model);
     }
 
-    void RebuildItems()
-    {
-        var index = new Dictionary<string, ClipItem>();
-        var output = new List<ClipItem>(History.Count);
-        if (_keys.Count > History.Count * 2 + 64) _keys.Clear();
-        foreach (var sc in History)
-        {
-            if (_deleting.Contains(sc.Id)) continue;
-            var key = KeyOf(sc) ?? sc.Id;
-            var recipient = sc.GroupId == _groupId && sc.Clip.Src == DeviceId && sc.Clip.Receipt == true &&
-                sc.Clip.Recipients is [var target] ? target : null;
-            if (index.TryGetValue(key, out var existing))
-            {
-                existing.Ids.Add(sc.Id);
-                if (recipient is not null) existing.Receipts.TryAdd(recipient, sc);
-                if (sc.Pinned) existing.Pinned = true;
-                if (existing.Folder.Length == 0) existing.Folder = FolderOf(sc);
-                if (sc.KeywordsTs > existing.KeywordsTs) (existing.Keywords, existing.KeywordsTs) = (sc.Keywords, sc.KeywordsTs);
-                continue;
-            }
-            var item = new ClipItem { Clip = sc, Pinned = sc.Pinned, Folder = FolderOf(sc), Keywords = sc.Keywords, KeywordsTs = sc.KeywordsTs };
-            item.Ids.Add(sc.Id);
-            if (recipient is not null) item.Receipts[recipient] = sc;
-            index[key] = item;
-            output.Add(item);
-        }
-        Items = output;
-    }
-
-    string? KeyOf(StoredClip sc)
-    {
-        if (!_keys.TryGetValue(sc.Id, out var key)) _keys[sc.Id] = key = ContentKey.Of(sc.Clip);
-        return key;
-    }
+    /// <summary>Its name, or "This PC".</summary>
+    public string NameOf(string id) => id == DeviceId ? ThisDeviceLabel : DeviceNameOf(id);
 
     /// <summary>The newest clip in history when it holds the same content and is recent: it is on the other devices
     /// already, so copying it again here (or another sync app putting it back) is not a new clip (DESIGN.md §4.3). Copied
     /// files this PC sent or put on its clipboard since then replaced it there (PROTOCOL.md §12.7): then it is new again.</summary>
     StoredClip? NewestIf(string key)
     {
-        // One that is about to be deleted does not come back with the same copy: that is a new one.
-        var newest = History.FirstOrDefault(c => !c.StaysHere && !_deleting.Contains(c.Id));
-        return newest is not null && Clock.NowMs() - newest.ReceivedAt < 10 * 60_000 && _filesAt <= newest.ReceivedAt && KeyOf(newest) == key ? newest : null;
+        // One that is about to be deleted does not come back with the same copy: that is a new one, and the items are without it already.
+        StoredClip? newest = null;
+        foreach (var item in Items)
+        {
+            // An item stands at the time of its newest copy, and that can be one which only this PC has.
+            if (item.Time <= newest?.OrderingTs) break;
+            if (item.Copies.FirstOrDefault(c => !c.StaysHere) is { } copy && !(copy.OrderingTs <= newest?.OrderingTs)) newest = copy;
+        }
+        return newest is not null && Clock.NowMs() - newest.ReceivedAt < 10 * 60_000 && _filesAt <= newest.ReceivedAt && HistoryItems.KeyOf(newest) == key ? newest : null;
     }
 
     public bool SendTo(ClipItem item, string peer)
     {
-        var clip = Filled(item.Clip.Clip);
+        var clip = Filled(_node.WithFormats(item.Clip).Clip);
         var policy = _node.PolicyFor(peer);
         if (Settings.Paused || item.Clip.LocalOnly || clip.IsCode || !policy.Permits(clip, true) ||
             _node.SupportsTargeting(peer) == false)
@@ -1062,13 +1054,14 @@ internal sealed partial class AppModel
 
     // ------------------------------------------------------------------ engine events
 
-    void Insert(StoredClip sc)
+    /// <summary>Puts new clips where their time belongs, before others of the same time.</summary>
+    void Insert(IReadOnlyList<StoredClip> clips)
     {
-        if (History.Any(c => c.Id == sc.Id)) return;
-        var i = History.FindIndex(c => c.OrderingTs <= sc.OrderingTs);
-        History.Insert(i < 0 ? History.Count : i, sc);
-        RebuildItems();
-        if (sc.Clip.IsImage)
+        var added = clips.Where(c => History.Find(c.Id) is null).ToList();
+        if (added.Count == 0) return;
+        History.Put(added);
+        if (added.Count > 1) LookAhead();
+        if (added.Any(c => c.Clip.IsImage))
         {
             ImageReader.Wake();
             QrCodes.Wake();
@@ -1142,6 +1135,8 @@ internal sealed partial class AppModel
             case NodeEvent.Paired p:
                 if (p.Joined)
                 {
+                    Settings.HistoryOfferClosed = false;
+                    Settings.Save();
                     SetJoin(new JoinState(JoinPhase.Success, p.PeerName));
                 }
                 else
@@ -1182,7 +1177,7 @@ internal sealed partial class AppModel
                 await OpenRequestedAsync(r);
                 break;
             case NodeEvent.ClipAdded a:
-                Insert(a.Clip);
+                Insert([a.Clip]);
                 Raise(ModelChange.History);
                 if (a.Local) break;
                 if (a.Clip.Clip.IsCode)
@@ -1211,17 +1206,25 @@ internal sealed partial class AppModel
                 if (wasShown && !copied) OnReceivedQuietly?.Invoke(a.Clip);
                 UpdateShownTransfer();
                 break;
+            case NodeEvent.HistoryAdded h:
+                Insert(h.Clips);
+                Raise(ModelChange.History);
+                break;
             case NodeEvent.TransferChanged tc:
                 HandleTransfer(tc.Transfer);
                 break;
+            case NodeEvent.HistoryProgress p:
+                TakeProgress(p);
+                break;
             case NodeEvent.ClipsDeleted d:
-                var set = d.Ids.ToHashSet();
-                History.RemoveAll(x => set.Contains(x.Id));
-                _deleting.ExceptWith(set);
-                RebuildItems();
-                if (Replaced is { } replaced && set.Contains(replaced.Earlier)) SetClipboard(_onClipboard);
+                _deleting.ExceptWith(d.Ids);
+                History.Remove(d.Ids);
+                if (Replaced is { } replaced && d.Ids.Contains(replaced.Earlier)) SetClipboard(_onClipboard);
                 QrCodes.Wake();
                 Raise(ModelChange.History);
+                break;
+            case NodeEvent.TakenBack t:
+                await TookBackAsync(t.Ids);
                 break;
             case NodeEvent.FoldersChanged f:
                 _leavingFolder.ExceptWith(f.Clips.Select(c => c.Id));
@@ -1237,27 +1240,22 @@ internal sealed partial class AppModel
                 Update([p.Clip]);
                 break;
             case NodeEvent.ClipUpdated u:
-                var i = History.FindIndex(x => x.Id == u.Clip.Id);
-                if (i >= 0 && History[i] with { ImageText = u.Clip.ImageText, LinkPicture = u.Clip.LinkPicture } == u.Clip)
-                {
-                    // Many of these come while images are being read, and one when a page has no picture: the rows stay as they are.
-                    History[i] = u.Clip;
-                    if (Items.Find(x => x.Id == u.Clip.Id) is { } read) read.Clip = u.Clip;
-                    Raise(ModelChange.ImageText);
-                    break;
-                }
-                if (i >= 0) History[i] = u.Clip;
-                RebuildItems();
-                Raise(ModelChange.History);
+                if (History.Find(u.Clip.Id) is not { } before) break;
+                History.Put([u.Clip]);
+                // Many of these come while images are being read, and one when a page has no picture: the rows stay as they are.
+                Raise(before with { ImageText = u.Clip.ImageText, LinkPicture = u.Clip.LinkPicture } == u.Clip ? ModelChange.ImageText : ModelChange.History);
                 break;
             case NodeEvent.MembersChanged m:
                 Members = m.Members.ToList();
-                if (m.Repair is { } repair) Repair = repair.ToDictionary();
+                Repair = m.Repair.ToDictionary();
                 Raise(ModelChange.Members);
                 break;
             case NodeEvent.RulesChanged r:
                 Rules = r.Rules.ToDictionary(x => x.Device, x => x.Rule);
                 Raise(ModelChange.Members);
+                break;
+            case NodeEvent.FolderRulesChanged r:
+                TakeFolderRules(r.Rules);
                 break;
             case NodeEvent.Restored:
                 Refresh();

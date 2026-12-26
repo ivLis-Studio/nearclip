@@ -17,7 +17,7 @@ public sealed partial class AddDeviceWindow : Window
         presenter.IsResizable = true;
         AppWindow.SetPresenter(presenter);
         WindowHelper.SetIcon(this);
-        WindowHelper.CenterOnScreen(this, 740 * WindowHelper.Growth, 500 * WindowHelper.Growth);
+        WindowHelper.CenterOnScreen(this, 740 * WindowHelper.Growth, 536 * WindowHelper.Growth);
     }
 
     public AddDeviceView AddView => View;

@@ -59,6 +59,8 @@ choosy (Android 10+).
 side, finds QR codes and makes the pictures of links small, and `ClipboardSweeperTest` clears the real clipboard, or leaves it alone.
 `KeywordsTest` types keywords into their editor, looks for them and for the letters of an address, checks that the results have the list for
 themselves, and measures the picture of a link in its row. `HistorySearchTest` types in a history of 1,000 items.
+`NearbySectionTest` turns "Nearby over Bluetooth" on and reads what stands under it: without the permission, with Bluetooth off, and while it looks. The
+permission is only asked for when it is not there, so leave out `-g` when you install the app for it. Before Android 12 the switch must not turn on.
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -82,6 +84,17 @@ The emulator sits behind NAT (its own address is 10.0.2.15; the Mac is 10.0.2.2)
 
 DNS-SD browsing works on the emulator (real Macs and iPhones on the LAN show up under Nearby); devices on the
 LAN cannot reach the emulator's advertised 10.0.2.15, which is an emulator limitation, not an app one.
+
+### Two emulators over Bluetooth
+
+Emulators from API 33 on that run at the same time share a virtual Wi-Fi and a virtual Bluetooth (`netsimd`, one for each `TMPDIR`). On their pretend
+mobile network both are 10.0.2.15, so a phone that joins the other one would find itself there. Without it they pair as they would at home:
+
+```sh
+adb -s emulator-5590 shell svc data disable              # on both, then pair them and turn on "Nearby over Bluetooth"
+adb -s emulator-5590 shell svc wifi disable              # only Bluetooth is left
+adb -s emulator-5590 shell dumpsys bluetooth_manager     # what Nearclip has running: Registered App, GATT Scanner Map, GATT Advertiser Map
+```
 
 ## Remote connection (embedded Tailscale)
 
@@ -114,13 +127,15 @@ core  ─ crypto/      Crypto.kt (P-256 ECDH, X9.63, HKDF-SHA256, AES-256-GCM, S
                      streamed blob assembly with incremental SHA-256), OpenRequests, Conn, Messages, Persistence,
                      Events, FileTransfers, Backup (the file format of §14.7)
       ─ tailnet/     TailnetNative (JNI to libnctailnet), Tailnet (options/status JSON, the bridge's dial proxy)
+      ─ nearby/      The connection over Bluetooth without Bluetooth (PROTOCOL §16.10): NearbyNames, NearbyPlan (what to offer,
+                     whom to look for), NearbyFinder (which device is which member), NearbyValues, NearbyBridge
 cli   ─ Main.kt      §9 adapter around NearclipEngine + FileStore
 app   ─ runtime/     Nearclip (process-wide runtime), SettingsStore, KeystoreKeyProtector (AES-GCM key in the
                      Android Keystore wraps the group key), ClipboardBridge, Discovery (NsdManager +
                      MulticastLock), NetInfo (interfaces + default network for the tailnet node), ImageTools,
                      PhotoOrientation, Notifications, DeviceInfo, PauseTimer, BatteryMonitor, ConnectionCheck,
                      ReceivedFiles, Backups, ImageReader with Ocr and QrCodes, LinkTitleReader with PageReader,
-                     ClipboardSweeper, Removals (what can still be undone)
+                     ClipboardSweeper, Removals (what can still be undone), BluetoothRadio
       ─ service/     SyncService (FGS type connectedDevice), SendClipboardTileService, receivers (notification
                      actions, boot)
       ─ ui/          MainActivity + NavHost (onboarding, history, devices, settings, licenses, scan, my QR),
@@ -159,6 +174,11 @@ notification permission the other device hears that it failed.
 storage a file is called `….part` until all of it is on the disk, and the document provider finds a free name. When the folder is gone
 or full, files stay in Nearclip and are tried again with the next file and whenever Nearclip comes to the front. What comes
 without asking depends on the size and on whether Android reports the network as metered (PROTOCOL §14.6).
+
+**Nearby over Bluetooth.** Off by default, and only from Android 12 on: before that, looking for devices needs the permission for the location.
+`runtime/BluetoothRadio.kt` has every call of `android.bluetooth`. One loop starts and ends everything, and what does not work is tried
+again after 30 s. The connections go to the engine through a bridge like the one of the tailnet. To save power a phone looks only while
+Nearclip is open and a member is missing. In the background it advertises once a second, and only while a member is missing.
 
 **Backup.** `runtime/Backups.kt` holds the steps of a backup or a restore, so they go on through a rotation and the system's dialogs.
 The dialog only gives access to the one file, so a backup is written under its final name, and deleted when it stays incomplete.

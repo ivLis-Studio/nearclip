@@ -1,0 +1,9 @@
+• Search for what you remember: type “phone number” or “yesterday” and see the items that fit, with what you copied right before and after them.
+• Folders that fill themselves: set a rule, and links or colors you copy go into their folder.
+• The whole history: a new device can get everything you copied before it was added, and there is room for 10,000 texts and links.
+• Take back: what you copied by mistake goes away on all your devices, and from their clipboards too.
+• One QR code: point the camera of your phone at it, from the install to the connection.
+• Keep the history window open and use one item after another, or split several lines and paste them in order (Mac).
+• Nearby over Bluetooth (beta): texts, codes and small images go to devices close by without a network. Turn it on in Settings.
+• When you remove a device, others that were off at that moment no longer have to be paired again.
+Update all your devices to 1.9 so that this works everywhere.

@@ -5,9 +5,16 @@ namespace Nearclip.App.Platform;
 internal static class FrontApp
 {
     /// <summary>Windows calls it for as long as Nearclip runs, so it has to stay alive.</summary>
-    static readonly Native.WinEventProc s_changed = (_, _, _, _, _, _, _) => Look();
+    static readonly Native.WinEventProc s_changed = (_, _, _, _, _, _, _) =>
+    {
+        Look();
+        Changed?.Invoke();
+    };
     static Func<IntPtr, bool> s_isVisit = _ => false;
     static IntPtr s_window;
+
+    /// <summary>Another window is in front, whatever it is.</summary>
+    public static event Action? Changed;
 
     public static IntPtr Window
     {

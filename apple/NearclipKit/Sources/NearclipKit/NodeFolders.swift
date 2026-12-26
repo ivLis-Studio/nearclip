@@ -47,7 +47,7 @@ extension NearclipNode {
                       let updated = store.update(id, { put(&$0, into: name, ts: raw.ts) }) else { continue }
                 changed.append(updated)
                 emit(.clipUpdated(updated))
-            } else if store.state.tombstones[id] == nil {
+            } else if store.tombstones[id] == nil {
                 remember(name, ts: raw.ts, for: id)
             }
         }
@@ -83,6 +83,7 @@ extension NearclipNode {
             let id = id.lowercased()
             guard let link = self.store.clip(id)?.clip.text, let title = LinkTitles.usable(title, for: link), let sc = self.keepTitle(title, for: id) else { return }
             for s in self.online.values { self.sendTitles([sc], to: s) }
+            self.sortLater(sc)
         }
     }
 

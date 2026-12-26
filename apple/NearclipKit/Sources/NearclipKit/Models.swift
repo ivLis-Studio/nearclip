@@ -20,6 +20,8 @@ public struct MemberRecord: Codable, Hashable, Identifiable, Sendable {
     public var updatedAt: Int64
     public var removed: Bool
     public var historyToken: String?
+    /// The public key of its identity (§16.2), b64u.
+    var key: String?
 
     public init(id: String, name: String, platform: String, model: String? = nil, app: String? = nil,
                 addedAt: Int64, updatedAt: Int64, removed: Bool = false, historyToken: String? = nil) {
@@ -27,7 +29,7 @@ public struct MemberRecord: Codable, Hashable, Identifiable, Sendable {
         self.addedAt = addedAt; self.updatedAt = updatedAt; self.removed = removed; self.historyToken = historyToken
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, platform, model, app, addedAt, updatedAt, removed, historyToken }
+    enum CodingKeys: String, CodingKey { case id, name, platform, model, app, addedAt, updatedAt, removed, historyToken, key }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -47,6 +49,12 @@ public struct MemberRecord: Codable, Hashable, Identifiable, Sendable {
         removed = try c.decodeIfPresent(Bool.self, forKey: .removed) ?? false
         historyToken = try c.decodeIfPresent(String.self, forKey: .historyToken)
             .flatMap { UUID(uuidString: $0)?.uuidString.lowercased() }
+        key = ((try? c.decodeIfPresent(String.self, forKey: .key)) ?? nil).flatMap { Base64URL.decode($0).flatMap { $0.count == 65 ? Base64URL.encode($0) : nil } }
+    }
+
+    /// Which key counts when two records say something about it (§16.2): the one that was known first, unless the device was paired again.
+    static func key(known: MemberRecord, new: MemberRecord) -> String? {
+        new.addedAt > known.addedAt ? new.key ?? known.key : known.key ?? new.key
     }
 }
 
@@ -172,7 +180,7 @@ public struct StoredClip: Codable, Hashable, Identifiable, Sendable {
     public var refused: String?
     /// Text recognized in an image, for searching (§13.4). nil: not read yet; empty: read, nothing usable in it.
     public var imageText: String?
-    /// `html`/`rtf` are kept in a side file on disk (in memory they are always present).
+    /// `html` and `rtf` are in a side file, which is only read when they are needed (`NearclipNode.complete`).
     var formatFile: Bool?
     /// The folder it is in while it is pinned (§14.3); nil for none. `folderTs`: the time of the last change, nil when never
     /// changed.
@@ -193,14 +201,35 @@ public struct StoredClip: Codable, Hashable, Identifiable, Sendable {
     var renewed: Bool?
     /// The content of the largest QR code in an image (DESIGN.md §9.8). nil: not looked for yet; empty: there is none.
     public var qrText: String?
+    /// `contentId`, worked out once: a text can have megabytes to go through. Two items are equal with and without it.
+    struct ContentKey: Hashable, Sendable {
+        var value: Int?
+        static func == (a: Self, b: Self) -> Bool { true }
+        func hash(into hasher: inout Hasher) {}
+    }
+    var contentKey = ContentKey()
+
+    enum CodingKeys: String, CodingKey {
+        case clip, groupId, pinned, receivedAt, srcName, srcPlatform, textFile, localOrder, delivered, pinTs, refused, imageText, formatFile, folder, folderTs, title,
+             keywords, keywordsTs, linkPicture, restoredAt, staysHere, renewed, qrText
+    }
 
     /// Not before 1970. Versions before 1.7 could store any time a device sent.
     public var orderingTs: Int64 { max(0, localOrder ?? min(clip.ts, receivedAt > 0 ? receivedAt : clip.ts)) }
     /// What its age counts from: a restored item starts anew (§14.7).
     var keptSince: Int64 { max(orderingTs, restoredAt ?? 0) }
     public var id: String { clip.id }
-    /// The same for every copy of the same text or image: the history shows them as one item.
-    public var contentId: String { clip.isImage ? "i:" + (clip.sha ?? id) : "t:" + (clip.text ?? "") }
+    /// The same for every copy of the same text or image, as long as the app runs: the history shows them as one item.
+    public var contentId: Int {
+        if let known = contentKey.value { return known }
+        var hasher = Hasher()
+        hasher.combine(clip.isImage)
+        hasher.combine(clip.isImage ? clip.sha ?? id : clip.text ?? "")
+        return hasher.finalize()
+    }
+    mutating func keepContentKey() { contentKey.value = contentId }
+    /// The same text is there as HTML or RTF, too.
+    public var hasFormats: Bool { clip.html != nil || clip.rtf != nil || formatFile == true }
 
     /// When a sensitive clip is deleted (§12.6); nil for other clips.
     public var sensitiveDeadline: Int64? { clip.isSensitive ? orderingTs + SensitiveText.lifetime : nil }
@@ -228,7 +257,7 @@ public struct PairPrompt: Hashable, Sendable {
     public var waiting: [String] = []
 }
 
-/// `nearclip://pair?…` (PROTOCOL.md §5.1).
+/// What the QR code holds: `nearclip://pair?…` (PROTOCOL.md §5.1), or the address of a page with the same values (§16.9).
 public struct PairingInvite: Hashable, Sendable {
     public var inviterId: String
     public var name: String
@@ -243,11 +272,7 @@ public struct PairingInvite: Hashable, Sendable {
     }
 
     public init?(uri: String) {
-        guard let comps = URLComponents(string: uri.trimmingCharacters(in: .whitespacesAndNewlines)),
-              comps.scheme?.lowercased() == "nearclip", comps.host?.lowercased() == "pair" else { return nil }
-        var q: [String: String] = [:]
-        for item in comps.queryItems ?? [] { q[item.name] = item.value ?? "" }
-        guard q["v"] == "1", let id = q["id"], !id.isEmpty, let p = q["p"].flatMap(UInt16.init), p > 0,
+        guard let q = Self.fields(uri), q["v"] == "1", let id = q["id"], !id.isEmpty, let p = q["p"].flatMap(UInt16.init), p > 0,
               let s = q["s"].flatMap(Base64URL.decode), s.count >= 16 else { return nil }
         inviterId = id.lowercased()
         name = q["nm"] ?? ""
@@ -256,6 +281,23 @@ public struct PairingInvite: Hashable, Sendable {
         port = p
         secret = s
     }
+
+    private static let page = "https://ivlis-studio.github.io/nearclip/pair"
+
+    /// The values in what was scanned or opened, in either form; nil when it is something else.
+    static func fields(_ text: String) -> [String: String]? {
+        let t = text.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n"))
+        guard let start = ["nearclip://pair?", "nearclip://pair/?", page + "#", page + "/#"].first(where: { t.lowercased().hasPrefix($0) }) else { return nil }
+        var out: [String: String] = [:]
+        for part in t.dropFirst(start.count).split(separator: "&") {
+            let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init), value = pair.count == 2 ? pair[1] : ""
+            if ["v", "id", "nm", "pf", "h", "p", "s"].contains(pair[0]) { out[pair[0]] = value.removingPercentEncoding ?? value }
+        }
+        return out
+    }
+
+    /// The content of the QR code. A phone without Nearclip opens the page, which has the app for it. The values stand where no server gets them.
+    public var link: String { Self.page + "/#" + (uri.split(separator: "?", maxSplits: 1).last ?? "") }
 
     public var uri: String {
         var c = URLComponents()
@@ -280,6 +322,7 @@ public struct PairingTicket: Hashable, Sendable {
     public var invite: PairingInvite
     public var expiresAt: Date
     public var uri: String { invite.uri }
+    public var link: String { invite.link }
 }
 
 /// A live image arriving from another device (PROTOCOL.md §6.6), for progress UI. A transfer ends with the clip's
@@ -328,6 +371,8 @@ public struct StorageUsage: Equatable, Sendable {
     public var fileBytes: Int64
     public var images: Int
     public var imageBytes: Int64
+    /// Texts with their HTML and RTF.
+    public var textBytes: Int64 = 0
 }
 
 /// What became of a link sent to another device (PROTOCOL.md §13.2).
@@ -396,6 +441,16 @@ public enum NodeEvent: Sendable {
     case clipUpdated(StoredClip)
     /// Items of a backup that are in the history now (§14.7).
     case clipsRestored([StoredClip])
+    /// Earlier items from another device (§16.3). Nothing about them is new.
+    case clipsCaughtUp([StoredClip])
+    /// How far the earlier history of another device is; nil when it is all here or the device is gone.
+    case historyProgress(String, HistoryProgress?)
+    /// All of it is here now.
+    case historyCaughtUp(String, added: Int)
+    /// These items were taken back (§16.8), on this device or another one: a clipboard that still holds one of them is cleared.
+    case takenBack([String])
+    /// The folders that fill themselves (§16.4).
+    case autoFoldersChanged([AutoFolder])
     case membersChanged([MemberRecord])
     /// What devices get, from here or from another device (§14.5): device id → rule.
     case rulesChanged([String: DeviceRule])
@@ -438,5 +493,16 @@ public struct NodeSnapshot: Sendable {
     public var waiting: Set<String>
     /// What devices get (§14.5): device id → rule, for the ones that have one.
     public var rules: [String: DeviceRule]
+    /// Folders that fill themselves (§16.4), the first ones first.
+    public var autoFolders: [AutoFolder]
+    /// It joined its group without the earlier history (§6.2), which it can still get (§16.3).
+    public var lacksHistory: Bool
+}
+
+/// How many of the earlier items of another device came in, and how many there are.
+public struct HistoryProgress: Hashable, Sendable {
+    public var received: Int
+    public var total: Int
+    public init(received: Int, total: Int) { (self.received, self.total) = (received, total) }
 }
 

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +39,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import studio.ivlis.nearclip.R
 import studio.ivlis.nearclip.core.engine.OpenUrl
@@ -52,8 +50,8 @@ import studio.ivlis.nearclip.core.model.TextTools
 import studio.ivlis.nearclip.runtime.ImageTools
 import studio.ivlis.nearclip.ui.ClipLook
 import studio.ivlis.nearclip.ui.Format
+import studio.ivlis.nearclip.ui.components.LongMenu
 import studio.ivlis.nearclip.ui.components.Sym
-import java.io.File
 import java.time.LocalDate
 
 /** What can be done with an item of the history (DESIGN §8.1); null where it does not apply to the item. */
@@ -75,6 +73,8 @@ class ItemActions(
     val share: () -> Unit,
     val saveImage: () -> Unit,
     val delete: () -> Unit,
+    /** What was copied in the last hour, on this device and all others (DESIGN §11.11). */
+    val takeBack: (() -> Unit)?,
     /** Shows or hides a sensitive item. */
     val toggleReveal: () -> Unit,
     /** Snippets. */
@@ -92,6 +92,8 @@ class ItemActions(
     val keywords: () -> Unit,
     /** Starts selecting several items with this one. */
     val select: (() -> Unit)?,
+    /** The whole history with this item in the middle, while only a part of it shows (DESIGN §11.7). */
+    val showAround: (() -> Unit)?,
 )
 
 /** An entry in the menu of an item, or a submenu when it has [children]. */
@@ -116,10 +118,10 @@ fun menuOf(clip: Clip, look: ClipLook, masked: Boolean, open: Boolean, receipts:
     val out = ArrayList<MenuEntry>()
     out.add(MenuEntry(stringResource(R.string.action_copy), R.drawable.ic_content_copy) { copied(actions.copy()) })
     out.add(MenuEntry(stringResource(R.string.view_large), R.drawable.ic_open_in_full, onClick = actions.viewLarge))
-    if (clip.html != null || clip.rtf != null) {
+    if (clip.hasFormats) {
         out.add(MenuEntry(stringResource(R.string.copy_plain), R.drawable.ic_format_clear) { copied(actions.copyPlain()) })
     }
-    val clean = remember(clip.id, clip.text) { if (look is ClipLook.Link) TextTools.cleanLink(look.url) else null }
+    val clean = remember(look) { if (look is ClipLook.Link) TextTools.cleanLink(look.url) else null }
     if (clean != null) out.add(MenuEntry(stringResource(R.string.copy_clean), R.drawable.ic_cleaning_services) { copied(actions.copyMade(clean)) })
     if (look is ClipLook.ColorCode) {
         val formats = listOf(look.formats.hex, look.formats.rgb, look.formats.hsl)
@@ -136,7 +138,10 @@ fun menuOf(clip: Clip, look: ClipLook, masked: Boolean, open: Boolean, receipts:
     }
     if (actions.edit != null) out.add(MenuEntry(stringResource(R.string.action_edit), R.drawable.ic_edit, onClick = actions.edit))
     if (open && look is ClipLook.Text && !masked && !clip.isCode) {
-        val found = remember(clip.id, clip.text) { TextTools.actions(clip.text.orEmpty(), LocalDate.now()).take(MAX_TEXT_ACTIONS) }
+        // A text with more in it than this offers nothing, and stays in its file.
+        val found = remember(clip.id, clip.body) {
+            if ((clip.body?.bytes ?: 0) > TextTools.MAX_ACTION_BYTES) emptyList() else TextTools.actions(clip.text.orEmpty(), LocalDate.now()).take(MAX_TEXT_ACTIONS)
+        }
         for (action in found) out.add(entryOf(action, actions))
     }
     if (look is ClipLook.Link) {
@@ -158,7 +163,9 @@ fun menuOf(clip: Clip, look: ClipLook, masked: Boolean, open: Boolean, receipts:
     out.add(MenuEntry(stringResource(R.string.action_share), R.drawable.ic_share, onClick = actions.share))
     if (clip.isImage) out.add(MenuEntry(stringResource(R.string.action_save_image), R.drawable.ic_download, onClick = actions.saveImage))
     if (actions.select != null) out.add(MenuEntry(stringResource(R.string.select), R.drawable.ic_select_check_box, onClick = actions.select))
+    if (actions.showAround != null) out.add(MenuEntry(stringResource(R.string.show_around), R.drawable.ic_history, onClick = actions.showAround))
     out.add(MenuEntry(stringResource(R.string.action_delete), R.drawable.ic_delete, destructive = true, onClick = actions.delete))
+    if (actions.takeBack != null) out.add(MenuEntry(stringResource(R.string.take_back), R.drawable.ic_undo, destructive = true, onClick = actions.takeBack))
     return out
 }
 
@@ -191,10 +198,10 @@ private fun entryOf(action: TextAction, actions: ItemActions): MenuEntry {
 
 /** The menu over an item, with its [picture] on top. A submenu takes the place of the list and leads back to it. */
 @Composable
-fun ClipMenu(entries: List<MenuEntry>, expanded: Boolean, onDismiss: () -> Unit, picture: File? = null, onPicture: () -> Unit = {}) {
+fun ClipMenu(entries: List<MenuEntry>, expanded: Boolean, onDismiss: () -> Unit, picture: ItemImage? = null, onPicture: () -> Unit = {}) {
     var submenu by remember(expanded) { mutableStateOf<String?>(null) }
     val parent = entries.firstOrNull { it.children.isNotEmpty() && it.label == submenu }
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    LongMenu(expanded, onDismissRequest = onDismiss) {
         if (parent != null) {
             DropdownMenuItem(
                 text = { Text(parent.label, style = MaterialTheme.typography.titleSmall) },
@@ -234,9 +241,9 @@ fun ClipMenu(entries: List<MenuEntry>, expanded: Boolean, onDismiss: () -> Unit,
 
 /** The picture of an image item in its menu. A tap shows it large, like the entry below it, which is the one TalkBack reads. */
 @Composable
-private fun MenuPicture(file: File, onClick: () -> Unit) {
+private fun MenuPicture(image: ItemImage, onClick: () -> Unit) {
     val px = with(LocalDensity.current) { MENU_PICTURE.roundToPx() }
-    val picture by produceState<Bitmap?>(null, file) { value = withContext(Dispatchers.IO) { ImageTools.thumbnail(file, px) } }
+    val picture by produceState<Bitmap?>(null, image.id) { value = withContext(ImageTools.decoding) { ImageTools.thumbnail(image.id, px, image.read) } }
     Box(
         Modifier
             .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)

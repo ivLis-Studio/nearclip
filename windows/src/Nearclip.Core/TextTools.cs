@@ -273,7 +273,7 @@ public static partial class TextTools
         @"|(?<![0-9A-Za-z+.-])\(?0[0-9]{1,2}\)?[ .-]?[0-9]{3,4}[ .-]?[0-9]{4}(?![0-9A-Za-z-])" +
         @"|(?<![0-9A-Za-z+.-])1[568][0-9]{2}-[0-9]{4}(?![0-9A-Za-z-])" +
         @"|(?<![0-9A-Za-z+.-])\(?[2-9][0-9]{2}\)?[ .-][2-9][0-9]{2}[ .-][0-9]{4}(?![0-9A-Za-z-])", RegexOptions.CultureInvariant, TimeLimit)]
-    private static partial Regex Phone();
+    internal static partial Regex Phone();
 
     [GeneratedRegex(@"(?<![가-힣])(?:[가-힣]{2,7}(?:특별자치시|특별자치도|특별시|광역시|도|시)[ ]+)?(?:[가-힣]{1,6}[시군구][ ]+){1,2}" +
         @"(?:[가-힣]{1,6}[읍면][ ]+)?[가-힣0-9·.]{1,20}(?:로|길)(?:[ ]?[0-9]{1,4}번?길)?[ ]?[0-9]{1,5}(?:-[0-9]{1,5})?(?![0-9])", RegexOptions.CultureInvariant, TimeLimit)]
@@ -307,6 +307,12 @@ public static partial class TextTools
 
     static readonly string[] Months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
+    /// <summary>The ways to write a date, with the groups that have its year, its month and its day.</summary>
+    internal static readonly (Regex Pattern, int Year, int Month, int Day)[] Dates = [(DateDigits(), 1, 2, 3), (DateEastAsian(), 1, 2, 3), (DateMonthFirst(), 3, 1, 2), (DateDayFirst(), 3, 2, 1)];
+
+    internal static int MonthNumberOf(string month) =>
+        char.IsAsciiDigit(month[0]) ? int.Parse(month, CultureInfo.InvariantCulture) : Array.IndexOf(Months, Lower(month[..3])) + 1;
+
     static string TrimUrl(string u)
     {
         while (u.Length > 0 && (".,;:!?'\"`»”’…]}".Contains(u[^1]) || (u[^1] == ')' && u.Count(c => c == '(') < u.Count(c => c == ')')))) u = u[..^1];
@@ -317,7 +323,7 @@ public static partial class TextTools
     /// such day from <paramref name="today"/> on.</summary>
     static (string Value, int End)? ReadDate(string year, string month, string day, string text, int end, DateOnly today)
     {
-        var m = char.IsAsciiDigit(month[0]) ? int.Parse(month, CultureInfo.InvariantCulture) : Array.IndexOf(Months, Lower(month[..3])) + 1;
+        var m = MonthNumberOf(month);
         var d = int.Parse(day, CultureInfo.InvariantCulture);
         var y = year.Length > 0 ? int.Parse(year, CultureInfo.InvariantCulture) : today.Year;
         if (m == 0 || d > DateTime.DaysInMonth(y, m)) return null;
@@ -351,7 +357,7 @@ public static partial class TextTools
             for (var m = Phone().Match(text); m.Success; m = m.NextMatch())
                 Add(m.Index, m.Index + m.Length, "phone", (m.Value[0] == '+' ? "+" : "") + string.Concat(m.Value.Where(char.IsAsciiDigit)));
             for (var m = Address().Match(text); m.Success; m = m.NextMatch()) Add(m.Index, m.Index + m.Length, "address", m.Value);
-            foreach (var (pattern, year, month, day) in new[] { (DateDigits(), 1, 2, 3), (DateEastAsian(), 1, 2, 3), (DateMonthFirst(), 3, 1, 2), (DateDayFirst(), 3, 2, 1) })
+            foreach (var (pattern, year, month, day) in Dates)
                 for (var m = pattern.Match(text); m.Success; m = m.NextMatch())
                     if (ReadDate(m.Groups[year].Value, m.Groups[month].Value, m.Groups[day].Value, text, m.Index + m.Length, today) is { } date)
                         Add(m.Index, date.End, "date", date.Value);

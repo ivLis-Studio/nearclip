@@ -2,10 +2,12 @@ import Foundation
 
 /// History across devices (PROTOCOL.md §12): clearing it everywhere, synced pins, and local storage.
 extension NearclipNode {
-    static let markerLifetime: Int64 = 30 * 86_400_000
+    static let markerLifetime: Int64 = 365 * 86_400_000
+    /// What is remembered for clips that are not here yet (§12.4).
+    private static let pendingLifetime: Int64 = 30 * 86_400_000
     static let maxPendingPins = 1000
 
-    /// The clear marker of the current group while it is at most 30 days old (§12.2).
+    /// The clear marker of the current group while it is at most a year old (§12.2, §16.3).
     var clearMarker: ClearMarker? {
         guard let m = store.state.clear, m.group == store.state.groupId, m.at >= currentMs() - Self.markerLifetime else { return nil }
         return m
@@ -24,7 +26,7 @@ extension NearclipNode {
     func clearHistoryInternal() {
         // Clips of an earlier group never reach this group's devices; they only go from this one.
         let earlier = store.history.filter { $0.groupId != store.state.groupId && !$0.pinned }.map(\.id)
-        for id in earlier { store.remove(id) }
+        store.remove(earlier)
         if !earlier.isEmpty { emit(.clipsDeleted(earlier)) }
         applyClear(ClearMarker(id: newNearclipId(), at: currentMs(), group: store.state.groupId), from: nil)
     }
@@ -32,7 +34,7 @@ extension NearclipNode {
     func receiveClear(id raw: String, ageMs: Int64?, from s: PeerSession) {
         let id = raw.lowercased()
         guard UUID(uuidString: id) != nil else { return }
-        let at = currentMs() - max(0, min(ageMs ?? 0, Wire.maxAge))
+        let at = currentMs() - max(0, min(ageMs ?? 0, s.maxAge))
         if let m = clearMarker, m.id == id || at <= m.at { return }
         applyClear(ClearMarker(id: id, at: at, group: store.state.groupId), from: s)
     }
@@ -44,16 +46,16 @@ extension NearclipNode {
         // An item that came back from a backup counts from then on: only a later clear includes it (§14.7).
         let fresh = store.history.filter { $0.groupId == marker.group && !$0.pinned && $0.keptSince <= marker.at }
             .map { IdTs(id: $0.id, ts: now) }
-        var cleared = store.state.clearTombstones ?? []
+        var cleared = store.clearTombstones
         for it in fresh {
-            store.state.tombstones[it.id] = it.ts
+            store.tombstones[it.id] = it.ts
             cleared.insert(it.id)
             store.state.pendingPins?[it.id] = nil
             store.state.pendingFolders?[it.id] = nil
             store.state.pendingKeywords?[it.id] = nil
-            store.remove(it.id)
         }
-        if !fresh.isEmpty { store.state.clearTombstones = cleared }
+        store.remove(fresh.map(\.id))
+        if !fresh.isEmpty { store.clearTombstones = cleared }
         store.state.clear = marker
         store.saveSoon()
         for s in online.values where s !== source && s.isMember {
@@ -70,21 +72,21 @@ extension NearclipNode {
             changed = true
         }
         if let pending = store.state.pendingPins {
-            let kept = pending.filter { $0.value.at >= now - Self.markerLifetime }
+            let kept = pending.filter { $0.value.at >= now - Self.pendingLifetime }
             if kept.count != pending.count {
                 store.state.pendingPins = kept
                 changed = true
             }
         }
         if let pending = store.state.pendingFolders {
-            let kept = pending.filter { $0.value.at >= now - Self.markerLifetime }
+            let kept = pending.filter { $0.value.at >= now - Self.pendingLifetime }
             if kept.count != pending.count {
                 store.state.pendingFolders = kept
                 changed = true
             }
         }
         if let pending = store.state.pendingKeywords {
-            let kept = pending.filter { $0.value.at >= now - Self.markerLifetime }
+            let kept = pending.filter { $0.value.at >= now - Self.pendingLifetime }
             if kept.count != pending.count {
                 store.state.pendingKeywords = kept
                 changed = true
@@ -120,7 +122,7 @@ extension NearclipNode {
                   let updated = store.update(id, { Self.setPin(&$0, item.pinned, item.ts) }) else { return }
             emit(.clipUpdated(updated))
             sendPin(item, for: updated, except: source)
-        } else if store.state.tombstones[id] == nil {
+        } else if store.tombstones[id] == nil {
             // Kept for a clip that has not arrived yet: at most 1,000, for 30 days.
             var pending = store.state.pendingPins ?? [:]
             if let p = pending[id], !(item.ts > p.ts || (item.ts == p.ts && item.pinned && !p.pinned)) { return }
@@ -159,12 +161,21 @@ extension NearclipNode {
 
     /// Received files kept on this device and images in its history. Local only.
     public func storageUsage() -> StorageUsage {
-        queue.sync {
+        var usage = queue.sync {
             let files = fileTransfers.items.values.filter(\.inLibrary)
-            let images = store.history.filter(\.clip.isImage)
-            return StorageUsage(files: files.count, fileBytes: files.reduce(0) { $0 + max(0, $1.size) },
-                                images: images.count, imageBytes: images.reduce(0) { $0 + Int64($1.clip.size ?? 0) })
+            var usage = StorageUsage(files: files.count, fileBytes: files.reduce(0) { $0 + max(0, $1.size) }, images: 0, imageBytes: 0)
+            for sc in store.history {
+                if sc.clip.isImage {
+                    usage.images += 1
+                    usage.imageBytes += Int64(sc.clip.size ?? 0)
+                } else {
+                    for text in [sc.clip.text, sc.clip.html, sc.clip.rtf] { usage.textBytes += Int64(text?.utf8.count ?? 0) }
+                }
+            }
+            return usage
         }
+        usage.textBytes += store.formatBytes()
+        return usage
     }
 
     /// Deletes every received file from this device; other devices keep theirs. Returns how many were deleted.

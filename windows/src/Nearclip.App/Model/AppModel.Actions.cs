@@ -49,14 +49,13 @@ internal sealed partial class AppModel
     {
         var earlier = _onClipboard;
         if (WriteClipboard is not { } write) return true;
-        if (!await write(sc.Clip, blob, false))
+        if (!await write(_node.WithFormats(sc).Clip, blob, false))
         {
             _onClipboard ??= sc.Id;
             return false;
         }
         // Codes are gone after three minutes, and what Nearclip skipped or did not read is unknown.
-        var known = earlier != sc.Id && ReplacedKnownContent?.Invoke() == true &&
-            History.Any(c => c.Id == earlier && !c.Clip.IsCode && !c.IsExpired(Clock.NowMs()));
+        var known = earlier != sc.Id && ReplacedKnownContent?.Invoke() == true && History.Find(earlier) is { Clip.IsCode: false } there && !there.IsExpired(Clock.NowMs());
         SetClipboard(sc.Id, known ? new ReplacedClip(earlier!, sc.Id, SourceName(sc)) : null);
         return true;
     }
@@ -64,9 +63,38 @@ internal sealed partial class AppModel
     /// <summary>"Undo": puts back what a clip from another device replaced, on this PC only.</summary>
     public async Task<bool> UndoReplacedAsync()
     {
-        if (Replaced is { } r && History.Find(c => c.Id == r.Earlier) is { } earlier && await PutAsync(earlier)) return true;
+        if (Replaced is { } r && History.Find(r.Earlier) is { } earlier && await PutAsync(earlier)) return true;
         SetClipboard(_onClipboard);
         return false;
+    }
+
+    // ------------------------------------------------------------------ taking back (DESIGN.md §11.11, PROTOCOL.md §16.8)
+
+    /// <summary>For so long an item can be taken back.</summary>
+    const long TakeBackMs = 60 * 60_000;
+
+    /// <summary>Takes what the clipboard holds off it, if that is still what Nearclip knows.</summary>
+    public Func<bool>? ClearClipboard { get; set; }
+
+    /// <summary>The copies of an item from the last hour, wherever they were made.</summary>
+    public List<string> RecentCopies(ClipItem item) =>
+        (History.ItemOf(item.Id) ?? item).Copies.Where(c => c.OrderingTs > Clock.NowMs() - TakeBackMs).Select(c => c.Id).ToList();
+
+    /// <summary>Deletes them on all devices at once, and takes them off the clipboards.</summary>
+    public void TakeBack(ClipItem item)
+    {
+        if (RecentCopies(item) is not { Count: > 0 } ids) return;
+        _node.Delete(ids, back: true);
+        if (OlderDevices(NearclipNode.FolderRulesVersion) is { } names) Show(Loc.F("TakenBackOld", names), NoticeTone.Warning);
+        else Show(Loc.S("TakenBack"), NoticeTone.Success);
+    }
+
+    /// <summary>Something was taken back, here or elsewhere. When this clipboard still holds it, nothing stays there, or what was there before comes back.</summary>
+    async Task TookBackAsync(IReadOnlyList<string> ids)
+    {
+        if (_onClipboard is not { } held || !ids.Contains(held)) return;
+        var earlier = Replaced is { } replaced && replaced.By == held ? History.Find(replaced.Earlier) : null;
+        if (ClearClipboard?.Invoke() == true && earlier is not null) await PutAsync(earlier);
     }
 
     /// <summary>Pasting in order (DESIGN.md §9.1). While a list is open, what is copied in Nearclip goes into it like any other copy.</summary>
@@ -86,7 +114,7 @@ internal sealed partial class AppModel
     /// <summary>What was on the clipboard before the list comes back. False when it is gone. Codes and sensitive text, which would have
     /// been cleared meanwhile, count as gone.</summary>
     public async Task<bool> PutBackAsync(string? id) =>
-        History.Find(c => c.Id == id) is { } earlier && !_deleting.Contains(earlier.Id) && !earlier.Clip.IsCode &&
+        History.Find(id) is { } earlier && !_deleting.Contains(earlier.Id) && !earlier.Clip.IsCode &&
         !(earlier.Clip.IsSensitive && Settings.ClearSensitive) && await PutAsync(earlier, pastList: true);
 
     /// <summary>Writes a clip of the history to this PC's clipboard only, even when the same text is there.</summary>
@@ -96,7 +124,7 @@ internal sealed partial class AppModel
         if (sc.IsExpired(Clock.NowMs())) return false;
         var blob = sc.Clip.IsImage ? _node.ReadBlob(sc.Id) : null;
         if (sc.Clip.IsImage && blob is null) return false;
-        var written = await WriteAsync(Filled(sc.Clip), blob, pastList);
+        var written = await WriteAsync(Filled(_node.WithFormats(sc).Clip), blob, pastList);
         _node.NoteClipboardWritten();
         if (written) SetClipboard(sc.Id);
         return written;
@@ -131,19 +159,18 @@ internal sealed partial class AppModel
     public Task<bool> CopyAsync(ClipItem item) => PutAsync(item.Clip);
 
     /// <summary>The pinned item with this clip, for its shortcut (DESIGN.md §9.2).</summary>
-    public StoredClip? FindPinned(string id) => History.Find(c => c.Id == id && c.Pinned && !_deleting.Contains(id));
+    public StoredClip? FindPinned(string id) => History.Find(id) is { Pinned: true } sc && !_deleting.Contains(id) ? sc : null;
 
     /// <summary>"Copy" on a code offer: to this PC's clipboard only.</summary>
     public Task CopyCodeAsync(StoredClip sc) => PutAsync(sc);
 
     /// <summary>Without the HTML and RTF it was copied with.</summary>
-    public Task<bool> CopyPlainAsync(ClipItem item) => PutAsync(item.Clip with { Clip = item.Clip.Clip with { Html = null, Rtf = null } });
+    public Task<bool> CopyPlainAsync(ClipItem item) => PutAsync(item.Clip with { HasFormats = false });
 
     /// <summary>Something made from an item: its link without tracking, or its color written another way.</summary>
     public async Task<bool> CopyValueAsync(ClipItem item, string value)
     {
-        var clip = item.Clip.Clip with { Text = value, Html = null, Rtf = null, Snippet = null };
-        if (!await PutAsync(item.Clip with { Clip = clip })) return false;
+        if (!await PutAsync(item.Clip with { Clip = item.Clip.Clip with { Text = value, Snippet = null }, HasFormats = false })) return false;
         ClipboardChanged();
         return true;
     }
@@ -165,6 +192,10 @@ internal sealed partial class AppModel
 
     /// <summary>Codes and hidden sensitive text cannot be selected (DESIGN.md §8.2).</summary>
     public bool CanSelect(ClipItem item) => !item.Clip.Clip.IsCode && !IsMasked(item);
+
+    /// <summary>The lines or cells of a text, to be pasted one after another (DESIGN.md §11.8). Nobody does that with a text of megabytes.</summary>
+    public List<string> Pieces(ClipItem item) =>
+        CanSelect(item) && Filled(item.Clip.Clip).Text is { } text && Encoding.UTF8.GetByteCount(text) <= 1_000_000 ? ItemKinds.Pieces(text).ToList() : [];
 
     /// <summary>The text to show as a QR code: short enough for one, and nothing sensitive.</summary>
     public string? QrText(ClipItem item) =>

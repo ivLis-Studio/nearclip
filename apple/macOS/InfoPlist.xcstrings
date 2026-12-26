@@ -2,6 +2,52 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "NSBluetoothAlwaysUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip uses Bluetooth to reach your other devices close by when they share no network."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "네트워크가 달라도 가까이 있는 내 다른 기기와 연결하는 데 블루투스를 사용합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclipは、同じネットワークにない近くのほかのデバイスと接続するためにBluetoothを使用します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当你的其他设备就在附近但不在同一网络时，Nearclip 使用蓝牙与它们连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "當你的其他裝置就在附近但不在同一個網路時，Nearclip 會使用藍牙與它們連接。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip usa Bluetooth para conectar con tus otros dispositivos cercanos cuando no comparten ninguna red."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nearclip verwendet Bluetooth, um deine anderen Geräte in der Nähe zu erreichen, wenn sie kein gemeinsames Netzwerk haben."
+          }
+        }
+      }
+    },
     "NSLocalNetworkUsageDescription": {
       "localizations": {
         "en": {

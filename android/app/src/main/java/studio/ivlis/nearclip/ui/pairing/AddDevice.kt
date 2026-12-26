@@ -225,7 +225,7 @@ fun ConnectByAddressDialog(onDismiss: () -> Unit, onConnect: (Endpoint, Boolean)
         icon = { Sym(R.drawable.ic_lan, null) },
         title = { Text(stringResource(R.string.address_title)) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(stringResource(R.string.address_body), style = MaterialTheme.typography.bodyMedium)
                 PairHistoryToggle(includeHistory) { includeHistory = it }
                 Spacer(Modifier.height(16.dp))

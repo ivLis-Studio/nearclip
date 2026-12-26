@@ -71,7 +71,7 @@ struct AddDevicePage: View {
                 Section {
                     VStack(spacing: 12) {
                         if let t = model.ticket {
-                            QRCodeView(text: t.uri, size: 220)
+                            QRCodeView(text: t.link, size: 220)
                                 .id(t.uri)
                                 .transition(.opacity)
                             TimelineView(.periodic(from: .now, by: 1)) { ctx in
@@ -90,7 +90,7 @@ struct AddDevicePage: View {
                 } header: {
                     Text("Show my code")
                 } footer: {
-                    Text("Another phone or a computer with a camera can scan this code.")
+                    Text("Scan it with the phone’s camera. If Nearclip isn’t there yet, the page to get it opens.")
                 }
 
                 Section {

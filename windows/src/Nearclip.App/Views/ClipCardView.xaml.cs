@@ -24,6 +24,8 @@ public sealed partial class ClipCardView : UserControl, IClipView
 
     readonly CountdownText _countdown;
     readonly double _growth = WindowHelper.Growth;
+    /// <summary>How high the row is, as it told its cards last.</summary>
+    static double s_height = 240;
     /// <summary>The width of the picture of a page by its height. Null: there is none, or a logo.</summary>
     double? _ratio;
     bool _picking;
@@ -44,9 +46,14 @@ public sealed partial class ClipCardView : UserControl, IClipView
     /// <param name="growth">How much larger it is because of the size of text in Windows.</param>
     internal static double WidthFor(double height, double growth) => Math.Clamp(height * 0.94, 214 * growth, 330 * growth);
 
+    /// <summary>As high as the row. To scroll to a card that is not there yet, a list makes it and asks how large it is when there is room without an end. An answer without an end
+    /// makes the layout fail, and the app is gone.</summary>
+    internal static double HeightIn(double room) => double.IsFinite(room) ? s_height = Math.Max(0, room) : s_height;
+
     protected override Size MeasureOverride(Size availableSize)
     {
-        var size = new Size(WidthFor(availableSize.Height, _growth), availableSize.Height);
+        var height = HeightIn(availableSize.Height);
+        var size = new Size(WidthFor(height, _growth), height);
         base.MeasureOverride(size);
         return size;
     }
@@ -72,6 +79,7 @@ public sealed partial class ClipCardView : UserControl, IClipView
         else if (item.Kind == ClipKind.Color) ShowColor(item);
         else if (item.LooksLikeCode) Code.Text = Beginning(item.Text, MostCode);
         else ShowWords(item);
+        Show(GlowMark, false);
         _countdown.Show(item.IsSensitive ? item.Clip.ExpiresAt : null);
         ShowMarks(item, isOnPicture: !masked && item.Kind is ClipKind.Image or ClipKind.Color);
         HoverActions.Show(item);
@@ -176,7 +184,6 @@ public sealed partial class ClipCardView : UserControl, IClipView
         Show(KeywordPill, hasKeywords);
         Show(SizePill, item.Kind == ClipKind.Image && !item.Pinned && !hasKeywords);
         SizeText.Text = (SizeOf(item) is var (w, h) && item.Kind == ClipKind.Image ? $"{w}×{h} · " : "") + Format.Bytes(item.Clip.Clip.Size ?? 0);
-        Shortcut.Text = ClipWords.Keys(item);
     }
 
     async Task ShowAppIconAsync(ClipItem item)
@@ -215,11 +222,14 @@ public sealed partial class ClipCardView : UserControl, IClipView
         Show(PickMark, _picking && Model.CanSelect(item));
         PickMark.Show(turn);
         if (_picking) ShowActions(false);
+        Shortcut.Text = ClipWords.Keys(item);
         Show(ShortcutPill, !_picking && Shortcut.Text.Length > 0);
         AutomationProperties.SetName(this, (turn > 0 ? $"✓ {turn}, " : "") + ClipWords.Name(item, withFolder: true));
     }
 
     public void ShowCopied(bool on) => Show(CopiedMark, on);
+
+    public void Glow() => Motion.Flash(GlowMark);
 
     /// <summary>The buttons, in place of the icon of the app.</summary>
     void ShowActions(bool on)
