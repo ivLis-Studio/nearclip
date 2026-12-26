@@ -8,6 +8,7 @@ import studio.ivlis.nearclip.core.crypto.Identity
 import studio.ivlis.nearclip.core.crypto.readU32
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.Endpoint
+import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.proto.Plain
 import studio.ivlis.nearclip.core.proto.SecureChannel
 import studio.ivlis.nearclip.core.proto.Wire
@@ -144,6 +145,8 @@ internal class MemberSession(
     var batterySent: Battery? = null
     var batterySentAt = 0L
     var registered = false
+    /** The members as the welcome of this side had them (PROTOCOL §4.4). */
+    var told: List<MemberRecord> = emptyList()
     /** Clips this device has asked for. It does that once in a session (PROTOCOL §6.2). */
     val requested = HashSet<String>()
     /** The ones of them that have not come, and the images that are on their way (PROTOCOL §16.3). */

@@ -34,6 +34,8 @@ final class PeerSession: Hashable {
     private(set) var phase: Phase
 
     var retired = false
+    /// The members as the welcome of this side had them (PROTOCOL.md §4.4).
+    var told = [MemberRecord]()
     var supportsFiles = false
     var supportsFileWindow = false
     var filePaceDeadline: DispatchTime?

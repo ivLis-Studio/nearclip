@@ -139,6 +139,8 @@ internal sealed class PeerSession
     /// <summary>When the connection was there. Dialing has a limit of its own (<see cref="Dialer.RaceAsync"/>): over Bluetooth it takes a while.</summary>
     public DateTime Opened { get; private set; } = DateTime.UtcNow;
     public bool Retired { get; set; }
+    /// <summary>The members as the welcome of this side had them (PROTOCOL.md §4.4).</summary>
+    public List<MemberRecord> Told { get; set; } = [];
     public bool SupportsPolicies { get; set; }
     public bool SupportsFreshHistory { get; private set; }
     public bool SupportsClipReceipts { get; private set; }

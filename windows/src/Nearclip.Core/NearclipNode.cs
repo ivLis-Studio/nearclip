@@ -1076,7 +1076,8 @@ public sealed partial class NearclipNode : IDisposable
         // Removal is decided only after the peer's welcome has been merged (PROTOCOL.md §4.3, see SessionWelcome):
         // a device that was removed and re-added while this device was offline carries a newer record of itself
         // than our tombstone, so answering "bye removed" here would wrongly remove it again.
-        s.SendJson(Welcome(OwnRecord, Told(MemberList()), OwnEndpoints(), extended: true, imageText: _readsImageText, proof: s.ProofOf(_identity)));
+        s.Told = Told(MemberList());
+        s.SendJson(Welcome(OwnRecord, s.Told, OwnEndpoints(), extended: true, imageText: _readsImageText, proof: s.ProofOf(_identity)));
     }
 
     internal void SessionWelcome(PeerSession s, MemberRecord device, List<MemberRecord> members, List<Endpoint> addrs)
@@ -1118,6 +1119,10 @@ public sealed partial class NearclipNode : IDisposable
         NoteShown(s);
         if (!RegisterOnline(s)) return;
         _backoff.Remove(pid);
+        // What has changed since the welcome of this side only went to those that were connected already (§4.4).
+        var news = Told(MemberList()).Except(s.Told).Except(members).ToList();
+        s.Told = [];
+        if (news.Count > 0) s.SendJson(Members(news));
         SendRules(s);
         SendFolderRules(s);
         SendInventory(s);

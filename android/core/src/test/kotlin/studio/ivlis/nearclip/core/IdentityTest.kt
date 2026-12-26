@@ -535,6 +535,23 @@ class IdentityTest : EngineTest() {
         }
     }
 
+    /** Somebody is added while a connection is being made: this side has said who the members are, and has not heard the other one yet. */
+    @Test
+    fun whoIsJustConnectingHearsOfANewMember() {
+        val a = Node("Mac")
+        val other = RawPeer(a, Msg.FEATURES).connected()
+        val new = MemberRecord(newId(), "New", Platform.CLI, addedAt = 5, updatedAt = 5)
+        val late = RawPeer(a, Msg.FEATURES, device = {
+            Thread.sleep(500) // The welcome of the Mac is out by now.
+            other.send(Msg.members(listOf(new)))
+            a.until("it knows the new one") { a.record(new.id) != null }
+            it
+        })
+        assertTrue(new.id !in ids(late.next("welcome"), "members"))
+        assertEquals(listOf(new.id), ids(late.next("members"), "members"))
+        assertTrue(RawPeer(a, Msg.FEATURES).drain().none { it.str("t") == "members" }, "nothing is new there")
+    }
+
     /** Both left the old group for the same one, one after the other, and then each of them changed the key of that. */
     @Test
     fun bothMovedToTheSameGroup() {

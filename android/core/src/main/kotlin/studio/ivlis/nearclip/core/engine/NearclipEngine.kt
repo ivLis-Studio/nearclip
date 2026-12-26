@@ -1987,7 +1987,8 @@ class NearclipEngine(
         }
         // Removal is decided after both welcomes are merged (PROTOCOL §4.3): a re-added device carries a newer
         // record of itself than a member that was offline while it was re-added.
-        s.sendJson(Msg.welcome(ownRecord, told(), ownEndpoints(), features, proof))
+        s.told = told()
+        s.sendJson(Msg.welcome(ownRecord, s.told, ownEndpoints(), features, proof))
         s.start()
     }
 
@@ -2258,7 +2259,8 @@ class NearclipEngine(
         s.welcomed = true
         if (s.route == PeerRoute.NEARBY) nearby.met(s)
         rememberEndpoints(s, obj)
-        mergeMembers(parseMembers(obj) + device, s)
+        val theirs = parseMembers(obj) + device
+        mergeMembers(theirs, s)
         if (s.closed || s.tag != group.tag) return
         if (st.members[s.peerId]?.removed == true) {
             s.bye("removed")
@@ -2272,6 +2274,10 @@ class NearclipEngine(
         noteShown(s, device.key)
         if (!registerOnline(s)) return
         backoff.remove(s.peerId)
+        // What has changed since the welcome of this side only went to those that were connected already (PROTOCOL §4.4).
+        val news = told().filter { it !in s.told && it !in theirs }
+        s.told = emptyList()
+        if (news.isNotEmpty()) s.sendJson(Msg.members(news))
         sendBattery(s)
         // Before anything that a rule may keep from a device (PROTOCOL §14.5).
         if (s.supportsRules && st.rules.isNotEmpty()) s.sendJson(Msg.rules(st.rules.values.toList()))

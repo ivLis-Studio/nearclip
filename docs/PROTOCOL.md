@@ -176,6 +176,10 @@ If a session with peer P completes while another session with P is open, keep th
 `{"t":"bye","reason":"duplicate"}`. Both sides apply the same rule and therefore agree.
 A session over Bluetooth (16.10) always gives way to one over a network.
 
+Changes to the members go to the sessions a side has kept. A side that keeps a session therefore sends on it, in a
+`members` message (6), whatever has changed since its own `welcome` there and the peer has not said itself. Otherwise a
+device that connects while another one is being added would not hear of that until it connects again.
+
 ### 4.5 Dialing policy (SHOULD)
 
 * On discovering a member that is not connected: dial at once if `ownId < peerId`, otherwise dial

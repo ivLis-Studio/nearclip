@@ -792,6 +792,27 @@ public sealed class IdentityTests : IDisposable
         Assert.All([a, c, d], p => Assert.Equal(new HashSet<string> { a.Id, c.Id, d.Id }, Active(p)));
     }
 
+    /// <summary>Somebody is added while a connection is being made: this side has said who the members are, and has not heard the other one yet.</summary>
+    [Fact]
+    public void WhoIsJustConnecting_HearsOfANewMember()
+    {
+        var a = Peer("Mac");
+        using var other = new ScriptedMember(a, features: true);
+        other.Sync();
+        var added = new MemberRecord(Ids.New(), "New", "cli", null, "1.9.0", 5, 5, false);
+        using var late = new ScriptedMember(a, features: true, device: me =>
+        {
+            Thread.Sleep(500); // The welcome of the Mac is out by now.
+            other.Send(WireJson.Members([added]));
+            Until(() => RecordOf(added.Id, a) is not null, "it knows the new one");
+            return me;
+        });
+        Assert.DoesNotContain(WireJson.ReadMembers(late.Next("welcome"), "members"), m => m.Id == added.Id);
+        Assert.Equal([added.Id], WireJson.ReadMembers(late.Next("members"), "members").Select(m => m.Id));
+        using var usual = new ScriptedMember(a, features: true);
+        Assert.DoesNotContain(usual.Sync(), m => WireJson.Str(m, "t") == "members");
+    }
+
     /// <summary>1.8 kept the keys of groups that it had left in another way, and nobody had an identity.</summary>
     [Fact]
     public void AMemberThatWaitsSinceAnOlderVersion_StillFollows()

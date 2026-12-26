@@ -68,6 +68,26 @@ final class IdentityTests: PeerTestCase {
         return out
     }
 
+    /// Somebody is added while a connection is being made: this side has said who the members are, and has not heard the other one yet.
+    func testWhoIsJustConnectingHearsOfANewMember() throws {
+        let a = try peer("Mac"), b = try peer("Phone"), c = try peer("iPad")
+        pair(a, b); pair(a, c)
+        known([a, b])
+        let phone = try XCTUnwrap(record(of: b, at: a)), new = newNearclipId()
+        func knows(_ p: Peer) -> Bool { p.node.queue.sync { p.node.store.members[new] != nil } }
+        let session = try XCTUnwrap(a.node.queue.sync {
+            let session = a.node.online.removeValue(forKey: b.node.deviceId)
+            if let session { a.node.sessionEstablished(session) }
+            return session
+        })
+        send(MembersMsg(members: [MemberRecord(id: new, name: "New", platform: "cli", addedAt: 5, updatedAt: 5)]), from: c, to: a)
+        a.waitUntil("it knows the new one") { knows(a) }
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertFalse(knows(b))
+        a.node.queue.sync { a.node.sessionWelcome(session, WelcomeMsg(device: phone)) }
+        b.waitUntil("the phone knows it, too") { knows(b) }
+    }
+
     func testAMemberThatWasAwayComesBackByItself() throws {
         for whoDials in ["it", "the other", "a third one"] {
             let a = try peer("Mac", repairGrace: 0), lost = try peer("Lost"), c = try peer("Phone"), d = try peer("Windows")

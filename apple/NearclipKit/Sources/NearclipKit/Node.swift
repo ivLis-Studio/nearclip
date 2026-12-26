@@ -1254,7 +1254,8 @@ public final class NearclipNode: @unchecked Sendable {
         }
         // Removal is decided after both welcomes were merged (PROTOCOL §4.3): a re-added device carries a
         // newer record of itself than a member that was offline when it was re-added.
-        s.sendJSON(welcome(to: s, members: told(memberList())))
+        s.told = told(memberList())
+        s.sendJSON(welcome(to: s, members: s.told))
     }
 
     private func welcome(to s: PeerSession, members: [MemberRecord]) -> WelcomeMsg {
@@ -1314,7 +1315,8 @@ public final class NearclipNode: @unchecked Sendable {
         s.supportsAutoFolders = msg.features?.contains("autofolder1") == true
         var device = msg.device
         device.id = pid
-        mergeMembers((msg.members ?? []) + [device], from: s)
+        let theirs = (msg.members ?? []) + [device]
+        mergeMembers(theirs, from: s)
         guard !s.conn.isClosed, s.phase == .established else { return }
         if store.members[pid]?.removed == true { s.bye("removed"); return }
         // It has another key by now and gives it to this device, which then connects again (§16.2).
@@ -1322,6 +1324,10 @@ public final class NearclipNode: @unchecked Sendable {
         keepShown(device.key, of: pid, in: s)
         guard registerOnline(s) else { return }
         backoff[pid] = nil
+        // What has changed since the welcome of this side only went to those that were connected already (§4.4).
+        let news = told(memberList()).filter { !s.told.contains($0) && !theirs.contains($0) }
+        s.told = []
+        if !news.isEmpty { s.sendJSON(MembersMsg(members: news)) }
         sendRules(store.state.rules ?? [], to: s)
         sendAutoFolders(store.state.autoFolders ?? [], to: s)
         sendInventory(s)
