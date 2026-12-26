@@ -81,22 +81,30 @@ def wait_for(api, ids, timeout=900, pause=5):
             time.sleep(pause)
 
 
-def put_in_order(api, holder, order, tries=40, pause=15):
-    """The pictures of a set in this order. App Store Connect refuses that while it is still adding or removing one of them."""
-    if not api.dry_run and [picture["id"] for picture in api.call("GET", f"/appScreenshotSets/{holder}/appScreenshots", params={"limit": 50})["data"]] == order:
-        return
-    for left in reversed(range(tries)):
-        try:
-            api.call("PATCH", f"/appScreenshotSets/{holder}/relationships/appScreenshots", {"data": [{"type": "appScreenshots", "id": picture} for picture in order]})
-            return
-        except ApiError as problem:
-            if problem.status != 409 or not left:
-                raise
-            time.sleep(pause)
+def pictures_in(api, holder):
+    return api.call("GET", f"/appScreenshotSets/{holder}/appScreenshots", params={"limit": 50})["data"]
 
 
-def set_pictures(api, localization, display, files):
-    """The set of a display gets exactly these pictures, in this order. Returns how many were uploaded."""
+def put_in_order(api, holder, order, tries=12, pause=5):
+    """The pictures of a set in this order. False when App Store Connect has lost one of them. It refuses an order while it is still adding or removing a picture."""
+    for left in reversed(range(1 if api.dry_run else tries)):
+        there = None if api.dry_run else [picture["id"] for picture in pictures_in(api, holder)]
+        if there == order:
+            return True
+        if api.dry_run or sorted(there) == sorted(order):
+            try:
+                api.call("PATCH", f"/appScreenshotSets/{holder}/relationships/appScreenshots", {"data": [{"type": "appScreenshots", "id": picture} for picture in order]})
+                return True
+            except ApiError as problem:
+                if problem.status != 409 or not left:
+                    raise
+        time.sleep(pause)
+    return False
+
+
+def set_pictures(api, localization, display, files, tries=3):
+    """The set of a display gets exactly these pictures, in this order. Returns how many were uploaded. Now and then App Store Connect takes a picture, but does not
+    put it into the set. That one is sent again."""
     if len(files) > MOST:
         raise SystemExit(f"{len(files)} pictures for {display}, the App Store takes {MOST}")
     sets = api.call("GET", f"/appStoreVersionLocalizations/{localization['id']}/appScreenshotSets", params={"include": "appScreenshots", "limit": 50})
@@ -105,23 +113,23 @@ def set_pictures(api, localization, display, files):
         holder = api.call("POST", "/appScreenshotSets", {"data": {
             "type": "appScreenshotSets", "attributes": {"screenshotDisplayType": display},
             "relationships": {"appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": localization["id"]}}}}})["data"]["id"]
-        there = []
-    else:
-        there = api.call("GET", f"/appScreenshotSets/{holder}/appScreenshots", params={"limit": 50})["data"]
-    wanted, kept = {hashlib.md5(file.read_bytes()).hexdigest(): file for file in files}, {}
-    for picture in there:
-        checksum = picture["attributes"].get("sourceFileChecksum")
-        is_done = (picture["attributes"].get("assetDeliveryState") or {}).get("state") == "COMPLETE"
-        if checksum in wanted and checksum not in kept and is_done:
-            kept[checksum] = picture["id"]
-        else:
-            api.call("DELETE", f"/appScreenshots/{picture['id']}")
-    order = [kept.get(checksum) or upload(api, holder, file) for checksum, file in wanted.items()]
-    new = [picture for picture in order if picture not in kept.values()]
-    wait_for(api, new)
-    if order != [picture["id"] for picture in there]:
-        put_in_order(api, holder, order)
-    return len(new)
+    wanted, sent = {hashlib.md5(file.read_bytes()).hexdigest(): file for file in files}, 0
+    for _ in range(tries):
+        there, kept = [] if holder == "dry-run" else pictures_in(api, holder), {}
+        for picture in there:
+            checksum = picture["attributes"].get("sourceFileChecksum")
+            is_done = (picture["attributes"].get("assetDeliveryState") or {}).get("state") == "COMPLETE"
+            if checksum in wanted and checksum not in kept and is_done:
+                kept[checksum] = picture["id"]
+            else:
+                api.call("DELETE", f"/appScreenshots/{picture['id']}")
+        order = [kept.get(checksum) or upload(api, holder, file) for checksum, file in wanted.items()]
+        new = [picture for picture in order if picture not in kept.values()]
+        sent += len(new)
+        wait_for(api, new)
+        if order == [picture["id"] for picture in there] or put_in_order(api, holder, order):
+            return sent
+    raise SystemExit(f"App Store Connect does not keep all the pictures for {display}")
 
 
 def main():

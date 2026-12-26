@@ -20,7 +20,7 @@ class Connect:
         self.sets = {"set": display} if display else {}
         self.pictures = {str(n): {"id": str(n), "attributes": {"fileName": name, "sourceFileChecksum": hashlib.md5(data).hexdigest(), "assetDeliveryState": {"state": state}}}
                          for n, (name, data, state) in enumerate(pictures)}
-        self.order, self.changes, self.refusals = list(self.pictures), [], []
+        self.order, self.changes, self.refusals, self.lost = list(self.pictures), [], [], []
 
     def call(self, method, path, body=None, params=None):
         kind, *rest = path.strip("/").split("/")
@@ -42,7 +42,10 @@ class Connect:
         elif path == "/appScreenshots":
             made = str(100 + len(self.pictures))
             self.pictures[made] = {"id": made, "attributes": body["data"]["attributes"] | {"uploadOperations": [{"offset": 0, "length": 2}, {"offset": 2, "length": 9}]}}
-            self.order.append(made)
+            if body["data"]["attributes"]["fileName"] in self.lost:
+                self.lost.remove(body["data"]["attributes"]["fileName"])
+            else:
+                self.order.append(made)
             return {"data": self.pictures[made]}
         elif path.endswith("/relationships/appScreenshots"):
             self.order = [picture["id"] for picture in body["data"]]
@@ -96,6 +99,18 @@ class PicturesTest(unittest.TestCase):
                 connect.refusals = refusals
                 with self.assertRaises(SystemExit):
                     self.set(connect, files)
+
+    def test_a_picture_that_does_not_get_into_the_set_is_sent_again(self):
+        files = self.files(a=b"first", b=b"second", c=b"third")
+        with patch.object(appstore_listing.time, "sleep"):
+            connect = Connect()
+            connect.lost = ["b.png"]
+            self.assertEqual(self.set(connect, files), 4)
+            self.assertEqual(self.names(connect), ["a.png", "b.png", "c.png"])
+            connect = Connect()
+            connect.lost = ["b.png"] * 9
+            with self.assertRaises(SystemExit):
+                self.set(connect, files)
 
     def test_an_order_that_is_right_already_stays(self):
         connect = Connect("APP_DESKTOP", [("a.png", b"first", "COMPLETE")])
