@@ -33,9 +33,9 @@
 </p>
 
 <!-- 영상은 GitHub 첨부 파일이라 여기서 바로 재생됩니다. 원본: promo/ -->
-https://github.com/user-attachments/assets/bfdd5d06-0561-46fc-b8ed-24829a01242f
+https://github.com/user-attachments/assets/fab5cdf0-f616-4400-9bbd-7e48193b83df
 
-<p align="center"><sub>39초 · 소리를 켜고 보세요 · <a href="https://ivlis-studio.github.io/nearclip/?lang=ko#film">웹사이트에서 보기</a></sub></p>
+<p align="center"><sub>50초 · 소리를 켜고 보세요 · <a href="https://ivlis-studio.github.io/nearclip/?lang=ko#film">웹사이트에서 보기</a></sub></p>
 
 ## 1.9의 새로운 기능
 
@@ -55,9 +55,9 @@ Mac과 iPhone, 일부 Windows PC와 Android 폰끼리는 이미 클립보드를 
 
 <table>
   <tr>
-    <td width="33%" valign="top"><img src="website/public/assets/media/pair-1-ko.webp" alt="Mac 메모에서 복사한 주소를 Windows PC 지도 검색창에 붙여넣는 모습"><br><b>Mac → Windows PC</b><br><sub>메모에 적어 둔 주소를 PC 지도 검색창에 그대로.</sub></td>
-    <td width="33%" valign="top"><img src="website/public/assets/media/pair-2-ko.webp" alt="Android 폰의 인증번호가 Mac Safari 인증 칸에 들어가는 모습"><br><b>Android → Mac</b><br><sub>갤럭시로 온 인증번호, Mac에서 ⌘V 한 번이면 끝.</sub></td>
-    <td width="33%" valign="top"><img src="website/public/assets/media/pair-3-ko.webp" alt="iPhone에서 보낸 사진이 Windows PC 채팅창에 들어가는 모습"><br><b>iPhone → Windows PC</b><br><sub>방금 찍은 사진을 PC 채팅창에 Ctrl+V로.</sub></td>
+    <td width="33%" valign="top"><img src="website/public/assets/media/pair-1-ko.webp" alt="Mac 메모에서 복사한 한 줄을 Windows PC 채팅창에 붙여넣는 모습"><br><b>Mac → Windows PC</b><br><sub>메모에서 복사한 한 줄을 PC 채팅창에 그대로.</sub></td>
+    <td width="33%" valign="top"><img src="website/public/assets/media/pair-2-ko.webp" alt="Android 폰에 문자로 온 인증번호가 Windows PC 웹페이지의 칸에 들어가는 모습"><br><b>Android → Windows PC</b><br><sub>휴대폰에 문자로 온 인증번호가 클릭 한 번에 PC 입력란으로.</sub></td>
+    <td width="33%" valign="top"><img src="website/public/assets/media/pair-3-ko.webp" alt="iPhone에서 보낸 한마디가 발표 중인 Windows PC 화면에 뜬 모습"><br><b>iPhone → Windows PC</b><br><sub>친구에게 보낼 말이 발표 화면에 떴다면? 바로 거두세요.</sub></td>
   </tr>
 </table>
 
@@ -71,7 +71,7 @@ Mac과 iPhone, 일부 Windows PC와 Android 폰끼리는 이미 클립보드를 
     <td align="center" valign="top" width="25%"><img src="website/public/assets/media/app-ios-ko.webp" height="260" alt="iPhone의 Nearclip 기록 화면"><br><b>iPhone &amp; iPad</b><br><sub>붙여넣기를 탭해 보내기 · 열자마자 밀린 내용 받기</sub></td>
   </tr>
 </table>
-<p align="center"><sub>소개 영상에 그린, 네 앱의 같은 기록. 실제 앱 화면은 <a href="#스크린샷">아래</a>와 <a href="docs/screenshots">docs/screenshots</a>에 있습니다.</sub></p>
+<p align="center"><sub>네 앱의 같은 기록. 더 많은 화면은 <a href="#스크린샷">아래</a>에 있습니다.</sub></p>
 
 | | macOS | Windows | Android | iOS / iPadOS |
 |---|---|---|---|---|
@@ -285,7 +285,7 @@ Visual Studio는 필요 없습니다).
 | Kotlin 엔진 | `cd android && ./gradlew :core:test` |
 | C# 엔진 | `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj` |
 | Tailnet 브리지(Go, 프로세스 내 조정 서버 대상) | `cd tailnet && go test ./...` |
-| **구현 간 상호 운용**(Swift × Kotlin × C#, 303개 시나리오. 연결, 그룹 합치기, 동기화, 파일, 원격 연결, 1.6부터 1.8까지의 새 기능) | `python3 tools/interop/run.py` |
+| **구현 간 상호 운용**(Swift × Kotlin × C#, 336개 시나리오. 연결, 그룹 합치기, 동기화, 파일, 원격 연결, 1.6부터 1.9까지의 새 기능) | `python3 tools/interop/run.py` |
 | iOS UI 흐름(시작 → 연결 → 밀린 내용 → 보내기, 원격, 라이선스) | `xcodebuild test -scheme NearclipiOS …` (`apple/iOSUITests` 참고) |
 | 데스크톱에서 마우스와 키보드로 조작하는 Windows 앱(연결, 합치기, 모든 화면 캡처, Windows에서 실행) | `python tools/acceptance/windows_ci.py --shots DIR` |
 | 데스크톱에서 마우스와 키보드로 조작하는 Mac 앱(텍스트 편집기·Safari·Chrome에 붙여넣기, 모든 화면 캡처, 아무도 쓰지 않는 Mac에서 실행) | `python3 tools/acceptance/mac_ci.py --shots DIR` |
@@ -301,16 +301,21 @@ Visual Studio는 필요 없습니다).
 <details>
 <summary><b>지금까지 검증한 것</b></summary>
 
-- **엔진**: Swift 218개, Kotlin 241개, C# 478개 테스트와 Go 브리지 테스트. `spec/`의 모든 값(프로토콜, 인증번호, 링크, 색상, 전화번호, 날짜,
-  사진 위치 정보, 폴더 이름, 규칙, 링크의 제목과 사진, 검색, 백업), 실제 localhost 연결·동기화 시나리오, 다른 기기에서 온 손상되거나 악의적인 데이터,
+- **엔진**: Swift 274개, Kotlin 296개, C# 596개 테스트와 Go 브리지 테스트. `spec/`의 모든 값(프로토콜, 인증번호, 링크, 색상, 전화번호, 날짜,
+  사진 위치 정보, 폴더 이름, 규칙, 링크의 제목과 사진, 검색, 텍스트의 종류, 기기의 신원, 백업), 실제 localhost 연결·동기화 시나리오, 다른 기기에서 온 손상되거나 악의적인 데이터,
   테일넷 연결·검색 로직. 세 엔진이 함께 쓰는 함수는 무작위 입력으로도 서로 비교했습니다.
-- **상호 운용**: `tools/interop/run.py`가 Swift × Kotlin × C# **303/303** 시나리오 통과(모든 방향의 QR·코드 연결, 한국어+이모지
+- **상호 운용**: `tools/interop/run.py`가 Swift × Kotlin × C# **336/336** 시나리오 통과(모든 방향의 QR·코드 연결, 한국어+이모지
   실시간 텍스트, 여러 조각 이미지, 모든 기기에서 삭제, 재시작 후 밀린 내용, 제거, 제거한 기기 다시 추가, 모든 순열의 3단계
   메시 전달, 모든 쌍의 이미지 진행률, 원격: 모든 쌍이 LAN에서 연결한 뒤 원격 연결로 다시 만나 테일넷으로 서로를 찾고 양방향 동기화).
   3단계 전달을 거쳐도 인증번호 표시가 유지됩니다. 1.6에서 추가된 것은 꺼져 있거나 전에 제거된 기기가 있는 그룹 합치기, 다른 기기에서
   링크 열기, 배터리 표시, 이미지 속 글자, 위치를 지운 사진, 연결 확인입니다. 1.7에서 추가된 것은 폴더, 링크 제목, 기기별 규칙과 시간대, 파일 크기 한도, 백업, 앱 이름입니다.
-  1.8에서 추가된 것은 키워드, 링크 사진, 검색, 다른 기기가 연결되기 직전에 복사한 내용입니다. 일부 기기가 1.7일 때의 1,638가지 조합도 통과하고,
-  한 기기를 1.8로 올렸다가 1.7로 내리고 다시 1.8로 올려도 갖고 있던 것이 모두 남습니다.
+  1.8에서 추가된 것은 키워드, 링크 사진, 검색, 다른 기기가 연결되기 직전에 복사한 내용입니다. 1.9에서 추가된 것은 기기를 제거할 때 꺼져 있던 기기, 양쪽에서 각각
+  기기를 제거한 경우, 전체 기록, 저절로 채워지는 폴더, 거두기입니다. 일부 기기가 1.8일 때의 1,959가지 조합도 통과하고, 한 기기를 1.9로 올렸다가
+  1.8로 내리고 다시 1.9로 올려도 갖고 있던 것이 모두 남습니다.
+- **1.9 실제 앱 확인**: macOS 15와 26의 Mac 앱과 호스팅된 Windows 데스크톱의 Windows 앱을 실제 키와 마우스로 조작했습니다. ‘전화번호’와 ‘어제’로 검색하기,
+  찾은 항목의 앞뒤 기록 보기, 저절로 채워지는 폴더, 표의 칸을 나눠 차례로 붙여넣기, 휴대폰에 온 인증번호를 Safari와 Edge에 입력하기, 열어 둔 기록 창,
+  항목 9,000개가 든 기록을 확인했습니다. iPhone 앱은 시뮬레이터에서, Android 앱은 Android 8, 11, 13, 16에서 확인했습니다. 블루투스는 모의 장치로만,
+  세 엔진의 모든 조합에서 확인했습니다.
 - **1.8 실제 앱 확인**: macOS 15, 26, 27의 Mac 앱과 호스팅된 Windows 데스크톱의 Windows 앱을 실제 키와 마우스로 조작했습니다. 기록 창의 두 모양에서
   항목을 골라 앞에 있는 앱에 붙여넣기, 검색과 키워드에 아직 다 쓰지 않은 한글 넣기, 카드를 끌어 폴더와 다른 앱에 놓기, 페이지 사진이 있는 링크를
   확인했습니다. 전체 화면 앱 위에서도, 옆이나 아래에 놓인 두 번째 화면에서도 열어 봤고, Windows에서는 화면마다 배율을 다르게 했습니다. iPhone 앱은
@@ -342,9 +347,8 @@ Visual Studio는 필요 없습니다).
 - **원격 연결**(일회용 Tailscale 조정 서버, 실제 tsnet·WireGuard·DERP 코드): 네 앱 모두 LAN으로 닿지 않는 기기를
   *연결됨 · 원격*으로 표시하고 클립을 받았습니다. **실제 Tailscale 서비스**: macOS 앱과 Android 앱이 로그인한 뒤, LAN
   경로를 끊자 서로를 *연결됨 · 원격*으로 표시하고 직접 WireGuard 경로로 양방향 동기화했습니다.
-- **아직 검증하지 못한 것**: 이번 확인에서의 실제 휴대폰과 실제 Windows PC(1.6부터 1.8까지의 새 기능, 실제 휴대폰의 문자·카카오톡 인증번호 포함), 화면이 여러 개이거나
-  전체 화면 앱 위에 뜬 화면 아래 기록 창, 서로 다른 실제 네트워크(인터넷을 건너는 NAT 통과와
-  DERP 중계), 실제 Tailscale 서비스에서의 iPhone·Windows, 배터리 사용량.
+- **아직 검증하지 못한 것**: 이번 확인에서의 실제 휴대폰과 실제 Windows PC(1.6부터 1.9까지의 새 기능, 실제 휴대폰의 문자·카카오톡 인증번호 포함), 실제 기기 사이의
+  블루투스, ARM64 Windows, 서로 다른 실제 네트워크(인터넷을 건너는 NAT 통과와 DERP 중계), 실제 Tailscale 서비스에서의 iPhone·Windows, 배터리 사용량.
 
 </details>
 
@@ -362,28 +366,33 @@ Visual Studio는 필요 없습니다).
   기기가 그때 꺼져 있었다면 다시 연결해야 합니다.
 - Mac App Store 버전은 다른 앱에 대신 붙여넣거나 인증번호를 입력할 수 없습니다. App Store가 허용하지 않아서 복사까지만 합니다. 직접
   다운로드 버전에는 있습니다.
-- 블루투스 연결은 베타입니다. 기기에 따라 연결이 안 될 수 있고, iPhone과 iPad에서는 Nearclip이 열려 있는 동안만 됩니다.
+- 블루투스 연결은 베타입니다. 기기에 따라 연결이 안 될 수 있고, Android는 12 이상에서, iPhone과 iPad에서는 Nearclip이 열려 있는 동안만 됩니다.
 - GitHub의 Windows ZIP은 아직 코드 서명 전이라 내려받은 파일에 SmartScreen 경고가 뜨고, 설치 프로그램 대신 폴더 하나로
   배포됩니다. Microsoft Store 버전은 서명되어 있고 다른 스토어 앱처럼 설치됩니다.
   Android APK는 Nearclip 릴리스 키로 서명되어 있어, 예전 테스트 빌드를 설치했다면 먼저 삭제해야 합니다.
 
 ## 스크린샷
 
+<p align="center"><img src="docs/screenshots/mac-bar-ko.webp" width="100%" alt="Mac 화면 아래에 카드로 펼친 기록"><br><sub>Mac · 화면 아래에 펼친 기록</sub></p>
+
 <table>
 <tr>
-<td align="center"><img src="docs/screenshots/macos/ko-dark-panel.png" width="230" alt="macOS 패널"><br><sub>macOS · 메뉴 막대 패널 (⌃⌘V)</sub></td>
-<td align="center"><img src="docs/screenshots/windows/ko-dark-flyout.png" width="230" alt="Windows 플라이아웃"><br><sub>Windows · 플라이아웃 (Win+Alt+V)</sub></td>
-<td align="center"><img src="docs/screenshots/android/ko-light/01-history.png" width="180" alt="Android 기록"><br><sub>Android · 기록</sub></td>
-<td align="center"><img src="docs/screenshots/ios/ko-06-home-history.png" width="180" alt="iPhone 기록"><br><sub>iPhone · 기록 + 붙여넣기 막대</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/mac-popup-ko.webp" alt="Mac 앱의 기록 팝업"><br><sub>Mac · ⌃⌘V</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/windows-popup-ko.webp" alt="Windows 앱의 기록 팝업"><br><sub>Windows · Win+Alt+V</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/android-history-ko.webp" alt="Android 휴대폰의 기록"><br><sub>Android</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/iphone-history-ko.webp" alt="iPhone의 기록"><br><sub>iPhone</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/screenshots/macos/ko-light-devices-remote.png" width="230" alt="macOS 기기"><br><sub>macOS · 기기, 다른 네트워크의 휴대폰</sub></td>
-<td align="center"><img src="docs/screenshots/windows/ko-dark-devices-remote.png" width="230" alt="Windows 기기"><br><sub>Windows · 기기</sub></td>
-<td align="center"><img src="docs/screenshots/android/ko-dark/17-devices-remote.png" width="180" alt="Android 내 기기"><br><sub>Android · 내 기기</sub></td>
-<td align="center"><img src="docs/screenshots/ios/ko-13-devices-remote.png" width="180" alt="iPhone 기기"><br><sub>iPhone · 기기</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/windows-code-ko.webp" alt="휴대폰에 온 인증번호와 Microsoft Edge에 입력하는 버튼"><br><sub>Windows · 휴대폰에 온 인증번호를 클릭 한 번으로</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/mac-queue-ko.webp" alt="표의 칸 네 개 중 두 개를 붙여넣은 모습"><br><sub>Mac · 표의 칸을 하나씩 차례로</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/android-qr-ko.webp" alt="다른 휴대폰이 찍어서 설치하고 연결하는 QR 코드"><br><sub>Android · 설치부터 연결까지 QR 코드 하나로</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/iphone-take-back-ko.webp" alt="기기 3대로 보냈다는 알림과 거두기 버튼"><br><sub>iPhone · 방금 보낸 것 거두기</sub></td>
 </tr>
 </table>
-<p align="center"><sub>실제 앱 화면(가상 기기 사용, 원격 화면은 테스트용 조정 서버). 모든 화면의 라이트·다크, 한국어·영어 버전: <a href="docs/screenshots">docs/screenshots</a></sub></p>
+
+<p align="center"><img src="docs/screenshots/windows-search-ko.webp" width="100%" alt="Windows에서 ‘어제 전화번호’로 찾은 항목 두 개"><br><sub>Windows · 기억나는 대로 검색</sub></p>
+
+<p align="center"><sub>실제 앱 화면이고, 이름과 번호는 지어낸 것입니다.</sub></p>
 
 ## 서드파티 소프트웨어
 

@@ -33,9 +33,9 @@
 </p>
 
 <!-- The film is a GitHub attachment, so it plays inline here. Source: promo/ -->
-https://github.com/user-attachments/assets/d8bc854c-e50d-4059-b01a-d28369d9fb0b
+https://github.com/user-attachments/assets/9a1a9f0b-0bbd-4262-9057-8b8ceb28529c
 
-<p align="center"><sub>39 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
+<p align="center"><sub>50 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
 ## New in 1.9
 
@@ -57,9 +57,9 @@ everything is **end-to-end encrypted** with keys only your devices hold.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><img src="website/public/assets/media/pair-1-en.webp" alt="A Mac copies an address from a note; the Windows PC pastes it into a map search"><br><b>Mac → Windows PC</b><br><sub>The address in your notes, straight into the map on your PC.</sub></td>
-    <td width="33%" valign="top"><img src="website/public/assets/media/pair-2-en.webp" alt="A sign-in code on an Android phone fills the verification boxes in Safari on a Mac"><br><b>Android → Mac</b><br><sub>The sign-in code on your Galaxy — ⌘V and you're in.</sub></td>
-    <td width="33%" valign="top"><img src="website/public/assets/media/pair-3-en.webp" alt="An iPhone sends a photo with the Paste button; it lands in a chat on a Windows PC"><br><b>iPhone → Windows PC</b><br><sub>The photo you just took, Ctrl+V into a chat on your PC.</sub></td>
+    <td width="33%" valign="top"><img src="website/public/assets/media/pair-1-en.webp" alt="A line copied from a note on a Mac is pasted into a chat on a Windows PC"><br><b>Mac → Windows PC</b><br><sub>The line from your notes, straight into the chat on your PC.</sub></td>
+    <td width="33%" valign="top"><img src="website/public/assets/media/pair-2-en.webp" alt="A sign-in code texted to an Android phone fills the boxes of a page on a Windows PC"><br><b>Android → Windows PC</b><br><sub>A code texted to your phone, typed into the page on your PC with one click.</sub></td>
+    <td width="33%" valign="top"><img src="website/public/assets/media/pair-3-en.webp" alt="A remark sent from an iPhone pops up on a Windows PC in the middle of a presentation"><br><b>iPhone → Windows PC</b><br><sub>Something for a friend lands in your presentation? Take it back.</sub></td>
   </tr>
 </table>
 
@@ -73,7 +73,7 @@ everything is **end-to-end encrypted** with keys only your devices hold.
     <td align="center" valign="top" width="25%"><img src="website/public/assets/media/app-ios-en.webp" height="260" alt="Nearclip's history on an iPhone"><br><b>iPhone &amp; iPad</b><br><sub>Tap Paste to send · catches up the moment it opens</sub></td>
   </tr>
 </table>
-<p align="center"><sub>The same history in all four apps, as drawn in the launch film. Real screenshots are <a href="#screenshots">below</a> and in <a href="docs/screenshots">docs/screenshots</a>.</sub></p>
+<p align="center"><sub>The same history in all four apps. More screenshots are <a href="#screenshots">below</a>.</sub></p>
 
 | | macOS | Windows | Android | iOS / iPadOS |
 |---|---|---|---|---|
@@ -296,8 +296,8 @@ sandboxed (`apple/AppStore/Nearclip.entitlements`: network client and server, us
 compiles with `APPSTORE`, which leaves out "Paste right away" (sending ⌘V to another app); it keeps its data in its
 container, so it does not share pairing with the Developer ID build. Archive with a released Xcode and upload with
 `xcodebuild -exportArchive` (method `app-store-connect`, destination `upload`). Listing copy is in
-`docs/store/app-store.json`; the screenshots come from `apple/tools/appstore_shots.py` (iPhone and iPad simulators),
-`apple/tools/appstore_mac_shots.py` (the Mac app) and `promo/appstore.sh`, which frames them.
+`docs/store/app-store.json`; the pictures are made by `promo/stores.sh` from the screenshots of
+`apple/tools/store_screens_ios.py` (iPhone and iPad simulators) and `apple/tools/store_screens_mac.py` (the Mac app).
 
 **Android** — see [android/README.md](android/README.md); `android/scripts/build-release.sh` builds the R8 release and
 signs it with the release key. **Windows** — see [windows/README.md](windows/README.md) (`dotnet publish`, .NET 10 SDK
@@ -311,7 +311,7 @@ only, no Visual Studio needed).
 | Kotlin engine | `cd android && ./gradlew :core:test` |
 | C# engine | `cd windows && dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj` |
 | Tailnet bridge (Go, against an in-process control server) | `cd tailnet && go test ./...` |
-| **Cross-implementation interop** (Swift × Kotlin × C#, 303 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6 to 1.8) | `python3 tools/interop/run.py` |
+| **Cross-implementation interop** (Swift × Kotlin × C#, 336 scenarios: pairing, merging groups, sync, files, remote connection, the features of 1.6 to 1.9) | `python3 tools/interop/run.py` |
 | iOS UI flow (onboarding → pair → catch-up → send; remote; licenses) | `xcodebuild test -scheme NearclipiOS …` (see `apple/iOSUITests`) |
 | Windows app on a desktop with mouse and keyboard (pairing, merging, every surface, screenshots; runs on Windows) | `python tools/acceptance/windows_ci.py --shots DIR` |
 | Mac app on a desktop with mouse and keyboard (pasting into TextEdit, Safari and Chrome, every surface, screenshots; for a Mac nobody is using) | `python3 tools/acceptance/mac_ci.py --shots DIR` |
@@ -327,11 +327,11 @@ only, no Visual Studio needed).
 <details>
 <summary><b>What has been verified</b></summary>
 
-- **Engines**: Swift 218 tests, Kotlin 241 tests, C# 478 tests, Go bridge tests: every value in `spec/` (protocol, verification
-  codes, links, colors, phone numbers, dates, photo locations, folder names, rules, pages of links, searches, backups) plus real localhost
-  pairing/sync scenarios, damaged and hostile data from other devices, and the tailnet dialing/discovery logic. The functions that all
-  three engines share were also compared with each other on random input.
-- **Interop**: `tools/interop/run.py` passes **303/303** scenarios across Swift × Kotlin × C# (QR and code pairing in every
+- **Engines**: Swift 274 tests, Kotlin 296 tests, C# 596 tests, Go bridge tests: every value in `spec/` (protocol, verification
+  codes, links, colors, phone numbers, dates, photo locations, folder names, rules, pages of links, searches, kinds of text, identities, backups)
+  plus real localhost pairing/sync scenarios, damaged and hostile data from other devices, and the tailnet dialing/discovery logic. The
+  functions that all three engines share were also compared with each other on random input.
+- **Interop**: `tools/interop/run.py` passes **336/336** scenarios across Swift × Kotlin × C# (QR and code pairing in every
   direction, live text in Korean + emoji, multi-chunk images, delete everywhere, catch-up after restart, removal,
   re-adding a removed device, 3-hop mesh forwarding in every permutation, image progress for every ordered pair, and
   remote: every ordered pair pairs on the LAN, comes back with remote connection on, finds the other through the
@@ -339,8 +339,13 @@ only, no Visual Studio needed).
   while a member is away or was removed before, links opened on another device, battery levels, text in images, photos
   without their location and the connection check. New with 1.7: folders, link titles, rules for a device, times of day, limits for
   files, backups and app names. New with 1.8: keywords, pictures of links, the search, and copies made a moment before the other device
-  connects. With 1.7 on some of the devices, 1,638 further runs pass, and a device keeps everything it has when it goes to 1.8, back to 1.7
-  and to 1.8 again.
+  connects. New with 1.9: members that were off while a device was removed, two that each removed one, the whole history, folders that fill
+  themselves, and taking back. With 1.8 on some of the devices 1,959 further runs pass, and a device keeps everything it has when it goes
+  to 1.9, back to 1.8 and to 1.9 again.
+- **1.9 in the real apps**: the Mac app on macOS 15 and 26 and the Windows app on a hosted Windows desktop, worked with real keys and a real
+  mouse: searching for "phone number" and "yesterday", the history around an item, a folder that fills itself, the cells of a table pasted in
+  order, a code from the phone entered into Safari and Edge, the history that stays open, and 9,000 items in it. The iPhone app ran in the
+  simulator, the Android app on Android 8, 11, 13 and 16. Bluetooth was only tried with simulated radios, on every pair of the engines.
 - **1.8 in the real apps**: the Mac app on macOS 15, 26 and 27 and the Windows app on a hosted Windows desktop, worked with real keys and a
   real mouse. Both looks of the history were tried: choosing and pasting into the app in front, Korean that is still being typed in the
   search and in keywords, cards dragged to folders and into other apps, and links with the picture of their page. They were also opened over
@@ -377,8 +382,8 @@ only, no Visual Studio needed).
   apps listed a peer that was not reachable over the LAN as *Connected · Remote* and received its clip. **Against the
   real Tailscale service**: the macOS app and the Android app signed in, listed each other as *Connected · Remote* after
   the LAN path was taken away, and synced both ways over a direct WireGuard path.
-- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 to 1.8 and verification codes from real SMS and KakaoTalk
-  on Samsung and Pixel phones among them); the history along the bottom with several screens and over full-screen apps; two genuinely different networks (NAT traversal
+- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 to 1.9 and verification codes from real SMS and KakaoTalk
+  on Samsung and Pixel phones among them); Bluetooth between real devices; Windows on ARM64; two genuinely different networks (NAT traversal
   across the internet and the DERP fallback); iPhone and Windows against the real Tailscale service; battery use.
 
 </details>
@@ -398,28 +403,33 @@ only, no Visual Studio needed).
   device with a version older than 1.9 that is off at that moment has to be paired again.
 - The Mac App Store edition can't paste into other apps or enter codes there, because the App Store doesn't allow it. It
   copies, and the direct download does both.
-- Bluetooth is a beta. It may not work with every device, and on iPhone and iPad only while Nearclip is open.
+- Bluetooth is a beta. It may not work with every device, needs Android 12 or later, and on iPhone and iPad works only while Nearclip is open.
 - The Windows ZIP on GitHub isn't code-signed yet (SmartScreen warns on downloaded copies) and is a self-contained folder
   rather than an installer; the Microsoft Store version is signed and installs like any Store app. The Android APK is
   signed with Nearclip's release key — if you installed an earlier test build, uninstall it first.
 
 ## Screenshots
 
+<p align="center"><img src="docs/screenshots/mac-bar-en.webp" width="100%" alt="The history on a Mac as a row of cards along the bottom of the screen"><br><sub>Mac · the history along the bottom of the screen</sub></p>
+
 <table>
 <tr>
-<td align="center"><img src="docs/screenshots/macos/en-dark-panel.png" width="230" alt="macOS panel"><br><sub>macOS · menu bar panel (⌃⌘V)</sub></td>
-<td align="center"><img src="docs/screenshots/windows/en-dark-flyout.png" width="230" alt="Windows flyout"><br><sub>Windows · tray flyout (Win+Alt+V)</sub></td>
-<td align="center"><img src="docs/screenshots/android/en-light/01-history.png" width="180" alt="Android history"><br><sub>Android · history</sub></td>
-<td align="center"><img src="docs/screenshots/ios/en-06-home-history.png" width="180" alt="iPhone history"><br><sub>iPhone · history + Paste bar</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/mac-popup-en.webp" alt="The history in the popup of the Mac app"><br><sub>Mac · ⌃⌘V</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/windows-popup-en.webp" alt="The history in the popup of the Windows app"><br><sub>Windows · Win+Alt+V</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/android-history-en.webp" alt="The history on an Android phone"><br><sub>Android</sub></td>
+<td align="center" valign="top" width="25%"><img src="docs/screenshots/iphone-history-en.webp" alt="The history on an iPhone"><br><sub>iPhone</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/screenshots/macos/ko-light-devices-remote.png" width="230" alt="macOS devices"><br><sub>macOS · Devices, a phone on another network</sub></td>
-<td align="center"><img src="docs/screenshots/windows/ko-dark-devices-remote.png" width="230" alt="Windows devices"><br><sub>Windows · Devices</sub></td>
-<td align="center"><img src="docs/screenshots/android/ko-dark/17-devices-remote.png" width="180" alt="Android devices"><br><sub>Android · My devices</sub></td>
-<td align="center"><img src="docs/screenshots/ios/ko-13-devices-remote.png" width="180" alt="iPhone devices"><br><sub>iPhone · Devices</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/windows-code-en.webp" alt="A code from the phone with a button that enters it in Microsoft Edge"><br><sub>Windows · a code from your phone, in one click</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/mac-queue-en.webp" alt="Four cells of a table, two of them pasted"><br><sub>Mac · the cells of a table, one by one</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/android-qr-en.webp" alt="The QR code that another phone scans to install and connect"><br><sub>Android · one QR code to install and connect</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/iphone-take-back-en.webp" alt="A notice that a copy went to three devices, with the button Take back"><br><sub>iPhone · take back what you just sent</sub></td>
 </tr>
 </table>
-<p align="center"><sub>Real captures from the apps (simulated peers; the remote ones with a test control server). Every screen, in light and dark, English and Korean: <a href="docs/screenshots">docs/screenshots</a>.</sub></p>
+
+<p align="center"><img src="docs/screenshots/windows-search-en.webp" width="100%" alt="The search for yesterday phone on Windows finds two items with a phone number"><br><sub>Windows · search for what you remember</sub></p>
+
+<p align="center"><sub>Real screens of the apps, with made-up names and numbers.</sub></p>
 
 ## Third-party software
 
