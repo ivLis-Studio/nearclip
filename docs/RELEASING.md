@@ -51,7 +51,7 @@ Set them with `gh secret set NAME --repo ivLis-Studio/nearclip` (paste the value
 | `ANDROID_KEYSTORE_B64` | `base64 -i ~/.config/nearclip/android-release.jks` (the upload key Google Play knows) |
 | `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` | the keystore and key passwords (macOS Keychain item "Nearclip Android release key") |
 | `ANDROID_KEY_ALIAS` | `nearclip` |
-| `PLAY_SERVICE_ACCOUNT_JSON` | JSON key of a Google Cloud service account invited in Play Console › Users and permissions with release rights for Nearclip |
+| `PLAY_SERVICE_ACCOUNT_JSON` | JSON key of a Google Cloud service account invited in Play Console › Users and permissions, for Nearclip only, with "Release to production, exclude devices, and use Play App Signing" and, for the texts and pictures, "Manage store presence" |
 | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | an App Store Connect team API key (Users and Access › Integrations): App Manager with appropriate signing access. Export can use the distribution identities below or Xcode cloud signing. The same API key authenticates notarization for the direct Mac zip when configured. |
 | `ASC_DISTRIBUTION_P12_B64`, `ASC_INSTALLER_P12_B64`, `ASC_SIGNING_PASSWORD` | For accounts without cloud signing, use base64-encoded Apple Distribution and Mac Installer Distribution PKCS#12 identities with a shared export password. The installer is imported only on the Mac job. The temporary keychain is removed after archive and export, including on failure. The API key still handles App Store Connect. |
 | `DEVELOPER_ID_P12_B64`, `DEVELOPER_ID_P12_PASSWORD` | optional: the "Developer ID Application" certificate exported as .p12, base64. Without it the direct-download Mac app is signed ad hoc, as with apple/scripts/build-release.sh on a Mac without the certificate. |
@@ -81,7 +81,8 @@ build directly. Avoid uploading an already used build number.
 
 * **Google Play** — builds the embedded Tailscale library with its symbol table, builds the bundle and APK, signs them
   with the upload key, and uploads the bundle with the R8 mapping. The bundle carries the native debug symbols, so Play
-  no longer warns that they are missing.
+  no longer warns that they are missing. When the version is there and only the texts or the pictures failed, run Actions ›
+  Google Play listing from the branch with the pictures: the same version cannot be uploaded twice.
 * **App Store** — archives NearclipiOS and NearclipAppStore, exports them with tools/release/ExportOptions-AppStore.plist
   (destination upload), then tools/release/appstore_submit.py waits for processing, copies the export-compliance answer of
   the previous build, creates or reuses the App Store version, sets "What's New" and submits both platforms. Run it with
