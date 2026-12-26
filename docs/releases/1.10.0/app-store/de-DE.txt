@@ -1,0 +1,5 @@
+• Das zuletzt Kopierte zuerst (Mac): Der Verlauf beginnt mit dem, was du zuletzt kopiert hast. Fixierte Einträge stehen darüber in einer Zeile mit Ordnern, und ein Eintrag, den du auf einen Ordner ziehst, wird dort fixiert.
+• Auswählen bei gehaltenen Tasten (Mac): Halte ⌃⌘V und drücke V noch einmal für den nächsten Eintrag. Loslassen kopiert ihn.
+• Von der Kontonummer zur Zahlung (iPhone): Bei Konten koreanischer Banken öffnet das Menü eines Eintrags Toss oder KakaoPay, Bank und Nummer schon ausgefüllt.
+• Kürzere Menüs: Im Menü eines Eintrags steht, was du oft brauchst, der Rest unter „Mehr“.
+• Behoben: Unter macOS 27 konnte Nearclip beim Wechseln des Filters im Verlaufsfenster hängen bleiben.

@@ -1,0 +1,5 @@
+• Lo último, primero (Mac): el historial empieza por lo último que copiaste. Los elementos fijados están encima, en una línea de carpetas, y lo que arrastras a una carpeta queda fijado en ella.
+• Elegir con las teclas pulsadas (Mac): mantén ⌃⌘V y pulsa V otra vez para el siguiente elemento. Al soltar se copia.
+• Del número de cuenta al pago (iPhone): con cuentas de bancos coreanos, el menú de un elemento abre Toss o KakaoPay con el banco y el número ya puestos.
+• Menús más cortos: el menú de un elemento tiene lo que usas a menudo, y el resto está en «Más».
+• Corregido: en macOS 27, Nearclip podía bloquearse al cambiar el filtro en la ventana del historial.
