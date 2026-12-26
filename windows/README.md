@@ -279,7 +279,7 @@ history, the settings of a new user and the devices as they were right after pai
 
 ```powershell
 pip install comtypes pillow
-python tools\acceptance\windows_ci.py --shots C:\shots                      # everything, about 35 minutes
+python tools\acceptance\windows_ci.py --shots C:\shots                      # everything, about 40 minutes
 python tools\acceptance\windows_ci.py --shots C:\shots --only pairing,toasts # these steps (most need pairing first)
 ```
 

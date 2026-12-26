@@ -127,8 +127,11 @@ jobs:
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
       - name: Build the embedded Tailscale library (with symbol tables for Play)
         run: ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" tailnet/build.sh android
+      - name: Test the engine
+        # By itself: some tests look at how long something takes, and the build of the app keeps all cores busy.
+        run: android/gradlew -p android --no-daemon :core:test
       - name: Build the bundle and the APK
-        run: android/gradlew -p android --no-daemon :core:test :app:bundleRelease :app:assembleRelease
+        run: android/gradlew -p android --no-daemon :app:bundleRelease :app:assembleRelease
       - name: Sign
         shell: bash
         env:

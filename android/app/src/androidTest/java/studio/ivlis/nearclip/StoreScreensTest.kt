@@ -54,7 +54,7 @@ class StoreScreensTest : OnScreen() {
 
     /**
      * Whether there is only ten o'clock, the Wi-Fi, the full signal of the mobile network and the battery: five signs and three symbols that do not touch, from the edge on. Now and then
-     * Android shows the Wi-Fi twice, a mobile network without internet, or everything further in.
+     * Android shows the Wi-Fi twice, a mobile network without internet, the real time, or everything further in.
      */
     private fun isStatusBarClean(): Boolean {
         val screen = checkNotNull(instrumentation.uiAutomation.takeScreenshot()).copy(Bitmap.Config.ARGB_8888, false)
@@ -69,9 +69,12 @@ class StoreScreensTest : OnScreen() {
         }
         val starts = used.indices.filter { used[it] > 0 && (it == 0 || used[it - 1] == 0) }
         if (starts.size != 8 || starts[0] >= 24 * density) return false
+        /** The columns of a sign or a symbol. */
+        fun shape(i: Int) = used.slice(starts[i] until starts[i + 1]).filter { it > 0 }
+        // The zero comes three times in this time.
+        if (shape(1) != shape(3) || shape(3) != shape(4)) return false
         // The full signal is a triangle, half of a square. Without internet only its outline is left.
-        val signal = used.slice(starts[6] until starts[7]).filter { it > 0 }
-        return signal.sum() > 0.4 * signal.size * signal.size
+        return shape(6).let { it.sum() > 0.4 * it.size * it.size }
     }
 
     /** The script sees to it while the home screen is in front: the symbols get their color when something with another background comes up. It does not always work at once. */
@@ -80,7 +83,8 @@ class StoreScreensTest : OnScreen() {
             goHome()
             ask("bar")
             var isClean = false
-            open { isClean = happens(5) { isStatusBarClean() } }
+            // On a slow emulator one more symbol can come up a little later.
+            open { isClean = happens(5) { isStatusBarClean() } && !happens(5) { !isStatusBarClean() } }
             if (isClean) return
         }
         fail("the status bar does not get clean")

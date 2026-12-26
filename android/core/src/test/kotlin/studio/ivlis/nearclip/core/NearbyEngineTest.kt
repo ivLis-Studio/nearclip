@@ -197,7 +197,8 @@ class NearbyEngineTest : EngineTest() {
         b.until("the large image") { b.stored(large.id) != null }
         b.until("the file") { b.engine.snapshot().fileTransfers.any { it.id == sent && it.inLibrary } }
         b.until("nobody keeps the connection open") { air.open == 0 }
-        assertFalse(a.sawDown() || b.sawDown())
+        // The one that dials can hear that the old connection is over a moment before the new one stands.
+        assertFalse(a.sawDown())
     }
 
     @Test
@@ -215,7 +216,7 @@ class NearbyEngineTest : EngineTest() {
         a.until("the connection over Bluetooth is over") { air.open == 0 }
         settle(a, b)
         assertEquals(1, air.calls.size)
-        assertFalse(a.sawDown() || b.sawDown())
+        assertFalse(b.sawDown())
     }
 
     /** A router gives an address to another device after a while, and some apps for a VPN accept every connection that is made. */

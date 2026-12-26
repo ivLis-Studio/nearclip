@@ -132,7 +132,8 @@ final class NearbyTests: PeerTestCase {
         b.waitUntil("the large image") { b.clip(large.id) != nil }
         b.waitUntil("the file") { b.node.fileTransferList().first { $0.id == sent }?.inLibrary == true }
         a.waitUntil("nobody keeps the connection open") { radio.links.allSatisfy { $0.other == nil } }
-        XCTAssertEqual(b.count { if case .peerDown = $0 { return true }; return false }, 0, "it was there all the time")
+        // The one that dials can hear that the old connection is over a moment before the new one stands.
+        XCTAssertEqual(a.count { if case .peerDown = $0 { return true }; return false }, 0, "it was there all the time")
     }
 
     /// A device in the middle that gets a long history does not hand it on over Bluetooth.

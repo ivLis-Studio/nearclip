@@ -78,9 +78,12 @@ class MeaningTest {
 
     @Test
     fun aLongSearchIsQuick() {
-        val started = System.nanoTime()
+        // The time of this thread, because the machine can be busy with something else.
+        val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+        val started = clock.currentThreadCpuTime
         SearchQuery("가 ".repeat(300_000), today, 1).rank(listOf("나"), listOf("다"))
         SearchQuery("1월 ".repeat(50_000), today, 1).rank(listOf("나"), listOf("다"), day = { today })
-        assertTrue((System.nanoTime() - started) / 1_000_000 < 3_000, "took ${(System.nanoTime() - started) / 1_000_000} ms")
+        val took = (clock.currentThreadCpuTime - started) / 1_000_000
+        assertTrue(took < 3_000, "took $took ms")
     }
 }
