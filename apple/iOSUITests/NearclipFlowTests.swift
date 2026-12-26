@@ -766,8 +766,8 @@ final class NearclipFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Select"].waitForExistence(timeout: 5))
         sleep(1)
         shot("141-menu-more")
-        // Out of the submenu, and out of the menu.
-        for _ in 0..<3 where app.buttons["Select"].exists || toss.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap(); sleep(1) }
+        // Out of the submenu, and out of the menu: beside the title, as the status bar takes no touches for the app.
+        for _ in 0..<3 where app.buttons["Select"].exists || toss.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.17)).tap(); sleep(1) }
 
         // A simulator has no such app, so the number is on the clipboard and a notice says so.
         choose("Send money with Toss", in: account, thenWait: 0)
