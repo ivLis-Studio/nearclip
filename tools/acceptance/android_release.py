@@ -472,6 +472,9 @@ class Release:
 
     def update(self):
         p = self.phone
+        # Running, also when the step before has failed.
+        p.open()
+        p.leave()
         self.peer.mark()
         p.install(self.args.new)
         print("  now", p.version(), flush=True)
@@ -972,6 +975,8 @@ def main():
     phone.sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; cmd statusbar collapse; settings put system screen_off_timeout 1800000")
     for kind in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
         phone.sh(f"settings put global {kind} 0")
+    # A slow emulator says that its launcher isn't responding, and the dialog takes the keys. What happens to Nearclip is in the log. Android reads this when the look changes.
+    phone.sh("settings put global hide_error_dialogs 1; cmd uimode night yes; cmd uimode night no")
     release = Release(phone, args)
     release.run()
     failed = (["apk"] if faults else []) + release.failed
