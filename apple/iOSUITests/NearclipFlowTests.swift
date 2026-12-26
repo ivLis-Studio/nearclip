@@ -249,6 +249,19 @@ final class NearclipFlowTests: XCTestCase {
         sleep(pause)
     }
 
+    /// Chooses an entry whose effect is only there for a moment, so nothing else is looked at before that.
+    private func choose(_ title: String, in row: XCUIElement, andSee effect: XCUIElement) -> Bool {
+        openMenu(of: row)
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        guard entry.waitForExistence(timeout: 8) else { return false }
+        sleep(1)
+        for _ in 0..<2 where entry.exists {
+            entry.tap()
+            if effect.waitForExistence(timeout: 8) { return true }
+        }
+        return false
+    }
+
     /// What is new in 1.6 (DESIGN.md §8), on the app that testOnboardingPairSyncAndSend has paired. The peer of
     /// tools/acceptance/ios_ci.py sent a link and a text with a date, and answers an opened link with a copy of its own.
     func testPhoneFeatures() throws {
@@ -432,9 +445,8 @@ final class NearclipFlowTests: XCTestCase {
 
         // A deletion can be taken back for five seconds.
         let undo = app.buttons["deletion.undo"]
-        choose("Delete from All Devices", in: old, thenWait: 0)
-        XCTAssertTrue(undo.waitForExistence(timeout: 3), "no Undo after a deletion")
-        tap(undo, every: 1.5) { !undo.exists }
+        XCTAssertTrue(choose("Delete from All Devices", in: old, andSee: undo), "no Undo after a deletion")
+        undo.tap()
         XCTAssertTrue(old.waitForExistence(timeout: 5), "Undo did not bring it back")
         choose("Delete from All Devices", in: old)
         shot("90-deleted")
@@ -769,15 +781,13 @@ final class NearclipFlowTests: XCTestCase {
         // Out of the submenu, and out of the menu: beside the title, as the status bar takes no touches for the app.
         for _ in 0..<3 where app.buttons["Select"].exists || toss.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.17)).tap(); sleep(1) }
 
-        // A simulator has no such app, so the number is on the clipboard and a notice says so. It is gone after a moment, so nothing else is looked at first.
-        openMenu(of: account)
-        XCTAssertTrue(toss.waitForExistence(timeout: 8))
-        sleep(1)
-        toss.tap()
-        let notice = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'toast' AND label CONTAINS 'The account number is copied'")).firstMatch
-        XCTAssertTrue(notice.waitForExistence(timeout: 15), "nothing says that the number is copied")
+        // A simulator has no such app, so the number is on the clipboard and a notice says so.
+        func notice(_ text: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'toast' AND label CONTAINS %@", text)).firstMatch }
+        XCTAssertTrue(choose("Send money with Toss", in: account, andSee: notice("The account number is copied")), "nothing says that the number is copied")
         shot("142-not-there")
-        XCTAssertEqual(UIPasteboard.general.string, "110234567890")
+        // The system would ask before it lets the test read that. Nearclip may paste it, and knows the number as something that it has put there itself.
+        app.buttons["send.paste"].tap()
+        XCTAssertTrue(notice("Already on your devices").waitForExistence(timeout: 10), "something else is on the clipboard")
     }
 
     /// A history of some months (DESIGN.md §11.2): nine thousand items come from the peer when the app connects, and the history still opens, finds and scrolls at once.
