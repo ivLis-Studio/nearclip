@@ -20,7 +20,7 @@ class Connect:
         self.sets = {"set": display} if display else {}
         self.pictures = {str(n): {"id": str(n), "attributes": {"fileName": name, "sourceFileChecksum": hashlib.md5(data).hexdigest(), "assetDeliveryState": {"state": state}}}
                          for n, (name, data, state) in enumerate(pictures)}
-        self.order, self.changes = list(self.pictures), []
+        self.order, self.changes, self.refusals = list(self.pictures), [], []
 
     def call(self, method, path, body=None, params=None):
         kind, *rest = path.strip("/").split("/")
@@ -31,6 +31,8 @@ class Connect:
         if method == "GET":
             return {"data": self.pictures[rest[0]]}
         self.changes.append((method, path))
+        if path.endswith("/relationships/appScreenshots") and self.refusals:
+            raise appstore_listing.ApiError("refused", self.refusals.pop())
         if method == "DELETE":
             del self.pictures[rest[0]]
             self.order.remove(rest[0])
@@ -81,6 +83,25 @@ class PicturesTest(unittest.TestCase):
         connect.changes = []
         self.assertEqual(self.set(connect, self.files()), 0)
         self.assertEqual(connect.changes, [], "nothing changes the second time")
+
+    def test_the_order_is_set_again_while_the_set_still_changes(self):
+        files = self.files(a=b"first", b=b"second")
+        with patch.object(appstore_listing.time, "sleep"):
+            connect = Connect("APP_DESKTOP", [("b.png", b"second", "COMPLETE")])
+            connect.refusals = [409, 409]
+            self.assertEqual(self.set(connect, files), 1)
+            self.assertEqual(self.names(connect), ["a.png", "b.png"])
+            for refusals in ([422], [409] * 100):
+                connect = Connect("APP_DESKTOP", [("b.png", b"second", "COMPLETE")])
+                connect.refusals = refusals
+                with self.assertRaises(SystemExit):
+                    self.set(connect, files)
+
+    def test_an_order_that_is_right_already_stays(self):
+        connect = Connect("APP_DESKTOP", [("a.png", b"first", "COMPLETE")])
+        self.assertEqual(self.set(connect, self.files(a=b"first", b=b"second")), 1)
+        self.assertEqual(self.names(connect), ["a.png", "b.png"])
+        self.assertFalse([path for _, path in connect.changes if path.endswith("/relationships/appScreenshots")])
 
     def test_too_many_pictures_are_an_error(self):
         with self.assertRaises(SystemExit):

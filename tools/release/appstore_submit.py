@@ -26,6 +26,14 @@ OUT = {"READY_FOR_SALE", "READY_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_VERSION", 
        "DEVELOPER_REMOVED_FROM_SALE", "NOT_APPLICABLE"}
 
 
+class ApiError(SystemExit):
+    """What App Store Connect has refused. It ends the script unless somebody knows what to do about it."""
+
+    def __init__(self, text, status):
+        super().__init__(text)
+        self.status = status
+
+
 class Api:
     def __init__(self, key_path, key_id, issuer, dry_run):
         with open(key_path, encoding="utf-8") as f:
@@ -49,14 +57,22 @@ class Api:
             print(f"  [dry run] {method} {url} {json.dumps(body, ensure_ascii=False)[:400] if body else ''}")
             return {"data": {"id": "dry-run", "attributes": {}}}
         data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(url, data=data, method=method,
-                                         headers={"Authorization": "Bearer " + self.bearer(), "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                raw = response.read()
-                return json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as e:
-            raise SystemExit(f"{method} {url} -> HTTP {e.code}: {e.read().decode(errors='replace')[:2000]}")
+        for pause in (5, 20, 60, None):
+            request = urllib.request.Request(url, data=data, method=method,
+                                             headers={"Authorization": "Bearer " + self.bearer(), "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    raw = response.read()
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as e:
+                problem = ApiError(f"{method} {url} -> HTTP {e.code}: {e.read().decode(errors='replace')[:2000]}", e.code)
+                is_busy = e.code == 429 or e.code >= 500 and method != "POST"
+            except (urllib.error.URLError, TimeoutError) as e:
+                problem, is_busy = ApiError(f"{method} {url} -> {e}", None), method != "POST"
+            # A POST that was not answered may have made something already.
+            if not is_busy or pause is None:
+                raise problem
+            time.sleep(pause)
 
 
 def project_build_number():

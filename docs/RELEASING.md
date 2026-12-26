@@ -88,6 +88,8 @@ build directly. Avoid uploading an already used build number.
   `--dry-run` first to see what it would change. App Store Connect takes one version on its way per platform: an earlier one
   that was rejected or never submitted becomes this one, and so does one that still waits for review, whose submission is taken
   back first. While an earlier version is in review the job stops. Retry it with `selected_only` when that version is out.
+  A build number cannot be uploaded twice. When the build is there and only the texts, the pictures or the submission failed, run
+  the two commands of the step "Submit to App Review" on a Mac with the API key. They go on where they stopped.
 * **Microsoft Store** — publishes the direct-download zips, packs the Store MSIX bundle with windows/scripts/package-msix.ps1
   and uploads it as a draft with the Microsoft Store CLI (`msstore publish --noCommit`). tools/release/microsoft_listing.py
   then sets "What's new" in every listing language from docs/releases/<version>/microsoft (or play), and `msstore submission

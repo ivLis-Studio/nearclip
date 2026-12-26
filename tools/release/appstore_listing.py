@@ -12,7 +12,7 @@ A picture that is there already with the same content stays, everything else in 
 import argparse, hashlib, json, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
-from appstore_submit import Api, ensure_version
+from appstore_submit import Api, ApiError, ensure_version
 
 # The sets in the folder, their platform and what App Store Connect calls the display. The other sizes are made from these.
 SETS = {"iphone-69": ("IOS", "APP_IPHONE_67"), "iphone-63": ("IOS", "APP_IPHONE_61"), "ipad-13": ("IOS", "APP_IPAD_PRO_3GEN_129"), "mac": ("MAC_OS", "APP_DESKTOP")}
@@ -81,6 +81,20 @@ def wait_for(api, ids, timeout=900, pause=5):
             time.sleep(pause)
 
 
+def put_in_order(api, holder, order, tries=40, pause=15):
+    """The pictures of a set in this order. App Store Connect refuses that while it is still adding or removing one of them."""
+    if not api.dry_run and [picture["id"] for picture in api.call("GET", f"/appScreenshotSets/{holder}/appScreenshots", params={"limit": 50})["data"]] == order:
+        return
+    for left in reversed(range(tries)):
+        try:
+            api.call("PATCH", f"/appScreenshotSets/{holder}/relationships/appScreenshots", {"data": [{"type": "appScreenshots", "id": picture} for picture in order]})
+            return
+        except ApiError as problem:
+            if problem.status != 409 or not left:
+                raise
+            time.sleep(pause)
+
+
 def set_pictures(api, localization, display, files):
     """The set of a display gets exactly these pictures, in this order. Returns how many were uploaded."""
     if len(files) > MOST:
@@ -106,7 +120,7 @@ def set_pictures(api, localization, display, files):
     new = [picture for picture in order if picture not in kept.values()]
     wait_for(api, new)
     if order != [picture["id"] for picture in there]:
-        api.call("PATCH", f"/appScreenshotSets/{holder}/relationships/appScreenshots", {"data": [{"type": "appScreenshots", "id": picture} for picture in order]})
+        put_in_order(api, holder, order)
     return len(new)
 
 
