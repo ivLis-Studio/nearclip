@@ -178,7 +178,7 @@ Microsoft and updates itself.
 Or download it directly from GitHub:
 
 1. Download **Nearclip-Windows-x64.zip** (**Nearclip-Windows-arm64.zip** for Snapdragon PCs) from
-   [Releases](https://github.com/ivLis-Studio/nearclip/releases/latest), unzip it anywhere and run `Nearclip\Nearclip.exe`.
+   [Releases](https://github.com/ivLis-Studio/nearclip/releases/latest), unzip it anywhere and run `Nearclip.exe`.
 2. The ZIP isn't code-signed yet, so SmartScreen may say **"Windows protected your PC"**: click **More info › Run anyway**.
 3. When the firewall asks, allow Nearclip on **private networks**. Onboarding and Settings show the firewall status and
    an *Allow…* button.

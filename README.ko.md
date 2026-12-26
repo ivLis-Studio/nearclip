@@ -165,7 +165,7 @@ macOS 14 이상, Apple 실리콘과 Intel 모두 지원합니다.
 GitHub에서 직접 받을 수도 있습니다.
 
 1. [릴리스](https://github.com/ivLis-Studio/nearclip/releases/latest)에서 **Nearclip-Windows-x64.zip**(스냅드래곤 PC는
-   **Nearclip-Windows-arm64.zip**)을 내려받아 아무 곳에나 압축을 풀고 `Nearclip\Nearclip.exe`를 실행하세요.
+   **Nearclip-Windows-arm64.zip**)을 내려받아 아무 곳에나 압축을 풀고 `Nearclip.exe`를 실행하세요.
 2. ZIP 버전은 아직 코드 서명 전이라 SmartScreen이 "**Windows의 PC 보호**"를 띄우면 **추가 정보 › 실행**을 누르세요.
 3. 방화벽이 물어보면 **개인 네트워크**에서 허용하세요. 시작 화면과 설정에서 방화벽 상태와 *허용…* 버튼을 볼 수 있습니다.
 
