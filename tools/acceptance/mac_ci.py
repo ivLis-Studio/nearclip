@@ -1129,7 +1129,7 @@ def fresh(run, trusted):
     app, wrong = run.begin(trusted=trusted), []
 
     def paste(browser, reads):
-        """Whether everything arrived, and after how many milliseconds the browser came to the first ⌘V."""
+        """Whether everything arrived, and how many milliseconds the browser was behind the keys."""
         card = app.collect(PERSON)
         with Page(browser, reads=reads) as form:
             start = time.time() * 1000
@@ -1139,21 +1139,27 @@ def fresh(run, trusted):
             except AssertionError as stays:  # What happened in the page tells why.
                 print(f"  {stays}", flush=True)
             arrived = form.has(app, list(PERSON), form.fields[:3])
-            first = next((at for at, what, _ in form.state["log"] if what == "paste"), start) - start
+            log = form.state["log"]
+            behind, pressed = next((at for at, what, _ in log if what == "paste"), start) - start, None
+            for at, what, _ in log:
+                if what == "keydown Meta":
+                    pressed = at
+                elif what == "paste" and pressed:
+                    behind = max(behind, at - pressed)
         if app.shows(card):
             arrived = False
             app.click("queue.end")
             app.gone(card)
-        return arrived, first
+        return arrived, behind
 
     for reads in (False, True):
         for browser in Page.BUNDLES:
             for _ in range(3):
-                arrived, first = paste(browser, reads)
-                if arrived or first < 500:
+                arrived, behind = paste(browser, reads)
+                if arrived or behind < 500:
                     break
-                # Nobody presses ⌘V again before the first text is there, but on a busy runner the keys here do.
-                print(f"  {browser} came to the first ⌘V after {first:.0f} ms, when the second one was pressed already: once more", flush=True)
+                # Nobody goes on before the text is there, but on a busy runner the keys here do.
+                print(f"  {browser} was {behind:.0f} ms behind the keys, and the next ones were pressed already: once more", flush=True)
             if not arrived:
                 wrong.append(f"{browser}{', which reads' if reads else ''}")
     assert not wrong, f"not everything arrived in {wrong}"
@@ -2265,6 +2271,8 @@ def folders(run):
         phone.mark()
         phone.send(cmd="snippet", text=f"Pinned {n + 1}")
         phone.send(cmd="folder", ids=[phone.expect("snippet", named("snippet"))["id"]], name=name)
+        # They also come by way of the other device. What was made within a few milliseconds can change places then.
+        time.sleep(0.2)
     run.receive(phone, "Newest")
     history = app.history()
     wait("the folders", lambda: len([e for e in app.elements() if e.id == "history.folder"]) == len(names))

@@ -2026,6 +2026,8 @@ def folder_line(run):
     app.gone()
     for n, name in enumerate(names, 1):
         keep_in_folder(phone, name, f"Pinned {n}")
+        # They also come by way of the other devices. What was made within a few milliseconds can change places then.
+        time.sleep(0.2)
     run.receive(phone, "Newest")
     app.gone()
     window = app.history()
