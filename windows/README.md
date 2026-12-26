@@ -24,7 +24,7 @@ Requires the .NET 10 SDK.
 
 ```sh
 cd windows
-dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj   # 477 tests
+dotnet test --project tests/Nearclip.Core.Tests/Nearclip.Core.Tests.csproj   # 596 tests
 dotnet run --project tests/Nearclip.Core.Tests                               # the same, where dotnet test is unavailable
 dotnet build Nearclip.slnx                                                   # Core + CLI + tests (the app is skipped for Any CPU)
 dotnet build src/Nearclip.Cli/Nearclip.Cli.csproj -c Release
@@ -50,8 +50,8 @@ The 1.4 additions (PROTOCOL.md §12) are there too: `clear`, `pin`, `snippet`, `
 `<name>.zip`), `accept_batch`, `usage`, `detect`, `send_text` with `html`/`rtf` (the CLI always runs the
 sensitive-text detector), the `file_batch` event (the batch is exported to `<state>/batches/<batch>/`) and the new
 fields of `clip`, `history` and `members`. Copied files are received automatically, and the repair grace is 0 so
-`members` reports `repair` at once. `--platform <name>` sets the platform the peer announces (default `cli`) and
-`--app-version <version>` its Nearclip version (default 1.8.0).
+`members` reports `repair` at once. `--platform <name>` sets the platform the peer announces (default `cli`), `--model <name>`
+its model (default `dotnet`; an `ios` peer shows as a tablet with `iPad`) and `--app-version <version>` its Nearclip version (default 1.9.0).
 
 For 1.6 (PROTOCOL.md §13) it has `open`, `open_answer`, `open_links`, `battery`, `image_text`, `photo_location`, `check` and
 `text_tools`, and reports `open_result`, `open_request`, `peer_status`, `image_text` and `check`. It opens nothing itself: it
@@ -63,6 +63,10 @@ of the day), for rules with hours. With `metered` on, every session counts as mo
 
 For 1.8 (PROTOCOL.md §15) it has `keywords` and `link_picture`, reports both, and `vector` also runs the cases for the search, for pictures of pages and for the letters of
 addresses.
+
+For 1.9 (PROTOCOL.md §16) it has `whole_history`, `autofolder`, `autofolders`, `sort_history`, `fill`, `count` and `delete` with `back`. It reports `history_progress`,
+`autofolders` and `taken_back`, the members that are `waiting`, and the `link` of a ticket. `vector` also runs the cases of `spec/kinds.json`, `meaning.json` and
+`devices.json`. `--retention <text>,<images>` sets the days to keep before anything is dropped at the start.
 
 ## Build, run and publish the app (Windows 10 1809+ / Windows 11)
 
@@ -103,13 +107,18 @@ WM_COPYDATA to its hidden window) and exits.
 Environment: `NEARCLIP_DATA` (data directory, default `%LOCALAPPDATA%\Nearclip`), `NEARCLIP_PORT` (default 45821, any free port
 if taken), `NEARCLIP_TAILNET_CONTROL` (a test Tailscale control server; Debug builds also read
 `%LOCALAPPDATA%\Nearclip\tailnet-control.txt`), `NEARCLIP_TAILNET_LOG` (the node's log file). Data: `settings.json`,
-`state\` (identity, group, members, history with pins and the clear marker, blobs with a clip's HTML and RTF in
-`<id>.fmt`, tombstones; the group key is encrypted with DPAPI for the current user), `tailnet\` (the embedded node's keys
-and state), `logs\nearclip.log`. Copied files received from another computer are put on the clipboard from
+`state\` (see below), `tailnet\` (the embedded node's keys and state), `logs\nearclip.log`. Copied files received from
+another computer are put on the clipboard from
 `%TEMP%\Nearclip\Clipboard\<batch>` (Store edition: the package's temporary folder, which File Explorer can read); exports
 older than ten minutes are removed when another batch arrives, and older than a day at start. A calendar event goes to the
 user's calendar app as an .ics file in `Calendar` next to it, which is removed with the next event and at start.
 Received files stay in `state\transfers` (encrypted) until the user saves them, or go to the folder chosen in Settings.
+
+In `state\`, `state.json` has the group, its members, rules, the clear marker and settings of each device. The history is in `history\<n>.json`, up to 64 items or about 64 KB in
+each, and the deletions are in `tombstones\<n>.json`, up to 512 in each, so that a change writes only the pieces it is in. `blobs\` has what is not held in memory or
+is large: pictures (`<id>.bin`), texts above 32 KB (`<id>.txt`) and the HTML and RTF of a text (`<id>.fmt`). All of them are encrypted. The key for that, the one of the group,
+older ones that members which were away can still come with, and the identity of this device are in `secrets\`, encrypted with DPAPI for the current user. A `history.json` of 1.8
+or older is read once and deleted when everything in it is in the pieces.
 
 **Windows Firewall.** The first time Nearclip listens, Windows asks whether to allow it. If that prompt is dismissed,
 Windows adds block rules and other devices cannot connect to this PC (this PC can still connect out). Onboarding,
@@ -127,8 +136,8 @@ The Store edition is the same app packed as MSIX: identity `ivLis-STUDIO.Nearcli
 
 ```powershell
 cd windows
-scripts\package-msix.ps1 -Version 1.1.0                    # artifacts\store\Nearclip-1.1.0.msixbundle (+ one .msix per arch)
-scripts\package-msix.ps1 -Version 1.1.0 -TestCertificate   # ...plus test-signed copies and a .cer to sideload on a test PC
+scripts\package-msix.ps1 -Version 1.9.0                    # artifacts\store\Nearclip-1.9.0.msixbundle (+ one .msix per arch)
+scripts\package-msix.ps1 -Version 1.9.0 -TestCertificate   # ...plus test-signed copies and a .cer to sideload on a test PC
 ```
 
 Upload the unsigned bundle to Partner Center (the Store signs it); bump `Version` in the manifest first for every update.
@@ -158,9 +167,8 @@ Package sizes in bytes (version 1.3.0 manifest, same sources):
 | + trimmed .NET | 37,425,007 | 39,097,874 | 76,524,859 |
 | + without Windows ML (current) | 20,176,256 | 21,432,103 | 41,610,335 |
 
-The listing (copy, screenshots, art and trailers) is built from `docs/store/microsoft-listing.json` and `promo/store.sh`:
-export the listing CSV in Partner Center, run `python3 docs/store/build-listing-csv.py EXPORT.csv`, then use Import listings ›
-Upload folder with `promo/out/store/import/nearclip-listing`.
+The texts of the listing are in `docs/store/microsoft-listing.json`, its screenshots, art and trailers are made by `promo/stores.sh`
+and `promo/make.sh`. All of it goes to the Store with a release ([docs/RELEASING.md](../docs/RELEASING.md)).
 
 ## Architecture
 
@@ -192,6 +200,7 @@ Upload folder with `promo/out/store/import/nearclip-listing`.
   `Model/PasteInOrder.cs` connects it with Windows. The clipboard only holds a promise of the next item (delayed rendering): Windows sends
   WM_RENDERFORMAT when an app takes it, and at that moment GetAsyncKeyState tells whether Ctrl+V, Shift+Insert or the mouse button was just
   pressed. No keyboard hook is needed. `Views/QueueWindow.xaml` is the card, which never takes the focus (WS_EX_NOACTIVATE).
+  The lines or cells of a text go in with "Split and paste in order" (PROTOCOL.md §16.6).
 * **Shortcuts of pinned items** (`Model/ItemShortcuts.cs`, `Platform/HotKeyService.cs`): RegisterHotKey for each one. They stay on this PC and follow
   an edited snippet. Ctrl+V is pressed once the keys of the shortcut are up.
 * **App lock** (`Platform/AppLock.cs`): Windows Hello through UserConsentVerifier, with the prompt parented to the app window
@@ -205,21 +214,32 @@ Upload folder with `promo/out/store/import/nearclip-listing`.
 * **Discovery** (`Platform/DnsSdDiscovery.cs`): advertises with DnsServiceRegister (mDNS) and browses with the Windows
   DNS-SD association-endpoint watcher; both work unpackaged. TXT updates are serialized (one register/deregister in
   flight).
-* **Tray** (Shell_NotifyIcon, light/dark glyph, pulse on send/receive, dimmed while paused), **flyout** (360 × 520 Mica,
+* **Tray** (Shell_NotifyIcon, light/dark glyph, pulse on send/receive, dimmed while paused), **flyout** (360 × 520,
   anchored above the tray, closes on deactivation), **hotkey** (RegisterHotKey, Win+Alt+V by default),
-  **toast** (borderless always-on-top Mica window, 2.5 s, 5 s with Undo, hover keeps it, click opens history),
+  **toast** (borderless always-on-top window, 2.5 s, 5 s with Undo, hover keeps it, click opens history),
   **Settings** (NavigationView + Windows 11 settings cards), **Add device** (QR with the app glyph and countdown,
   Nearby list, connect by address, paste a link, numeric-comparison dialogs for both roles), **Onboarding**
   (welcome, quick setup: firewall, shortcut, open at login; add devices), **open at login** (HKCU Run).
 * **Item menu** (`Views/ClipMenu.cs`): put together when it opens, so a text is only looked through for links, phone numbers,
   addresses and dates (`Nearclip.Core/TextTools.cs`) when someone asks. What the entries do is in
   `Model/AppModel.Actions.cs`, which also remembers what a clip from another device replaced on the clipboard (Undo).
+  Taking back (PROTOCOL.md §16.8) clears the clipboard only while its sequence number is still the one of the copy.
 * **History** (`Model/AppModel.History.cs`): filters by device and date, folders of pinned items, and deletions, which are final after five seconds.
   `Views/HistoryWindow*.cs` is its window without any layout: keys, choosing, selecting several items, filters, dialogs, dragging, undo and App lock. There are two
   looks of it, one of them in use (`AppHost.UseLook`). `Views/FlyoutWindow.xaml` is the popup, with days and folders as rows of the list, so that the arrow keys reach
   them. `Views/BarWindow.xaml` is the row of cards along the bottom of the screen: `ClipCardView` for a large card, `ClipRowView` with `IsCard` for one of a single line,
   `FolderPill` for a folder that takes cards. The window is as large as what shows of it and slides up from behind the taskbar. `Views/HistoryDialog.xaml` is what both ask
   for, over the list of the popup or in `Views/DialogWindow.cs` above the row. `Views/ViewerWindow.xaml` shows one item large.
+  While it stays open (`HistoryWindow.StaysOpen`), what is chosen goes to the window that was in front, which has the keys again right after it.
+* **A large history**: `Model/HistoryItems.cs` is the index of the items. It follows the engine clip by clip, and an item never changes, so that a list sees which of its rows are
+  other ones now. `Model/HistoryList.cs` makes as many rows as there is room for, 300 more near the end, and changes only those that are different (an observable list of
+  groups). A search, a filter and everything else that goes through all items runs in `Model/HistoryFinder.cs` in the background.
+* **Folders that fill themselves** (PROTOCOL.md §16.4): the rules on the page History of the settings (`Views/SettingsPages.Folders.cs`), their editor (`Views/SortingEditor.cs`). The
+  engine applies them. With App lock on, that page counts as the history.
+* **The earlier history** (`Model/AppModel.Earlier.cs`, `Views/EarlierNote.cs`): what a PC that was added without it can get later, and how far that is.
+* **See-through windows** (`Controls/ActiveBackdrop.cs`): the history in both looks, the card for pasting in order, the toasts and the large view use DesktopAcrylicController
+  with a tint of their own for light and dark. Where Windows cannot do that, with its transparency effects off or in a remote session, they have a solid color.
+* **Entering a code** (`AppHost.EnterAsync`): the keys of the number pad with SendInput, 20 ms apart, into the window in front. The clipboard keeps what it has.
 * **Search** (`Nearclip.Core/Search.cs`, `HistorySearch.cs`): the items are ranked in the background, and what came out for one counts until something changes about it.
   Keys that mean an item wait for that. The window listens to the text box inside the AutoSuggestBox, which has a syllable while the input method is still
   putting it together (`Controls/Composition.cs`). **Keywords** are changed in `Views/KeywordEditor.cs`.
@@ -237,6 +257,8 @@ Upload folder with `promo/out/store/import/nearclip-listing`.
 * **Localization**: `Strings/<language>/Resources.resw` in English, Korean, Japanese, Simplified and Traditional Chinese,
   Spanish and German. Korean text uses keep-all line breaking (word joiners between Hangul characters), like the Apple apps.
   Dates and times in snippets and menus follow the regional settings of Windows, whatever language the app is in.
+  Every tree of elements has the language that its Chinese, Japanese and Korean characters take their font from (`Loc.FontLanguage`). New windows get it in `WindowHelper.ApplyTheme`, a
+  dialog has to be told. Words that stand out have `Loc.Strong` (`Emphasis.IsStrong` in XAML) in place of semi-bold, which Windows draws too thin in Chinese.
 * **Theming**: light, dark and high contrast follow the Windows setting or the app's own choice. Brushes in code come
   from keyed ThemeResource styles (`Controls/Themed.cs`), never from `Application.Current.Resources` directly.
 
@@ -246,27 +268,35 @@ The job `windows-ui` of `.github/workflows/validate.yml` builds the x64 Debug ap
 runner (Windows Server 2025): `tools/acceptance/windows_ci.py` starts it with a data folder of its own, pairs it with C# CLI
 peers on 127.0.0.1, uses real mouse and keyboard input and the real clipboard, and finds the controls with UI Automation. It
 covers pairing and merging, toasts and Undo, pasting in order into Notepad and Edge, shortcuts of pinned items, the history with its menus, keys,
-selection, filters, folders and large view, the row of cards along the bottom of the screen with dragging, keywords and the search, previews of links (also from the
+selection, filters by kind, device and date, folders and their rules, and large view, the row of cards along the bottom of the screen with dragging, a window that is kept open,
+what was copied around an item, splitting a text, entering a code, taking back, keywords and the search, previews of links (also from the
 internet), copying and pasting with the setting either way, typing Korean with the input method of Windows where it is installed, QR codes, pausing (also from the
 notification area), the settings, the connection check, snippets, search in images, hiding from capture and the locked
-history, in several languages, light, dark, a contrast theme, 200 % text size and 150 % scaling. The artifact
+history, in several languages, light, dark, a contrast theme, 200 % text size (225 % where there is least room) and 150 % scaling. It gets the earlier history of a device with 9,000 items and prints how long
+the history takes to open, to search and to scroll then, takes pictures of the see-through windows over a bright and a dark picture, and looks from which font Chinese, Japanese and Korean come. The artifact
 `Windows-screenshots` has a picture and a list of the controls for every step, and the log of the app. Every step starts with an empty
 history, the settings of a new user and the devices as they were right after pairing, whatever became of the step before.
 
 ```powershell
 pip install comtypes pillow
-python tools\acceptance\windows_ci.py --shots C:\shots                      # everything, about 25 minutes
+python tools\acceptance\windows_ci.py --shots C:\shots                      # everything, about 35 minutes
 python tools\acceptance\windows_ci.py --shots C:\shots --only pairing,toasts # these steps (most need pairing first)
 ```
 
 It moves the mouse, writes to the clipboard, closes Notepad and Edge without saving, and changes the resolution, text size, scaling, contrast
-theme and the firewall rule of that build, so run it on a machine for tests.
+theme, transparency effects and the firewall rule of that build, so run it on a machine for tests.
 
-## Testing in a VM (how the screenshots were made)
+The job `windows-store` of `.github/workflows/release-check.yml` does the same with the Store edition (`tools/acceptance/windows_store_ci.py`): trimmed, installed as a package, and with what only a
+package has.
+
+`tools/acceptance/store_screens_windows.py` takes the screenshots `windows/*` of `promo/screens.json` on such a desktop (set `CI=1`), with the devices and items of
+`tools/acceptance/store_screens.py`. It uses the display with the largest size there is. A runner's own ends at 1920 × 1080, so for 3840 × 2160 a virtual one has to be installed there first (usbmmidd of
+Amyuni, with that size in its list in the registry).
+
+## Testing in a VM
 
 The app was built and run in a Parallels "Windows 11" ARM64 guest with only the .NET SDK installed; the steps, the
 `prlctl` commands and the keyboard-injection approach (`prlctl send-key-event --json`) are in NOTES.md.
-Screenshots of every surface in English/Korean × light/dark are in ../docs/screenshots/windows/.
 
 ## Known limitations
 
@@ -276,7 +306,8 @@ Screenshots of every surface in English/Korean × light/dark are in ../docs/scre
 * The Windows Hello prompt itself is untested (the test VM has no Windows Hello; the locked surfaces were checked with
   `--debug-lock`), and dragging rows in and out of the flyout was not tried with real mouse input: the hosted runner starts the
   app as an administrator, and no drag began there.
-* The surfaces new in 1.6 were seen on the hosted runner only, not on a PC (NOTES.md says what that leaves open).
+* What is new since 1.6 was seen on the hosted runner only, not on a PC (NOTES.md says what that leaves open). The runner has no graphics card, so the see-through windows have one solid color there,
+  except in the last step, which forces the effects on.
 * Remote connection was verified in the ARM64 VM against a throwaway control server (Devices showed the Mac as
   *Connected · Remote*, its clip reached the clipboard). Against the real Tailscale service and on x64 it is untested.
 * The unpackaged app has no MSIX/Store identity: no Start-menu tile is created by the build; use the published folder

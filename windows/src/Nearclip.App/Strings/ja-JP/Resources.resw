@@ -298,7 +298,6 @@
   <data name="Files_PeerPause" xml:space="preserve"><value>相手のデバイスで一時停止中</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>接続を確認中…</value></data>
   <data name="Pair_ImportHistory" xml:space="preserve"><value>これまでの履歴もすべて取り込む</value></data>
-  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>オフ：ペアリング後にコピーした項目だけを同期します。</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>{0}で受信済み</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>{0}の受信待ち</value></data>
   <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>{0}の受信状況を確認できません</value></data>

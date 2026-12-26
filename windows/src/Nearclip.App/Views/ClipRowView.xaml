@@ -81,7 +81,7 @@
                         CornerRadius="4"
                         Style="{StaticResource ChipIris}"
                         Visibility="Collapsed">
-                    <TextBlock x:Name="SnippetTagText" FontSize="10.5" Foreground="{ThemeResource IrisBrush}" />
+                    <TextBlock x:Name="SnippetTagText" FontSize="10.5" Foreground="{ThemeResource IrisTextBrush}" />
                 </Border>
             </c:CaptionPanel>
             <!--  For the tag and the keywords when text is so large that they have no room above  -->
@@ -97,10 +97,20 @@
             <TextBlock x:Name="Shortcut"
                        Margin="0,0,4,0"
                        FontSize="11"
-                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                       Style="{StaticResource TextSecondary}" />
             <v:ClipButtons x:Name="HoverActions" Visibility="Collapsed" />
             <v:PickMark x:Name="PickMark" Margin="0,0,6,0" Visibility="Collapsed" />
         </Grid>
+        <!--  The item was looked for among everything else (DESIGN.md §11.7)  -->
+        <Border x:Name="GlowMark"
+                Grid.ColumnSpan="3"
+                Margin="-8,-7,-4,-7"
+                Background="{ThemeResource IrisFaintBrush}"
+                BorderBrush="{ThemeResource IrisBrush}"
+                BorderThickness="2"
+                CornerRadius="{ThemeResource ControlCornerRadius}"
+                IsHitTestVisible="False"
+                Visibility="Collapsed" />
         <!--  The item was chosen and is on the clipboard (DESIGN.md §10.5)  -->
         <Border x:Name="CopiedMark"
                 Grid.ColumnSpan="3"
@@ -110,7 +120,7 @@
                 Visibility="Collapsed">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
                 <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Glyph="&#xE73E;" />
-                <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Text="{m:Str Key=Copied}" />
+                <TextBlock FontSize="13" c:Emphasis.IsStrong="True" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Text="{m:Str Key=Copied}" />
             </StackPanel>
         </Border>
     </Grid>

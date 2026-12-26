@@ -62,7 +62,7 @@ public abstract partial class HistoryWindow
 
     async Task<string?> AskFolderNameAsync(string current)
     {
-        var box = new TextBox { Text = current, MaxLength = 40, SelectionStart = 0, SelectionLength = current.Length };
+        var box = new TextBox { Text = current, MaxLength = 40, SelectionStart = 0, SelectionLength = current.Length, IsSpellCheckEnabled = false };
         AutomationProperties.SetName(box, Loc.S("FolderName"));
         var dialog = new HistoryDialog(Loc.S("FolderName"), box, box, Loc.S("Save"), Loc.S("Cancel")) { IsDraft = true, CanAgree = current.Length > 0 };
         box.TextChanged += (_, _) => dialog.CanAgree = GroupRules.FolderName(box.Text).Length > 0;
@@ -132,9 +132,12 @@ public abstract partial class HistoryWindow
         };
         ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
         AutomationProperties.SetName(box, Loc.S("NewSnippet"));
-        var (folder, chosen) = FolderPicker(item?.Folder ?? "");
+        var folder = new FolderChoice(item?.Folder ?? "", canBeNone: true);
         var before = KeywordEditor.Joined(item?.Keywords ?? []);
-        var keywords = new TextBox { Text = before, Header = Loc.S("KeywordsTitle"), PlaceholderText = Loc.S("KeywordsCommas"), MaxLength = KeywordEditor.MaxInput };
+        var keywords = new TextBox
+        {
+            Text = before, Header = Loc.S("KeywordsTitle"), PlaceholderText = Loc.S("KeywordsCommas"), MaxLength = KeywordEditor.MaxInput, IsSpellCheckEnabled = false,
+        };
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(box);
         content.Children.Add(new TextBlock { Text = Loc.S("InsertLabel"), FontSize = 12, Style = Themed.Style("TextSecondary"), TextWrapping = TextWrapping.Wrap });
@@ -149,32 +152,8 @@ public abstract partial class HistoryWindow
         if (!await AskAsync(dialog)) return;
         var text = box.Text.Replace("\r\n", "\n").Replace('\r', '\n');
         var words = keywords.Text == before ? null : KeywordEditor.Split(keywords.Text);
-        var saved = item is null ? Model.SaveSnippet(text, chosen(), words) : Model.EditSnippet(item, text, chosen(), words);
+        var saved = item is null ? Model.SaveSnippet(text, folder.Chosen, words) : Model.EditSnippet(item, text, folder.Chosen, words);
         if (!saved) Model.Show(Loc.S("TooLarge"), NoticeTone.Warning);
-    }
-
-    /// <summary>"Folder" in the editor: none, one of the folders, or a new one with a box for its name (DESIGN.md §9.5).</summary>
-    static (FrameworkElement Row, Func<string> Chosen) FolderPicker(string current)
-    {
-        var folders = Model.Folders;
-        if (current.Length > 0 && !folders.Contains(current)) folders.Add(current);
-        var choice = new ComboBox { Header = Loc.S("FolderLabel"), HorizontalAlignment = HorizontalAlignment.Stretch };
-        choice.Items.Add(Loc.S("FolderNone"));
-        foreach (var folder in folders) choice.Items.Add(folder);
-        choice.Items.Add(Loc.S("FolderNew"));
-        choice.SelectedIndex = folders.IndexOf(current) + 1;
-        var name = new TextBox { PlaceholderText = Loc.S("FolderName"), MaxLength = 40, Visibility = Visibility.Collapsed };
-        AutomationProperties.SetName(name, Loc.S("FolderName"));
-        bool IsNew() => choice.SelectedIndex > folders.Count;
-        choice.SelectionChanged += (_, _) =>
-        {
-            name.Visibility = IsNew() ? Visibility.Visible : Visibility.Collapsed;
-            if (IsNew()) name.Focus(FocusState.Programmatic);
-        };
-        var row = new StackPanel { Spacing = 6 };
-        row.Children.Add(choice);
-        row.Children.Add(name);
-        return (row, () => IsNew() ? name.Text : choice.SelectedIndex > 0 ? folders[choice.SelectedIndex - 1] : "");
     }
 
     /// <summary>"Fill in when copying" (DESIGN.md §8.5): each button puts its placeholder where the cursor is.</summary>

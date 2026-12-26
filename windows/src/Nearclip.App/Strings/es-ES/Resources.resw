@@ -298,7 +298,6 @@ Pega allí.</value></data>
   <data name="Files_PeerPause" xml:space="preserve"><value>En pausa en el otro dispositivo</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>Comprobando la conexión…</value></data>
   <data name="Pair_ImportHistory" xml:space="preserve"><value>Traer también todo el historial</value></data>
-  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>Desactivado: solo se sincroniza lo copiado después de vincular.</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>Recibido en {0}</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>Esperando a {0}</value></data>
   <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>Estado de entrega no disponible para {0}</value></data>
@@ -429,7 +428,7 @@ Pega allí.</value></data>
   <data name="QueueTitle" xml:space="preserve"><value>Pegar en orden</value></data>
   <data name="QueueEmpty" xml:space="preserve"><value>Copia varias cosas una tras otra. Cada vez que pegas se usa la siguiente.</value></data>
   <data name="QueueNext" xml:space="preserve"><value>Siguiente</value></data>
-  <data name="QueueBack" xml:space="preserve"><value>Retroceder uno</value></data>
+  <data name="QueueBack" xml:space="preserve"><value>Atrás</value></data>
   <data name="QueueSkip" xml:space="preserve"><value>Omitir</value></data>
   <data name="QueueEnd" xml:space="preserve"><value>Terminar</value></data>
   <data name="QueueDone" xml:space="preserve"><value>Todo pegado</value></data>

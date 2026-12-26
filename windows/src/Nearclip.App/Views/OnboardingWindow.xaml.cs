@@ -1,5 +1,4 @@
 using System.Numerics;
-using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -66,7 +65,7 @@ public sealed partial class OnboardingWindow : Window
         tile.Child = new FontIcon { Glyph = glyph, FontSize = 17, FontFamily = (FontFamily)Application.Current.Resources["Icons"], Style = St("IconIris") };
         g.Children.Add(tile);
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.WrapWholeWords });
+        text.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = Loc.Strong, TextWrapping = TextWrapping.WrapWholeWords });
         detailBlock = new TextBlock { Text = detail, FontSize = 13, Style = St("TextSecondary"), TextWrapping = TextWrapping.WrapWholeWords };
         text.Children.Add(detailBlock);
         Grid.SetColumn(text, 1);
@@ -96,7 +95,7 @@ public sealed partial class OnboardingWindow : Window
     void BuildChecks()
     {
         var fwTrailing = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
-        _firewallStatus = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right };
+        _firewallStatus = new TextBlock { FontSize = 13, FontWeight = Loc.Strong, HorizontalAlignment = HorizontalAlignment.Right };
         _firewallButton = new Button { Content = Loc.S("Firewall_Allow"), Style = (Style)Application.Current.Resources["AccentButtonStyle"], Visibility = Visibility.Collapsed };
         _firewallButton.Click += async (_, _) =>
         {
@@ -123,7 +122,7 @@ public sealed partial class OnboardingWindow : Window
         {
             case Firewall.State.Allowed:
             case Firewall.State.Off:
-                _firewallStatus.Text = "✓ " + Loc.S("Allowed");
+                Emphasis.Check(_firewallStatus, Loc.S("Allowed"));
                 _firewallStatus.Style = St("TextOnline");
                 _firewallButton.Visibility = Visibility.Collapsed;
                 break;

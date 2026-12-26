@@ -47,7 +47,7 @@
                        Grid.Row="1"
                        Margin="10,0,10,6"
                        FontSize="18"
-                       FontWeight="SemiBold"
+                       c:Emphasis.IsStrong="True"
                        IsTextSelectionEnabled="True"
                        MaxLines="3"
                        TextTrimming="CharacterEllipsis"
@@ -99,7 +99,7 @@
         <!--  Sensitive text until the user shows it (DESIGN.md §7.1)  -->
         <StackPanel x:Name="MaskedPane" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
             <FontIcon FontFamily="{StaticResource Icons}" FontSize="28" Glyph="&#xE72E;" Style="{StaticResource IconSecondary}" />
-            <TextBlock x:Name="MaskedText" HorizontalAlignment="Center" FontSize="14" FontWeight="SemiBold" />
+            <TextBlock x:Name="MaskedText" HorizontalAlignment="Center" FontSize="14" c:Emphasis.IsStrong="True" />
             <Button x:Name="ShowButton" HorizontalAlignment="Center" Click="Show_Click" Content="{m:Str Key=Show}" />
         </StackPanel>
 

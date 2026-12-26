@@ -24,6 +24,8 @@ public abstract partial class HistoryWindow
     {
         _search.ApplyTemplate();
         if (_typing is not null || Tree.In(_search).OfType<TextBox>().FirstOrDefault() is not { } box) return;
+        // What people look for is mostly in no dictionary.
+        box.IsSpellCheckEnabled = false;
         // It tells of every letter at once, and also of a syllable that is still being put together.
         box.TextChanged += (_, _) => Find(box.Text);
         var typing = _typing = new Composition(box);
@@ -49,7 +51,7 @@ public abstract partial class HistoryWindow
     {
         if (query == _query) return;
         _query = query;
-        Refresh(startOver: true);
+        StartOver();
     }
 
     // ------------------------------------------------------------------ the kinds
@@ -63,12 +65,15 @@ public abstract partial class HistoryWindow
         set
         {
             _filter = value;
-            Refresh(startOver: true);
+            StartOver();
         }
     }
 
-    /// <summary>As if the user had chosen all kinds.</summary>
-    private protected abstract void ShowAllKinds();
+    /// <summary>As if the user had chosen this filter, or a folder of pinned items.</summary>
+    private protected abstract void ShowKind(HistoryFilter filter, string? folder);
+
+    /// <summary>The folder that shows, where one can show in place of a filter.</summary>
+    private protected virtual string? ChosenFolder => null;
 
     /// <summary>To the next filter, or to the one before.</summary>
     /// <returns>Its name.</returns>
@@ -77,7 +82,7 @@ public abstract partial class HistoryWindow
     /// <summary>The pinned items offer "New snippet" (DESIGN.md §7.1).</summary>
     private protected virtual bool OffersSnippet => Filter == HistoryFilter.Pinned;
 
-    // ------------------------------------------------------------------ devices and dates (DESIGN.md §9.4)
+    // ------------------------------------------------------------------ kinds, devices and dates (DESIGN.md §9.4, §11.5)
 
     private protected HistoryScope _scope = HistoryScope.All;
 
@@ -86,13 +91,13 @@ public abstract partial class HistoryWindow
         if (scope == _scope) return;
         _scope = scope;
         _chips.Children.Clear();
-        if (scope.Device is { } id)
-            _chips.Children.Add(Chip(Model.HistoryDevices.Find(d => d.Id == id).Name ?? Model.DeviceNameOf(id), () => SetScope(_scope with { Device = null })));
+        if (scope.Kind is { } kind) _chips.Children.Add(Chip(KindWords.Name(kind), () => SetScope(_scope with { Kind = null })));
+        if (scope.Device is { } device) _chips.Children.Add(Chip(device.Name, () => SetScope(_scope with { Device = null })));
         if (scope.Days != HistoryDays.Any)
             _chips.Children.Add(Chip(scope.Days == HistoryDays.Day ? Format.Date(scope.Day) : DaysText(scope.Days), () => SetScope(_scope with { Days = HistoryDays.Any })));
         _chips.Visibility = _chips.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _filterButton.Style = (Style)Application.Current.Resources[_chips.Children.Count > 0 ? "AccentButtonStyle" : "SubtleIconButton"];
-        Refresh(startOver: true);
+        StartOver();
     }
 
     static string DaysText(HistoryDays days) => Loc.S(days switch
@@ -121,19 +126,23 @@ public abstract partial class HistoryWindow
         return chip;
     }
 
-    /// <summary>The menu with the devices and the dates.</summary>
-    void ShowFilters()
+    /// <summary>The menu with the kinds, the devices and the dates.</summary>
+    async void ShowFilters()
     {
+        var devices = await Model.HistoryDevicesAsync();
+        if (!IsOpen) return;
+        var kind = new MenuFlyoutSubItem { Text = Loc.S("FilterKind"), Icon = new FontIcon { Glyph = "\uE8A9" } };
+        kind.Items.Add(Choice("kind", Loc.S("FilterAnyKind"), _scope.Kind is null, () => SetScope(_scope with { Kind = null })));
+        foreach (var one in KindWords.Special) kind.Items.Add(Choice("kind", KindWords.Name(one), _scope.Kind == one, () => SetScope(_scope with { Kind = one })));
         var device = new MenuFlyoutSubItem { Text = Loc.S("FilterDevice"), Icon = new FontIcon { Glyph = "\uE772" } };
         device.Items.Add(Choice("device", Loc.S("FilterAllDevices"), _scope.Device is null, () => SetScope(_scope with { Device = null })));
-        foreach (var (id, name) in Model.HistoryDevices)
-            device.Items.Add(Choice("device", name, _scope.Device == id, () => SetScope(_scope with { Device = id })));
+        foreach (var one in devices) device.Items.Add(Choice("device", one.Name, _scope.Device?.Id == one.Id, () => SetScope(_scope with { Device = one })));
         var date = new MenuFlyoutSubItem { Text = Loc.S("FilterDate"), Icon = new FontIcon { Glyph = "\uE787" } };
         foreach (var days in Enum.GetValues<HistoryDays>())
             date.Items.Add(Choice("date", DaysText(days), _scope.Days == days, days == HistoryDays.Day
                 ? () => DispatcherQueue.TryEnqueue(ChooseDay) // once this menu is closed
                 : () => SetScope(_scope with { Days = days })));
-        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight, Items = { device, date } };
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight, Items = { kind, device, date } };
         // After a choice the keys are for the list again.
         var before = _scope;
         menu.Closed += (_, _) => { if (_scope != before) _search.Focus(FocusState.Programmatic); };
@@ -148,16 +157,18 @@ public abstract partial class HistoryWindow
     }
 
     /// <summary>A calendar in which only the days of the history can be chosen.</summary>
-    void ChooseDay()
+    async void ChooseDay()
     {
-        var days = Model.HistoryDates;
-        if (days.Count == 0) return;
+        var days = await Model.HistoryDatesAsync();
+        if (days.Count == 0 || !IsOpen) return;
         static DateTimeOffset At(DateOnly day) => new(day.ToDateTime(new TimeOnly(12, 0)));
         static DateOnly DayOf(DateTimeOffset at) => DateOnly.FromDateTime(at.LocalDateTime);
         // Whole months, because a calendar leaves out the days beyond its range.
         var (first, last) = (days.Min(), days.Max());
         var calendar = new CalendarView
         {
+            // Months and days have their names before it belongs to the window.
+            Language = Loc.Language,
             MinDate = At(new DateOnly(first.Year, first.Month, 1)), MaxDate = At(new DateOnly(last.Year, last.Month, 1).AddMonths(1).AddDays(-1)),
             SelectionMode = CalendarViewSelectionMode.Single, Style = Themed.Style("CalendarOfSomeDays"),
         };
@@ -183,7 +194,7 @@ public abstract partial class HistoryWindow
     internal void ClearFilters()
     {
         SetScope(HistoryScope.All);
-        ShowAllKinds();
+        ShowKind(HistoryFilter.All, null);
         _search.Focus(FocusState.Programmatic);
     }
 }

@@ -37,6 +37,11 @@ public abstract partial class HistoryWindow
 
     void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Escape && (_draggingOut || _escIsSpent))
+        {
+            _escIsSpent = e.Handled = true;
+            return;
+        }
         var focused = FocusManager.GetFocusedElement(Content.XamlRoot);
         // An open menu or the calendar has keys of its own, which come by here first.
         if (focused is MenuFlyoutItemBase or MenuFlyoutPresenter || (focused is DependencyObject && !Tree.IsWithin(focused, _root))) return;
@@ -72,6 +77,11 @@ public abstract partial class HistoryWindow
     /// <summary>An editor that stands in the window itself has the keys.</summary>
     private protected virtual bool EditorTakes(KeyRoutedEventArgs e) => false;
 
+    void Root_PreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape) _escIsSpent = false;
+    }
+
     /// <summary>False: the key has no meaning here.</summary>
     bool Do(KeyPress press)
     {
@@ -93,6 +103,9 @@ public abstract partial class HistoryWindow
         {
             case VirtualKey.Escape when Picking:
                 StopPicking();
+                break;
+            case VirtualKey.Escape when IsAround:
+                EndAround();
                 break;
             case VirtualKey.Escape:
                 Hide();
@@ -178,9 +191,10 @@ public abstract partial class HistoryWindow
     {
         if (_list.SelectedItem is not { } row) return;
         var at = _rows.IndexOf(row);
+        // Before the row is gone, as a search only hears of that a moment later.
+        if (_rows.Count > 1) SelectRow(_rows[at + 1 < _rows.Count ? at + 1 : at - 1]);
         if (row is ClipItem item) Model.Delete(item);
         else if (row is FolderRow folder) Model.RemoveFolder(folder.Name);
-        if (_rows.Count > 0) SelectRow(_rows[Math.Clamp(at, 0, _rows.Count - 1)]);
     }
 
     void ChooseIndex(int i, bool other)

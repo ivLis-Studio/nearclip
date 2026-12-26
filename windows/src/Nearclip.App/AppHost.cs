@@ -105,6 +105,7 @@ internal sealed class AppHost
         _clipboard.Changed += Model.ClipboardChanged;
         Model.WriteClipboard = (clip, blob, always) => _clipboard.WriteAsync(clip, blob, always);
         Model.ReplacedKnownContent = () => _clipboard.ReplacedKnownContent;
+        Model.ClearClipboard = _clipboard.Clear;
         Model.WriteFiles = (batch, paths) => _clipboard.WriteFiles(batch, paths);
         Model.OnReceive = ShowToast;
         Model.OnShownTransfer = t =>
@@ -133,8 +134,11 @@ internal sealed class AppHost
         _hotkey.Pressed += OnHotKey;
         Shortcuts = new ItemShortcuts(settings, _hotkey);
         _messages.SettingsChanged += () => { if (Settings.Theme == "system") ApplyTheme(); };
+        // From another PC the windows have a solid color (DESIGN.md §11.13).
+        _messages.SessionMoved += ApplyTheme;
         _messages.PowerChanged += UpdatePower;
         _messages.Woke += OnMinute;
+        _messages.Woke += Model.RestartNearby;
         _messages.SessionEnds += Quit;
         _minute = dispatcher.CreateTimer();
         _minute.Interval = TimeSpan.FromMinutes(1);
@@ -173,11 +177,12 @@ internal sealed class AppHost
         if (Model.IsLocked) CoverHistory();
     }
 
-    /// <summary>The history is locked now: the large view closes, and the card for pasting in order hides its texts.</summary>
+    /// <summary>The history is locked now: the large view closes, the card for pasting in order hides its texts, and the settings hide the rules for folders.</summary>
     void CoverHistory()
     {
         _viewer?.Dismiss();
         _queue?.Refresh();
+        _settingsWindow?.Cover();
     }
 
     void UpdatePower()
@@ -314,7 +319,7 @@ internal sealed class AppHost
         var parts = what.Split(':', 2);
         switch (parts[0])
         {
-            case "flyout": if (History is { IsOpen: false }) History.Toggle(_tray.Bounds()); break;
+            case "flyout": ShowHistory(); break;
             case "shortcut": History?.Toggle(); break;
             case "queue": InOrder.Toggle(); break;
             case "settings": ShowSettings(parts.Length > 1 ? parts[1] : "general"); break;
@@ -325,7 +330,7 @@ internal sealed class AppHost
                 break;
             case "onboarding": ShowOnboarding(parts.Length > 1 && int.TryParse(parts[1], out var s) ? s : 0); break;
             case "toast":
-                var sc = Model.History.FirstOrDefault(c => c.Clip.Src != Model.DeviceId) ?? Model.History.FirstOrDefault();
+                var sc = (Model.Items.FirstOrDefault(i => i.Clip.Clip.Src != Model.DeviceId) ?? Model.Items.FirstOrDefault())?.Clip;
                 if (sc is not null) ShowToast(sc, force: true);
                 break;
             case "prompt":
@@ -427,6 +432,14 @@ internal sealed class AppHost
         WindowHelper.BringToFront(_settingsWindow);
     }
 
+    /// <summary>The rule that fills a folder, or a new one for it (DESIGN.md §11.4). The settings open before the history closes, so that App lock does not ask again.</summary>
+    public void ShowRule(string folder)
+    {
+        ShowSettings("history");
+        History?.Hide();
+        _settingsWindow?.EditRule(folder);
+    }
+
     public void ShowTransfers()
     {
         if (_fileTransfers is null)
@@ -486,9 +499,11 @@ internal sealed class AppHost
         return _toast;
     }
 
-    public void ToastClicked()
+    /// <summary>The history above its icon. One that is there already gets the keys.</summary>
+    public void ShowHistory()
     {
-        if (History is { IsOpen: false }) History.Toggle(_tray.Bounds());
+        if (History is { IsOpen: true }) History.TakeKeys();
+        else History?.Toggle(_tray.Bounds());
     }
 
     /// <summary>The history opened or closed, in the corner where the toasts and the card for pasting in order are.</summary>
@@ -538,7 +553,7 @@ internal sealed class AppHost
 
     void ShowTrayMenu(int x, int y)
     {
-        History?.Hide();
+        if (History is { StaysOpen: false }) History.Hide();
         var paused = Settings.Paused;
         const uint pause = 10, list = 20;
         var choices = AppModel.PauseChoices;
@@ -568,7 +583,7 @@ internal sealed class AppHost
         ]);
         switch (choice)
         {
-            case 1: History?.Toggle(_tray.Bounds()); break;
+            case 1: ShowHistory(); break;
             case 2: ShowAddDevice(); break;
             case 3: Model.SetPaused(false); break;
             case 4: ShowSettings("general"); break;
@@ -658,9 +673,9 @@ internal sealed class AppHost
 
     /// <summary>Copies something that was chosen in the history, closes its window, and pastes it where the user was (DESIGN.md §10.5). That app gets the keys
     /// at once: what the user presses next is for it.</summary>
-    /// <param name="front">The window of that app.</param>
     /// <param name="say">Shows for a moment that it is copied, when it is not pasted.</param>
-    public async Task TakeAsync(Func<Task<bool>> copy, bool pastes, IntPtr front, Action say, Action close)
+    /// <param name="close">Leaves the window where it is when that stays open (§11.6).</param>
+    public async Task TakeAsync(Func<Task<bool>> copy, bool pastes, Action say, Action close)
     {
         // What is chosen for a list for pasting in order waits there for its turn (§9.1).
         var isListed = InOrder.IsCollecting;
@@ -670,7 +685,7 @@ internal sealed class AppHost
         var read = Task.Delay(isSaid ? 450 : 0);
         // Held down, the key that chose it would go on in that app.
         await AreUpAsync([Native.VK_RETURN, .. Enumerable.Range('1', 9), .. Enumerable.Range(Native.VK_NUMPAD1, 9)]);
-        if (Native.IsWindow(front)) Native.SetForegroundWindow(front);
+        Native.SetForegroundWindow(FrontApp.Window);
         if (Native.GetAsyncKeyState(Native.VK_MENU) < 0) KeepMenusClosed();
         await read;
         close();
@@ -694,18 +709,19 @@ internal sealed class AppHost
         return true;
     }
 
-    /// <summary>Presses Ctrl+V once the user has let go of the shortcut. False: that took too long, or Windows does not let Nearclip press
-    /// keys in that app. Then a toast says that the item is copied.</summary>
+    /// <summary>Presses Ctrl+V once the user has let go of the shortcut. False: that took too long, Windows does not let Nearclip press keys in that app, or the history, which
+    /// stays open, still has them. Then a toast says that the item is copied.</summary>
     async Task<bool> PasteInFrontAsync()
     {
-        var takes = !Native.HasMoreRights(Native.GetForegroundWindow()) &&
+        var front = Native.GetForegroundWindow();
+        var takes = !ShowsHistory(front) && !Native.HasMoreRights(front) &&
             await AreUpAsync([Native.VK_SHIFT, Native.VK_CONTROL, Native.VK_MENU, Native.VK_LWIN, Native.VK_RWIN]);
         if (takes) PressPaste();
         else SayCopied();
         return takes;
     }
 
-    void SayCopied() => Toast(force: true)?.ShowCopied(Loc.F("ShortcutCopied", "Ctrl+V"));
+    void SayCopied() => Toast(force: true)?.ShowDone(Loc.F("ShortcutCopied", "Ctrl+V"));
 
     /// <summary>Starts a fresh copy (after a language change) and quits this one.</summary>
     public void Restart(string args)
@@ -734,6 +750,32 @@ internal sealed class AppHost
 
     static void PressPaste() => Press(Native.VK_CONTROL, 'V');
 
+    /// <summary>"Enter in Microsoft Edge", for the app in front (DESIGN.md §11.9). Null: it is Nearclip itself, the desktop or the taskbar, or Windows does not let Nearclip press
+    /// keys there.</summary>
+    public static string? EnterText()
+    {
+        var front = Native.GetForegroundWindow();
+        var process = Native.ProcessOf(front);
+        if (process == 0 || process == Environment.ProcessId || Native.ClassOf(front) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
+            Native.HasMoreRights(front)) return null;
+        return SourceApp.Name(Native.ProcessPath(process)) is { } name ? Loc.F("CodeEnter", name) : Loc.S("CodeEnterHere");
+    }
+
+    /// <summary>Types the digits of a code into the app in front, with the number pad, which is the same on every keyboard. One after another, as many pages have a field for each.
+    /// False: the user holds a key down for long, or has gone on to another window.</summary>
+    public static async Task<bool> EnterAsync(string digits)
+    {
+        var front = Native.GetForegroundWindow();
+        if (!await AreUpAsync([Native.VK_SHIFT, Native.VK_CONTROL, Native.VK_MENU, Native.VK_LWIN, Native.VK_RWIN])) return false;
+        foreach (var digit in digits)
+        {
+            if (Native.GetForegroundWindow() != front) return false;
+            Press(Native.VK_NUMPAD0 + digit - '0');
+            await Task.Delay(20);
+        }
+        return true;
+    }
+
     /// <summary>Presses keys together, and lets go of them the other way round.</summary>
     static void Press(params int[] keys)
     {
@@ -758,6 +800,7 @@ internal sealed class AppHost
             InOrder.End();
             _hotkey.Dispose();
             _tray.Dispose();
+            Model.EndNearby();
             Node.Dispose();
             Discovery.Dispose(); // withdraws the DNS-SD advertisement and waits for Windows to confirm
             _messages.Dispose();

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Xaml.Controls;
 using Nearclip.App.Model;
 using Nearclip.Core;
@@ -28,7 +29,14 @@ internal static class ClipMenu
     {
         var delete = Entry(Loc.S("FolderDelete"), "\uE74D", () => Model.RemoveFolder(folder.Name), withKeys ? "Delete" : "");
         ToolTipService.SetToolTip(delete, Loc.S("FolderDeleteInfo"));
-        return new MenuFlyout { Items = { Entry(Loc.S("FolderRename"), "\uE8AC", () => Host.History?.RenameFolder(folder.Name), withKeys ? "F2" : ""), delete } };
+        return new MenuFlyout
+        {
+            Items =
+            {
+                Entry(Loc.S("SortingFill"), "\uE945", () => Host.ShowRule(folder.Name)),
+                Entry(Loc.S("FolderRename"), "\uE8AC", () => Host.History?.RenameFolder(folder.Name), withKeys ? "F2" : ""), delete,
+            },
+        };
     }
 
     /// <summary>Where these items can go: out of their folder, into another one or into a new one.</summary>
@@ -69,7 +77,7 @@ internal static class ClipMenu
         foreach (var pastes in new[] { rule, !rule })
             yield return Entry(Loc.S(pastes ? "ChoosePaste" : "Copy"), pastes ? "\uE77F" : "\uE8C8", () => Host.History?.Take(item, pastes), pastes == rule ? "Enter" : "Alt+Enter");
         yield return Entry(Loc.S("ViewLarge"), "\uE740", () => Host.History?.ViewLarge(item), "Space");
-        if (clip.HasFormats)
+        if (item.Clip.HasFormats)
             yield return Entry(Loc.S("CopyPlain"), "\uE8D2", () => Host.History?.Choose(item, plain: true), "Shift+Enter");
         if (item.Link is not null && TextTools.CleanLink(item.Text) is { } clean)
             yield return Entry(Loc.S("CopyClean"), "\uE71B", () => Host.History?.Take(item, rule, () => Model.CopyValueAsync(item, clean)));
@@ -126,8 +134,14 @@ internal static class ClipMenu
         }
         if (Model.CanSelect(item))
             yield return Entry(Loc.S("Select"), "\uE762", () => Host.History?.Pick(item));
+        if (Model.Pieces(item) is { Count: > 1 } pieces)
+            yield return Entry(Loc.F("SplitQueue", pieces.Count.ToString("N0", CultureInfo.CurrentUICulture)), "\uE8FD", () => Host.History?.Split(item));
+        if (Host.History is { OffersAround: true })
+            yield return Entry(Loc.S("ShowAround"), "\uE81C", () => Host.History?.ShowAround(item));
         yield return new MenuFlyoutSeparator();
         yield return Entry(Loc.S("DeleteEverywhere"), "\uE74D", () => Model.Delete(item), "Delete");
+        if (Model.RecentCopies(item).Count > 0)
+            yield return Entry(Loc.S("TakeBack"), "\uE7A7", () => Model.TakeBack(item));
     }
 
     /// <summary>What can be done with the links, addresses, phone numbers and dates in a text (PROTOCOL.md §13.7). Only phones can

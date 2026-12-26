@@ -1,5 +1,4 @@
 using System.Globalization;
-using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -67,7 +66,7 @@ internal sealed class ShareWindow : Window
 
         var page = new StackPanel { Spacing = 12 };
         page.Children.Add(Preview());
-        page.Children.Add(new TextBlock { Text = Loc.S("ShareTo"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) });
+        page.Children.Add(new TextBlock { Text = Loc.S("ShareTo"), FontWeight = Loc.Strong, Margin = new Thickness(0, 4, 0, 0) });
         page.Children.Add(_devices);
         page.Children.Add(_notice);
         _buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -302,7 +301,7 @@ internal sealed class ShareWindow : Window
         {
             Glyph = "\uEC61", FontSize = 44, FontFamily = (FontFamily)Application.Current.Resources["Icons"], Style = Themed.Style("IconOnline"),
         });
-        sent.Children.Add(new TextBlock { Text = Loc.S("ShareSent"), FontSize = 16, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center });
+        sent.Children.Add(new TextBlock { Text = Loc.S("ShareSent"), FontSize = 16, FontWeight = Loc.Strong, TextAlignment = TextAlignment.Center });
         ((Grid)Content).Children.Clear();
         Grid.SetRowSpan(sent, 2);
         ((Grid)Content).Children.Add(sent);

@@ -34,6 +34,8 @@ internal sealed class AppSettings
     public string Language { get; set; } = "";
     /// <summary>Remote connection through the embedded Tailscale node (DESIGN.md §4.7).</summary>
     public bool RemoteEnabled { get; set; }
+    /// <summary>Devices without a shared network find each other over Bluetooth (DESIGN.md §11.12).</summary>
+    public bool Nearby { get; set; }
     /// <summary>Card numbers, keys and tokens copied here are marked sensitive (DESIGN.md §7.3, PROTOCOL.md §12.6).</summary>
     public bool DetectSensitive { get; set; } = true;
     /// <summary>Ask for Windows Hello before showing history (DESIGN.md §7.3).</summary>
@@ -66,6 +68,8 @@ internal sealed class AppSettings
     public bool LinkTitles { get; set; }
     /// <summary>Folders of pinned items that are closed in the history of this PC (DESIGN.md §9.5).</summary>
     public List<string> ClosedFolders { get; set; } = [];
+    /// <summary>The history does not offer to get the earlier one any more (DESIGN.md §11.3).</summary>
+    public bool HistoryOfferClosed { get; set; }
     /// <summary>How the history opens (DESIGN.md §10.4): popup | bar, which is the row of cards along the bottom of the screen.</summary>
     public string Look { get; set; } = "popup";
     /// <summary>The height of that row, for text of the usual size.</summary>

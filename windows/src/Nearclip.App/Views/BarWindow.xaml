@@ -39,8 +39,9 @@
                     <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE71C;" />
                 </Button>
             </StackPanel>
-            <!--  The filters by device and date that are on (DESIGN.md §9.4)  -->
+            <!--  The filters by kind, device and date that are on (DESIGN.md §9.4, §11.5), or the way back to them (§11.7)  -->
             <StackPanel x:Name="Chips" Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" />
+            <Button x:Name="AroundBackButton" Grid.Column="1" VerticalAlignment="Center" Visibility="Collapsed" />
             <c:UpperLinePanel x:Name="Middle" Grid.Column="2">
                 <!--  They can be more than there is room for  -->
                 <ScrollViewer x:Name="KindsScroll"
@@ -91,6 +92,7 @@
                         <TextBlock x:Name="PausedText" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
                         <Button x:Name="ResumeButton" Padding="11,3,11,4" Click="Resume_Click" Content="{m:Str Key=Resume}" />
                     </StackPanel>
+                    <v:EarlierNote x:Name="Earlier" VerticalAlignment="Center" />
                     <StackPanel x:Name="StatusBar" VerticalAlignment="Center" Orientation="Horizontal" Spacing="7">
                         <Ellipse x:Name="StatusDot" Width="7" Height="7" />
                         <TextBlock x:Name="StatusText" VerticalAlignment="Center" FontSize="12" Style="{StaticResource TextSecondary}" TextTrimming="CharacterEllipsis" />
@@ -102,6 +104,9 @@
                 <Button x:Name="CardSizeButton" Click="CardSize_Click" Style="{StaticResource SubtleIconButton}">
                     <FontIcon x:Name="CardSizeGlyph" FontFamily="{StaticResource Icons}" FontSize="14" />
                 </Button>
+                <ToggleButton x:Name="KeepOpenButton" Style="{StaticResource SubtleToggleButton}">
+                    <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE718;" />
+                </ToggleButton>
                 <Button x:Name="SettingsButton" Style="{StaticResource SubtleIconButton}">
                     <FontIcon FontFamily="{StaticResource Icons}" FontSize="14" Glyph="&#xE713;" />
                 </Button>

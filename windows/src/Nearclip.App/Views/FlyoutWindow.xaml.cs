@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -5,6 +6,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Nearclip.App.Controls;
@@ -15,7 +17,7 @@ using Windows.Graphics;
 
 namespace Nearclip.App.Views;
 
-/// <summary>The history as a popup in the style of Win+V (DESIGN.md §5 Windows): 360 × 520, Mica, above the icon in the notification area, or in the middle of the
+/// <summary>The history as a popup in the style of Win+V (DESIGN.md §5 Windows): 360 × 520, see-through (§11.13), above the icon in the notification area, or in the middle of the
 /// screen. Its rows stand below each other, by day. Pinned items can be in folders, whose rows open and close them (§9.5).</summary>
 public sealed partial class FlyoutWindow : HistoryWindow
 {
@@ -27,14 +29,22 @@ public sealed partial class FlyoutWindow : HistoryWindow
     public FlyoutWindow() : base(hasFrame: true)
     {
         InitializeComponent();
+        WindowHelper.SeeThrough(this);
         Name(FooterAdd, Loc.S("AddDevice"));
         ToolTipService.SetToolTip(FooterAdd, Loc.S("AddDevice_Ellipsis"));
         ResumeButton.SetWrappingText(Loc.S("Resume"));
+        // Once it is laid out, as the bar gives its title a weight of its own.
+        PausedBar.SizeChanged += (_, _) =>
+        {
+            foreach (var title in Tree.In(PausedBar).OfType<TextBlock>().Where(text => text.Name == "Title")) title.FontWeight = Loc.Strong;
+        };
         NameUndo(UndoButton);
         NameUndo(TakeBackButton);
         foreach (var choice in PauseChoices()) _pauseMenu.Items.Add(choice);
         KeepFocusIn(DialogLayer);
-        Use(Root, Search, FilterButton, Chips, List, Empty, Locked, Picks, DropArea, SettingsButton, MoreButton);
+        new PointerDrag(this).Attach(Header, TakeWindow, (right, down) => AppWindow.Move(new PointInt32(_grab.X + right, _grab.Y + down)), DropWindow);
+        Earlier.Used += () => Search.Focus(FocusState.Programmatic);
+        Use(Root, Search, FilterButton, Chips, List, Empty, Locked, Picks, DropArea, KeepOpenButton, SettingsButton, MoreButton, AroundBackButton);
     }
 
     // ------------------------------------------------------------------ opening and closing
@@ -47,11 +57,7 @@ public sealed partial class FlyoutWindow : HistoryWindow
         else Native.GetCursorPos(out anchor);
         var area = Native.MonitorInfoFor(anchor).rcWork;
         WindowHelper.MoveToScreen(this, area);
-        var scale = WindowHelper.Scale(this);
-        var growth = WindowHelper.Growth;
-        int w = (int)(LogicalWidth * growth * scale), h = (int)(LogicalHeight * growth * scale), gap = (int)(12 * scale);
-        w = Math.Min(w, area.Width - 2 * gap);
-        h = Math.Min(h, area.Height - 2 * gap);
+        var (w, h, gap) = SizeOn(area);
         var abd = new Native.APPBARDATA { cbSize = Marshal.SizeOf<Native.APPBARDATA>() };
         Native.SHAppBarMessage(Native.ABM_GETTASKBARPOS, ref abd);
         int x, y;
@@ -82,11 +88,16 @@ public sealed partial class FlyoutWindow : HistoryWindow
     {
         var area = WindowHelper.WorkAreaAtCursor();
         WindowHelper.MoveToScreen(this, area);
-        var scale = WindowHelper.Scale(this);
-        var growth = WindowHelper.Growth;
-        var gap = (int)(24 * scale);
-        int w = Math.Min((int)(LogicalWidth * growth * scale), area.Width - gap), h = Math.Min((int)(LogicalHeight * growth * scale), area.Height - gap);
+        var (w, h, _) = SizeOn(area);
         Present(new RectInt32(area.Left + (area.Width - w) / 2, area.Top + (area.Height - h) / 2, w, h), fromBelow: false);
+    }
+
+    /// <summary>How large it is on this screen, which can be too small for all of it, and how far it stays away from the edges.</summary>
+    (int Width, int Height, int Gap) SizeOn(Native.RECT area)
+    {
+        var (scale, growth) = (WindowHelper.Scale(this), WindowHelper.Growth);
+        var gap = (int)(12 * scale);
+        return (Math.Min((int)(LogicalWidth * growth * scale), area.Width - 2 * gap), Math.Min((int)(LogicalHeight * growth * scale), area.Height - 2 * gap), gap);
     }
 
     void Present(RectInt32 rect, bool fromBelow)
@@ -110,43 +121,44 @@ public sealed partial class FlyoutWindow : HistoryWindow
             part.Visibility = shows ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    // ------------------------------------------------------------------ moving it while it stays open (DESIGN.md §11.6)
+
+    /// <summary>Where it was when the user took it by its upper edge.</summary>
+    PointInt32 _grab;
+
+    bool TakeWindow(PointerRoutedEventArgs e)
+    {
+        if (e.Handled || !StaysOpen) return false; // by a button in the header
+        _grab = AppWindow.Position;
+        return true;
+    }
+
+    /// <summary>All of it is on the screen where it was let go of, in the size that belongs there.</summary>
+    void DropWindow(bool letGo)
+    {
+        var at = AppWindow.Position;
+        if (at.X == _grab.X && at.Y == _grab.Y) return;
+        var area = WindowHelper.WorkAreaFor(this);
+        var (w, h, _) = SizeOn(area);
+        AppWindow.MoveAndResize(new RectInt32(Math.Clamp(at.X, area.Left, area.Right - w), Math.Clamp(at.Y, area.Top, area.Bottom - h), w, h));
+        Host.HistoryMoved();
+    }
+
     // ------------------------------------------------------------------ the rows
 
-    private protected override List<object> Fill(List<ClipItem> items)
+    /// <summary>Of a search the best ones first, whatever day they are from.</summary>
+    private protected override HistoryList Arrange(IHistoryItems items, int room) =>
+        Searching ? HistoryList.Plain(items.All, room) : IsAround ? HistoryList.ByDay(items, room) : HistoryList.ByFolder(items, Model.IsFolderOpen, Filter == HistoryFilter.Pinned, room);
+
+    private protected override void ShowRows(ObservableCollection<ClipGroup> groups)
     {
         if (Searching)
         {
-            // The best ones first, whatever day they are from.
-            List<object> found = [.. items];
-            List.ItemsSource = found;
-            return found;
+            base.ShowRows(groups);
+            return;
         }
-        var groups = Grouped(items).ToList();
         _cvs.Source = groups;
         List.ItemsSource = _cvs.View;
-        return groups.SelectMany(g => g).ToList();
-    }
-
-    /// <summary>The pinned items, and then those of every day.</summary>
-    static IEnumerable<ClipGroup> Grouped(List<ClipItem> items)
-    {
-        var pinned = items.Where(i => i.Pinned).ToList();
-        if (pinned.Count > 0) yield return new ClipGroup(Loc.S("Section_Pinned"), WithFolders(pinned), pinned: true);
-        foreach (var day in items.Where(i => !i.Pinned).GroupBy(i => Format.DaySection(i.Clip.OrderingTs))) yield return new ClipGroup(day.Key, day);
-    }
-
-    /// <summary>What is in no folder first, then the folders by name.</summary>
-    static IEnumerable<object> WithFolders(List<ClipItem> pinned)
-    {
-        foreach (var item in pinned.Where(i => i.Folder.Length == 0)) yield return item;
-        foreach (var name in Model.Folders)
-        {
-            var inside = pinned.Where(i => i.Folder == name).ToList();
-            if (inside.Count == 0) continue;
-            var open = Model.IsFolderOpen(name);
-            yield return new FolderRow(name, inside.Count, open);
-            foreach (var item in open ? inside : []) yield return item;
-        }
     }
 
     void NewSnippet_Click(object sender, RoutedEventArgs e) => NewSnippet();
@@ -171,7 +183,14 @@ public sealed partial class FlyoutWindow : HistoryWindow
         if (filter != Filter) Filter = filter;
     }
 
-    private protected override void ShowAllKinds() => Filters.SelectedItem = FilterAll;
+    private protected override void ShowKind(HistoryFilter filter, string? folder) => Filters.SelectedItem = filter switch
+    {
+        HistoryFilter.Text => FilterText,
+        HistoryFilter.Links => FilterLinks,
+        HistoryFilter.Images => FilterImages,
+        HistoryFilter.Pinned => FilterPinned,
+        _ => FilterAll,
+    };
 
     private protected override string ChangeFilter(int step) =>
         (Filters.SelectedItem = Filters.Items[Math.Clamp(Filters.Items.IndexOf(Filters.SelectedItem) + step, 0, Filters.Items.Count - 1)]).Text;
@@ -192,6 +211,7 @@ public sealed partial class FlyoutWindow : HistoryWindow
         Show(PausedBar, paused);
         if (Model.Replaced is { } replaced) ReplacedText.Text = Loc.F("ClipboardReplaced", replaced.Device);
         Show(ReplacedBar, Model.Replaced is not null);
+        Earlier.Refresh();
         if (Model.Notice is { } n)
         {
             NoticeBar.Message = n.Text;

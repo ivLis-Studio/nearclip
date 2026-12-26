@@ -298,7 +298,6 @@ Dort einfügen.</value></data>
   <data name="Files_PeerPause" xml:space="preserve"><value>Auf dem anderen Gerät pausiert</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>Verbindung wird geprüft…</value></data>
   <data name="Pair_ImportHistory" xml:space="preserve"><value>Den ganzen Verlauf mitnehmen</value></data>
-  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>Aus: Nur Einträge synchronisieren, die nach dem Koppeln kopiert wurden.</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>Von {0} empfangen</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>Wartet auf {0}</value></data>
   <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>Zustellstatus für {0} nicht verfügbar</value></data>

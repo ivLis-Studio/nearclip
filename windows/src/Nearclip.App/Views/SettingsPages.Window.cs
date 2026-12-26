@@ -1,4 +1,3 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -94,7 +93,7 @@ internal sealed partial class SettingsPages
         {
             var (id, title, info, picture) = choices[i];
             var label = new StackPanel { Spacing = 1 };
-            label.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            label.Children.Add(new TextBlock { Text = title, FontWeight = Loc.Strong, TextWrapping = TextWrapping.Wrap });
             label.Children.Add(new TextBlock { Text = info, FontSize = 12, Style = St("TextSecondary"), TextWrapping = TextWrapping.Wrap });
             var button = new RadioButton { Content = label, GroupName = group, IsChecked = i == current, Margin = new Thickness(14, 6, 14, 12) };
             AutomationProperties.SetAutomationId(button, id);

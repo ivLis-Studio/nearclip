@@ -45,6 +45,7 @@ public sealed partial class ViewerWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
         WindowHelper.SetIcon(this);
+        WindowHelper.SeeThrough(this);
         AutomationProperties.SetName(Bar, Loc.Raw("ViewLarge"));
         QrCopyButton.SetWrappingText(Loc.S("QrCopy"));
         ImagePane.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(ImagePane_PointerPressed), handledEventsToo: true);
@@ -135,7 +136,7 @@ public sealed partial class ViewerWindow : Window
         if (change.HasFlag(ModelChange.History))
         {
             // It may be gone, or have a title now.
-            if (Model.Items.Find(i => i.Ids.Contains(_item.Id)) is { } item) Show(item);
+            if (Model.History.ItemOf(_item.Id) is { } item) Show(item);
             else if (!Go(1) && !Go(-1)) Dismiss();
         }
         else if (change.HasFlag(ModelChange.ImageText)) ShowActions();
@@ -145,7 +146,7 @@ public sealed partial class ViewerWindow : Window
     bool Go(int step)
     {
         for (var i = _ids.ToList().FindIndex(_item!.Ids.Contains) + step; i >= 0 && i < _ids.Count; i += step)
-            if (Model.Items.Find(item => item.Ids.Contains(_ids[i])) is { } next)
+            if (Model.History.ItemOf(_ids[i]) is { } next)
             {
                 Show(next);
                 Host.History?.ViewedItem(next.Id, closed: false);
@@ -405,7 +406,7 @@ public sealed partial class ViewerWindow : Window
         }
         else
         {
-            await Host.TakeAsync(() => Model.CopyAsync(item), pastes, FrontApp.Window, () =>
+            await Host.TakeAsync(() => Model.CopyAsync(item), pastes, () =>
             {
                 CopyButton.Label = Loc.S("Copied");
                 Narration.Say(CopyButton, Loc.S("Copied"));

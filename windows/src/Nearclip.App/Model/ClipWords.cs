@@ -25,7 +25,7 @@ internal static class ClipWords
         item.Receipts.Select(r => (Model.ReceiptStatus(r.Value, r.Key), r.Value.Refused is not null && r.Value.Delivered != true)).ToList();
 
     /// <summary>The keys that choose it: its own (DESIGN.md §9.2), which work everywhere, or its number. Empty: there are none.</summary>
-    public static string Keys(ClipItem item) => AppHost.Current.Shortcuts.For(item)?.Short ?? (item.Index is >= 0 and < 9 ? "Ctrl+" + (item.Index + 1) : "");
+    public static string Keys(ClipItem item) => AppHost.Current.Shortcuts.For(item)?.Short ?? (AppHost.Current.History?.NumberOf(item) is > 0 and var number ? "Ctrl+" + number : "");
 
     /// <summary>The text of a snippet, with its placeholders apart (DESIGN.md §8.5).</summary>
     public static IEnumerable<(string Text, bool IsPlaceholder)> Pieces(string text)

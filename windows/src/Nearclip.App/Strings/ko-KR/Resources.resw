@@ -298,7 +298,6 @@
   <data name="Files_PeerPause" xml:space="preserve"><value>상대 기기에서 일시정지됨</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>연결 확인 중…</value></data>
   <data name="Pair_ImportHistory" xml:space="preserve"><value>지금까지의 기록도 모두 가져오기</value></data>
-  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>끄면 연결 이후에 복사한 항목만 동기화합니다.</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>{0}에서 받음</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>{0} 수신 대기 중</value></data>
   <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>{0}에서 도착 확인을 지원하지 않음</value></data>

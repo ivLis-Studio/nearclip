@@ -1,4 +1,3 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -48,7 +47,7 @@ internal sealed class PairingDialogs
 
     static TextBlock Heading(string text) => new()
     {
-        Text = text, FontSize = 20, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center,
+        Text = text, FontSize = 20, FontWeight = Loc.Strong, TextAlignment = TextAlignment.Center,
         HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap,
     };
 
@@ -84,7 +83,7 @@ internal sealed class PairingDialogs
 
     ContentDialog NewDialog()
     {
-        var d = new ContentDialog { XamlRoot = _host.XamlRoot, RequestedTheme = _host.ActualTheme };
+        var d = new ContentDialog { XamlRoot = _host.XamlRoot, RequestedTheme = _host.ActualTheme, Language = Loc.FontLanguage };
         return d;
     }
 

@@ -48,21 +48,21 @@ internal sealed class ItemShortcuts(AppSettings settings, HotKeyService keys)
     }
 
     /// <summary>Follows the history: edits (PROTOCOL.md §14.1), items that are no longer pinned, and items that disappeared.</summary>
-    public void Follow(IReadOnlyCollection<StoredClip> history, long now)
+    public void Follow(HistoryItems history, long now)
     {
         if (All.Count == 0) return;
-        var clips = history.ToDictionary(c => c.Id);
         var changed = false;
-        foreach (var edited in history.Where(c => c.Clip.Replaces is not null))
-            if (All.TryGetValue(edited.Clip.Replaces!, out var shortcut))
+        foreach (var (id, shortcut) in All.ToList())
+            if (history.EditOf(id) is { } edited)
             {
-                Drop(edited.Clip.Replaces!);
+                Drop(id);
                 All.TryAdd(edited.Id, shortcut with { MissingSince = 0 });
                 changed = true;
             }
         foreach (var (id, shortcut) in All.ToList())
         {
-            var missing = clips.TryGetValue(id, out var clip) ? 0 : shortcut.MissingSince > 0 ? shortcut.MissingSince : now;
+            var clip = history.Find(id);
+            var missing = clip is not null ? 0 : shortcut.MissingSince > 0 ? shortcut.MissingSince : now;
             if (clip is { Pinned: false } || (missing > 0 && now - missing > KeepMs))
             {
                 Drop(id);

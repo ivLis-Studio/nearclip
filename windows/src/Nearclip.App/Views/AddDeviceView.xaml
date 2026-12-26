@@ -2,6 +2,7 @@
     x:Class="Nearclip.App.Views.AddDeviceView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Nearclip.App.Controls"
     xmlns:m="using:Nearclip.App.Model">
     <Grid x:Name="Root">
         <Grid.ColumnDefinitions>
@@ -12,8 +13,8 @@
 
         <!--  QR code for phones  -->
         <StackPanel Padding="18,14,18,12" HorizontalAlignment="Center" VerticalAlignment="Top" Spacing="10">
-            <TextBlock HorizontalAlignment="Center" FontSize="15" FontWeight="SemiBold" Text="{m:Str Key=Add_ScanTitle}" TextAlignment="Center" TextWrapping="WrapWholeWords" />
-            <Grid x:Name="QrHost" Width="210" Height="210" HorizontalAlignment="Center">
+            <TextBlock HorizontalAlignment="Center" FontSize="15" c:Emphasis.IsStrong="True" Text="{m:Str Key=Add_ScanTitle}" TextAlignment="Center" TextWrapping="WrapWholeWords" />
+            <Grid x:Name="QrHost" Width="244" Height="244" HorizontalAlignment="Center">
                 <Border Background="White" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="16" />
                 <Image x:Name="QrImage" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Fill" />
                 <Border x:Name="QrGlyph" Width="52" Height="52" HorizontalAlignment="Center" VerticalAlignment="Center" Background="White" CornerRadius="11" Visibility="Collapsed">
@@ -26,7 +27,7 @@
             <TextBlock x:Name="AddressLine" HorizontalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" IsTextSelectionEnabled="True" />
             <StackPanel x:Name="SuccessLine" MaxWidth="260" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
                 <FontIcon VerticalAlignment="Top" FontFamily="{StaticResource Icons}" FontSize="14" Foreground="{ThemeResource OnlineBrush}" Glyph="&#xEC61;" />
-                <TextBlock x:Name="SuccessText" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource OnlineBrush}" TextWrapping="WrapWholeWords" />
+                <TextBlock x:Name="SuccessText" FontSize="13" c:Emphasis.IsStrong="True" Foreground="{ThemeResource OnlineBrush}" TextWrapping="WrapWholeWords" />
             </StackPanel>
             <HyperlinkButton x:Name="FirewallLink" MaxWidth="250" Padding="8,4,8,4" HorizontalAlignment="Center" Click="FirewallLink_Click" Visibility="Collapsed">
                 <TextBlock x:Name="FirewallLinkText" FontSize="12" TextAlignment="Center" TextWrapping="WrapWholeWords" />
@@ -43,7 +44,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <StackPanel Spacing="3">
-                <TextBlock FontSize="15" FontWeight="SemiBold" Text="{m:Str Key=Nearby}" />
+                <TextBlock FontSize="15" c:Emphasis.IsStrong="True" Text="{m:Str Key=Nearby}" />
                 <TextBlock FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{m:Str Key=Add_NearbyBody}" TextWrapping="WrapWholeWords" />
             </StackPanel>
             <ScrollViewer x:Name="NearbyScroll" Grid.Row="1">
@@ -51,12 +52,12 @@
             </ScrollViewer>
             <StackPanel x:Name="NearbyEmpty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
                 <ProgressRing Width="20" Height="20" IsActive="True" />
-                <TextBlock HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Text="{m:Str Key=Add_Looking}" />
+                <TextBlock HorizontalAlignment="Center" FontSize="13" c:Emphasis.IsStrong="True" Text="{m:Str Key=Add_Looking}" />
                 <TextBlock MaxWidth="250" HorizontalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{m:Str Key=Add_LookingBody}" TextAlignment="Center" TextWrapping="WrapWholeWords" />
             </StackPanel>
             <StackPanel Grid.Row="2" Spacing="4">
                 <CheckBox x:Name="ImportHistory" Content="{m:Str Key=Pair_ImportHistory}" />
-                <TextBlock FontSize="12" Style="{StaticResource TextSecondary}" Text="{m:Str Key=Pair_ImportHistoryBody}" TextWrapping="WrapWholeWords" />
+                <TextBlock FontSize="12" Style="{StaticResource TextSecondary}" Text="{m:Str Key=PairImportInfo}" TextWrapping="WrapWholeWords" />
                 <Expander x:Name="AddressExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Header="{m:Str Key=Add_ConnectByAddress}">
                     <StackPanel Spacing="10">
                         <Grid ColumnSpacing="8">
@@ -65,8 +66,8 @@
                                 <ColumnDefinition Width="108" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="HostBox" KeyDown="Address_KeyDown" PlaceholderText="{m:Str Key=Add_IpAddress}" TextChanged="Address_TextChanged" />
-                            <TextBox x:Name="PortBox" Grid.Column="1" KeyDown="Address_KeyDown" PlaceholderText="{m:Str Key=Add_Port}" Text="45821" TextChanged="Address_TextChanged" />
+                            <TextBox x:Name="HostBox" IsSpellCheckEnabled="False" KeyDown="Address_KeyDown" PlaceholderText="{m:Str Key=Add_IpAddress}" TextChanged="Address_TextChanged" />
+                            <TextBox x:Name="PortBox" Grid.Column="1" IsSpellCheckEnabled="False" KeyDown="Address_KeyDown" PlaceholderText="{m:Str Key=Add_Port}" Text="45821" TextChanged="Address_TextChanged" />
                             <Button x:Name="PairAddressButton" Grid.Column="2" Click="PairAddress_Click" Content="{m:Str Key=Pair}" IsEnabled="False" />
                         </Grid>
                         <Grid ColumnSpacing="8">
@@ -74,7 +75,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="LinkBox" KeyDown="Link_KeyDown" PlaceholderText="{m:Str Key=Add_PasteLink}" TextChanged="Link_TextChanged" />
+                            <TextBox x:Name="LinkBox" IsSpellCheckEnabled="False" KeyDown="Link_KeyDown" PlaceholderText="{m:Str Key=Add_PasteLink}" TextChanged="Link_TextChanged" />
                             <Button x:Name="JoinButton" Grid.Column="1" Click="Join_Click" Content="{m:Str Key=Join}" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" />
                         </Grid>
                     </StackPanel>

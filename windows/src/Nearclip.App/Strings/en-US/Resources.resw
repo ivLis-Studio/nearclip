@@ -298,7 +298,6 @@ Paste there.</value></data>
   <data name="Files_PeerPause" xml:space="preserve"><value>Paused on the other device</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>Checking the connection…</value></data>
   <data name="Pair_ImportHistory" xml:space="preserve"><value>Bring the whole history along</value></data>
-  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>Off: only sync items copied after pairing.</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>Received by {0}</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>Waiting for {0}</value></data>
   <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>Delivery status unavailable for {0}</value></data>

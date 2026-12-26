@@ -24,7 +24,7 @@
   <Identity
     Name="ivLis-STUDIO.Nearclip"
     Publisher="CN=0C33D71C-3E83-4FF3-A9B9-CA2EA49A5C77"
-    Version="1.8.0.0" />
+    Version="1.9.0.0" />
 
   <Properties>
     <DisplayName>Nearclip</DisplayName>
@@ -109,6 +109,8 @@
     <Capability Name="internetClient" />
     <Capability Name="privateNetworkClientServer" />
     <rescap:Capability Name="runFullTrust" />
+    <!-- Devices without a shared network find each other over Bluetooth, when the user turns that on. -->
+    <DeviceCapability Name="bluetooth" />
   </Capabilities>
 </Package>
 

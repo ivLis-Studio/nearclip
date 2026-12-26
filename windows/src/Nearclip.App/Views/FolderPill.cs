@@ -19,29 +19,32 @@ internal sealed partial class FolderPill : Grid
     {
         RadiusX = 13, RadiusY = 13, StrokeThickness = 1.5, StrokeDashArray = [3, 2], IsHitTestVisible = false, Visibility = Visibility.Collapsed, Style = Themed.Style("DashedOutline"),
     };
-    bool _isWaiting;
 
     public RadioButton Button { get; }
+    public string Folder { get; }
+    /// <summary>A card that can be pinned is on its way.</summary>
+    public bool IsWaiting { get; private set; }
     /// <summary>A card was dropped on it.</summary>
     public event Action? Dropped;
 
     /// <param name="group">The choices it is one of.</param>
     public FolderPill(string name, int count, string group)
     {
+        Folder = name;
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
         content.Children.Add(new FontIcon { Glyph = "\uE8D5", FontSize = 12, FontFamily = (FontFamily)Application.Current.Resources["Icons"] });
         content.Children.Add(new TextBlock { Text = name, MaxWidth = 160 * WindowHelper.Growth, TextTrimming = TextTrimming.CharacterEllipsis });
-        content.Children.Add(new TextBlock { Text = count.ToString(), Opacity = 0.7 });
+        content.Children.Add(new TextBlock { Text = count.ToString(), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
         Button = new RadioButton { Content = content, GroupName = group, Style = Themed.Style("PillChoice") };
         AutomationProperties.SetName(Button, Loc.Plain(Loc.F("FolderA11y", name, count)));
         AutomationProperties.SetAutomationId(Button, "Folder");
-        Button.ContextFlyout = ClipMenu.For(new FolderRow(name, count, isOpen: true), withKeys: false);
+        Button.ContextFlyout = ClipMenu.For(new FolderRow(name, count, IsOpen: true), withKeys: false);
         Children.Add(Button);
         Children.Add(_outline);
         AllowDrop = true;
         DragOver += (_, e) =>
         {
-            if (!_isWaiting) return;
+            if (!IsWaiting) return;
             e.AcceptedOperation = DataPackageOperation.Copy;
             e.DragUIOverride.Caption = name;
             e.Handled = true;
@@ -50,17 +53,16 @@ internal sealed partial class FolderPill : Grid
         DragLeave += (_, _) => ShowTarget(false);
         Drop += (_, e) =>
         {
-            if (!_isWaiting) return;
+            if (!IsWaiting) return;
             e.Handled = true;
             ShowTarget(false);
             Dropped?.Invoke();
         };
     }
 
-    /// <summary>A card that can be pinned is on its way, or not any more.</summary>
     public void Wait(bool on)
     {
-        _isWaiting = on;
+        IsWaiting = on;
         _outline.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
     }
 

@@ -1,4 +1,3 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -32,11 +31,11 @@ public sealed partial class PairPromptWindow : Window
         presenter.IsAlwaysOnTop = true;
         AppWindow.SetPresenter(presenter);
         WindowHelper.SetIcon(this);
-        SystemBackdrop = new ActiveMicaBackdrop();
+        SystemBackdrop = new ActiveBackdrop(isSeeThrough: false);
         Body.Children.Add(PairingDialogs.DeviceBadge(prompt.Platform));
         Body.Children.Add(new TextBlock
         {
-            Text = PairingDialogs.PromptTitle(prompt.Name, prompt.Merge), FontSize = 20, FontWeight = FontWeights.SemiBold,
+            Text = PairingDialogs.PromptTitle(prompt.Name, prompt.Merge), FontSize = 20, FontWeight = Loc.Strong,
             HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
         });
         Body.Children.Add(new TextBlock
@@ -101,7 +100,7 @@ public sealed partial class PairPromptWindow : Window
         });
         Body.Children.Add(new TextBlock
         {
-            Text = Loc.F("Pair_Joined", name), FontSize = 16, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center,
+            Text = Loc.F("Pair_Joined", name), FontSize = 16, FontWeight = Loc.Strong, TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center,
         });
         Buttons.Visibility = Visibility.Collapsed;

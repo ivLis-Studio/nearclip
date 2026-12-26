@@ -1,4 +1,3 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -29,7 +28,8 @@ internal sealed class ConnectionCheckDialog
         {
             XamlRoot = root,
             RequestedTheme = theme,
-            Title = Loc.S("CheckTitle"),
+            Language = Loc.FontLanguage,
+            Title = Emphasis.Title(Loc.S("CheckTitle")),
             Content = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MinHeight = 120, Padding = new Thickness(0, 0, 12, 0) },
             PrimaryButtonText = Loc.S("CheckAgain"),
             CloseButtonText = Loc.S("Done"),
@@ -90,7 +90,7 @@ internal sealed class ConnectionCheckDialog
             VerticalAlignment = VerticalAlignment.Top,
         });
         var text = new StackPanel { Spacing = 2 };
-        text.Children.Add(new TextBlock { Text = finding.Title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new TextBlock { Text = finding.Title, FontWeight = Loc.Strong, TextWrapping = TextWrapping.Wrap });
         if (finding.Detail.Length > 0)
             text.Children.Add(new TextBlock { Text = finding.Detail, FontSize = 12, Style = Themed.Style("TextSecondary"), TextWrapping = TextWrapping.Wrap });
         if (Label(finding.Fix) is { } label)

@@ -1,6 +1,6 @@
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Nearclip.App.Model;
 using Nearclip.Core;
 using Windows.Foundation;
 
@@ -38,7 +38,7 @@ public sealed partial class KeywordPanel : Panel
     };
 
     static TextBlock Text(string text, string style, double size) =>
-        new() { Text = text, FontSize = size, FontWeight = FontWeights.SemiBold, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Style = Themed.Style(style) };
+        new() { Text = text, FontSize = size, FontWeight = Loc.Strong, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Style = Themed.Style(style) };
 
     /// <summary>"+2"; null: all of them show.</summary>
     UIElement? More => _shown < _count ? Children[_count + (_count - _shown) - 1] : null;

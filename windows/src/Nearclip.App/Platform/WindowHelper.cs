@@ -80,6 +80,17 @@ internal static class WindowHelper
     static SystemBackdrop? NewBackdrop() => MicaController.IsSupported() ? new MicaBackdrop { Kind = MicaKind.Base }
         : DesktopAcrylicController.IsSupported() ? new DesktopAcrylicBackdrop() : null;
 
+    /// <summary>What is behind the window shines through (DESIGN.md §11.13). Where Windows cannot do that, the window has a solid color.</summary>
+    public static void SeeThrough(Window w)
+    {
+        if (DesktopAcrylicController.IsSupported()) w.SystemBackdrop = new Nearclip.App.Controls.ActiveBackdrop(isSeeThrough: true);
+        else if (w.Content is Microsoft.UI.Xaml.Controls.Grid root)
+        {
+            root.ClearValue(Microsoft.UI.Xaml.Controls.Panel.BackgroundProperty);
+            root.Style = Nearclip.App.Controls.Themed.Style("SolidWindow");
+        }
+    }
+
     /// <summary>For a window without a frame, which would have none.</summary>
     public static void AddShadow(Window w)
     {
@@ -90,15 +101,15 @@ internal static class WindowHelper
         Native.DwmExtendFrameIntoClientArea(Hwnd(w), ref frame);
     }
 
-    /// <summary>Applies the app theme (system / light / dark) to the window content, backdrop, frame and caption buttons.</summary>
+    /// <summary>Applies the app theme (system / light / dark) to the window content, backdrop, frame and caption buttons, and the language of the app to the content.</summary>
     public static void ApplyTheme(Window w, ElementTheme theme)
     {
         // Every window comes by here before it shows.
         CaptureGuard.Cover(Hwnd(w));
-        if (w.Content is FrameworkElement root) root.RequestedTheme = theme;
+        if (w.Content is FrameworkElement root) (root.RequestedTheme, root.Language) = (theme, Nearclip.App.Model.Loc.FontLanguage);
         // The backdrop of a hidden window keeps its colors and fades to the new ones when the window shows, a white flash in
         // dark mode. A fresh one starts with the theme it finds when it connects.
-        if (w.SystemBackdrop is Nearclip.App.Controls.ActiveMicaBackdrop) w.SystemBackdrop = new Nearclip.App.Controls.ActiveMicaBackdrop();
+        if (w.SystemBackdrop is Nearclip.App.Controls.ActiveBackdrop known) w.SystemBackdrop = known.Fresh();
         else if (!w.AppWindow.IsVisible) w.SystemBackdrop = NewBackdrop();
         var dark = theme == ElementTheme.Dark || (theme == ElementTheme.Default && !SystemTheme.AppsAreLight);
         var value = dark ? 1 : 0;
@@ -187,6 +198,16 @@ internal static class WindowHelper
         if (w.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p) p.Restore();
         w.Activate();
         Native.SetForegroundWindow(h);
+    }
+
+    /// <summary>Once the content is there. Before that a window that has just opened cannot show a dialog.</summary>
+    public static async Task LoadedAsync(Window w)
+    {
+        var root = (FrameworkElement)w.Content;
+        if (root.IsLoaded) return;
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        root.Loaded += (_, _) => loaded.TrySetResult();
+        await loaded.Task;
     }
 
     public static void SetToolWindow(Window w, bool noActivate)

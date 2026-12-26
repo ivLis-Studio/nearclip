@@ -53,8 +53,8 @@ public sealed partial class QueueRowView : UserControl
         var onIris = isNext && !paused;
         var title = TitleOf(_item, locked);
         Title.Text = title;
-        Title.FontWeight = isNext ? FontWeights.SemiBold : FontWeights.Normal;
-        Title.Style = Themed.Style(onIris ? "TextOnIris" : done ? "TextTertiary" : "TextPrimary");
+        Title.FontWeight = isNext ? Loc.Strong : FontWeights.Normal;
+        Title.Style = Themed.Style(onIris ? "TextOnIris" : done ? "TextSecondary" : "TextPrimary");
         NextFill.Visibility = onIris ? Visibility.Visible : Visibility.Collapsed;
         WaitingFill.Visibility = isNext && paused ? Visibility.Visible : Visibility.Collapsed;
         Mark.Visibility = isNext || done ? Visibility.Visible : Visibility.Collapsed;

@@ -298,7 +298,6 @@
   <data name="Files_PeerPause" xml:space="preserve"><value>已在對方裝置上暫停</value></data>
   <data name="Files_Checking" xml:space="preserve"><value>正在檢查連線…</value></data>
   <data name="Pair_ImportHistory" xml:space="preserve"><value>一併帶來全部記錄</value></data>
-  <data name="Pair_ImportHistoryBody" xml:space="preserve"><value>關閉時，只會同步配對後複製的項目。</value></data>
   <data name="Clip_ReceivedBy" xml:space="preserve"><value>{0} 已接收</value></data>
   <data name="Clip_WaitingFor" xml:space="preserve"><value>等待 {0} 接收</value></data>
   <data name="Clip_ReceiptUnavailable" xml:space="preserve"><value>無法確認 {0} 是否已接收</value></data>

@@ -2,6 +2,7 @@
     x:Class="Nearclip.App.Views.QueueWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Nearclip.App.Controls"
     xmlns:m="using:Nearclip.App.Model">
     <Grid x:Name="Root"
           Padding="8,6,8,8"
@@ -28,7 +29,7 @@
             <TextBlock x:Name="TitleText"
                        VerticalAlignment="Center"
                        FontSize="13"
-                       FontWeight="SemiBold"
+                       c:Emphasis.IsStrong="True"
                        Text="{m:Str Key=QueueTitle}"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock x:Name="Counter" Grid.Column="1" VerticalAlignment="Center" FontSize="12" Style="{StaticResource TextSecondary}" />
@@ -55,23 +56,20 @@
 
         <StackPanel x:Name="EmptyPanel" Grid.Row="2" Padding="8,2,8,8" Spacing="6">
             <TextBlock FontSize="13" Style="{StaticResource TextSecondary}" Text="{m:Str Key=QueueEmpty}" TextWrapping="Wrap" />
-            <TextBlock x:Name="NotAddedText"
-                       FontSize="12"
-                       Style="{StaticResource TextWarning}"
-                       Text="{m:Str Key=QueueNotAdded}"
-                       TextWrapping="Wrap"
-                       Visibility="Collapsed" />
+            <!--  A warning can only be read on something more solid than the window  -->
+            <Border x:Name="NotAddedText" Padding="8,4,8,5" Background="{ThemeResource RowPlateBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" Visibility="Collapsed">
+                <TextBlock FontSize="12" Style="{StaticResource TextWarning}" Text="{m:Str Key=QueueNotAdded}" TextWrapping="Wrap" />
+            </Border>
         </StackPanel>
         <ScrollViewer x:Name="RowScroll" Grid.Row="2" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
             <StackPanel x:Name="Rows" XYFocusKeyboardNavigation="Enabled" />
         </ScrollViewer>
 
-        <TextBlock x:Name="ReaderHint"
+        <TextBlock x:Name="Hint"
                    Grid.Row="3"
                    Margin="8,8,8,0"
                    FontSize="12"
                    Style="{StaticResource TextSecondary}"
-                   Text="{m:Str Key=QueueReaderHint}"
                    TextWrapping="Wrap"
                    Visibility="Collapsed" />
 
@@ -95,7 +93,7 @@
                     Spacing="8"
                     Visibility="Collapsed">
             <FontIcon FontFamily="{StaticResource Icons}" FontSize="18" Glyph="&#xEC61;" Style="{StaticResource IconOnline}" />
-            <TextBlock VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold" Text="{m:Str Key=QueueDone}" />
+            <TextBlock VerticalAlignment="Center" FontSize="13" c:Emphasis.IsStrong="True" Text="{m:Str Key=QueueDone}" />
         </StackPanel>
     </Grid>
 </Window>

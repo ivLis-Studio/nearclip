@@ -1,3 +1,4 @@
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.Windows.ApplicationModel.Resources;
 
@@ -17,6 +18,25 @@ internal static class Loc
     static ResourceLoader Loader => s_loader ??= new ResourceLoader();
 
     public const char WordJoiner = '\u2060';
+
+    /// <summary>The language of the app.</summary>
+    public static string Language => System.Globalization.CultureInfo.CurrentUICulture.Name;
+
+    /// <summary>For every tree of elements (FrameworkElement.Language). Chinese, Japanese and Korean share characters that look different in each of them, and this says from which font
+    /// they come, also in texts of the user. An app in another language has no opinion on them. Then the first language of Windows counts, as if nobody had said anything.</summary>
+    public static string FontLanguage
+    {
+        get
+        {
+            var first = Windows.System.UserProfile.GlobalizationPreferences.Languages.FirstOrDefault() ?? "";
+            return HasSuchCharacters(first) && !HasSuchCharacters(Language) ? first : Language;
+            static bool HasSuchCharacters(string language) => language.Split('-')[0] is "zh" or "ja" or "ko";
+        }
+    }
+
+    /// <summary>The weight of words that stand out. The Chinese fonts of Windows are light, regular and bold. For semi-bold it takes the light one and draws that twice, and the words look
+    /// thinner than those around them.</summary>
+    public static Windows.UI.Text.FontWeight Strong => Language.StartsWith("zh", StringComparison.Ordinal) ? FontWeights.Bold : FontWeights.SemiBold;
 
     public static string S(string key) => KeepAll(Raw(key));
 
