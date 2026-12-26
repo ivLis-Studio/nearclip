@@ -51,6 +51,7 @@ struct HistoryView: View {
                         .padding(.bottom, 8)
                     if !model.folders.isEmpty { folderLine.padding(.bottom, 8) }
                 }
+                .animation(.easeOut(duration: 0.15), value: model.scope)
                 .opacity(state.keywords == nil ? 1 : 0)
                 .allowsHitTesting(state.keywords == nil)
                 .accessibilityHidden(state.keywords != nil)
@@ -99,7 +100,6 @@ struct HistoryView: View {
             Task { if let dropped = await Dropped.load(providers) { model.send(dropped) } }
             return true
         }
-        .animation(.easeOut(duration: 0.15), value: model.scope)
         .modifier(SelectionKeeper(model: model, state: state))
     }
 
@@ -130,12 +130,17 @@ struct HistoryView: View {
             .help("Transfers")
             .accessibilityLabel("Transfers")
             KeepOpenButton(state: state).font(.system(size: 13))
-            Button { actions.settings(settings.newVersion == nil ? .window : .general) } label: { Image(systemName: "gearshape").font(.system(size: 14)).foregroundStyle(.secondary) }
-                .buttonStyle(.plain)
-                .overlay(alignment: .topTrailing) { if let version = settings.newVersion { NewsDot(version: version).offset(x: 3, y: -3).allowsHitTesting(false) } }
-                .help(settings.newVersion.map { Text("Nearclip \($0) is available") } ?? Text("Settings"))
-                .accessibilityLabel(Text("Settings"))
-                .accessibilityIdentifier("history.settings")
+            Button { actions.settings(settings.newVersion == nil ? .window : .general) } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                    .overlay(alignment: .topTrailing) { if let version = settings.newVersion { NewsDot(version: version).offset(x: 3, y: -3) } }
+                    .contentShape(Rectangle().inset(by: -4))
+            }
+            .buttonStyle(.plain)
+            .help(settings.newVersion.map { Text("Nearclip \($0) is available") } ?? Text("Settings"))
+            .accessibilityLabel(Text("Settings"))
+            .accessibilityIdentifier("history.settings")
             MoreMenu(model: model, queue: queue, actions: actions)
         }
     }
@@ -145,7 +150,7 @@ struct HistoryView: View {
     private var filterBar: some View {
         HStack(spacing: 4) {
             ForEach(HistoryFilter.allCases) { f in
-                FilterButton(title: f.title, isOn: state.folder == nil && state.filter == f) { withAnimation(.easeOut(duration: 0.15)) { state.filter = f } }
+                FilterButton(title: f.title, isOn: state.folder == nil && state.filter == f) { state.filter = f }
             }
             Spacer(minLength: 0)
         }
@@ -153,14 +158,23 @@ struct HistoryView: View {
 
     /// The folders of pinned items, as along the bottom of the screen (DESIGN.md §12.1). More than there is room for go on beyond the edge.
     private var folderLine: some View {
-        ScrollViewReader { line in
+        let margin: CGFloat = 12
+        return ScrollViewReader { line in
             ScrollView(.horizontal) {
-                HStack(spacing: 4) { ForEach(model.folders, id: \.self) { FolderButton(model: model, state: state, name: $0, fill: actions.fill) } }
-                    .padding(.horizontal, 12)
-                    .background(RowScroller.Probe(scroller: state.folderLine))
+                HStack(spacing: 4) {
+                    ForEach(model.folders, id: \.self) { name in
+                        FolderButton(model: model, state: state, name: name, fill: actions.fill)
+                            // The one that was chosen comes into view with room beside it, and not up to the edge of the window.
+                            .padding(.horizontal, margin)
+                            .id("chosen/" + name)
+                            .padding(.horizontal, -margin)
+                    }
+                }
+                .padding(.horizontal, margin)
+                .background(RowScroller.Probe(scroller: state.folderLine))
             }
             .scrollIndicators(.never)
-            .onChange(of: state.folder) { if let folder = state.folder { withAnimation(.snappy(duration: 0.2)) { line.scrollTo(folder) } } }
+            .onChange(of: state.folder) { if let folder = state.folder { withAnimation(.snappy(duration: 0.2)) { line.scrollTo("chosen/" + folder) } } }
         }
     }
 
@@ -195,6 +209,8 @@ struct HistoryView: View {
         }
     }
 
+    /// Nothing may animate while another list takes the place of this one: with the pointer over it, and with scroll bars that take room, SwiftUI of macOS 27 goes round in
+    /// circles then and never comes back.
     private func list(_ shown: HistoryList) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -218,7 +234,7 @@ struct HistoryView: View {
             .scrollIndicators(.automatic)
             .onChange(of: state.selection) { _, sel in
                 guard let sel, state.glowing == nil else { return }
-                // Only from one item to the next. Another list is there at once: moving to its first item while it takes the place of the last one has hung SwiftUI of macOS 27.
+                // Only from one item to the next. Another list is there at once.
                 withAnimation(state.isBrowsing ? .easeOut(duration: 0.12) : nil) { proxy.scrollTo(sel) }
             }
             // Into the middle, once the other list is there.

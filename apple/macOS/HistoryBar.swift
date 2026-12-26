@@ -151,7 +151,7 @@ private struct UpperLine: View {
                 }
                 KeepOpenButton(state: state).font(.system(size: 13.5, weight: .medium)).frame(width: 30, height: 30)
                 BarButton(symbol: "gearshape", title: "Settings", tip: settings.newVersion.map { Text("Nearclip \($0) is available") }) { actions.settings(settings.newVersion == nil ? .window : .general) }
-                    .overlay(alignment: .topTrailing) { if let version = settings.newVersion { NewsDot(version: version).padding(4).allowsHitTesting(false) } }
+                    .overlay(alignment: .topTrailing) { if let version = settings.newVersion { NewsDot(version: version).padding(4).allowsHitTesting(false).accessibilityHidden(true) } }
                     .accessibilityIdentifier("history.settings")
                 MoreMenu(model: model, queue: queue, actions: actions).frame(width: 30, height: 30)
             }

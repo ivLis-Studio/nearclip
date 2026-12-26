@@ -104,6 +104,39 @@ jobs:
         with:
           name: Mac-screenshots-${{ matrix.os }}
           path: ${{ runner.temp }}/mac-shots
+  windows-update:
+    # The ZIP of the download replaces itself with the higher version, both as people get them.
+    if: inputs.newer && (inputs.only == 'all' || inputs.only == 'windows')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: python -m pip install --disable-pip-version-check comtypes==1.5.1 pillow==13.0.0
+      - name: Fetch both versions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.run }}
+          NEWER: ${{ inputs.newer }}
+        run: |
+          gh run download "$RELEASE_RUN" -n windows -D "$RUNNER_TEMP/released"
+          gh run download "$NEWER" -n windows -D "$RUNNER_TEMP/newer"
+          mkdir "$RUNNER_TEMP/app"
+          unzip -q "$(find "$RUNNER_TEMP/released" -name Nearclip-Windows-x64.zip)" -d "$RUNNER_TEMP/app"
+          mv "$(find "$RUNNER_TEMP/newer" -name Nearclip-Windows-x64.zip)" "$RUNNER_TEMP/newer.zip"
+      - shell: pwsh
+        env:
+          PYTHONUTF8: 1
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: python tools/acceptance/windows_ci.py --app "$env:RUNNER_TEMP/app/Nearclip.exe" --newer "$env:RUNNER_TEMP/newer.zip" --only updating --shots "$env:RUNNER_TEMP/update-shots"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Windows-update-screenshots
+          path: ${{ runner.temp }}/update-shots
   windows-store:
     if: inputs.only == 'all' || inputs.only == 'windows'
     # Trimmed, installed as a package, and with what only a package has: the share sheet, links and backups that Windows opens, the startup task and the

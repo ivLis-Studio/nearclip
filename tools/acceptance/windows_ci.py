@@ -3,7 +3,7 @@
 clipboard, and real peers on 127.0.0.1. UI Automation finds the controls; every step leaves screenshots.
 
   pip install comtypes pillow
-  python tools/acceptance/windows_ci.py [--app Nearclip.exe] [--cli Nearclip.Cli.exe] [--shots DIR] [--only prompts,toasts] [--part 1/4]
+  python tools/acceptance/windows_ci.py [--app Nearclip.exe] [--cli Nearclip.Cli.exe] [--shots DIR] [--only prompts,toasts] [--part 1/4] [--newer Nearclip-Windows-x64.zip]
 """
 import argparse, base64, contextlib, ctypes, hashlib, http.server, io, itertools, json, os, platform, re, shlex, shutil, subprocess, sys, tempfile, threading, time, traceback, uuid, zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +21,8 @@ from tools.interop.run import Peer, free_port, history_ids, is_clip, local_uri, 
 APP = ROOT / "windows/src/Nearclip.App/bin/x64/Debug/net10.0-windows10.0.22621.0/win-x64/Nearclip.exe"
 CLI = ROOT / "windows/src/Nearclip.Cli/bin/Release/net10.0/Nearclip.Cli.exe"
 VERSION = ElementTree.parse(ROOT / "windows/Directory.Build.props").findtext(".//Version")
+# What signs the sums of a release (docs/PROTOCOL.md 17.2), where somebody has it.
+RELEASE_KEY = os.environ.get("UPDATE_SIGNING_KEY")
 LONG_NAME = "Maximilian Schwarzenbergers Galaxy Tab S10 Ultra im Wohnzimmer"
 
 DINNER = "Dinner with Anna on December 31, 2027 at 7:30 PM. Call 415-555-0132 or write to anna@example.com"
@@ -114,11 +116,14 @@ class Releases:
 
 
 class Key:
-    """A key like the one that signs the versions, made and used with the same program."""
+    """A key like the one that signs the versions, made and used with the same program, or that one itself."""
 
-    def __init__(self):
+    def __init__(self, pem=None):
         self.file = Path(tempfile.mkdtemp(prefix="nearclip-key-"), "key.pem")
-        self.openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", self.file)
+        if pem:
+            self.file.write_text(pem)
+        else:
+            self.openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", self.file)
         self.public = base64.b64encode(self.openssl("ec", "-in", self.file, "-pubout", "-outform", "DER")).decode()
 
     def sign(self, content):
@@ -377,8 +382,8 @@ class App:
 
 
 class Run:
-    def __init__(self, app, cli, shots):
-        self.app, self.cli, self.shots = app, cli, shots
+    def __init__(self, app, cli, shots, newer=None):
+        self.app, self.cli, self.shots, self.newer = app, cli, shots, newer
         self.clipboard = desktop.Clipboard()
         self.peers, self.failures = [], []
         self.looked = set()
@@ -4232,14 +4237,23 @@ def korean(run):
 
 def updating(run):
     """A new version (DESIGN.md §12.3, PROTOCOL.md §17.2), for a copy of the app in a folder where the user has a file as well. The app finds it, refuses what is not signed, not new or not
-    whole, goes back when it does not come up, and is that version in the end."""
-    if "Debug" not in Path(run.app.exe).parts:
-        print("  only Debug builds take the key of a test", flush=True)
+    whole, goes back when it does not come up, and is that version in the end. A release only takes one that is signed with its key (--newer)."""
+    is_release = "Debug" not in Path(run.app.exe).parts
+    if is_release and not (RELEASE_KEY and run.newer):
+        print("  not tried: a release needs the key of the releases and a newer one", flush=True)
         return
-    app, releases, key, work = run.app, run.app.releases, Key(), Path(tempfile.mkdtemp(prefix="nearclip-update-"))
+    app, releases, key, work = run.app, run.app.releases, Key(RELEASE_KEY if is_release else None), Path(tempfile.mkdtemp(prefix="nearclip-update-"))
     installed, place, files, zip = Path(app.exe), work / "Nearclip", work / "next", work / "next.zip"
-    numbers = VERSION.split(".")
-    version = ".".join([*numbers[:2], str(int(numbers[2]) + 1)])
+    if is_release:
+        shutil.copyfile(run.newer, zip)
+        with zipfile.ZipFile(zip) as content:
+            content.extractall(files)
+        version = subprocess.run(["pwsh", "-NoProfile", "-Command", f"(Get-Item '{files / installed.name}').VersionInfo.FileVersion"], check=True, capture_output=True, text=True).stdout.strip()
+        version = ".".join(version.split(".")[:3])
+        print(f"  from {VERSION} to {version}", flush=True)
+    else:
+        numbers = VERSION.split(".")
+        version = ".".join([*numbers[:2], str(int(numbers[2]) + 1)])
     shutil.copytree(installed.parent, place)
     notes, left = place / "Notes.txt", place / "Nearclip.update"
     notes.write_text("No file of Nearclip", "utf-8")
@@ -4264,9 +4278,10 @@ def updating(run):
         releases.offer(version)
         run.begin("ko-KR")
         # Meanwhile the app looks for the first time, a minute after its start.
-        build_app(f"-p:Version={version}", "-o", files)
-        # As in .github/workflows/release.yml.
-        subprocess.run(["pwsh", "-NoProfile", "-Command", f"Compress-Archive -Path '{files}/*' -DestinationPath '{zip}'"], check=True)
+        if not is_release:
+            build_app(f"-p:Version={version}", "-o", files)
+            # As in .github/workflows/release.yml.
+            subprocess.run(["pwsh", "-NoProfile", "-Command", f"Compress-Archive -Path '{files}/*' -DestinationPath '{zip}'"], check=True)
         news = app.text("UpdateAvailable", version)
         window = app.history()
         wait("the dot on the gear", lambda: news in app.expect("SettingsButton").name, 75, 0.5)
@@ -4381,12 +4396,13 @@ def main():
     parser.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "nearclip-windows-shots")
     parser.add_argument("--only", default="", help="names of steps or their beginnings, separated by commas")
     parser.add_argument("--part", default="1/1", help="which of several runs beside each other this is: each of them takes every so many steps")
+    parser.add_argument("--newer", type=Path, help="the ZIP of a newer version, for the step \"updating\"")
     args = parser.parse_args()
     args.shots.mkdir(parents=True, exist_ok=True)
     build(args.app, args.cli)
 
     app = App(args.app)
-    run = Run(app, args.cli, args.shots)
+    run = Run(app, args.cli, args.shots, args.newer)
     only, (part, parts), steps = [name for name in args.only.split(",") if name], map(int, args.part.split("/")), itertools.count()
 
     def step(name, function, *arguments, everywhere=False):

@@ -2297,6 +2297,45 @@ def folders(run):
     app.gone(history)
 
 
+def changing(run):
+    """A long list takes the place of a short one, and the other way round, with the pointer over it. Anything that is animated in this moment hangs a window of SwiftUI on macOS 27 where scroll bars
+    take room, as they do with a mouse and on a runner."""
+    app, phone, pc = run.begin(), *run.peers
+    for n in range(12):
+        run.receive(phone, f"Line {n + 1}")
+    for n in range(2):
+        run.receive(pc, f"https://example.com/{n + 1}")
+    history = app.history()
+
+    def shows(count):
+        """The list has so many rows now, or at least more than two. The pointer goes to one of them."""
+        rows = wait(f"{count or 'all'} rows", lambda: (rows := app.rows()) and (len(rows) == count if count else len(rows) > 2) and rows)
+        desktop("move", at=rows[len(rows) // 2].center)
+        time.sleep(0.1)
+
+    def press(key):
+        """As a screen reader does it, with the pointer where it is."""
+        desktop("act", n=app.expect(name=app.text(key), role="Button").n, action="AXPress")
+    shows(0)
+    for _ in range(25):
+        press("Links")
+        shows(2)
+        press("All")
+        shows(0)
+    for _ in range(4):
+        for device, count in ((pc.name, 2), (app.text("All devices"), 0)):
+            app.menu(app.expect("history.scope"))
+            app.choose(device)
+            shows(count)
+    for _ in range(4):
+        keys("cmd+right", "cmd+right", gap=0.02)
+        shows(2)
+        keys("cmd+left", "cmd+left", gap=0.02)
+        shows(0)
+    keys("esc")
+    app.gone(history)
+
+
 def holding(run):
     """The keys of the shortcut stay down and each V goes to the next item. Letting go copies or pastes it. Esc ends it, and somebody who only opened the window goes on in it."""
     app, phone = run.app, run.phone
@@ -3263,7 +3302,7 @@ STEPS = {
     "choosing": lambda run: choosing(run, True), "choosing-untrusted": lambda run: choosing(run, False),
     "keywords": keywords, "korean": korean, "bottom": bottom, "displays": displays, "full-screen": full_screen, "finding": finding, "previews": previews,
     "meaning": meaning, "around": around, "staying": staying, "splitting": splitting, "entering": entering, "sorting": sorting, "taking-back": taking_back,
-    "whole-history": whole_history, "folders": folders, "holding": holding, "updating": updating,
+    "whole-history": whole_history, "folders": folders, "changing": changing, "holding": holding, "updating": updating,
     "sharing": sharing, "sharing-alone": sharing_alone, "sharing-often": sharing_often, "services": services,
     "sharing-lost": sharing_lost,
     # While these wait for the clipboard to be cleared, the looks have one of their own.
