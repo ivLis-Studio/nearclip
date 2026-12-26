@@ -404,6 +404,12 @@
             <Style x:Key="FillIris" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource IrisBrush}" />
             </Style>
+            <Style x:Key="FillOnline" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource OnlineDotBrush}" />
+            </Style>
+            <Style x:Key="FillWarning" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource WarningDotBrush}" />
+            </Style>
             <Style x:Key="ChipKeyword" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource RowPlateBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
@@ -443,6 +449,28 @@
             <Style x:Key="ChosenOutline" TargetType="Border">
                 <Setter Property="BorderBrush" Value="{ThemeResource IrisBrush}" />
                 <Setter Property="BorderThickness" Value="2" />
+            </Style>
+            <!-- Over a row of the settings that the search has led to (DESIGN.md §12.2). -->
+            <Style x:Key="Glow" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource IrisFaintBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource IrisBrush}" />
+                <Setter Property="BorderThickness" Value="2" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            </Style>
+            <!-- A key, as in "Ctrl K". -->
+            <Style x:Key="KeyCap" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+                <Setter Property="MinWidth" Value="26" />
+                <Setter Property="Padding" Value="7,1,7,3" />
+            </Style>
+            <!-- There is a new version behind this (DESIGN.md §12.3). -->
+            <Style x:Key="NewsDot" TargetType="InfoBadge" BasedOn="{StaticResource AttentionDotInfoBadgeStyle}">
+                <Setter Property="Background" Value="{ThemeResource IrisBrush}" />
+                <Setter Property="Width" Value="8" />
+                <Setter Property="Height" Value="8" />
             </Style>
             <Style x:Key="DotOnline" TargetType="Ellipse">
                 <Setter Property="Fill" Value="{ThemeResource OnlineDotBrush}" />

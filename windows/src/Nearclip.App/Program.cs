@@ -39,10 +39,11 @@ public static class Program
         Log.Init(Path.Combine(DataDirectory, "logs"));
 
         InstanceKey = MakeInstanceKey();
+        if (args is [UpdateHelper.Argument]) return UpdateHelper.Work();
         if (!args.Contains("--share") && ShareTarget.Run(InstanceKey)) return 0;
         // A backup to open: the running instance has another working directory.
         Args = args = args.Select(a => a.EndsWith(Views.BackupDialog.Extension, StringComparison.OrdinalIgnoreCase) && File.Exists(a) ? Path.GetFullPath(a) : a).ToArray();
-        // Restarting after a language change: wait for the previous instance to finish quitting.
+        // Restarting after a language change or an update: wait for the previous instance to finish quitting.
         if (!TryBecomePrimary(args.Contains("--relaunch") ? TimeSpan.FromSeconds(10) : TimeSpan.Zero))
         {
             Forward(args);
@@ -80,12 +81,20 @@ public static class Program
         return "Nearclip." + Environment.UserName + "." + Convert.ToHexString(hash, 0, 6);
     }
 
-    static bool TryBecomePrimary(TimeSpan wait)
+    /// <summary>For the rest of the life of this thread. False: somebody else is, also after this time.</summary>
+    internal static bool TryBecomePrimary(TimeSpan wait)
     {
         s_instance = new Mutex(initiallyOwned: true, @"Local\" + InstanceKey, out var created);
         if (created) return true;
         try { return s_instance.WaitOne(wait); }
         catch (AbandonedMutexException) { return true; } // the previous instance ended without releasing it
+    }
+
+    /// <summary>Makes room for the next one.</summary>
+    internal static void Release()
+    {
+        s_instance!.ReleaseMutex();
+        s_instance.Dispose();
     }
 
     internal static void ApplyLanguage(string language)

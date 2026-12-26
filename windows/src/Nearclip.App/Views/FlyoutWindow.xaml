@@ -70,13 +70,27 @@
             <c:WrapPanel x:Name="Chips" Spacing="6" Visibility="Collapsed" />
         </StackPanel>
 
-        <SelectorBar x:Name="Filters" Grid.Row="2" Margin="4,2,4,0" SelectionChanged="Filters_SelectionChanged">
-            <SelectorBarItem x:Name="FilterAll" IsSelected="True" Text="{m:Str Key=Filter_All}" />
-            <SelectorBarItem x:Name="FilterText" Text="{m:Str Key=Filter_Text}" />
-            <SelectorBarItem x:Name="FilterLinks" Text="{m:Str Key=Filter_Links}" />
-            <SelectorBarItem x:Name="FilterImages" Text="{m:Str Key=Filter_Images}" />
-            <SelectorBarItem x:Name="FilterPinned" Text="{m:Str Key=Filter_Pinned}" />
-        </SelectorBar>
+        <StackPanel x:Name="FilterArea" Grid.Row="2">
+            <!--  In the order of HistoryFilter  -->
+            <SelectorBar x:Name="Filters" Margin="4,2,4,0" SelectionChanged="Filters_SelectionChanged">
+                <SelectorBarItem x:Name="FilterAll" IsSelected="True" Text="{m:Str Key=Filter_All}" />
+                <SelectorBarItem x:Name="FilterText" Text="{m:Str Key=Filter_Text}" />
+                <SelectorBarItem x:Name="FilterLinks" Text="{m:Str Key=Filter_Links}" />
+                <SelectorBarItem x:Name="FilterImages" Text="{m:Str Key=Filter_Images}" />
+                <SelectorBarItem x:Name="FilterPinned" Text="{m:Str Key=Filter_Pinned}" />
+            </SelectorBar>
+            <!--  The folders of pinned items (DESIGN.md §12.1). They can be more than there is room for.  -->
+            <ScrollViewer x:Name="FolderLine"
+                          AllowDrop="True"
+                          Background="Transparent"
+                          HorizontalScrollBarVisibility="Hidden"
+                          HorizontalScrollMode="Enabled"
+                          VerticalScrollBarVisibility="Disabled"
+                          VerticalScrollMode="Disabled"
+                          Visibility="Collapsed">
+                <StackPanel x:Name="Folders" Margin="5,2,5,7" HighContrastAdjustment="None" Orientation="Horizontal" Spacing="4" TabFocusNavigation="Once" />
+            </ScrollViewer>
+        </StackPanel>
 
         <StackPanel x:Name="Banners" Grid.Row="3" Margin="12,0,12,0" Spacing="6">
             <InfoBar x:Name="PausedBar" Margin="0,4,0,4" IsClosable="False" IsOpen="False" Severity="Warning" Visibility="Collapsed">
@@ -116,9 +130,6 @@
         <Grid x:Name="ListArea" Grid.Row="4">
             <ListView x:Name="List"
                       Padding="4,4,4,8"
-                      CanDragItems="True"
-                      DragItemsCompleted="List_DragItemsCompleted"
-                      DragItemsStarting="List_DragItemsStarting"
                       IsItemClickEnabled="True"
                       ItemTemplateSelector="{StaticResource RowTemplates}"
                       SelectionMode="Single"
@@ -265,6 +276,9 @@
 
         <!--  Takes the place of the footer while items are being selected (DESIGN.md §8.2)  -->
         <v:PickBar x:Name="Picks" Grid.Row="5" Margin="14,6,6,6" Visibility="Collapsed" />
+
+        <!--  Takes the place of the footer while letting go of the shortcut chooses an item (DESIGN.md §12.5), and is as high  -->
+        <v:HoldHint x:Name="Hold" Grid.Row="5" MinHeight="41" Padding="14,5,14,6" Visibility="Collapsed" />
 
         <!--  What is asked over the list, which cannot be reached meanwhile  -->
         <Grid x:Name="DialogLayer" Grid.RowSpan="6" Padding="6" Background="{ThemeResource ContentDialogSmokeFill}" Visibility="Collapsed">

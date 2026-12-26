@@ -5,7 +5,7 @@ clipboard, and real peers on 127.0.0.1. UI Automation finds the controls; every 
   pip install comtypes pillow
   python tools/acceptance/windows_ci.py [--app Nearclip.exe] [--cli Nearclip.Cli.exe] [--shots DIR] [--only prompts,toasts]
 """
-import argparse, base64, ctypes, io, json, os, platform, re, shlex, shutil, subprocess, sys, tempfile, time, traceback, uuid
+import argparse, base64, contextlib, ctypes, hashlib, http.server, io, json, os, platform, re, shlex, shutil, subprocess, sys, tempfile, threading, time, traceback, uuid, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
@@ -38,6 +38,8 @@ PERSON = ("Seo Namjun", "415-555-0132", "175 Sejong-daero, Seoul")
 COMPANY = ("Rosa Garden Ltd", "030 901820", "17 Heidestrasse, Cologne")
 ACCOUNT = "110-482-930174"
 CODE = "482913"
+# Folders with something in each, more than there is room for in the popup.
+FOLDERS = (("Antworten an unsere Kunden", "Vielen Dank für Ihre Nachricht"), ("Travel", "Window seat, please"), ("Work", "Kind regards, Namjun"), ("여행 준비", "창가 쪽 자리로 부탁드려요"))
 # Counts for three seconds how often V goes down.
 WATCH_V = """import ctypes, sys, time
 seen, end = 0, time.time() + 3
@@ -47,6 +49,11 @@ while time.time() < end:
 open(sys.argv[1], "w").write(str(seen))"""
 # The buttons while items are being selected.
 PICKING = ("PickCopy", "PickQueue", "PickFolder", "PickDelete", "PickCancel")
+# The pages of the settings (DESIGN.md §12.2).
+PAGES = ("devices", "window", "exchange", "keeping", "privacy", "keys", "general")
+# What stands under "More" in the menu of an item.
+MORE = ("ViewLarge", "CopyPlain", "CopyClean", "ShowQr", "FolderMove", "KeywordsAdd", "KeywordsEdit", "ShortcutSet", "ShortcutChange", "ShortcutRemove", "Select", "SplitQueue", "ShowAround",
+        "TakeBack")
 
 
 def named(event, /, **fields):
@@ -60,6 +67,71 @@ def deletions(peer, *texts):
     return lambda: sorted(ids[e["id"]] for e in peer.events[peer.cursor:] if e.get("ev") == "deleted" and e["id"] in ids)
 
 
+class Releases:
+    """What GitHub is for the app (PROTOCOL.md §17.2), on this PC. The version that is tested is the newest one until a step offers another."""
+    ZIP = "Nearclip-Windows-x64.zip"
+
+    def __init__(self):
+        releases = self
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                # The app can hang up in the middle of it.
+                with contextlib.suppress(OSError):
+                    releases.answer(self)
+
+            def log_message(self, *_):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.address = f"http://127.0.0.1:{server.server_port}"
+        self.offer(VERSION)
+
+    def offer(self, version, zip=None, key=None, goes_on=lambda: True):
+        """From now on this is the newest version, with this ZIP, signed with this key. goes_on is asked when half of the ZIP is on its way."""
+        content = zip.read_bytes() if zip else b"-"
+        sums = f"{hashlib.sha256(content).hexdigest()}  {self.ZIP}\n".encode()
+        self.version, self.goes_on = version, goes_on
+        self.files = {self.ZIP: content, "SHA256SUMS.txt": sums, "SHA256SUMS.txt.sig": base64.b64encode(key.sign(sums)) if key else b"-"}
+
+    def answer(self, request):
+        folder, name = request.path[1:].partition("/")[::2]
+        if folder == "download":
+            # GitHub has its files on another server as well.
+            request.send_response(302)
+            request.send_header("Location", f"{self.address}/files/{name}")
+            request.end_headers()
+            return
+        assets = [{"name": file, "size": len(content), "browser_download_url": f"{self.address}/download/{file}"} for file, content in self.files.items()]
+        content = self.files[name] if folder == "files" else json.dumps({"tag_name": f"v{self.version}", "draft": False, "prerelease": False, "assets": assets}).encode()
+        request.send_response(200)
+        request.send_header("Content-Length", str(len(content)))
+        request.end_headers()
+        half = len(content) // 2
+        request.wfile.write(content[:half])
+        if name != self.ZIP or self.goes_on():
+            request.wfile.write(content[half:])
+
+
+class Key:
+    """A key like the one that signs the versions, made and used with the same program."""
+
+    def __init__(self):
+        self.file = Path(tempfile.mkdtemp(prefix="nearclip-key-"), "key.pem")
+        self.openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", self.file)
+        self.public = base64.b64encode(self.openssl("ec", "-in", self.file, "-pubout", "-outform", "DER")).decode()
+
+    def sign(self, content):
+        file = self.file.with_name("content")
+        file.write_bytes(content)
+        return self.openssl("dgst", "-sha256", "-sign", self.file, file)
+
+    @staticmethod
+    def openssl(*arguments):
+        # Git for Windows brings one, but not everywhere on the path.
+        return subprocess.run([shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe", *arguments], check=True, capture_output=True).stdout
+
+
 class App:
     """The app with a data folder of its own."""
 
@@ -67,7 +139,8 @@ class App:
         self.exe = str(exe)
         self.data = Path(tempfile.mkdtemp(prefix="nearclip-app-"))
         self.port = free_port()
-        self.env = dict(os.environ, NEARCLIP_DATA=str(self.data), NEARCLIP_PORT=str(self.port))
+        self.releases = Releases()
+        self.env = dict(os.environ, NEARCLIP_DATA=str(self.data), NEARCLIP_PORT=str(self.port), NEARCLIP_UPDATE_FEED=self.releases.address)
         self.process = None
 
     def settings(self, **values):
@@ -86,6 +159,12 @@ class App:
     def run(self, *arguments):
         """A second launch, which hands its arguments over to the running app."""
         subprocess.run([self.exe, *arguments], env=self.env, timeout=30, check=True)
+
+    def follow(self):
+        """The app ends by itself, and another process of it takes its place."""
+        assert self.process.wait(120) == 0, "it did not end as it should"
+        window = wait("the app again", lambda: desktop.user32.FindWindowW("NearclipMessageWindow", None), 90)
+        self.process = desktop.RunningProcess(desktop.Window(window).process)
 
     def stop(self):
         """Quits it like the menu does. One that does not, or that has crashed, is a failure, and is gone all the same."""
@@ -199,6 +278,22 @@ class App:
         """The names of the items in the history that are built, in their order."""
         return [e.name for e in self.elements() if e.kind == "ListItem" and not e.id]
 
+    def folders(self):
+        """The buttons of the folders above the history, also those that have to be scrolled into view."""
+        return [e for e in self.elements() if e.id == "Folder"]
+
+    def folder(self, name, count):
+        """The button of this folder with so many items."""
+        return self.expect("Folder", self.text("FolderA11y", name, count))
+
+    def is_chosen(self, id, name=None):
+        """Whether this filter or folder shows."""
+        return bool(self.expect(id, name).pattern("SelectionItem").CurrentIsSelected)
+
+    def is_selected(self, text):
+        """Whether the item whose title starts like this is the one that the keys are at."""
+        return bool(self.row(text).pattern("SelectionItem").CurrentIsSelected)
+
     def search(self, text):
         """Types into the search, in place of what is there. The list follows a moment later."""
         keys("ctrl+a")
@@ -234,13 +329,24 @@ class App:
         time.sleep(0.3)
         return self.entries()
 
+    def more(self):
+        """Opens the second level of the menu of an item. Its entries by name."""
+        first = self.entries()
+        self.click(first[self.text("More")])
+        self.expect(name=self.text("ViewLarge"), kind="MenuItem")
+        time.sleep(0.4)
+        return {name: e for name, e in self.entries().items() if name not in first}
+
     def entries(self):
         """The menu entries in view, without those of the title bar."""
         return {e.name: e for e in self.elements() if e.kind == "MenuItem" and not e.offscreen and any(e.size) and e.name != "System"}
 
     def choose(self, key, *arguments):
-        """Clicks the menu entry with this text."""
-        self.click(self.expect(name=self.text(key, *arguments), kind="MenuItem"))
+        """Clicks the menu entry with this text, wherever it stands."""
+        name = self.text(key, *arguments)
+        if key in MORE and not self.find(name=name, kind="MenuItem"):
+            self.more()
+        self.click(self.expect(name=name, kind="MenuItem"))
         time.sleep(0.3)
 
     def close_menu(self):
@@ -520,7 +626,7 @@ def windows(run):
     run.shot("alone-history")
     keys("esc")
     app.gone()
-    for page in ("general", "devices", "window", "privacy", "history", "about"):
+    for page in PAGES:
         app.run("--show", f"settings:{page}")
         app.expect("NavGeneral")
         time.sleep(0.5)
@@ -703,13 +809,20 @@ def fill_history(run):
     phone.expect("card number", is_clip(text=CARD))
 
 
+def keep_in_folder(phone, folder, text):
+    """Another device pins a text in this folder."""
+    phone.mark()
+    phone.send(cmd="snippet", text=text)
+    phone.send(cmd="folder", ids=[phone.expect("snippet", named("snippet"))["id"]], name=folder)
+
+
 def center(window):
     left, top, right, bottom = window.rect
     return (left + right) // 2, (top + bottom) // 2
 
 
 def history(run):
-    """The history with every kind of item, their menus, and links on other devices."""
+    """The history with every kind of item, both levels of their menus (DESIGN.md §12.4), and links on other devices."""
     app, phone, clipboard = run.begin(), run.phone, run.clipboard
     fill_history(run)
     app.gone()
@@ -718,24 +831,26 @@ def history(run):
     desktop.scroll(*center(window), -30)
     run.shot("history-end")
     desktop.scroll(*center(window), 30)
-    select, qr, send, pin = (app.text(key) for key in ("Select", "ShowQr", "Files_SendToDevice", "Pin"))
-    # All of them were copied within the last hour.
-    last = [app.text("DeleteEverywhere"), app.text("TakeBack")]
-    first, call = [app.text(key) for key in ("Copy", "ChoosePaste", "ViewLarge")], [app.text("ActionCallOn", name) for name in ("Pixel 9", LONG_NAME)]
-    word = app.text("KeywordsAdd")
-    pinned = [app.text("Unpin"), app.text("FolderMove"), word, app.text("ShortcutSet")]
-    for name, text, wanted in (
-            ("snippet", "Hello, see you", [app.text("Edit"), qr, send, *pinned, select, *last]),
-            ("card", "Card number", [app.text("Show"), send, *last]),
-            ("rich", RICH, [app.text("CopyPlain"), qr, send, pin, word, select, *last]),
-            ("image", "Image, from", [app.text("CopyText"), send, pin, word, select, *last]),
-            ("color", COLOR, [app.text("CopyAs"), qr, send, pin, word, select, *last]),
-            ("link", "example.com", [app.text("CopyClean"), app.text("OpenLink"), app.text("OpenOn"), qr, send, pin, word, select, *last]),
-            ("place", PLACE[:4], [app.text("ActionMaps"), qr, send, pin, word, select, *last]),
-            ("dinner", DINNER[:20], [app.text("ActionCalendar", "Dec 31, 2027 7:30 PM"), *call, qr, send, pin, word, select, *last])):
+    copy, paste, send, pin, unpin, more, delete = map(app.text, ("Copy", "ChoosePaste", "Files_SendToDevice", "Pin", "Unpin", "More", "DeleteEverywhere"))
+    view, qr, word, select, back = map(app.text, ("ViewLarge", "ShowQr", "KeywordsAdd", "Select", "TakeBack"))
+    call = [app.text("ActionCallOn", name) for name in ("Pixel 9", LONG_NAME)]
+    for name, text, first, second in (
+            ("snippet", "Hello, see you", [app.text("Edit"), send, unpin], [qr, app.text("FolderMove"), word, app.text("ShortcutSet"), select]),
+            ("card", "Card number", [app.text("Show"), send], []),
+            ("rich", RICH, [send, pin], [app.text("CopyPlain"), qr, word, select]),
+            ("image", "Image, from", [app.text("CopyText"), send, pin], [word, select]),
+            ("color", COLOR, [app.text("CopyAs"), send, pin], [qr, word, select]),
+            ("link", "example.com", [app.text("OpenLink"), app.text("OpenOn"), send, pin], [app.text("CopyClean"), qr, word, select]),
+            ("place", PLACE[:4], [app.text("ActionMaps"), send, pin], [qr, word, select]),
+            ("dinner", DINNER[:20], [app.text("ActionCalendar", "Dec 31, 2027 7:30 PM"), *call, send, pin], [qr, word, select])):
         entries = app.menu(app.row(text))
         run.shot(f"menu-{name}")
-        assert [entry.replace("\u202f", " ") for entry in entries] == first + wanted, f"the menu of {name} has {list(entries)}"
+        assert [entry.replace("\u202f", " ") for entry in entries] == [copy, paste, *first, more, delete], f"the menu of {name} has {list(entries)}"
+        entries = app.more()
+        run.shot(f"menu-{name}-more")
+        # All of them were copied within the last hour.
+        assert list(entries) == [view, *second, back], f"under More the menu of {name} has {list(entries)}"
+        assert all(desktop.inside(e.rect, desktop.screen()) for e in entries.values()), f"More reaches out of the screen for {name}"
         app.close_menu()
 
     app.menu(app.row(COLOR))
@@ -852,10 +967,14 @@ def keyboard(run):
     wait("end of selecting", lambda: not app.find("PickCount"))
     app.row("example.com").raw.SetFocus()
     keys("menu")
-    app.expect(name=app.text("CopyClean"), kind="MenuItem")
-    keys("down", "down", "down")
+    more, clean = app.expect(name=app.text("More"), kind="MenuItem").name, app.text("CopyClean")
+    keys(*["down"] * list(app.entries()).index(more))
+    assert app.entries()[more].focused, "the arrow keys do not move in the menu"
+    keys("right")
+    app.expect(name=clean, kind="MenuItem")
+    keys("down")
     run.shot("menu-by-key")
-    assert app.entries()[app.text("CopyClean")].focused, "the arrow keys do not move in the menu"
+    assert app.entries()[clean].focused, "the arrow keys do not move under More"
     keys("enter")
     wait("clean link on the clipboard", lambda: clipboard.text() == CLEAN_LINK)
     app.gone()
@@ -905,7 +1024,7 @@ def pausing(run):
     phone.expect("goodbye", named("peer_down", id=run.id))
     app.expect("ResumeButton")
     run.shot("paused")
-    app.run("--show", "settings:general")
+    app.run("--show", "settings:exchange")
     app.expect("NavGeneral")
     time.sleep(0.6)
     run.shot("paused-settings")
@@ -977,7 +1096,7 @@ def settings(run):
     run.phone.send(cmd="battery", level=64, charging=True)
     run.tablet.send(cmd="battery", level=18, charging=False)
     time.sleep(1)
-    for page in ("general", "devices", "window", "privacy", "history"):
+    for page in PAGES:
         app.run("--show", f"settings:{page}")
         whole_page(run, f"settings-{page}")
     app.run("--show", "settings:devices")
@@ -997,6 +1116,109 @@ def settings(run):
     wait("empty clipboard", lambda: clipboard.text() is None, 200, step=0.5)
     print(f"  the card number was gone after {time.monotonic() - copied:.0f} s", flush=True)
     assert 175 < time.monotonic() - copied < 186
+
+
+def pages(run, language, theme):
+    """Every page of the settings (DESIGN.md §12.2), with something in the history."""
+    app = run.begin(language, theme)
+    fill_history(run)
+    app.gone()
+    for page in PAGES:
+        app.run("--show", f"settings:{page}")
+        whole_page(run, f"pages-{language}-{theme}-{page}")
+
+
+def looking_up(run):
+    """The search in the settings (DESIGN.md §12.2): by a word, by first consonants, by another word for it, and in vain. A key or a click leads to the row. The window comes back with its page
+    where it was, and into view when that screen is gone."""
+    app = run.begin("ko-KR")
+    app.run("--show", "settings:window")
+    window = app.window(holding="NavGeneral")
+
+    def found(*settings):
+        """These are the results, in this order: the name of each and that of its page."""
+        wanted, shown = [f"{app.text(name)}, {app.text(page)}" for name, page in settings], []
+
+        def look():
+            shown[:] = [e.name for e in desktop.elements(window) if e.id == "SettingsResult"]
+            return shown == wanted
+        try:
+            wait("results", look)
+        except AssertionError:
+            raise AssertionError(f"the search shows {shown}, and not {wanted}") from None
+
+    def led_to(page, key, kind="Button"):
+        """The page is open, and the keys are for this row."""
+        control = wait(f"focus on {key}", lambda: (e := app.find(name=app.text(key), kind=kind)) and e.focused and e)
+        assert app.is_chosen(page) and app.searched() == "", f"{page} is not chosen, or the search still says something"
+        return control
+    keys("ctrl+f")
+    wait("the cursor in the search", lambda: app.expect("TextBox", kind="Edit").focused)
+    nearby = "NearbyTitle", "Page_Devices"
+    for name, text, settings in (("word", "블루투스", [nearby]), ("consonants", "ㅂㄹㅌㅅ", [nearby]), ("english", "dark", [("Gen_Theme", "Page_General")]),
+                                 ("both", "업데이트", [("UpdateAuto", "Page_General"), ("Page_About", "Page_General")])):
+        app.search(text)
+        found(*settings)
+        run.shot(f"looking-up-{name}", window)
+    app.search("프린터")
+    app.expect(name=app.text("SettingsNone", "프린터"))
+    app.expect(name=app.text("SettingsNoneInfo"))
+    run.shot("looking-up-nothing", window)
+    keys("enter", "down", "esc")
+    app.expect("LookBar")
+    assert app.is_chosen("NavWindow") and app.searched() == "", "Esc does not bring the page back"
+
+    app.search("브라우저")
+    found(("SettingOpenLinks", "PageExchange"))
+    # As long as a finger takes, which also repeats the key.
+    desktop.keep_down("enter")
+    time.sleep(0.4)
+    desktop.picture(window.rect).save(run.shots / "looking-up-row.png")
+    switch = led_to("NavExchange", "SettingOpenLinks")
+    assert switch.pattern("Toggle").CurrentToggleState == 1, "Enter has turned the setting off"
+    middle = (window.rect[1] + 48 + window.rect[3]) // 2
+    assert abs(switch.center[1] - middle) < 40, f"{switch} is not in the middle, which is at {middle}"
+    keys("ctrl+e")
+    app.search("잠금")
+    found(("Lock_Title", "Page_Privacy"), ("Lock_After", "Page_Privacy"))
+    for key, name in (("down", "Lock_Title"), ("down", "Lock_After"), ("down", "Lock_After"), ("up", "Lock_Title")):
+        keys(key)
+        wait(f"focus on the result {name}", lambda: app.expect("SettingsResult", f"{app.text(name)}, {app.text('Page_Privacy')}").focused)
+    keys("up")
+    wait("focus on the search", lambda: app.expect("TextBox", kind="Edit").focused)
+    app.search("다크")
+    found(("Gen_Theme", "Page_General"))
+    app.click("SettingsResult")
+    led_to("NavGeneral", "Gen_Theme", "ComboBox")
+    app.click("TextBox")
+    app.search("백업")
+    app.click("NavPrivacy")
+    app.expect(name=app.text("Detect_Title"), kind="Button")
+    assert app.searched() == "", "the search still says something"
+
+    desktop.user32.SetWindowPos(window.handle, None, 240, 160, 1010, 690, 0x0014)  # SWP_NOZORDER | SWP_NOACTIVATE
+    time.sleep(0.5)
+    place = window.rect
+    app.close(window)
+    app.run("--show", "settings")
+    window = app.window(holding="NavGeneral")
+    assert window.rect == place, f"it was at {place}, and is at {window.rect}"
+    assert app.is_chosen("NavPrivacy"), "another page shows"
+    desktop.user32.ShowWindow(window.handle, 3)  # SW_MAXIMIZE
+    time.sleep(0.7)
+    app.close(window)
+    app.run("--show", "settings")
+    window = app.window(holding="NavGeneral")
+    wait("a window as large as the screen", lambda: desktop.inside(desktop.work_area(), window.rect, slack=2))
+    desktop.user32.ShowWindow(window.handle, 9)  # SW_RESTORE
+    wait("the window where it was", lambda: window.rect == place)
+    app = run.begin(settingsPlace={"x": 9000, "y": 300, "width": 1010, "height": 690, "isLarge": False})
+    # Links from before 1.10 have the old names.
+    for old, page in (("about", "NavGeneral"), ("history", "NavKeeping")):
+        app.run("--show", f"settings:{old}")
+        wait(page, lambda: app.is_chosen(page))
+    window = app.window(holding="NavGeneral")
+    assert desktop.inside(window.rect, desktop.work_area()), f"it is out of view: {window}"
 
 
 def expiring(run):
@@ -1527,6 +1749,7 @@ def shortcuts(run):
         wait("the chosen snippet in Notepad", lambda: notepad.text().endswith("\nBetween\nBest wishes, Namjun"))
         app.history()
         app.menu(app.row("Best wishes"))
+        app.more()
         run.shot("shortcut-menu")
         app.choose("ShortcutRemove")
         wait("end of the shortcut", lambda: not app.find("Shortcut", "Ctrl+Alt+M"))
@@ -1534,7 +1757,7 @@ def shortcuts(run):
         app.gone()
 
     # The keys for pasting in order are changed in the settings, and removed.
-    app.run("--show", "settings:general")
+    app.run("--show", "settings:keys")
     title = app.text("QueueShortcut")
 
     def button(name):
@@ -1705,7 +1928,10 @@ def folders(run):
     run.shot("folder-menu")
     app.choose("FolderNew")
     named_dialog("Addresses")
-    folder("Addresses", 2)
+    # Everything still shows, with what is in the folder at its time.
+    app.folder("Addresses", 2)
+    assert [name.split(",")[0] for name in app.items()] == ["Bank account", "Home address", "Office address"], app.items()
+    assert "Addresses" in app.row("Home address").name, "the row does not say where it is"
     app.click("FilterPinned")
     app.row("Home address")
     park()
@@ -1724,6 +1950,7 @@ def folders(run):
         keys("back", pause=0.05)
     folder("Addresses", 2, open=False)
     app.click("FilterAll")
+    app.row("Home address")
     app.menu(app.row("Bank account"))
     app.choose("Pin")
     time.sleep(0.7)
@@ -1732,6 +1959,8 @@ def folders(run):
     app.expect(name="Addresses", kind="MenuItem")
     run.shot("folder-move")
     app.click(app.expect(name="Addresses", kind="MenuItem"))
+    app.folder("Addresses", 3)
+    app.click("FilterPinned")
     folder("Addresses", 3, open=False)
     app.click(folder("Addresses", 3, open=False), "right")
     app.expect(name=app.text("FolderRename"), kind="MenuItem")
@@ -1748,6 +1977,7 @@ def folders(run):
     keys("esc")
     app.gone()
     app.history()
+    assert app.is_chosen("FilterAll"), "the filter of the last visit is still on"
     app.click("FilterPinned")
     row = folder("Places", 3, open=False)
     app.click(row, "right")
@@ -1761,6 +1991,153 @@ def folders(run):
     app.click(folder("Places", 3, open=False), "right")
     app.choose("FolderDelete")
     phone.expect("items without a folder", lambda e: e.get("ev") == "folder" and e["name"] == "", timeout=10)
+
+
+def folder_line(run):
+    """The popup begins with what was copied last, however much is pinned (DESIGN.md §12.1). Its folders stand in one line under the filters: a click shows one and another click ends that, a row that is
+    dropped on one is pinned there, and the wheel and the keys get to those there is no room for. The next time it opens with everything."""
+    app, phone, names = run.begin(), run.phone, ("Clients", "Errands", "Family", "Recipes", "Travel", "Work")
+    everything = "Newest", *(f"Pinned {n}" for n in range(6, 0, -1)), "Oldest"
+
+    def shows(*texts):
+        wait(f"items {texts}", lambda: [name.split(",")[0] for name in app.items()] == list(texts))
+
+    def button(name, count=1):
+        """The button of this folder, which can be out of view."""
+        return app.scroll_to("Folder", app.text("FolderA11y", name, count))
+
+    def chosen(name, count=1):
+        wait(f"the folder {name}", lambda: app.is_chosen("Folder", app.text("FolderA11y", name, count)))
+
+    def focused():
+        return next((e for e in reversed(app.elements()) if e.focused), None)
+    run.receive(phone, "Oldest")
+    app.gone()
+    app.history()
+    app.row("Oldest")
+    assert not app.find("FolderLine"), "there is a line for folders, and there are none"
+    keys("esc")
+    app.gone()
+    for n, name in enumerate(names, 1):
+        keep_in_folder(phone, name, f"Pinned {n}")
+    run.receive(phone, "Newest")
+    app.gone()
+    window = app.history()
+    wait("the folders", lambda: [e.name for e in app.folders()] == [app.text("FolderA11y", name, 1) for name in names])
+    shows(*everything)
+    assert "Work" in app.row("Pinned 6").name, "the row does not say where it is"
+    park()
+    run.shot("folder-line", window)
+
+    app.click(button("Errands"))
+    shows("Pinned 2")
+    chosen("Errands")
+    park()
+    run.shot("folder-line-chosen", window)
+    # A search stays in the folder, and so does the way back from what was copied around an item.
+    app.search("pinned")
+    shows("Pinned 2")
+    app.menu(app.row("Pinned 2"))
+    app.choose("ShowAround")
+    app.expect("AroundBackButton")
+    shows(*everything)
+    assert app.is_chosen("FilterAll"), "a filter is still on"
+    app.click("AroundBackButton")
+    shows("Pinned 2")
+    chosen("Errands")
+    assert app.searched() == "pinned", "the search has not come back"
+    keys("ctrl+a", "delete")
+    app.click(button("Errands"))
+    shows(*everything)
+    assert app.is_chosen("FilterAll"), "none of the filters shows"
+
+    def picture():
+        time.sleep(0.3)
+        desktop.picture().save(run.shots / "folder-line-dragging.png")
+    phone.mark()
+    desktop.drag(app.row("Newest").center, button("Clients").center, picture)
+    phone.expect("the folder of the row", named("folder", name="Clients"))
+    app.expect(name=app.text("FolderPinned", "Clients"), kind="Text")
+    run.shot("folder-line-dropped", window)
+    app.folder("Clients", 2)
+    assert "Clients" in app.row("Newest").name, "the row does not say that it is pinned"
+    # With Esc over a folder the row goes back, and nothing else happens.
+    phone.mark()
+    desktop.drag(app.row("Pinned 6").center, button("Errands").center, lambda: keys("esc"))
+    nothing_sent(phone, what="folder")
+    assert window.visible, "Esc while a row was dragged closed the popup"
+
+    assert app.folders()[-1].offscreen, f"there is room for {app.folders()[-1]}"
+    desktop.scroll(*button("Errands").center, -30)
+    app.click(app.folder("Work", 1))
+    shows("Pinned 6")
+    park()
+    run.shot("folder-line-end", window)
+    app.click("FilterAll")
+    shows(*everything)
+    # With the keys past the filters to the last folder, which comes into view, and back.
+    keys(*["ctrl+pagedown"] * (4 + len(names)))
+    chosen("Work")
+    last = app.folder("Work", 1)
+    assert desktop.inside(last.rect, window.rect), f"{last} is not in {window}"
+    keys(*["ctrl+pageup"] * len(names))
+    wait("the pinned items", lambda: app.is_chosen("FilterPinned"))
+    # Tab goes past the filters without choosing one of them. From a folder the arrow keys lead to the next one, and Space chooses it and ends that.
+    keys("ctrl+pagedown")
+    chosen("Clients", 2)
+    app.click("TextBox")
+    for _ in range(8):
+        keys("tab", pause=0.4)
+        chosen("Clients", 2)
+        if (at := focused()) and at.id == "Folder":
+            break
+    else:
+        raise AssertionError(f"Tab does not get to the folders. The focus is at {focused()}")
+    run.shot("folder-line-focus", window)
+    # Another device puts something into a folder. The focus stays where it is.
+    keep_in_folder(phone, "Work", "Pinned 7")
+    wait("two items in the last folder", lambda: app.folders()[-1].name == app.text("FolderA11y", "Work", 2))
+    at = focused()
+    assert at and at.name == app.text("FolderA11y", "Clients", 2), f"the focus went to {at}"
+    keys("right", pause=0.4)
+    at = focused()
+    assert at and at.name == app.text("FolderA11y", "Errands", 1), f"the arrow keys lead to {at}"
+    if not app.is_chosen("Folder", at.name):
+        keys("space")
+    chosen("Errands")
+    keys("space")
+    wait("the filter from before", lambda: app.is_chosen("FilterPinned"))
+
+    # The folder that shows is still that one under another name, and comes into view at its new place.
+    app.click(button("Family"))
+    shows("Pinned 3")
+    app.click(button("Family"), "right")
+    app.expect(name=app.text("FolderRename"), kind="MenuItem")
+    time.sleep(0.4)
+    run.shot("folder-line-menu")
+    app.choose("FolderRename")
+    app.expect("PrimaryButton")
+    time.sleep(0.4)
+    keys("ctrl+a")
+    desktop.type_text("Zoo trips")
+    app.click("PrimaryButton")
+    chosen("Zoo trips")
+    shows("Pinned 3")
+    # Without its last item there is no such folder, and everything shows. It comes back with the item.
+    keys("delete")
+    app.expect("DeletedText")
+    wait("all items", lambda: app.is_chosen("FilterAll"))
+    assert not any("Zoo" in e.name for e in app.folders()), "an empty folder is still there"
+    keys("ctrl+z")
+    button("Zoo trips")
+    app.click(button("Travel"))
+    shows("Pinned 5")
+    keys("esc")
+    app.gone()
+    app.history()
+    app.row("Newest")
+    assert app.is_chosen("FilterAll"), "the folder of the last visit still shows"
+    app.folder("Clients", 2)
 
 
 def undoing(run):
@@ -1995,7 +2372,7 @@ def keywords(run):
     park()
     row = app.row(ACCOUNT)
     assert row.name.endswith(", #account, #계좌, #rent, #savings"), row.name
-    assert row.rect[1] < app.row("Meeting point").rect[1], "the item is not among the pinned ones"
+    assert row.rect[1] > app.row("Meeting point").rect[1], "the pinned item does not stand at its time"
     app.expect(name="#account", kind="Text")
     run.shot("keywords-row", window)
 
@@ -2021,7 +2398,8 @@ def keywords(run):
     closed()
     phone.expect("five keywords", has_keywords(*words, "one"))
     assert app.searched() == "rent", "the search has changed"
-    assert app.text("KeywordsEdit") in app.menu(app.row(ACCOUNT))
+    app.menu(app.row(ACCOUNT))
+    assert app.text("KeywordsEdit") in app.more()
     app.close_menu()
     # What was typed also counts after Esc, and when the shortcut closes the history.
     keys("ctrl+k")
@@ -2040,7 +2418,8 @@ def keywords(run):
 
     app.history()
     app.row(ACCOUNT)
-    keys("space")
+    # It is the third one, at its time.
+    keys("down", "down", "space")
     view = app.window(app.text("ViewLarge"))
     for word in (*words, "one", "escape", "last"):
         app.expect(name="#" + word, kind="Text")
@@ -2183,6 +2562,169 @@ def choosing(run):
     assert clipboard.text() == "Cherry"
 
 
+def holding(run):
+    """The other keys of the shortcut stay down, and each V goes to the next item (DESIGN.md §12.5). Letting go copies or pastes it, and the program in front goes on with the keys: neither a menu of it nor the
+    Start menu has opened. Esc and a click end that, and somebody who has only opened the history goes on in it. In both looks."""
+    app, clipboard, written = run.app, run.clipboard, ""
+
+    def begin(**settings):
+        """Five items, the last one first, and a program to go on in."""
+        nonlocal written
+        written = ""
+        run.begin(showToasts=False, **settings)
+        for text in ("Fifth", "Fourth", "Third", "Second", "First"):
+            run.receive(run.phone, text)
+        return desktop.Notepad()
+
+    def goes_on(text="", stays=False):
+        """The program has this text now, and what is typed next. An open menu would take that."""
+        nonlocal written
+        if not stays:
+            wait("end of the history", lambda: not app.find("Search"))
+        written += text
+        wait(f"'{written}' in Notepad", lambda: notepad.text() == written)
+        wait("Notepad in front", lambda: notepad.in_front)
+        desktop.type_text(".")
+        written += "."
+        wait(f"'{written}' in Notepad", lambda: notepad.text() == written)
+
+    def took(text):
+        if not pastes:
+            wait(f"'{text}' on the clipboard", lambda: clipboard.text() == text)
+        goes_on(text if pastes else "")
+
+    def selected(text):
+        wait(f"'{text}' to be selected", lambda: app.is_selected(text))
+    for look, pastes in (("popup", False), ("popup", True), ("bar", False), ("bar", True)):
+        with begin(look=look, pasteAfterChoosing=pastes) as notepad:
+            name, says = f"held-{look}" + "-pastes" * pastes, app.text("HoldPaste" if pastes else "HoldCopy")
+            # As quick as somebody who does it all day.
+            for chord, text in (("win+alt+v+v", "Second"), ("win+alt+v+v+v", "Third")):
+                keys(chord, pause=0.05)
+                took(text)
+            # Slowly. A key that stays down counts once, and Shift goes back.
+            with desktop.holding("win", "alt"):
+                keys("v")
+                window = app.window(holding="Search")
+                selected("First")
+                assert not app.find(name=says), "it says that letting go chooses something"
+                area = app.expect("List").rect
+                desktop.keep_down("v")
+                selected("Second")
+                keys("v", "v", "v", pause=0.3)
+                selected("Fifth")
+                app.expect(name=says, kind="Text")
+                assert app.expect("List").rect == area, "the list has another height with the last line"
+                run.shot(name, window)
+                desktop.picture().save(run.shots / f"{name}-screen.png")
+                keys("shift+v", pause=0.3)
+                selected("Fourth")
+            took("Fourth")
+            before = clipboard.text()
+            with desktop.holding("win", "alt"):
+                keys("v", "v", pause=0.3)
+                app.expect(name=says, kind="Text")
+                keys("esc")
+                wait("end of the history", lambda: not app.find("Search"))
+            goes_on()
+            # Who has only opened the history goes on in it. The same keys close it.
+            keys("win+alt+v")
+            app.window(holding="Search")
+            time.sleep(0.8)
+            desktop.type_text("thi")
+            wait("the search", lambda: app.searched() == "thi")
+            keys("win+alt+v")
+            goes_on()
+            # A click ends it. On an item it chooses that as always: Alt belongs to the shortcut.
+            with desktop.holding("win", "alt"):
+                keys("v", "v", pause=0.3)
+                app.expect(name=says, kind="Text")
+                app.click("TextBox")
+                wait("end of that", lambda: not app.find(name=says))
+            time.sleep(0.5)
+            assert app.find("Search"), "letting go has chosen something after a click"
+            keys("esc")
+            goes_on()
+            assert clipboard.text() == before, "something was chosen"
+            with desktop.holding("win", "alt"):
+                keys("v", pause=0.3)
+                app.window(holding="Search")
+                app.click(app.row("Fifth"))
+            took("Fifth")
+            # One of the two comes up later. The program must not get the text together with it.
+            with desktop.holding("alt"):
+                with desktop.holding("win"):
+                    keys("v", "v", pause=0.2)
+                time.sleep(0.3)
+            took("Second")
+            # With an arrow these keys can belong to Windows. Whatever it does with them, the history stays in its place.
+            with desktop.holding("win", "alt"):
+                keys("v", pause=0.3)
+                window = app.window(holding="Search")
+                selected("First")
+                place = window.rect
+                keys("right" if look == "bar" else "down", pause=0.5)
+                print(f"  {look}: Win+Alt and an arrow key lead to", [text for text in ("First", "Second") if app.is_selected(text)], flush=True)
+                assert window.visible and window.rect == place, f"it went to {window}"
+                keys("esc")
+            goes_on()
+            if look == "bar" or not pastes:
+                continue
+            # What is chosen for a list for pasting in order is only copied, whatever the settings say.
+            app.run("--show", "queue")
+            app.card()
+            with desktop.holding("win", "alt"):
+                keys("v", "v", pause=0.3)
+                app.expect(name=app.text("HoldCopy"), kind="Text")
+            app.listed("> Second")
+            app.click("EndButton")
+            goes_on()
+            # A window that stays open gets the keys first, and gives them back.
+            window = app.history()
+            app.click("KeepOpenButton")
+            notepad.focus()
+            keys("win+alt+v+v", pause=0.3)
+            goes_on("Second", stays=True)
+            assert window.visible, "choosing something has closed the window"
+            keys("win+alt+v")
+            wait("the keys", lambda: desktop.in_front().handle == window.handle)
+            keys("win+alt+v")
+            goes_on()
+    # With other shortcuts the arrow keys go from item to item as well, and Enter does what letting go does: neither Alt nor Shift means anything more.
+    pastes = False
+    for modifiers, key, held, letter in ((6, 0x56, ("ctrl", "shift"), "v"), (1, 0x51, ("alt",), "q")):
+        with begin(hotKeyModifiers=modifiers, hotKeyKey=key) as notepad:
+            with desktop.holding(*held):
+                keys(letter, pause=0.3)
+                app.window(holding="Search")
+                keys(letter, "down", "right", "up", pause=0.3)
+                selected("Third")
+                desktop.keep_down("left")
+                selected("Second")
+            took("Second")
+            with desktop.holding(*held):
+                keys(letter, letter, letter, "enter", pause=0.3)
+            took("Third")
+    # There is nothing to choose in an empty history, and in a locked one. They stay open.
+    run.begin()
+    with desktop.holding("win", "alt"):
+        keys("v", "v", pause=0.3)
+    time.sleep(0.5)
+    assert app.find("EmptyTitle") and not app.find(name=app.text("HoldCopy")), "letting go did something in an empty history"
+    keys("win+alt+v")
+    app.gone()
+    if "Debug" not in Path(app.exe).parts:
+        return
+    run.copy(BEFORE)
+    app.run("--debug-lock")
+    with desktop.holding("win", "alt"):
+        keys("v", "v", pause=0.3)
+    time.sleep(0.5)
+    assert app.find("UnlockButton") and clipboard.text() == BEFORE, "letting go did something in a locked history"
+    keys("win+alt+v")
+    app.gone()
+
+
 def searching(run):
     """Text in an image is found, also what this PC has read by itself."""
     app, phone = run.begin(), run.phone
@@ -2258,7 +2800,7 @@ def backups(run):
     """A backup is written with a password through the dialog of Windows, opened as a file, and restored."""
     app = run.begin()
     run.copy("Something for the backup")
-    app.run("--show", "settings:history")
+    app.run("--show", "settings:keeping")
     app.press("BackupCreate")
     first, again = (app.expect(name=app.text(key), kind="Edit") for key in ("BackupPassword", "BackupRepeat"))
     time.sleep(0.5)
@@ -2383,19 +2925,28 @@ def locked(run):
         print("  without Windows Hello only Debug builds can be locked", flush=True)
         return
     app, phone = run.begin(), run.phone
+    phone.send(cmd="snippet", text="Regards for other eyes")
+    snippet = phone.expect("snippet", named("snippet"))["id"]
+    time.sleep(1)
+    app.stop()
+    app.settings(theme="light", itemShortcuts={snippet: {"keys": {"modifiers": 3, "key": ord("M")}}})
+    phone.mark()
+    app.start()
+    phone.expect("the app again", named("peer_up", id=run.id), timeout=30)
     app.run("--debug-lock")
     app.run("--show", "flyout")
     app.expect("UnlockButton")
     run.shot("locked-history")
     keys("esc")
     app.gone()
-    # The rules say what is in the folders.
+    # The rules say what is in the folders, and the shortcuts what is pinned.
     phone.send(cmd="autofolder", rule={"id": str(uuid.uuid4()), "folder": "Other eyes", "words": ["github.com"]})
     time.sleep(1)
-    app.run("--show", "settings:history")
-    app.scroll_to(name=app.text("Unlock"), kind="Button")
-    run.shot("locked-rules")
-    assert not any("ther eyes" in e.name for e in app.elements())
+    for page in ("keeping", "keys"):
+        app.run("--show", f"settings:{page}")
+        app.scroll_to(name=app.text("Unlock"), kind="Button")
+        run.shot(f"locked-{page}")
+        assert not any("ther eyes" in e.name for e in app.elements())
     app.close(app.window(holding="NavGeneral"))
     phone.send(cmd="send_text", text="Nothing for other eyes")
     app.expect(name=app.text("Toast_NewItemFrom", "Pixel 9"))
@@ -2443,9 +2994,7 @@ def along_the_bottom(run):
     assert json.loads((app.data / "settings.json").read_text("utf-8"))["look"] == "bar"
 
     app = run.begin(look="bar")
-    phone.send(cmd="snippet", text="Kind regards")
-    snippet = phone.expect("snippet", named("snippet"))["id"]
-    phone.send(cmd="folder", ids=[snippet], name="Work")
+    keep_in_folder(phone, "Work", "Kind regards")
     # The name of an app that is too long for a card is shortened, and the time stays.
     run.receive(phone, "Third", app="Program for Writing Long Letters")
     for text in ("Second", "First"):
@@ -2522,15 +3071,13 @@ def along_the_bottom(run):
         gone()
 
         # The filters and folders with the keys, and what opens in the row and over it. What is typed right away is for that.
-        def chosen(id):
-            return app.expect(id).pattern("SelectionItem").CurrentIsSelected
         open_row()
         keys("ctrl+pagedown")
-        wait("the filter for texts", lambda: chosen("FilterText"))
+        wait("the filter for texts", lambda: app.is_chosen("FilterText"))
         keys(*["ctrl+pagedown"] * 4)
-        wait("the folder", lambda: chosen("Folder"))
+        wait("the folder", lambda: app.is_chosen("Folder"))
         keys("right")
-        wait("the older one of its two items", lambda: app.row("Kind regards").pattern("SelectionItem").CurrentIsSelected)
+        wait("the older one of its two items", lambda: app.is_selected("Kind regards"))
         run.shot("bottom-folder", row)
         keys("ctrl+k", pause=0)
         desktop.type_text("greeting")
@@ -2544,7 +3091,7 @@ def along_the_bottom(run):
         wait("the search", lambda: app.searched() == "greet")
         app.row("Kind regards")
         keys("ctrl+a", "delete", "ctrl+pageup")
-        wait("the pinned items", lambda: chosen("FilterPinned"))
+        wait("the pinned items", lambda: app.is_chosen("FilterPinned"))
         check_buttons(row, "SnippetButton")
         app.click("SnippetButton")
         dialog = app.window(holding="PrimaryButton")
@@ -2567,27 +3114,27 @@ def along_the_bottom(run):
 
         # More folders than there is room for. The wheel moves them, what the keys choose comes into view, and the button for a new snippet stays, as its sign.
         for city in ("Amsterdam", "Barcelona", "Copenhagen", "Dublin", "Edinburgh", "Florence", "Gothenburg", "Hamburg"):
-            phone.mark()
-            phone.send(cmd="snippet", text=f"Notes on {city}")
-            note = phone.expect("snippet", named("snippet"))["id"]
-            phone.send(cmd="folder", ids=[note], name=f"Project {city}")
-
-        def folders():
-            return [e for e in app.elements() if e.id == "Folder"]
-        wait("all folders", lambda: len(folders()) == 9)
-        assert folders()[-1].offscreen, f"there is room for {folders()[-1]}"
+            keep_in_folder(phone, f"Project {city}", f"Notes on {city}")
+        wait("all folders", lambda: len(app.folders()) == 9)
+        last = app.folders()[-1]
+        assert last.offscreen, f"there is room for {last}"
         desktop.scroll(*app.expect("FilterText").center, -30)
         time.sleep(0.5)
-        app.click(wait("the last folder", lambda: next((e for e in folders()[-1:] if not e.offscreen), None)))
+        app.click(app.expect("Folder", last.name))
         app.row("Kind regards")
         run.shot("bottom-folders", row)
+        # Another click ends it. The keys get to it again, and back.
+        app.click(app.expect("Folder", last.name))
+        wait("the pinned items", lambda: app.is_chosen("FilterPinned"))
+        keys(*["ctrl+pagedown"] * 9)
+        wait("the last folder", lambda: app.is_chosen("Folder", last.name))
         keys(*["ctrl+pageup"] * 9)
-        wait("the pinned items", lambda: chosen("FilterPinned"))
+        wait("the pinned items", lambda: app.is_chosen("FilterPinned"))
         sign = app.expect("SnippetButton")
         assert sign.size[0] < 40 and desktop.inside(sign.rect, row.rect), sign
         run.shot("bottom-folders-pinned", row)
         keys(*["ctrl+pageup"] * 4)
-        wait("all items", lambda: chosen("FilterAll"))
+        wait("all items", lambda: app.is_chosen("FilterAll"))
 
         # The wheel over the cards, the edge, and the button for their size.
         def shows(text):
@@ -2607,14 +3154,17 @@ def along_the_bottom(run):
         # On the way there the edge went through every height. Large cards come back at the one from before.
         app.click("CardSizeButton")
         wait("large cards", lambda: app.row("First").size[1] > tall + 40)
+        app.click("FilterPinned")
+        wait("the pinned items", lambda: app.is_chosen("FilterPinned"))
         keys("esc")
         gone()
 
-        # Over a program that has all of the screen, a video for example, the row is at the very bottom: the taskbar is behind that program. It stays there.
+        # Over a program that has all of the screen, a video for example, the row is at the very bottom: the taskbar is behind that program. It stays there. The filter of the last visit is off.
         paper.fill_screen()
         row = app.shortcut()
         wait("the row over the program", lambda: row.visible and row.rect[1] > 0 and (row.rect[0], *row.rect[2:]) == (desktop.screen()[0], *desktop.screen()[2:]))
         app.row("First")
+        assert app.is_chosen("FilterAll"), "the filter of the last visit is still on"
         park()
         screen("bottom-full-screen")
         keys("esc")
@@ -2687,6 +3237,7 @@ def around(run):
         app.search("Stop 12 of")
         wait("the stop alone", alone)
         app.menu(app.row("Stop 12 of"))
+        app.more()
         run.shot(f"{name}-menu")
         app.choose("ShowAround")
         app.expect("AroundBackButton")
@@ -2778,6 +3329,7 @@ def splitting(run):
         app.gone()
         app.history()
         app.menu(app.row(names[0]))
+        app.more()
         run.shot("split-menu")
         app.choose("SplitQueue", 3)
         app.listed("> " + names[0], *names[1:])
@@ -2881,7 +3433,7 @@ def sorting(run):
         wait("end of the editor", lambda: not app.find("PrimaryButton"))
     run.receive(phone, old)
     app.gone()
-    app.run("--show", "settings:history")
+    app.run("--show", "settings:keeping")
     window = app.window(holding="NavGeneral")
     app.expect(name=app.text("HistoryGet"))
     new_rule = app.scroll_to("SortingNew")
@@ -2923,14 +3475,16 @@ def sorting(run):
     run.copy(new)
     wait("the new link in the folder", lambda: folder_of(new) == "Code", step=0.3)
     history = app.history()
-    app.expect(name=app.text("FolderClosedA11y", "Code", 2), kind="ListItem")
+    app.folder("Code", 2)
     row = app.row("github.com/dotnet")
     assert "Code" in row.name, f"the row does not say where it is: {row}"
     park()
     run.shot("sorted", history)
+    app.click("FilterPinned")
+    app.expect(name=app.text("FolderClosedA11y", "Code", 2), kind="ListItem")
 
     def fill():
-        app.click(app.expect(name=app.text("FolderClosedA11y", "Code", 2), kind="ListItem"), "right")
+        app.click(app.folder("Code", 2), "right")
         app.expect(name=app.text("SortingFill"), kind="MenuItem")
         time.sleep(0.4)
     fill()
@@ -2964,6 +3518,7 @@ def taking_back(run):
     clip = next(clip["id"] for clip in history_ids(phone) if clip.get("text") == mistake)
     window = app.history()
     app.menu(app.row(mistake))
+    app.more()
     run.shot("take-back-menu")
     phone.mark()
     app.choose("TakeBack")
@@ -3198,7 +3753,7 @@ def largest_text(run):
                 check_buttons(toast, "EnterButton", "CopyButton", "NotNowButton")
                 app.click("NotNowButton")
                 app.gone()
-            app.run("--show", "settings:history")
+            app.run("--show", "settings:keeping")
             app.click(app.scroll_to("SortingNew"))
             app.expect("PrimaryButton")
             time.sleep(1)
@@ -3250,6 +3805,7 @@ def fonts(run, language):
     window = app.history()
     check("history", item, text("Section_Today"), windows=[window])
     app.menu(app.row(item))
+    app.more()
     check("menu", text("Copy"), text("ViewLarge"), text("Pin"), text("Select"))
     app.close_menu()
     app.click("FilterButton")
@@ -3375,6 +3931,36 @@ def tour(run, name, language, theme):
     app.click(app.expect(name=app.text("Done"), kind="Button"))
     app.gone()
 
+    # The folders above the history, and an item that is about to be chosen with the keys of the shortcut.
+    for folder, text in FOLDERS:
+        keep_in_folder(phone, folder, text)
+    with desktop.holding("win", "alt"):
+        keys("v")
+        window = app.window(holding="Search")
+        wait("the folders", lambda: len(app.folders()) == len(FOLDERS))
+        keys("v", pause=0.5)
+        app.expect(name=app.text("HoldCopy"), kind="Text")
+        run.shot(f"{name}-held", window)
+        keys("esc")
+    app.gone()
+    app.history()
+    folder, text = FOLDERS[0]
+    app.click(app.scroll_to("Folder", app.text("FolderA11y", folder, 1)))
+    app.row(text)
+    park()
+    run.shot(f"{name}-folder", window)
+    app.click("FilterPinned")
+    app.row("Hello, see you")
+    park()
+    run.shot(f"{name}-pinned", window)
+    app.menu(app.row("Hello, see you"))
+    entries = app.more()
+    run.shot(f"{name}-menu-more")
+    assert all(desktop.inside(e.rect, desktop.screen()) for e in entries.values()), f"More reaches out of the screen: {list(entries.values())}"
+    app.close_menu()
+    keys("esc")
+    app.gone()
+
     # Before the list, so that the newest item is one that takes keywords.
     with desktop.Notepad():
         phone.send(cmd="send_text", text=CODE, otp=True)
@@ -3415,10 +4001,10 @@ def tour(run, name, language, theme):
     app.click("ResumeButton")
     wait("end of the pause", lambda: not app.find("ResumeButton"))
     phone.expect("the app again", named("peer_up", id=run.id), timeout=30)
-    for page in ("general", "devices", "window", "privacy", "history"):
+    for page in PAGES:
         app.run("--show", f"settings:{page}")
         whole_page(run, f"{name}-settings-{page}")
-    app.run("--show", "settings:history")
+    app.run("--show", "settings:keeping")
     app.click(app.scroll_to("SortingNew"))
     app.expect("PrimaryButton")
     time.sleep(1)
@@ -3471,7 +4057,7 @@ def tour(run, name, language, theme):
     run.shot(f"{name}-bottom-keywords", row)
     check_buttons(row, "KeywordsDone")
     app.click("KeywordsDone")
-    app.click("FilterPinned")
+    app.click(app.scroll_to("FilterPinned"))
     park()
     run.shot(f"{name}-bottom-pinned", row)
     app.click("SnippetButton")
@@ -3480,6 +4066,17 @@ def tour(run, name, language, theme):
     desktop.picture().save(run.shots / f"{name}-bottom-snippet.png")
     check_buttons(dialog, "PrimaryButton", "CloseButton")
     app.click("CloseButton")
+    wait("end of the editor", lambda: not app.find("CloseButton"))
+    keys("esc")
+    app.gone()
+    with desktop.holding("win", "alt"):
+        keys("v", pause=0.5)
+        row = app.window(holding="Search")
+        keys("v", pause=0.5)
+        app.expect(name=app.text("HoldCopy"), kind="Text")
+        run.shot(f"{name}-bottom-held", row)
+        keys("esc")
+    app.gone()
 
 
 def merging(run):
@@ -3617,14 +4214,163 @@ def korean(run):
         app.click("PrimaryButton")
         assert app.row("한글").name.startswith("한글, "), app.row("한글")
 
+        # The search in the settings finds with an open syllable, too, and Esc takes that with it.
+        app.run("--show", "settings:window")
+        window = app.window(holding="NavGeneral")
+        keys("ctrl+f")
+        assert method.write(app.searched), "the search in the settings takes no Korean"
+        keys("q", "m", "f", "f", "n", "x", "n", "t")
+        app.expect("SettingsResult", f"{app.text('NearbyTitle')}, {app.text('Page_Devices')}")
+        assert app.searched() == "블루툿", app.searched()
+        run.shot("korean-settings", window)
+        keys("esc")
+        wait("an empty search", lambda: app.searched() == "")
+        keys("w", pause=0.3)
+        assert app.searched() == "ㅈ", app.searched()
+
+
+def updating(run):
+    """A new version (DESIGN.md §12.3, PROTOCOL.md §17.2), for a copy of the app in a folder where the user has a file as well. The app finds it, refuses what is not signed, not new or not
+    whole, goes back when it does not come up, and is that version in the end."""
+    if "Debug" not in Path(run.app.exe).parts:
+        print("  only Debug builds take the key of a test", flush=True)
+        return
+    app, releases, key, work = run.app, run.app.releases, Key(), Path(tempfile.mkdtemp(prefix="nearclip-update-"))
+    installed, place, files, zip = Path(app.exe), work / "Nearclip", work / "next", work / "next.zip"
+    numbers = VERSION.split(".")
+    version = ".".join([*numbers[:2], str(int(numbers[2]) + 1)])
+    shutil.copytree(installed.parent, place)
+    notes, left = place / "Notes.txt", place / "Nearclip.update"
+    notes.write_text("No file of Nearclip", "utf-8")
+    app.exe, app.env["NEARCLIP_UPDATE_KEY"] = str(place / installed.name), key.public
+
+    def pack(name, folder, paths):
+        """A ZIP with some of the files of a folder."""
+        with zipfile.ZipFile(work / name, "w") as content:
+            for path in paths:
+                content.write(path, path.relative_to(folder))
+        return work / name
+
+    def refused(name, problem):
+        """The button leads to this. Nothing has changed, and nothing is left behind."""
+        app.click(app.scroll_to("UpdateButton"))
+        app.expect("UpdateState", app.text(problem), timeout=90)
+        app.expect("UpdateButton", app.text("Files_Retry"))
+        park()
+        run.shot(f"update-{name}")
+        assert app.process.poll() is None and not left.exists(), "the app has ended, or something of the update is left"
+    try:
+        releases.offer(version)
+        run.begin("ko-KR")
+        # Meanwhile the app looks for the first time, a minute after its start.
+        build_app(f"-p:Version={version}", "-o", files)
+        # As in .github/workflows/release.yml.
+        subprocess.run(["pwsh", "-NoProfile", "-Command", f"Compress-Archive -Path '{files}/*' -DestinationPath '{zip}'"], check=True)
+        news = app.text("UpdateAvailable", version)
+        window = app.history()
+        wait("the dot on the gear", lambda: news in app.expect("SettingsButton").name, 75, 0.5)
+        run.shot("update-gear", window)
+        keys("esc")
+        app.gone()
+        tray_menu(run)
+        app.expect(name=app.text("UpdateTo", version), kind="MenuItem")
+        run.shot("update-tray", margin=20)
+        keys("esc")
+        # It is remembered, so that the dot is there right after the next start.
+        assert json.loads((app.data / "settings.json").read_text("utf-8"))["newVersion"] == version
+        run.begin("ko-KR", look="bar", newVersion=version)
+        run.clipboard.copy("Copied before the update")
+        window = app.history()
+        app.row("Copied before the update")
+        assert news in app.expect("SettingsButton").name, app.expect("SettingsButton")
+        run.shot("update-gear-bottom", window)
+        app.click("SettingsButton")
+        app.expect("UpdateTitle", news)
+        assert app.is_chosen("NavGeneral") and news in app.expect("NavGeneral").name, app.expect("NavGeneral")
+        for theme in ("dark", "light"):
+            app.run("--theme", theme)
+            park()
+            run.shot(f"update-found-{theme}")
+        releases.offer("no version")
+        app.click(app.scroll_to("UpdateCheck"))
+        wait("the answer", lambda: app.scroll_to("Version").name.endswith(app.text("UpdateUnknown")))
+        run.shot("update-unknown")
+
+        # What it must not take, and what can come in between.
+        releases.offer(version, zip, key)
+        everyone = "*S-1-1-0"
+        subprocess.run(["icacls", place, "/deny", f"{everyone}:(WD,AD)"], check=True, capture_output=True)
+        refused("folder", "UpdateFolder")
+        subprocess.run(["icacls", place, "/remove:d", everyone], check=True, capture_output=True)
+        releases.offer(version, zip, Key())
+        refused("signature", "UpdateUntrusted")
+        releases.offer(version, zip, key, goes_on=lambda: False)
+        refused("broken-off", "UpdateFailed")
+        releases.offer(version, pack("old.zip", place, [place / "Nearclip.exe", place / "Nearclip.dll"]), key)
+        refused("old-version", "UpdateUntrusted")
+        stopped = threading.Event()
+        releases.offer(version, zip, key, goes_on=lambda: stopped.wait(60))
+        app.click(app.scroll_to("UpdateButton"))
+        wait("half of the download", lambda: re.search(r"[1-9]\d* / \d+ MB", app.expect("UpdateState").name))
+        time.sleep(0.7)
+        run.shot("update-loading")
+        app.click("UpdateButton")
+        app.expect("UpdateState", app.text("UpdateInfo"))
+        stopped.set()
+        assert app.expect("UpdateButton").name == app.text("UpdateNow") and not left.exists(), "something of the download is left"
+
+        # One that cannot show a window.
+        missing = files / "Microsoft.ui.xaml.dll"
+        releases.offer(version, pack("broken.zip", files, [path for path in files.rglob("*") if path.is_file() and not path.samefile(missing)]), key)
+        app.click("UpdateButton")
+        app.follow()
+        app.expect("UpdateState", app.text("UpdateFailed"), timeout=30)
+        run.shot("update-put-back")
+        assert app.scroll_to("Version").name.startswith(app.text("About_Version", VERSION)), app.expect("Version")
+        wait("end of what is left", lambda: not left.exists(), 40, 0.5)
+
+        # It works, also from the menu of the icon. A file that the new version does not have any more goes.
+        (place / "Old.dll").write_bytes(b"-")
+        with open(place / "Nearclip.files.txt", "a", encoding="utf-8") as names:
+            names.write("Old.dll\n")
+        releases.offer(version, zip, key)
+        tray_menu(run)
+        app.choose("UpdateTo", version)
+        app.follow()
+        app.expect("UpdateTitle", app.text("UpdateDone", version), timeout=30)
+        park()
+        run.shot("update-done")
+        assert app.scroll_to("Version").name.startswith(app.text("About_Version", version)), app.expect("Version")
+        wait("end of what is left", lambda: not left.exists(), 40, 0.5)
+        others = {str(path.relative_to(place)) for path in place.rglob("*") if path.is_file()} ^ set((place / "Nearclip.files.txt").read_text("utf-8").splitlines())
+        assert others == {notes.name}, f"other files than those of the new version: {others}"
+        app.close(app.window(holding="NavGeneral"))
+        app.run("--show", "settings:general")
+        app.expect("NavGeneral")
+        assert not app.find("UpdateTitle", anywhere=True), "the update is still news"
+        app.history()
+        app.row("Copied before the update")
+        assert app.expect("SettingsButton").name == app.text("SettingsTitle"), app.expect("SettingsButton")
+    except BaseException:
+        # Whatever process of it is still on its way.
+        run.evidence("updating")
+        subprocess.run(["taskkill", "/f", "/im", installed.name], capture_output=True)
+        raise
+    finally:
+        app.exe = str(installed)
+        releases.offer(VERSION)
+
 
 def build(app, cli):
     """What is not there yet of the app and the command line."""
     if not app.exists():
-        subprocess.run(["dotnet", "build", ROOT / "windows/src/Nearclip.App/Nearclip.App.csproj", "-c", "Debug", "-p:Platform=x64", "-p:NearclipTailnet=false"],
-                       check=True)
+        build_app()
     if not cli.exists():
         subprocess.run(["dotnet", "build", ROOT / "windows/src/Nearclip.Cli/Nearclip.Cli.csproj", "-c", "Release"], check=True)
+
+
+def build_app(*more):
+    subprocess.run(["dotnet", "build", ROOT / "windows/src/Nearclip.App/Nearclip.App.csproj", "-c", "Debug", "-p:Platform=x64", "-p:NearclipTailnet=false", *more], check=True)
 
 
 def main():
@@ -3657,12 +4403,15 @@ def main():
         step("flashes", flashes)
         step("pairing", pairing)
         for function in (toasts, pasting, filling, many, fresh, busy, rapid, interrupted, administrator, arranging, steering, shortcuts, history, selecting, keyboard,
-                         viewing, filtering, folders, undoing, ending, scrolling, titles, keywords, previews, choosing, codes, calendar, pausing, settings, expiring,
-                         rules, receiving, backups, sharing, checking, snippets, searching, capturing, locked, along_the_bottom, meaning, around, staying, splitting,
+                         viewing, filtering, folders, folder_line, undoing, ending, scrolling, titles, keywords, previews, choosing, holding, codes, calendar, pausing, settings, looking_up,
+                         expiring, rules, receiving, backups, sharing, checking, snippets, searching, capturing, locked, along_the_bottom, meaning, around, staying, splitting,
                          entering, sorting, taking_back, whole_history, through, largest_text):
             step(function.__name__, function)
         step("tour-dark", tour, "dark", "en-US", "dark")
         step("tour-korean", tour, "korean", "ko-KR", "light")
+        # The tours have Korean in light and German in dark colors.
+        step("pages-korean", pages, "ko-KR", "dark")
+        step("pages-german", pages, "de-DE", "light")
         desktop.set_text_size(200)
         step("tour-large", tour, "large", "de-DE", "light")
         desktop.set_text_size(100)
@@ -3677,6 +4426,7 @@ def main():
         desktop.set_high_contrast(False)
         step("korean", korean)
         step("merging", merging)
+        step("updating", updating)
         run.step("no-errors", lambda: no_errors(run))
         # At the very end, as it starts the window manager of Windows again.
         step("through-forced", through_forced)

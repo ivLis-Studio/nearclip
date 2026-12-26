@@ -21,7 +21,7 @@ internal sealed class HistoryList
 
     // ------------------------------------------------------------------ the orders
 
-    /// <summary>As they are, without titles: the results of a search, the best ones first, and a row of cards.</summary>
+    /// <summary>As they are, without titles: the results of a search, the best ones first, what is in one folder, and a row of cards.</summary>
     public static HistoryList Plain(IEnumerable<ClipItem> items, int room)
     {
         var list = new HistoryList(room);
@@ -30,33 +30,39 @@ internal sealed class HistoryList
         return list;
     }
 
-    /// <summary>The pinned items by folder, and then the days. What is in a closed folder stands at its time as well, so that nothing vanishes in one (§11.4).</summary>
-    /// <param name="onlyPinned">There are no days.</param>
-    public static HistoryList ByFolder(IHistoryItems items, Func<string, bool> isOpen, bool onlyPinned, int room)
+    /// <summary>The pinned items: first what is in no folder, and then every folder with its items, unless it is closed (§9.5).</summary>
+    public static HistoryList ByFolder(IHistoryItems items, Func<string, bool> isOpen, int room)
     {
         var list = new HistoryList(room);
         var loose = items.In("");
-        if (loose.Count + items.Folders.Count > 0)
+        if (loose.Count + items.Folders.Count == 0) return list;
+        var pinned = new ClipGroup(Loc.S("Section_Pinned"), ClipGroup.Pinned);
+        list.Groups.Add(pinned);
+        list.Add(pinned, loose);
+        foreach (var folder in items.Folders)
         {
-            var pinned = new ClipGroup(Loc.S("Section_Pinned"), ClipGroup.Pinned);
-            list.Groups.Add(pinned);
-            list.Add(pinned, loose);
-            foreach (var folder in items.Folders)
-            {
-                var (inside, open) = (items.In(folder), isOpen(folder));
-                list.Add(pinned, [new FolderRow(folder, inside.Count, open)]);
-                if (open) list.Add(pinned, inside);
-            }
+            var (inside, open) = (items.In(folder), isOpen(folder));
+            list.Add(pinned, [new FolderRow(folder, inside.Count, open)]);
+            if (open) list.Add(pinned, inside);
         }
-        if (!onlyPinned) list.AddDays(items.All.Where(i => !i.Pinned || (i.Folder.Length > 0 && !isOpen(i.Folder))));
         return list;
     }
 
-    /// <summary>Only the days. Pinned items stand at their time, too.</summary>
+    /// <summary>By day. Pinned items stand at their time, too, so that what was copied last comes first (§12.1).</summary>
     public static HistoryList ByDay(IHistoryItems items, int room)
     {
-        var list = new HistoryList(room);
-        list.AddDays(items.All);
+        var (list, days) = (new HistoryList(room), new LocalDays());
+        foreach (var item in items.All)
+        {
+            if (list.HasMore |= list._left == 0) break;
+            if (item.Time < days.From)
+            {
+                days.Of(item.Time);
+                list.Groups.Add(new ClipGroup(Format.DaySection(item.Time), days.From));
+            }
+            list.Groups[^1].Add(item);
+            list._left--;
+        }
         return list;
     }
 
@@ -66,22 +72,6 @@ internal sealed class HistoryList
         {
             if (HasMore |= _left == 0) return;
             group.Add(row);
-            _left--;
-        }
-    }
-
-    void AddDays(IEnumerable<ClipItem> items)
-    {
-        var days = new LocalDays();
-        foreach (var item in items)
-        {
-            if (HasMore |= _left == 0) return;
-            if (item.Time < days.From)
-            {
-                days.Of(item.Time);
-                Groups.Add(new ClipGroup(Format.DaySection(item.Time), days.From));
-            }
-            Groups[^1].Add(item);
             _left--;
         }
     }

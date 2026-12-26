@@ -14,19 +14,19 @@ internal sealed partial class SettingsPages
     /// <summary>The text of the line that shows. It is built again only when it changes, so that its button keeps the focus.</summary>
     string? _nearbyLine;
 
-    StackPanel NearbyCards()
+    void AddNearby(StackPanel p)
     {
-        var toggle = Toggle(S.Nearby, Model.SetNearby, Loc.S("NearbyTitle") + ", " + Loc.S("Beta"));
-        AutomationProperties.SetAutomationId(toggle.Children.OfType<ToggleSwitch>().First(), "nearby.toggle");
-        toggle.Children.Insert(0, new Border
+        _nearby = new StackPanel { Spacing = 4 };
+        var (_, toggle) = AddSwitch(_nearby, SettingsItem.Nearby, S.Nearby, Model.SetNearby);
+        AutomationProperties.SetName(toggle, Loc.Plain(SettingsItem.Nearby.Title + ", " + Loc.S("Beta")));
+        AutomationProperties.SetAutomationId(toggle, "nearby.toggle");
+        ((StackPanel)toggle.Parent).Children.Insert(0, new Border
         {
             Style = St("TileIris"), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2), VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock { Text = Loc.S("Beta"), FontSize = 11, FontWeight = Loc.Strong, Style = St("TextIris") },
         });
-        _nearby = new StackPanel { Spacing = 4, Margin = new Thickness(0, 8, 0, 0) };
-        _nearby.Children.Add(Card("\uE702", Loc.S("NearbyTitle"), Loc.S("NearbyInfo"), toggle));
         _nearbyLine = null;
-        return _nearby;
+        p.Children.Add(_nearby);
     }
 
     void RefreshNearby()

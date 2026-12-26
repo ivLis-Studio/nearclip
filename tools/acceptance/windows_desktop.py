@@ -339,6 +339,30 @@ def type_text(text):
         time.sleep(0.01)
 
 
+@contextlib.contextmanager
+def holding(*names):
+    """These modifier keys stay down meanwhile. Nobody lets go of all of them at once."""
+    for name in names:
+        _press(KEYS[name])
+    time.sleep(0.03)
+    try:
+        yield
+    finally:
+        for name in names:
+            _press(KEYS[name], up=True)
+            time.sleep(0.03)
+
+
+def keep_down(name, times=12):
+    """A key that stays down for a while, and comes again and again."""
+    code = KEYS.get(name) or ord(name.upper())
+    for _ in range(times):
+        _press(code)
+        time.sleep(0.03)
+    _press(code, up=True)
+    time.sleep(0.12)
+
+
 def move(x, y):
     """Two steps like those of a real mouse, the second one to this point. SetCursorPos, or a step that is taken back at once, does not tell a
     window that the pointer is over it."""
@@ -590,6 +614,14 @@ class UserProcess:
 
     def kill(self):
         kernel32.TerminateProcess(self._handle, 1)
+
+
+class RunningProcess(UserProcess):
+    """A program that another one has started, used in the same way."""
+
+    def __init__(self, pid):
+        # To end it, to wait for its end, and to ask how it has ended.
+        self._handle, self.pid = kernel32.OpenProcess(0x101001, False, pid), pid
 
 
 class Standstill:

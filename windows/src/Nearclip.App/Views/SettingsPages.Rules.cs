@@ -9,24 +9,24 @@ namespace Nearclip.App.Views;
 /// <summary>The sync settings of the devices with what each of them gets (DESIGN.md §9.12).</summary>
 internal sealed partial class SettingsPages
 {
-    SettingsCard? _ruleCard;
+    SettingsCard? _ownRule;
 
     /// <summary>What this PC gets.</summary>
-    SettingsCard RuleCard()
+    void AddOwnRule(StackPanel p)
     {
         var edit = new Button { Content = Loc.S("SyncSettings_Title") };
         edit.Click += async (_, _) =>
         {
             var panel = new StackPanel { Spacing = 8 };
             var editor = AddRule(panel, Model.DeviceId, Model.Platform);
-            if (await SaveDialogAsync(Loc.S("RulesTitleThis"), panel)) Model.Node.SetRule(Model.DeviceId, editor.Rule);
+            if (await SaveDialogAsync(SettingsItem.OwnRule.Title, panel)) Model.Node.SetRule(Model.DeviceId, editor.Rule);
         };
-        return _ruleCard = Card("\uE71C", Loc.S("RulesTitleThis"), "", edit);
+        _ownRule = Add(p, SettingsItem.OwnRule, edit);
     }
 
-    void RefreshRuleCard()
+    void RefreshOwnRule()
     {
-        if (_ruleCard is not null) _ruleCard.Description = Model.RuleText(Model.DeviceId, Model.Platform) ?? Loc.S("RulesInfo");
+        if (_ownRule is not null) _ownRule.Description = Model.RuleText(Model.DeviceId, Model.Platform) ?? SettingsItem.OwnRule.Detail;
     }
 
     async Task EditSyncAsync(MemberRecord m)

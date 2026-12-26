@@ -120,7 +120,7 @@ public sealed class ClipItem
 public sealed record FolderRow(string Name, int Count, bool IsOpen);
 
 /// <summary>A day group of the history list, which tells of every change of its rows. The pinned items also have rows for their folders.</summary>
-/// <param name="day">When the day begins. The pinned items come before all of them.</param>
+/// <param name="day">When the day begins, or that it is the group of the pinned items.</param>
 public sealed partial class ClipGroup(string title, long day = 0) : ObservableCollection<object>
 {
     internal const long Pinned = long.MaxValue;

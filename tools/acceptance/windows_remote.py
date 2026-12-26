@@ -150,7 +150,7 @@ def main():
             break
     print("guest clipboard:", got, flush=True)
     assert text in got, "clip did not reach the Windows clipboard"
-    launch("--show settings:general")
+    launch("--show settings:devices")
     time.sleep(3)
     # The remote section is below the fold: Tab moves focus down and the page scrolls with it.
     keys = [{"key": 23, "event": e} for _ in range(6) for e in ("press", "release")]

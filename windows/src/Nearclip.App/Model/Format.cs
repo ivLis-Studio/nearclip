@@ -83,6 +83,9 @@ internal static class Format
         return (n / 1048576.0).ToString("0.0", CultureInfo.CurrentUICulture) + " MB";
     }
 
+    /// <summary>"12 / 26 MB"</summary>
+    public static string Megabytes(long done, long all) => $"{done / 1048576} / {all / 1048576} MB";
+
     /// <summary>What a sensitive item shows instead of its text (DESIGN.md §7.1).</summary>
     public static string SensitiveTitle(Clip c) => c.Sensitive switch
     {

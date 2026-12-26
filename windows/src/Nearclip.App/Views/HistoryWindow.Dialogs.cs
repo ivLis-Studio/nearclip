@@ -55,10 +55,11 @@ public abstract partial class HistoryWindow
 
     public async void RenameFolder(string folder)
     {
-        if (await AskFolderNameAsync(folder) is { } name) Rename(folder, name);
+        if (await AskFolderNameAsync(folder) is not { } name) return;
+        // The one that shows goes on under its new name.
+        if (_folder == folder) _newName = name;
+        Model.RenameFolder(folder, name);
     }
-
-    private protected virtual void Rename(string folder, string name) => Model.RenameFolder(folder, name);
 
     async Task<string?> AskFolderNameAsync(string current)
     {

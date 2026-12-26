@@ -41,6 +41,7 @@ internal sealed class AppHost
     public AppSettings Settings { get; }
     public NearclipNode Node { get; }
     public AppModel Model { get; }
+    public Updates Updates { get; }
     public DnsSdDiscovery Discovery { get; }
     /// <summary>The history in the look the user chose (DESIGN.md §10.4). Null while Nearclip starts.</summary>
     public HistoryWindow? History { get; private set; }
@@ -89,6 +90,7 @@ internal sealed class AppHost
             LiveRetry = TimeSpan.FromMinutes(1),
         });
         Model = new AppModel(Node, settings, dispatcher, secrets);
+        Updates = new Updates(settings);
         _messages = new MessageWindow(Program.InstanceKey);
         _messages.CommandLine += HandleArgs;
         _clipboard = new ClipboardService(_messages, dispatcher)
@@ -132,6 +134,7 @@ internal sealed class AppHost
         _tray.RightClick += ShowTrayMenu;
         _hotkey = new HotKeyService(_messages);
         _hotkey.Pressed += OnHotKey;
+        _hotkey.LetGo += () => History?.LetGo();
         Shortcuts = new ItemShortcuts(settings, _hotkey);
         _messages.SettingsChanged += () => { if (Settings.Theme == "system") ApplyTheme(); };
         // From another PC the windows have a solid color (DESIGN.md §11.13).
@@ -142,7 +145,11 @@ internal sealed class AppHost
         _messages.SessionEnds += Quit;
         _minute = dispatcher.CreateTimer();
         _minute.Interval = TimeSpan.FromMinutes(1);
-        _minute.Tick += (_, _) => OnMinute();
+        _minute.Tick += (_, _) =>
+        {
+            OnMinute();
+            Updates.OnMinute();
+        };
         // Wi-Fi changes, VPN up/down, wake from sleep: redial at once (PROTOCOL.md §4.5, §10.4).
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (_, _) => OnNetworkChanged();
         System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += (_, _) => OnNetworkChanged();
@@ -218,10 +225,12 @@ internal sealed class AppHost
             Settings.Save();
         }
         var background = args.Contains("--background") || PackageInfo.StartedAtSignIn();
-        // Who opens a backup or shares something wants just that. The introduction comes with the next start.
-        var opens = args.Contains("--show") || args.Contains("--share") || args.Any(IsBackup);
+        // Who opens a backup or shares something wants just that, and after an update there is something else to say. The introduction comes with the next start.
+        var opens = args.Any(a => a is "--show" or "--share" or UpdateHelper.IsDone or UpdateHelper.HasFailed || IsBackup(a));
         if (!Settings.OnboardingDone && !background && !opens) ShowOnboarding();
         HandleArgs(args);
+        // Not before this version has said that it is there: the files of the one before are in what goes now.
+        Updates.Start();
     }
 
     static string? DeviceModel()
@@ -267,7 +276,7 @@ internal sealed class AppHost
             }
             if (IsBackup(a))
             {
-                ShowSettings("history");
+                ShowSettings("keeping");
                 if (_settingsWindow is not null) _ = BackupDialog.RestoreAsync(_settingsWindow, a);
                 continue;
             }
@@ -278,6 +287,11 @@ internal sealed class AppHost
                     break;
                 case "--share": // the name of the folder with the content (Platform\ShareTarget.cs)
                     ShowShare(Next() ?? "");
+                    break;
+                case UpdateHelper.IsDone or UpdateHelper.HasFailed: // from the process that has made an update
+                    Updates.Finish(a == UpdateHelper.IsDone);
+                    ShowSettings("general");
+                    UpdateHelper.SayUp();
                     break;
                 case "--theme":
                     Settings.Theme = Next() ?? "system";
@@ -322,7 +336,7 @@ internal sealed class AppHost
             case "flyout": ShowHistory(); break;
             case "shortcut": History?.Toggle(); break;
             case "queue": InOrder.Toggle(); break;
-            case "settings": ShowSettings(parts.Length > 1 ? parts[1] : "general"); break;
+            case "settings": ShowSettings(parts.Length > 1 ? parts[1] : null); break;
             case "transfers": ShowTransfers(); break;
             case "add":
                 ShowAddDevice();
@@ -420,7 +434,8 @@ internal sealed class AppHost
     /// <summary>The row along the bottom of the screen has a card for an image on its way, so no toast is needed.</summary>
     public bool ShowsTransfer => History is { IsRow: true, IsOpen: true };
 
-    public void ShowSettings(string page)
+    /// <param name="page">Null: the one that showed the last time.</param>
+    public void ShowSettings(string? page = null)
     {
         if (_settingsWindow is null)
         {
@@ -435,7 +450,7 @@ internal sealed class AppHost
     /// <summary>The rule that fills a folder, or a new one for it (DESIGN.md §11.4). The settings open before the history closes, so that App lock does not ask again.</summary>
     public void ShowRule(string folder)
     {
-        ShowSettings("history");
+        ShowSettings("keeping");
         History?.Hide();
         _settingsWindow?.EditRule(folder);
     }
@@ -577,6 +592,7 @@ internal sealed class AppHost
             paused ? new(3, Loc.Raw("Resume"))
                 : new(0, Loc.Raw("PauseSyncing"), Submenu: choices.Select((c, i) => new TrayIcon.MenuItem(pause + (uint)i, Loc.Plain(c.Text))).ToList()),
             new(0, null),
+            .. Updates.New is { } version ? new TrayIcon.MenuItem[] { new(8, Loc.Plain(Loc.F("UpdateTo", version))) } : [],
             new(6, Loc.Raw("Files_Title")),
             new(4, Loc.Raw("Settings_Ellipsis")),
             new(5, Loc.Raw("Quit")),
@@ -586,10 +602,15 @@ internal sealed class AppHost
             case 1: ShowHistory(); break;
             case 2: ShowAddDevice(); break;
             case 3: Model.SetPaused(false); break;
-            case 4: ShowSettings("general"); break;
+            case 4: ShowSettings(); break;
             case 5: Quit(); break;
             case 6: ShowTransfers(); break;
             case 7: InOrder.Toggle(); break;
+            case 8:
+                // Like the button on that page (DESIGN.md §12.3).
+                ShowSettings("general");
+                _ = Updates.UpdateAsync();
+                break;
             case list: _queue?.TakeFocus(); break;
             case > list:
                 if (choice == list + 1) InOrder.Do((q, now) => q.StepBack(now));
@@ -618,9 +639,32 @@ internal sealed class AppHost
 
     void OnHotKey(int id)
     {
-        if (id == HotKeyService.History) History?.Toggle();
+        if (id is HotKeyService.History or HotKeyService.Back or HotKeyService.Leave) OnHistoryKeys(id);
         else if (id == HotKeyService.Queue) InOrder.Toggle();
         else if (Shortcuts.ClipOf(id) is { } clip) _ = PasteItemAsync(clip);
+    }
+
+    /// <summary>The modifier keys of the shortcut for the history are still down. They mean nothing else as long as that is so (DESIGN.md §12.5).</summary>
+    public bool HoldsHistoryKeys => _hotkey.IsDown;
+
+    /// <summary>The shortcut opens or closes the history. While its modifier keys stay down, it goes from item to item (DESIGN.md §12.5).</summary>
+    void OnHistoryKeys(int id)
+    {
+        if (History is not { } history) return;
+        if (id == HotKeyService.Leave) history.Hide();
+        else if (_hotkey.IsHeld && history.IsOpen) history.Browse(id == HotKeyService.Back ? -1 : 1);
+        else if (id == HotKeyService.History)
+        {
+            if (!history.ClosesNext)
+            {
+                // It takes a moment until the history is there. Alt that goes up alone in the app in front opens a menu, which would take what is pasted, and no window can come to the
+                // front while one is open. So the keys are for Nearclip from now on.
+                Native.SetForegroundWindow(_messages.Handle);
+                _hotkey.Hold(HistoryKeys);
+            }
+            history.Toggle();
+        }
+        if (!history.IsOpen) KeepMenusClosed();
     }
 
     /// <summary>Whether nothing of Nearclip, Windows or another program uses these keys.</summary>
@@ -796,6 +840,7 @@ internal sealed class AppHost
         Log.Write("quitting");
         try
         {
+            Settings.Save(); // the place of the settings window, when that is open
             Model.CommitDeletion();
             InOrder.End();
             _hotkey.Dispose();

@@ -19,20 +19,27 @@ internal readonly record struct HotKey(uint Modifiers, uint Key)
 internal sealed class HotKeyService : IDisposable
 {
     public const int History = 0x4E43, Queue = 0x4E44;
+    /// <summary>While the keys of the history are held: its letter with Shift, and Esc (§12.5).</summary>
+    public const int Back = 0x4E46, Leave = 0x4E47;
     /// <summary>The first number of the pinned items.</summary>
     public const int Items = 0x5000;
     const int Probe = 0x4E45;
+    const uint KeysAreUp = Native.WM_APP + 2;
 
     readonly MessageWindow _window;
     readonly Dictionary<int, HotKey> _registered = [];
     bool _suspended;
+    HotKey? _held;
 
     public event Action<int>? Pressed;
+    /// <summary>The keys that were held are up.</summary>
+    public event Action? LetGo;
 
     public HotKeyService(MessageWindow window)
     {
         _window = window;
-        _window.HotKey += id => { if (IsRegistered(id)) Pressed?.Invoke(id); };
+        _window.HotKey += id => { if (IsRegistered(id) || (IsHeld && id is Back or Leave)) Pressed?.Invoke(id); };
+        _window.Message += (message, _, _) => { if (message == KeysAreUp) EndHold(); };
     }
 
     public bool IsRegistered(int id) => _registered.ContainsKey(id);
@@ -109,6 +116,50 @@ internal sealed class HotKeyService : IDisposable
         var buf = new char[64];
         var n = Native.GetKeyNameText((int)(scan << 16), buf, buf.Length);
         return n > 0 ? new string(buf, 0, n) : "0x" + vk.ToString("X2");
+    }
+
+    // ------------------------------------------------------------------ keys that stay down (DESIGN.md §12.5)
+
+    /// <summary>The modifier keys of a shortcut that was pressed have not been let go of yet.</summary>
+    public bool IsHeld => _held is not null;
+
+    /// <summary>All of them are down at this moment.</summary>
+    public bool IsDown => _held is { } keys && AreDown(keys.Modifiers);
+
+    /// <summary>The shortcut was pressed. Until its modifier keys are up, its letter counts with Shift as well, and so does Esc, which goes on to the next window together with Alt.
+    /// Where Windows or a program has a use for these keys already, they stay theirs.</summary>
+    /// <remarks>A thread looks at the modifier keys, and only while they are down: the window that opens meanwhile keeps this one busy. A hook would hear of every key in every program, and
+    /// Windows would wait for its answer each time.</remarks>
+    public void Hold(HotKey keys)
+    {
+        if (IsHeld) return;
+        _held = keys;
+        if ((keys.Modifiers & Native.MOD_SHIFT) == 0) Take(Back, keys with { Modifiers = keys.Modifiers | Native.MOD_SHIFT });
+        Take(Leave, keys with { Key = Native.VK_ESCAPE });
+        Task.Run(() =>
+        {
+            // Nobody lets go of all of them at once, and the last ones would go to the program that gets the item.
+            int[] all = [Native.VK_SHIFT, Native.VK_CONTROL, Native.VK_MENU, Native.VK_LWIN, Native.VK_RWIN, (int)keys.Key];
+            for (var late = 0; late < 50 && all.Any(IsKeyDown); late = AreDown(keys.Modifiers) ? 0 : late + 1) Thread.Sleep(10);
+            // It comes after every press of the letter that was before it.
+            Native.PostMessage(_window.Handle, KeysAreUp, IntPtr.Zero, IntPtr.Zero);
+        });
+    }
+
+    void EndHold()
+    {
+        _held = null;
+        foreach (var id in new[] { Back, Leave }) Native.UnregisterHotKey(_window.Handle, id);
+        LetGo?.Invoke();
+    }
+
+    static bool IsKeyDown(int key) => Native.GetAsyncKeyState(key) < 0;
+
+    static bool AreDown(uint modifiers)
+    {
+        bool Fits(uint modifier, params int[] keys) => (modifiers & modifier) == 0 || keys.Any(IsKeyDown);
+        return modifiers != 0 && Fits(Native.MOD_WIN, Native.VK_LWIN, Native.VK_RWIN) && Fits(Native.MOD_CONTROL, Native.VK_CONTROL) && Fits(Native.MOD_ALT, Native.VK_MENU) &&
+            Fits(Native.MOD_SHIFT, Native.VK_SHIFT);
     }
 
     public void Dispose()

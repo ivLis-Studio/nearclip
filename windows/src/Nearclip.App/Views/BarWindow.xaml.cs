@@ -52,7 +52,7 @@ public sealed partial class BarWindow : HistoryWindow
         KeepFocusIn(KeywordLine);
         FollowEdge();
         ShowSize();
-        Use(Root, Search, FilterButton, Chips, List, Empty, Locked, Picks, DropArea, KeepOpenButton, SettingsButton, MoreButton, AroundBackButton);
+        Use(Root, Search, FilterButton, Chips, Folders, FolderLine, List, Empty, Locked, Picks, DropArea, KeepOpenButton, SettingsButton, MoreButton, AroundBackButton);
     }
 
     // ------------------------------------------------------------------ its place
@@ -264,96 +264,29 @@ public sealed partial class BarWindow : HistoryWindow
         Resize();
     }
 
-    // ------------------------------------------------------------------ filters and folders
+    // ------------------------------------------------------------------ the filters
 
-    /// <summary>The folder that shows, in place of a filter.</summary>
-    string? _folder;
-    List<(string Name, int Count)> _folders = [];
-
+    /// <summary>In the order of <see cref="HistoryFilter"/>.</summary>
     RadioButton[] Kinds => [FilterAll, FilterText, FilterLinks, FilterImages, FilterPinned];
 
-    IEnumerable<FolderPill> Pills => Folders.Children.OfType<FolderPill>();
-
-    /// <summary>A filter or a folder was chosen, with the mouse or with the keys.</summary>
-    void ShowOnly(RadioButton choice, HistoryFilter filter, string? folder = null)
+    /// <summary>The folders are choices of the same group, so one that shows takes the light away from the filter by itself.</summary>
+    private protected override void MarkFilter(HistoryFilter? filter)
     {
-        // It can be out of sight.
-        if (choice.IsLoaded) choice.StartBringIntoView();
-        if (filter == Filter && folder == _folder) return;
-        _folder = folder;
-        Filter = filter;
+        if (filter is not { } chosen) return;
+        var kind = Kinds[(int)chosen];
+        kind.IsChecked = true;
+        if (kind.IsLoaded) kind.StartBringIntoView();
     }
 
-    void Kind_Checked(object sender, RoutedEventArgs e)
-    {
-        var kind = (RadioButton)sender;
-        ShowOnly(kind, kind == FilterText ? HistoryFilter.Text : kind == FilterLinks ? HistoryFilter.Links : kind == FilterImages ? HistoryFilter.Images :
-            kind == FilterPinned ? HistoryFilter.Pinned : HistoryFilter.All);
-    }
-
-    private protected override string? ChosenFolder => _folder;
-
-    private protected override void ShowKind(HistoryFilter filter, string? folder)
-    {
-        _folder = folder;
-        var choice = Pills.FirstOrDefault(pill => pill.Folder == folder)?.Button ?? filter switch
-        {
-            HistoryFilter.Text => FilterText,
-            HistoryFilter.Links => FilterLinks,
-            HistoryFilter.Images => FilterImages,
-            HistoryFilter.Pinned => FilterPinned,
-            _ => FilterAll,
-        };
-        choice.IsChecked = true;
-    }
-
-    private protected override string ChangeFilter(int step)
-    {
-        List<RadioButton> choices = [.. Kinds, .. Pills.Select(pill => pill.Button)];
-        var next = choices[Math.Clamp(choices.FindIndex(choice => choice.IsChecked == true) + step, 0, choices.Count - 1)];
-        next.IsChecked = true;
-        return next.Content as string ?? AutomationProperties.GetName(next);
-    }
-
-    private protected override bool OffersSnippet => base.OffersSnippet && _folder is null;
+    void Kind_Checked(object sender, RoutedEventArgs e) => ShowOnly((HistoryFilter)Array.IndexOf(Kinds, sender));
 
     void Snippet_Click(object sender, RoutedEventArgs e) => NewSnippet();
-
-    /// <summary>The one that shows goes on under its new name.</summary>
-    private protected override void Rename(string folder, string name)
-    {
-        if (_folder == folder) _folder = name;
-        base.Rename(folder, name);
-    }
-
-    /// <summary>A button for every folder, with the number of its items.</summary>
-    private protected override void ShowChoices()
-    {
-        var folders = Model.Folders.Select(name => (Name: name, Model.History.In(name).Count)).ToList();
-        if (folders.SequenceEqual(_folders)) return;
-        _folders = folders;
-        if (_folder is not null && !folders.Any(f => f.Name == _folder))
-        {
-            _folder = null;
-            FilterPinned.IsChecked = true;
-        }
-        Folders.Children.Clear();
-        foreach (var (name, count) in folders)
-        {
-            var pill = new FolderPill(name, count, FilterAll.GroupName);
-            pill.Button.IsChecked = name == _folder;
-            pill.Button.Checked += (_, _) => ShowOnly(pill.Button, HistoryFilter.Pinned, name);
-            pill.Dropped += () => PinIn(name);
-            Folders.Children.Add(pill);
-        }
-        Show(FolderDivider, folders.Count > 0);
-    }
 
     // ------------------------------------------------------------------ the cards
 
     /// <summary>Newest first: pinned items stand at their time. Where only those show, they are in the order of their folders as in the popup.</summary>
     private protected override HistoryList Arrange(IHistoryItems items, int room) =>
-        HistoryList.Plain(Searching || Filter != HistoryFilter.Pinned ? items.All : _folder is { } folder ? items.In(folder) : items.In("").Concat(items.Folders.SelectMany(items.In)), room);
+        HistoryList.Plain(Searching || Filter != HistoryFilter.Pinned ? items.All : ChosenFolder is { } folder ? items.In(folder) : items.In("").Concat(items.Folders.SelectMany(items.In)), room);
 
     private protected override void ShowRows(ObservableCollection<ClipGroup> groups)
     {
@@ -387,12 +320,7 @@ public sealed partial class BarWindow : HistoryWindow
     void List_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs e)
     {
         FollowWheel();
-        if (e.InRecycleQueue) return;
-        e.ItemContainer.Opacity = OpacityOf(e.Item);
-        if (e.ItemContainer.ContentTemplateRoot is not { CanDrag: false } card) return;
-        card.CanDrag = true;
-        card.DragStarting += Card_DragStarting;
-        card.DropCompleted += Card_DropCompleted;
+        if (!e.InRecycleQueue) e.ItemContainer.Opacity = OpacityOf(e.Item);
     }
 
     // ------------------------------------------------------------------ moving the row
@@ -459,9 +387,10 @@ public sealed partial class BarWindow : HistoryWindow
         StatusText.Text = Model.StatusLine;
         StatusDot.Style = Themed.Style(Model.ConnectedCount > 0 ? "DotOnline" : "DotOffline");
         ShowHints();
-        Panel most = Model.DeletedText is not null ? DeletedBar : Model.Notice is not null ? NoticeBar : Model.Replaced is not null ? ReplacedBar : Model.Settings.Paused ? PausedBar :
-            Earlier.Refresh() ? Earlier : StatusBar;
-        foreach (var bar in new Panel[] { DeletedBar, NoticeBar, ReplacedBar, PausedBar, Earlier, StatusBar }) Show(bar, bar == most);
+        if (_willChoose) Hold.Say(HoldPastes);
+        Panel most = _willChoose ? Hold : Model.DeletedText is not null ? DeletedBar : Model.Notice is not null ? NoticeBar : Model.Replaced is not null ? ReplacedBar :
+            Model.Settings.Paused ? PausedBar : Earlier.Refresh() ? Earlier : StatusBar;
+        foreach (var bar in new Panel[] { Hold, DeletedBar, NoticeBar, ReplacedBar, PausedBar, Earlier, StatusBar }) Show(bar, bar == most);
         Show(SnippetButton, OffersSnippet);
         // The folders need the room while a card is on its way to one of them.
         Show(News, _dragged is null);

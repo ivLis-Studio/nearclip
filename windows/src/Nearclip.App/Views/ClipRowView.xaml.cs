@@ -33,6 +33,7 @@ public sealed partial class ClipRowView : UserControl, IClipView
         SnippetTagText.Text = Loc.S("Snippet_Tag");
         (Caption.Main, Caption.App, Caption.Dot, Caption.Folder, Caption.Keywords) = (CaptionDevice, CaptionApp, CaptionDot, FolderText, Keywords);
         _countdown = new CountdownText(this, Countdown);
+        HistoryWindow.LetDrag(this);
     }
 
     public ClipItem? Item { get => (ClipItem?)GetValue(ItemProperty); set => SetValue(ItemProperty, value); }
@@ -188,9 +189,8 @@ public sealed partial class ClipRowView : UserControl, IClipView
         ThumbTile.Background = isWhole ? new SolidColorBrush(Microsoft.UI.Colors.White) : null;
     }
 
-    /// <summary>On the cards, among the results of a search and where the item stands at its time, as its folder is closed (DESIGN.md §11.4), nothing else says which folder it is
-    /// in.</summary>
-    bool NamesFolder => _isCard || Item?.Search is not null || AppHost.Current.History is { IsAround: true } || Item is { Folder.Length: > 0 } item && !Model.IsFolderOpen(item.Folder);
+    /// <summary>Nothing else says which folder the item is in (DESIGN.md §12.1).</summary>
+    bool NamesFolder => _isCard || AppHost.Current.History is not { NamesFolders: false };
 
     /// <summary>The pin or the folder, and the keywords.</summary>
     void ShowPlace(ClipItem item)

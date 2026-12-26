@@ -164,7 +164,7 @@ class Session:
         """It gets its name, and joins with the whole history, the way a person does it."""
         app = self.app
         self.start()
-        app.run("--show", "settings:general")
+        app.run("--show", "settings:devices")
         app.click(app.expect(name=app.text("Gen_Name"), kind="Edit"))
         keys("ctrl+a")
         desktop.type_text(self.demo.name)
@@ -186,7 +186,7 @@ class Session:
         for peer in self.demo.peers.values():
             self.demo.wait_for(peer, second)
         counts = {str(len(self.demo.items)), str(sum("folder" in item for item in self.demo.items) if second else 0)}
-        self.app.run("--show", "settings:history")
+        self.app.run("--show", "settings:keeping")
         window = self.app.window(holding="NavGeneral")
         wait(f"the numbers {counts}", lambda: counts <= {e.name for e in desktop.elements(window) if e.kind == "Text"}, 60, 0.5)
         self.app.close(window)

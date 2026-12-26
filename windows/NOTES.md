@@ -715,3 +715,63 @@ PCs without tags, and 90 s of all that at random. With other stand-ins it was al
 Not tested: nothing of this has run on Windows with an adapter yet. What is said about Windows above was read or is assumed, and the stand-ins do just that, so a real PC can still behave differently. Open are
 whether PCs and phones find each other, whether there is room for the tag, how fast it is, sleep and Modern Standby, the permission turned off in the settings, an adapter that cannot offer a service,
 Windows 10, and x64 on ARM64.
+
+## 1.10: the settings and updates (DESIGN §12.2, §12.3, PROTOCOL §17.2) (2026-12-27)
+
+What is where stands in the README under Settings and Updates. Decisions / interpretations:
+
+- Every row of 1.9 is there once, on the pages of the Mac. The numbers of clips, pinned items, images and files are one card with a bar now, the name of the PC is changed in its row (the dialog for that is gone),
+  and the licenses are in a list that opens.
+- While something is looked for no page is chosen in the pane, and a click on any of them ends that. What is found comes with every letter. The window listens to the text box inside the AutoSuggestBox
+  (`Controls/SearchTyping.cs`), as the history does, because the events of the AutoSuggestBox itself leave out a syllable that is still being put together.
+- Enter that has led to a row is still down when that row gets the keys, and Windows repeats it: it would press the button it finds there. The window takes no notice of a repeated Enter.
+- The minimum size of a window (`OverlappedPresenter`) is in pixels, so it is set again for every scaling. Its place is kept in pixels and its size for 100 %, which fits on any screen. A window that filled
+  the screen comes up in its old place first and is made large then, or it would have nowhere to go back to.
+- The dot is an InfoBadge. Its own style has the blue of Windows and not the color of the app.
+- The build writes the list of files (`Nearclip.files.txt`). Nothing else knows all of them: `.deps.json` leaves out resources and most native libraries, and the new ZIP does not say what the old version had. When
+  somebody has deleted the list, only files that come again are replaced.
+- A running .exe can be renamed on NTFS, but nobody promises that for everything it has open. So the app ends first, and another process moves the files. It needs a complete Nearclip of its own beside it, which
+  is why the ZIP is unpacked twice, in some 550 MB that are free again a moment later.
+- That process does not look at how the new version ends, but waits until it says that it is there. After a crash Windows can keep a process for a while, and an error during the start is caught
+  (`UnhandledException`), so a Nearclip that shows nothing would have passed for a working one. The folder with the old files is only deleted after that.
+- HttpClient does not follow redirects by itself here: every address is looked at first (`AppRelease.IsAllowed`). GitHub leads to another server for its files.
+- What Nearclip downloads itself has no "Mark of the Web", so SmartScreen does not ask about the new version. All the more has to be right before anything of it runs: the signature of the sums, the sum of the
+  ZIP, the paths in it, and the version of the Nearclip.dll that comes out of it.
+- The first look comes with the minute timer. After sleep that is up to a minute later, and by then the PC has found its network again.
+
+Verified on the Mac: the type check, the texts in all languages, unit tests (697, of them 79 for updates and 21 for the search in the settings), and `Releases` of tools/acceptance/windows_ci.py with the real engine:
+signed with openssl as in the release, with another key, broken off, and with another version in it.
+
+Steps on the runner: `pages` (Korean dark, German light, the tours have the rest), `looking_up`, `updating`, and more in `settings`, `locked` and `korean`.
+
+Open: an update from a real release on GitHub, virus scanners that hold on to new files, a folder in OneDrive or on a network drive, and moving the settings between screens with different scaling.
+
+## 1.10: the history window (DESIGN §12.1, §12.4, §12.5) (2026-12-27)
+
+What is where stands in the README under History, Item menu and Choosing with the keys held. The folder that shows, the buttons of the folders and dragging moved from `BarWindow` into what both looks share
+(`HistoryWindow.Filters.cs`, `HistoryWindow.Drag.cs`). New: `HistoryWindow.Hold.cs` and `HoldHint.cs`. Decisions / interpretations:
+
+- A second click on a folder brings back the filter from before, as on the Mac. When its last item is deleted or moved away, everything shows. Renamed while it shows, it goes on. In the popup a folder has no
+  titles for days, like the results of a search.
+- The buttons of the other folders stay when one of them changes. They were all made anew before, and the focus or an open menu was gone when another device pinned something.
+- `SelectorBar` chooses its first item by itself when the Tab key brings the focus there and none is chosen, which is so while a folder shows. Nothing turns that off, so the popup takes it back (`_tabbedAt`).
+- A row is dragged like a card now, and no longer by the list. What hangs on the pointer is made in the same place for both, with empty space above it, where Windows writes the name of the folder. The wheel does
+  nothing meanwhile, so the line of folders moves when the item comes near one of its ends.
+- The history takes a moment to open, and somebody quick has let go by then. Alt that goes up alone in the program in front opens a menu there, which would take what is pasted, and no window can come to the front
+  while one is open. So the hidden window of Nearclip gets the keys as soon as the shortcut arrives, before the history is made.
+- Every press of the letter and the news that the keys are up come through one queue of messages. So nothing overtakes, also while the window that opens keeps the UI thread busy. Until the rows are there both wait.
+- The keys are up when all modifier keys and the letter are, since the last ones would go to the program that gets the item, or half a second after the first of them. One that comes down again in between was not let
+  go of.
+- No arrow key is registered. Win+Alt+↓ belongs to Windows 11, and it would be gone for as long as the keys are down. The arrow keys work where they come to the window, as with Ctrl+Shift+V. That one has Shift in
+  it, so there is no letter to go back with, and they do that. Ctrl+Shift+Esc stays the Task Manager.
+- While the keys are down Alt and Shift belong to the shortcut: Enter and a click do what letting go does. Ctrl with a number still chooses. When the history closes meanwhile, a key without a meaning keeps the menu
+  of the program and the Start menu closed (`KeepMenusClosed`).
+
+Verified on the Mac: the type check and the XAML check of the whole app, the texts in all languages, unit tests (697), and code of the app with stand-ins that are not in the repository: the model (318 checks of 1.8,
+485 of 1.9 and for both levels of the menu, with eight kinds of items in seven languages), and the held keys (393) with a keyboard that gives away its combinations as Windows does, a window that takes up to half a
+second to open, and forty rounds at random.
+
+Steps on the runner: `folder_line` and `holding`, and pictures in every tour (`-held`, `-folder`, `-pinned`, `-menu-more`, `-bottom-held`). The steps that expected pinned items at the top expect them at their time now.
+
+Open: none of this has run on Windows yet. To look at first: the filters while Tab goes past them, the picture under the pointer, what Windows does with Win+Alt and an arrow key, and whether the hidden window always gets
+the keys, also from a program with more rights. After that fingers, contrast themes, and Windows 10.

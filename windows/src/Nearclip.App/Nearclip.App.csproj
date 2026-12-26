@@ -85,4 +85,17 @@
   <ItemGroup>
     <Content Include="..\..\..\tailnet\notices\THIRD_PARTY_NOTICES.txt" Link="THIRD_PARTY_NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The files of this version, by which an update knows what to replace and what belongs to the user (DESIGN.md §12.3, Nearclip.Core\UpdateFolder.cs): once for a build and once for what is published. -->
+  <Target Name="ListBuiltFiles" AfterTargets="Build" Condition="'$(NearclipStore)' != 'true'">
+    <ItemGroup>
+      <BuiltFile Include="$(OutDir)**\*" Exclude="$(OutDir)Nearclip.files.txt;$(PublishDir)**\*" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(OutDir)Nearclip.files.txt" Lines="Nearclip.files.txt;@(BuiltFile->'%(RecursiveDir)%(Filename)%(Extension)')" Overwrite="true" />
+  </Target>
+  <Target Name="ListPublishedFiles" AfterTargets="Publish" Condition="'$(NearclipStore)' != 'true'">
+    <ItemGroup>
+      <PublishedFile Include="$(PublishDir)**\*" Exclude="$(PublishDir)Nearclip.files.txt" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(PublishDir)Nearclip.files.txt" Lines="Nearclip.files.txt;@(PublishedFile->'%(RecursiveDir)%(Filename)%(Extension)')" Overwrite="true" />
+  </Target>
 </Project>

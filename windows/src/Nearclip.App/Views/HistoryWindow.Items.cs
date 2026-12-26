@@ -54,7 +54,7 @@ public abstract partial class HistoryWindow
         if (e.ClickedItem is FolderRow folder) DispatcherQueue.TryEnqueue(() => Toggle(folder));
         if (e.ClickedItem is not ClipItem item) return;
         if (ClickSelects) ClickToPick(item, tapped: false);
-        else Choose(item, other: Keyboard.IsDown(VirtualKey.Menu));
+        else Choose(item, other: IsMeant(VirtualKey.Menu));
     }
 
     /// <summary>A right click, a long press or the menu key on a row.</summary>
@@ -109,7 +109,7 @@ public abstract partial class HistoryWindow
     public int PickNumber(ClipItem item) => (_picks?.FindIndex(item.Ids.Contains) ?? -1) + 1;
 
     /// <summary>Clicks select with Ctrl or Shift, and all of them once something is being selected.</summary>
-    bool ClickSelects => Picking || Keyboard.IsDown(VirtualKey.Control) || Keyboard.IsDown(VirtualKey.Shift);
+    bool ClickSelects => Picking || IsMeant(VirtualKey.Control) || IsMeant(VirtualKey.Shift);
 
     void List_Tapped(object sender, TappedRoutedEventArgs e)
     {

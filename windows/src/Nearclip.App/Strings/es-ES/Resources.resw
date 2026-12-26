@@ -164,13 +164,11 @@ Pega allí.</value></data>
   <data name="Page_General" xml:space="preserve"><value>General</value></data>
   <data name="Page_Devices" xml:space="preserve"><value>Dispositivos</value></data>
   <data name="Page_Privacy" xml:space="preserve"><value>Privacidad</value></data>
-  <data name="Page_History" xml:space="preserve"><value>Historial</value></data>
   <data name="Page_About" xml:space="preserve"><value>Acerca de</value></data>
   <data name="On" xml:space="preserve"><value>Activado</value></data>
   <data name="Off" xml:space="preserve"><value>Desactivado</value></data>
   <data name="Gen_Name" xml:space="preserve"><value>Nombre</value></data>
   <data name="Gen_NameBody" xml:space="preserve"><value>Tus otros dispositivos ven este nombre.</value></data>
-  <data name="Gen_Sync" xml:space="preserve"><value>Sincronización</value></data>
   <data name="Gen_PauseBody" xml:space="preserve"><value>No se envía ni se recibe nada hasta que lo reanudes.</value></data>
   <data name="Gen_AutoApply" xml:space="preserve"><value>Copiar automáticamente los clips recibidos</value></data>
   <data name="Gen_AutoApplyBody" xml:space="preserve"><value>Los clips copiados en tus otros dispositivos van directos al portapapeles de este PC.</value></data>
@@ -178,7 +176,6 @@ Pega allí.</value></data>
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>Envía y recibe imágenes de hasta 32 MB.</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>Mostrar una notificación al recibir un clip</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>Aparece un momento una pequeña tarjeta sobre la barra de tareas.</value></data>
-  <data name="Gen_Appearance" xml:space="preserve"><value>Apariencia</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>Tema</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>Usar la configuración de Windows</value></data>
   <data name="Gen_ThemeLight" xml:space="preserve"><value>Claro</value></data>
@@ -187,16 +184,11 @@ Pega allí.</value></data>
   <data name="Gen_LangSystem" xml:space="preserve"><value>Usar la configuración de Windows</value></data>
   <data name="Gen_RestartNeeded" xml:space="preserve"><value>Reinicia Nearclip para usar el nuevo idioma.</value></data>
   <data name="Gen_RestartNow" xml:space="preserve"><value>Reiniciar ahora</value></data>
-  <data name="Gen_ShortcutBody" xml:space="preserve"><value>Abre tu historial desde cualquier app.</value></data>
   <data name="Gen_ShortcutTaken" xml:space="preserve"><value>Otra app ya usa este atajo. Elige otro.</value></data>
   <data name="Gen_TypeShortcut" xml:space="preserve"><value>Presiona un atajo…</value></data>
-  <data name="Rename_Ellipsis" xml:space="preserve"><value>Cambiar nombre…</value></data>
-  <data name="Rename_Title" xml:space="preserve"><value>Cambiar el nombre de este PC</value></data>
-  <data name="Rename" xml:space="preserve"><value>Cambiar nombre</value></data>
   <data name="Dev_Address" xml:space="preserve"><value>Dirección</value></data>
   <data name="Dev_AddressBody" xml:space="preserve"><value>Tus otros dispositivos se conectan a este PC en esta dirección.</value></data>
   <data name="MyDevices" xml:space="preserve"><value>Mis dispositivos</value></data>
-  <data name="Advanced" xml:space="preserve"><value>Avanzado</value></data>
   <data name="Dev_LeaveButton" xml:space="preserve"><value>Salir…</value></data>
   <data name="Dev_LeaveConfirmTitle" xml:space="preserve"><value>¿Salir de tus dispositivos?</value></data>
   <data name="Dev_LeaveConfirmBody" xml:space="preserve"><value>Tus otros dispositivos dejarán de sincronizarse con este PC. Puedes volver a añadirlo cuando quieras.</value></data>
@@ -222,7 +214,6 @@ Pega allí.</value></data>
   <data name="Hist_Forever" xml:space="preserve"><value>Siempre</value></data>
   <data name="Hist_KeepBody" xml:space="preserve"><value>Los elementos fijados se quedan hasta que los sueltes. El historial guarda hasta 10 000 textos y enlaces y 1000 imágenes.</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>Clips</value></data>
-  <data name="Hist_ClearSection" xml:space="preserve"><value>Administrar</value></data>
   <data name="Hist_ClearButton" xml:space="preserve"><value>Borrar…</value></data>
   <data name="Hist_ClearConfirmTitle" xml:space="preserve"><value>¿Borrar el historial en todos los dispositivos?</value></data>
   <data name="Hist_ClearConfirmBody" xml:space="preserve"><value>Los elementos fijados se conservan.</value></data>
@@ -232,7 +223,6 @@ Pega allí.</value></data>
   <data name="About_Version" xml:space="preserve"><value>Versión {0}</value></data>
   <data name="About_OpenSource" xml:space="preserve"><value>Software de código abierto</value></data>
   <data name="About_LicenseTexts" xml:space="preserve"><value>Ver los textos de las licencias</value></data>
-  <data name="Remote_Section" xml:space="preserve"><value>Conexión remota</value></data>
   <data name="Remote_Toggle" xml:space="preserve"><value>Sincronizar entre redes</value></data>
   <data name="Remote_Body" xml:space="preserve"><value>Mantiene tus dispositivos conectados en redes distintas: casa, oficina o datos móviles. Usa una cuenta gratuita de Tailscale; los clips siguen cifrados de extremo a extremo.</value></data>
   <data name="Remote_Starting" xml:space="preserve"><value>Iniciando…</value></data>
@@ -673,7 +663,6 @@ Pega allí.</value></data>
   <data name="UpdateNotes" xml:space="preserve"><value>Novedades</value></data>
   <data name="UpdateLoading" xml:space="preserve"><value>Descargando… {0}</value></data>
   <data name="UpdateInstalling" xml:space="preserve"><value>Instalando…</value></data>
-  <data name="UpdateWaits" xml:space="preserve"><value>Esperando a que termine una transferencia…</value></data>
   <data name="UpdateFailed" xml:space="preserve"><value>No se pudo actualizar. Esta versión sigue como estaba.</value></data>
   <data name="UpdateUntrusted" xml:space="preserve"><value>No se pudo verificar la descarga, así que se eliminó.</value></data>
   <data name="UpdateFolder" xml:space="preserve"><value>Nearclip no puede escribir en su carpeta. Muévelo a otra y vuelve a intentarlo.</value></data>
@@ -685,4 +674,5 @@ Pega allí.</value></data>
   <data name="UpdateCurrent" xml:space="preserve"><value>Tienes la última versión</value></data>
   <data name="UpdateUnknown" xml:space="preserve"><value>No se pudo comprobar si hay actualizaciones. Vuelve a intentarlo más tarde.</value></data>
   <data name="PageGeneralInfo" xml:space="preserve"><value>Abrir al iniciar sesión, colores, idioma y actualizaciones.</value></data>
+  <data name="PageGeneralInfoStore" xml:space="preserve"><value>Abrir al iniciar sesión, colores e idioma.</value></data>
 </root>

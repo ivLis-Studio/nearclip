@@ -1,24 +1,123 @@
 using System.Globalization;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Nearclip.App.Controls;
 using Nearclip.App.Model;
 using Nearclip.App.Platform;
 using Nearclip.Core;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
 
 namespace Nearclip.App.Views;
 
-// Dragging (DESIGN.md §7.1): items out of the history, and text, pictures and files onto it.
+// Dragging (DESIGN.md §7.1): items out of the history or onto a folder, which pins them there (§10.4, §12.1), and text, pictures and files onto it.
 public abstract partial class HistoryWindow
 {
     // ------------------------------------------------------------------ out of it
 
     /// <summary>An item of the history is being dragged. It is not sent when it is let go of here.</summary>
     private protected volatile bool _draggingOut;
+    /// <summary>The one that is being dragged.</summary>
+    private protected ClipItem? _dragged;
+    /// <summary>With the mouse, and not with a finger or a pen.</summary>
+    bool _byMouse;
+    /// <summary>It was dropped on a folder.</summary>
+    bool _isPinned;
     /// <summary>Esc ends that, and does nothing else until it is up again.</summary>
     bool _escIsSpent;
+    /// <summary>What an item looks like while it is being dragged is made here, outside of the window.</summary>
+    readonly Canvas _workshop = new() { Width = 0, Height = 0, Margin = new Thickness(-4000, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false };
+
+    /// <summary>A row or a card can be dragged from now on.</summary>
+    internal static void LetDrag(UIElement view)
+    {
+        view.CanDrag = true;
+        view.DragStarting += (_, e) => Host.History?.BeginDrag((view as IClipView)?.Item, e);
+        view.DropCompleted += (_, e) => Host.History?.EndDrag(e.DropResult);
+    }
+
+    async void BeginDrag(ClipItem? item, DragStartingEventArgs e)
+    {
+        if (item is null || !Pack(e.Data, item))
+        {
+            e.Cancel = true;
+            return;
+        }
+        (_dragged, _byMouse, _isPinned) = (item, Native.MouseButtonDown(), false);
+        e.AllowedOperations = DataPackageOperation.Copy;
+        foreach (var pill in Pills) pill.Wait(item.CanPin);
+        ShowNews();
+        DragBegins();
+        var scale = WindowHelper.Scale(this);
+        var deferral = e.GetDeferral();
+        try { e.DragUI.SetContentFromSoftwareBitmap(await PictureOfAsync(item), new Point(24 * scale, AbovePointer * scale)); }
+        catch (Exception ex) { Log.Write("picture of an item: " + ex.Message); } // then all of it hangs on the pointer
+        finally { deferral.Complete(); }
+    }
+
+    /// <summary>How much of the picture is empty: above the pointer, where Windows writes the name of the folder, and below it, so that the folder can be seen, or the place in a text.</summary>
+    const double AbovePointer = 29, BelowPointer = 22;
+
+    /// <summary>The item as a card of one line that hangs below the pointer.</summary>
+    async Task<SoftwareBitmap> PictureOfAsync(ClipItem item)
+    {
+        var card = new ClipRowView { IsCard = true, Height = 58 * WindowHelper.Growth, RequestedTheme = _root.ActualTheme, Item = item };
+        card.HideShortcut();
+        var all = new Grid { Padding = new Thickness(0, AbovePointer + BelowPointer, 0, 0), Children = { card } };
+        _workshop.Children.Add(all);
+        try
+        {
+            _workshop.UpdateLayout();
+            var picture = new RenderTargetBitmap();
+            await picture.RenderAsync(all);
+            return SoftwareBitmap.CreateCopyFromBuffer(await picture.GetPixelsAsync(), BitmapPixelFormat.Bgra8, picture.PixelWidth, picture.PixelHeight, BitmapAlphaMode.Premultiplied);
+        }
+        finally { _workshop.Children.Remove(all); }
+    }
+
+    /// <summary>The item was dropped on a folder.</summary>
+    void PinIn(string folder)
+    {
+        if (_dragged is not { } item) return;
+        _isPinned = true;
+        Model.MoveTo([item], folder);
+        Model.Show(Loc.F("FolderPinned", folder), NoticeTone.Success);
+    }
+
+    /// <summary>The folder under the mouse, if it can take the item.</summary>
+    string? FolderAtMouse()
+    {
+        if (!_byMouse) return null;
+        Native.GetCursorPos(out var pointer);
+        Native.ScreenToClient(WindowHelper.Hwnd(this), ref pointer);
+        var scale = WindowHelper.Scale(this);
+        return VisualTreeHelper.FindElementsInHostCoordinates(new Point(pointer.X / scale, pointer.Y / scale), _root).SelectMany(Tree.Around).OfType<FolderPill>()
+            .FirstOrDefault(pill => pill.IsWaiting)?.Folder;
+    }
+
+    /// <summary>The item was let go of.</summary>
+    void EndDrag(DataPackageOperation result)
+    {
+        // Once in a while Windows tells the folder nothing, and says here that nobody took the item. It counts where the user has let go of it. With Esc the button is still down.
+        if (result == DataPackageOperation.None && !_isPinned && !Native.MouseButtonDown() && FolderAtMouse() is { } folder) PinIn(folder);
+        (_dragged, _draggingOut) = (null, false);
+        _escIsSpent |= Native.GetAsyncKeyState(Native.VK_ESCAPE) < 0;
+        foreach (var pill in Pills) pill.Wait(false);
+        Refresh(isChanged: false);
+        ShowNews();
+        if (IsOpen) DragEnds(isTaken: result != DataPackageOperation.None && !_isPinned);
+    }
+
+    private protected virtual void DragBegins() { }
+
+    /// <param name="isTaken">Another app has the item now.</param>
+    private protected abstract void DragEnds(bool isTaken);
 
     /// <summary>Puts an item into what is being dragged. False: there is nothing to give away.</summary>
     private protected bool Pack(DataPackage data, ClipItem item)
@@ -62,14 +161,6 @@ public abstract partial class HistoryWindow
             catch (Exception e) { Log.Write("drag: " + e.Message); }
             finally { deferral.Complete(); }
         }
-    }
-
-    /// <summary>The item was let go of.</summary>
-    private protected void EndDrag()
-    {
-        _draggingOut = false;
-        _escIsSpent |= Native.GetAsyncKeyState(Native.VK_ESCAPE) < 0;
-        Refresh(isChanged: false);
     }
 
     // ------------------------------------------------------------------ onto it

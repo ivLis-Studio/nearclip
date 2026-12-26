@@ -164,13 +164,11 @@
   <data name="Page_General" xml:space="preserve"><value>全般</value></data>
   <data name="Page_Devices" xml:space="preserve"><value>デバイス</value></data>
   <data name="Page_Privacy" xml:space="preserve"><value>プライバシー</value></data>
-  <data name="Page_History" xml:space="preserve"><value>履歴</value></data>
   <data name="Page_About" xml:space="preserve"><value>バージョン情報</value></data>
   <data name="On" xml:space="preserve"><value>オン</value></data>
   <data name="Off" xml:space="preserve"><value>オフ</value></data>
   <data name="Gen_Name" xml:space="preserve"><value>名前</value></data>
   <data name="Gen_NameBody" xml:space="preserve"><value>この名前がほかのデバイスに表示されます。</value></data>
-  <data name="Gen_Sync" xml:space="preserve"><value>同期</value></data>
   <data name="Gen_PauseBody" xml:space="preserve"><value>再開するまで送受信は行われません。</value></data>
   <data name="Gen_AutoApply" xml:space="preserve"><value>受信したクリップを自動でコピー</value></data>
   <data name="Gen_AutoApplyBody" xml:space="preserve"><value>ほかのデバイスでコピーしたクリップが、このPCのクリップボードに直接入ります。</value></data>
@@ -178,7 +176,6 @@
   <data name="Gen_SyncImagesBody" xml:space="preserve"><value>32 MBまでの画像を送受信します。</value></data>
   <data name="Gen_Toasts" xml:space="preserve"><value>クリップを受信したら通知を表示</value></data>
   <data name="Gen_ToastsBody" xml:space="preserve"><value>タスク バーの上に小さなカードが少しの間表示されます。</value></data>
-  <data name="Gen_Appearance" xml:space="preserve"><value>外観</value></data>
   <data name="Gen_Theme" xml:space="preserve"><value>テーマ</value></data>
   <data name="Gen_ThemeSystem" xml:space="preserve"><value>Windowsの設定を使用</value></data>
   <data name="Gen_ThemeLight" xml:space="preserve"><value>ライト</value></data>
@@ -187,16 +184,11 @@
   <data name="Gen_LangSystem" xml:space="preserve"><value>Windowsの設定を使用</value></data>
   <data name="Gen_RestartNeeded" xml:space="preserve"><value>新しい言語を使用するには、Nearclipを再起動してください。</value></data>
   <data name="Gen_RestartNow" xml:space="preserve"><value>今すぐ再起動</value></data>
-  <data name="Gen_ShortcutBody" xml:space="preserve"><value>どのアプリからでも履歴を開けます。</value></data>
   <data name="Gen_ShortcutTaken" xml:space="preserve"><value>このショートカットキーはほかのアプリで使用されています。別のキーを選択してください。</value></data>
   <data name="Gen_TypeShortcut" xml:space="preserve"><value>キーを押してください…</value></data>
-  <data name="Rename_Ellipsis" xml:space="preserve"><value>名前を変更…</value></data>
-  <data name="Rename_Title" xml:space="preserve"><value>このPCの名前を変更</value></data>
-  <data name="Rename" xml:space="preserve"><value>名前を変更</value></data>
   <data name="Dev_Address" xml:space="preserve"><value>アドレス</value></data>
   <data name="Dev_AddressBody" xml:space="preserve"><value>ほかのデバイスはこのアドレスでこのPCに接続します。</value></data>
   <data name="MyDevices" xml:space="preserve"><value>マイデバイス</value></data>
-  <data name="Advanced" xml:space="preserve"><value>詳細設定</value></data>
   <data name="Dev_LeaveButton" xml:space="preserve"><value>退出…</value></data>
   <data name="Dev_LeaveConfirmTitle" xml:space="preserve"><value>マイデバイスから退出しますか？</value></data>
   <data name="Dev_LeaveConfirmBody" xml:space="preserve"><value>ほかのデバイスはこのPCと同期しなくなります。いつでも再び追加できます。</value></data>
@@ -222,7 +214,6 @@
   <data name="Hist_Forever" xml:space="preserve"><value>無期限</value></data>
   <data name="Hist_KeepBody" xml:space="preserve"><value>ピン留めした項目は、解除するまで残ります。履歴にはテキストとリンクを10,000件、画像を1,000枚まで保存します。</value></data>
   <data name="Hist_Clips" xml:space="preserve"><value>クリップ</value></data>
-  <data name="Hist_ClearSection" xml:space="preserve"><value>管理</value></data>
   <data name="Hist_ClearButton" xml:space="preserve"><value>消去…</value></data>
   <data name="Hist_ClearConfirmTitle" xml:space="preserve"><value>すべてのデバイスで履歴を消去しますか？</value></data>
   <data name="Hist_ClearConfirmBody" xml:space="preserve"><value>ピン留めした項目は残ります。</value></data>
@@ -232,7 +223,6 @@
   <data name="About_Version" xml:space="preserve"><value>バージョン {0}</value></data>
   <data name="About_OpenSource" xml:space="preserve"><value>オープンソースソフトウェア</value></data>
   <data name="About_LicenseTexts" xml:space="preserve"><value>ライセンス本文を表示</value></data>
-  <data name="Remote_Section" xml:space="preserve"><value>リモート接続</value></data>
   <data name="Remote_Toggle" xml:space="preserve"><value>ネットワークをまたいで同期</value></data>
   <data name="Remote_Body" xml:space="preserve"><value>自宅、職場、モバイルデータ通信など、異なるネットワーク間でもデバイスをつなぎます。無料のTailscaleアカウントを使用し、クリップはエンドツーエンドで暗号化されたままです。</value></data>
   <data name="Remote_Starting" xml:space="preserve"><value>起動中…</value></data>
@@ -673,7 +663,6 @@
   <data name="UpdateNotes" xml:space="preserve"><value>新機能</value></data>
   <data name="UpdateLoading" xml:space="preserve"><value>ダウンロード中… {0}</value></data>
   <data name="UpdateInstalling" xml:space="preserve"><value>インストール中…</value></data>
-  <data name="UpdateWaits" xml:space="preserve"><value>ファイルの転送が終わるのを待っています…</value></data>
   <data name="UpdateFailed" xml:space="preserve"><value>アップデートできませんでした。今のバージョンはそのままです。</value></data>
   <data name="UpdateUntrusted" xml:space="preserve"><value>ダウンロードしたファイルを検証できなかったため、削除しました。</value></data>
   <data name="UpdateFolder" xml:space="preserve"><value>Nearclipのあるフォルダーに書き込めません。別のフォルダーに移動して、もう一度お試しください。</value></data>
@@ -685,4 +674,5 @@
   <data name="UpdateCurrent" xml:space="preserve"><value>最新バージョンです</value></data>
   <data name="UpdateUnknown" xml:space="preserve"><value>アップデートを確認できませんでした。しばらくしてからもう一度お試しください。</value></data>
   <data name="PageGeneralInfo" xml:space="preserve"><value>サインイン時に開く、色、言語、アップデートです。</value></data>
+  <data name="PageGeneralInfoStore" xml:space="preserve"><value>サインイン時に開く、色、言語です。</value></data>
 </root>

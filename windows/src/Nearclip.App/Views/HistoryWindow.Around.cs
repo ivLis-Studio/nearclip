@@ -41,7 +41,7 @@ public abstract partial class HistoryWindow
     public void ShowAround(ClipItem item)
     {
         if (Model.History.PlaceOf(item.Id) is not { } at) return;
-        var found = new Place(_query, Filter, ChosenFolder, _scope, item.Id, _room);
+        var found = new Place(_query, _filter, _folder, _scope, item.Id, _room);
         Go(new Place("", HistoryFilter.All, null, HistoryScope.All, item.Id, at + HistoryList.FirstRoom));
         _around = found;
         Refresh();
@@ -63,8 +63,7 @@ public abstract partial class HistoryWindow
     {
         _isAsking = true;
         _search.Text = _query = place.Query;
-        _filter = place.Filter;
-        ShowKind(place.Filter, place.Folder);
+        ShowOnly(place.Filter, place.Folder);
         SetScope(place.Scope);
         _isAsking = false;
         (_room, _leadsTo, _startsOver) = (place.Room, place.Item, true);

@@ -169,6 +169,35 @@ internal static class WindowHelper
         w.AppWindow.MoveAndResize(new RectInt32(area.Left + (area.Width - pw) / 2, area.Top + (area.Height - ph) / 2, pw, ph));
     }
 
+    /// <summary>Where a window with a frame stands, to put it back there. While it fills the screen or is out of sight, that is where it was before.</summary>
+    public static Nearclip.App.Model.WindowPlace? PlaceOf(Window w, Nearclip.App.Model.WindowPlace? before)
+    {
+        var state = (w.AppWindow.Presenter as OverlappedPresenter)?.State;
+        if (state is OverlappedPresenterState.Minimized) return before;
+        if (state is OverlappedPresenterState.Maximized) return before is null ? null : before with { IsLarge = true };
+        var (area, scale) = (AreaOf(w), Scale(w));
+        return new(area.X, area.Y, area.Width / scale, area.Height / scale, false);
+    }
+
+    /// <summary>Puts a window with a frame back where it was. When that screen is gone, it comes up in the middle of the one with the mouse.</summary>
+    public static void PutBack(Window w, Nearclip.App.Model.WindowPlace place)
+    {
+        // The part one moves it by.
+        var grip = new Native.RECT { Left = place.X, Top = place.Y, Right = place.X + (int)place.Width, Bottom = place.Y + 48 };
+        var screen = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
+        if (!Native.GetMonitorInfo(Native.MonitorFromRect(ref grip, Native.MONITOR_DEFAULTTONULL), ref screen))
+        {
+            CenterOnScreen(w, place.Width, place.Height);
+            return;
+        }
+        var area = screen.rcWork;
+        MoveToScreen(w, area);
+        // At the edge of the screen the frame reaches beyond it, where nobody sees it.
+        var (scale, edge) = (Scale(w), (int)(8 * Scale(w)));
+        int width = Math.Min((int)Math.Round(place.Width * scale), area.Width + 2 * edge), height = Math.Min((int)Math.Round(place.Height * scale), area.Height + edge);
+        w.AppWindow.MoveAndResize(new RectInt32(Math.Clamp(place.X, area.Left - edge, area.Right + edge - width), Math.Clamp(place.Y, area.Top, area.Bottom + edge - height), width, height));
+    }
+
     /// <summary>What the frame adds to the content of a window. Most of it is invisible: the edges one can grab.</summary>
     public static Windows.Foundation.Size Frame(Window w)
     {

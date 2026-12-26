@@ -7,6 +7,9 @@ namespace Nearclip.App.Model;
 /// <summary>Where a card stands: how far from the nearest corner of the screen, so that it fits any screen.</summary>
 internal sealed record CardPlace(bool Left, bool Top, double X, double Y);
 
+/// <summary>Where a window stands in pixels, and its size for a display with 100 % scaling. IsLarge: it fills the screen, and has these when it does not.</summary>
+internal sealed record WindowPlace(int X, int Y, double Width, double Height, bool IsLarge);
+
 /// <summary>The shortcut of a pinned item (DESIGN.md §9.2).</summary>
 /// <param name="MissingSince">When the item disappeared, in Unix milliseconds; 0: it is there.</param>
 internal sealed record ItemShortcut(HotKey Keys, long MissingSince = 0);
@@ -88,6 +91,12 @@ internal sealed class AppSettings
     public long? ReceiveWifi { get; set; } = 30_000_000;
     /// <summary>The same on a metered connection. 0: wait for Wi-Fi, null: no difference.</summary>
     public long? ReceiveMetered { get; set; } = 10_000_000;
+    /// <summary>Where the settings were the last time (DESIGN.md §12.2).</summary>
+    public WindowPlace? SettingsPlace { get; set; }
+    /// <summary>Looks for a new version once a day (DESIGN.md §12.3).</summary>
+    public bool UpdateAuto { get; set; } = true;
+    /// <summary>The newest version that was found, so that it shows right after a start. "": there was none.</summary>
+    public string NewVersion { get; set; } = "";
 
     [JsonIgnore] public string? FilePath { get; private set; }
 

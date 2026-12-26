@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Nearclip.App.Controls;
 using Nearclip.App.Model;
 
 namespace Nearclip.App.Views;
@@ -9,37 +10,33 @@ namespace Nearclip.App.Views;
 internal sealed partial class SettingsPages
 {
     ComboBox? _cardSize;
+    SettingsCard? _cardSizeCard;
 
-    FrameworkElement HistoryWindow()
+    void AddHistoryWindow(StackPanel p)
     {
-        var p = Page(Loc.S("WindowPage"));
-        p.Children.Add(new TextBlock { Text = Loc.S("WindowPageInfo"), Style = St("SecondaryText") });
-
         // Two looks (DESIGN.md §10.4). The second one has cards of two sizes.
         var look = new Grid();
-        look.Children.Add(Section(Loc.S("LookTitle")));
+        look.Children.Add(Section(SettingsItem.Look.Title));
         var tryIt = new Button { Content = Loc.S("LookTry"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 6) };
         AutomationProperties.SetAutomationId(tryIt, "LookTry");
         tryIt.Click += (_, _) => Host.History?.Toggle();
         look.Children.Add(tryIt);
         p.Children.Add(look);
-        var sizeCard = Card("\uE8A9", Loc.S("CardSize"));
-        p.Children.Add(Pictures("look",
+        p.Children.Add(Row(SettingsItem.Look, Pictures("look",
             [("LookPopup", Loc.S("LookPopup"), Loc.S("LookPopupInfo"), new LookPicture(isBar: false)), ("LookBar", Loc.S("LookBar"), Loc.S("LookBarInfo"), new LookPicture(isBar: true))],
             S.Look == "bar" ? 1 : 0, chosen =>
             {
                 S.Look = chosen == 1 ? "bar" : "popup";
                 Model.SaveSettings();
                 Host.UseLook();
-                ShowCardSize();
-            }));
+            }), beyond: 6));
 
-        p.Children.Add(Section(Loc.S("ChooseTitle")));
+        p.Children.Add(Section(SettingsItem.Choose.Title));
         var once = new TextBlock { Style = St("SecondaryText"), FontSize = 12, Margin = new Thickness(1, 4, 0, 14) };
         // Copying or pasting (DESIGN.md §10.5).
         void ShowOnce() => once.Text = Loc.F(S.PasteAfterChoosing ? "ChooseOnceCopy" : "ChooseOncePaste", "Alt+Enter");
         ShowOnce();
-        p.Children.Add(Pictures("choose",
+        p.Children.Add(Row(SettingsItem.Choose, Pictures("choose",
             [("ChooseCopy", Loc.S("Copy"), Loc.F("ChooseCopyInfo", "Ctrl+V"), new ChoicePicture(pastes: false)),
              ("ChoosePaste", Loc.S("ChoosePaste"), Loc.S("ChoosePasteInfo"), new ChoicePicture(pastes: true))],
             S.PasteAfterChoosing ? 1 : 0, chosen =>
@@ -47,42 +44,31 @@ internal sealed partial class SettingsPages
                 S.PasteAfterChoosing = chosen == 1;
                 Model.SaveSettings();
                 ShowOnce();
-            }));
+            }), beyond: 6));
         p.Children.Add(once);
 
-        var size = _cardSize = new ComboBox { MinWidth = 160, Items = { Loc.S("CardLarge"), Loc.S("CardSmall") } };
-        AutomationProperties.SetAutomationId(size, "CardSize");
-        AutomationProperties.SetName(size, Loc.S("CardSize"));
-        sizeCard.Content = size;
-        ShowCardSize();
-        size.SelectionChanged += (_, _) =>
+        _cardSize = Choice(SettingsItem.CardSize.Title, 160, [Loc.S("CardLarge"), Loc.S("CardSmall")], S.SmallCards ? 1 : 0, chosen =>
         {
-            if (size.SelectedIndex == 1 == S.SmallCards) return;
-            S.SmallCards = size.SelectedIndex == 1;
+            if (chosen == 1 == S.SmallCards) return;
+            S.SmallCards = chosen == 1;
             Model.SaveSettings();
             (Host.History as BarWindow)?.Resize();
-        };
-        p.Children.Add(sizeCard);
-
+        });
+        AutomationProperties.SetAutomationId(_cardSize, "CardSize");
+        _cardSizeCard = Add(p, SettingsItem.CardSize, _cardSize);
+        RefreshCardSize();
         // Previews of links and app names (DESIGN.md §10.3, §9.6).
-        p.Children.Add(Card("\uE71B", Loc.S("SettingLinkPreviews"), Loc.S("SettingLinkPreviewsInfo"),
-            Toggle(S.LinkTitles, v => { S.LinkTitles = v; Model.SaveSettings(); }, Loc.S("SettingLinkPreviews"))));
-        p.Children.Add(Card("\uECAA", Loc.S("SettingSourceApp"), Loc.S("SettingSourceAppInfo"),
-            Toggle(S.SourceApps, v => { S.SourceApps = v; Model.SaveSettings(); }, Loc.S("SettingSourceApp"))));
-        return p;
-
-        void ShowCardSize()
-        {
-            RefreshCardSize();
-            _cardSize!.IsEnabled = S.Look == "bar";
-            sizeCard.Description = Loc.S(S.Look == "bar" ? "CardSizeInfo" : "CardSizePopup");
-        }
+        AddSwitch(p, SettingsItem.LinkPreviews, S.LinkTitles, Saved(on => S.LinkTitles = on));
+        AddSwitch(p, SettingsItem.SourceApps, S.SourceApps, Saved(on => S.SourceApps = on));
     }
 
-    /// <summary>It can also be changed in the row itself.</summary>
+    /// <summary>Only the row has cards. Their size can also be changed there.</summary>
     void RefreshCardSize()
     {
-        if (_cardSize is not null) _cardSize.SelectedIndex = S.SmallCards ? 1 : 0;
+        if (_cardSize is null || _cardSizeCard is null) return;
+        _cardSize.SelectedIndex = S.SmallCards ? 1 : 0;
+        _cardSize.IsEnabled = S.Look == "bar";
+        _cardSizeCard.Description = Loc.S(S.Look == "bar" ? "CardSizeInfo" : "CardSizePopup");
     }
 
     /// <summary>Cards with a picture of each choice, next to each other. A click anywhere on one chooses it.</summary>

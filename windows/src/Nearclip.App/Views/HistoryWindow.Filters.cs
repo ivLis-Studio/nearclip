@@ -9,7 +9,7 @@ using Nearclip.App.Platform;
 
 namespace Nearclip.App.Views;
 
-// Which items show: the search, the filters by kind, and those by device and date.
+// Which items show: the search, the filters by kind, the folders of pinned items, and the filters by device and date.
 public abstract partial class HistoryWindow
 {
     // ------------------------------------------------------------------ the search (DESIGN.md §10.2)
@@ -54,33 +54,103 @@ public abstract partial class HistoryWindow
         StartOver();
     }
 
-    // ------------------------------------------------------------------ the kinds
+    // ------------------------------------------------------------------ the kinds, and the folders in one line with them (DESIGN.md §10.4, §12.1)
 
     HistoryFilter _filter = HistoryFilter.All;
+    /// <summary>The folder that shows in place of the filter, which comes back when that ends.</summary>
+    string? _folder;
+    /// <summary>What the user has just called that folder. It has the name as soon as the engine says so.</summary>
+    string? _newName;
+    /// <summary>The folders there are, with the number of their items.</summary>
+    List<(string Name, int Count)> _folders = [];
 
-    /// <summary>The kind of items that shows. A look sets it when the user chooses another one.</summary>
-    private protected HistoryFilter Filter
-    {
-        get => _filter;
-        set
-        {
-            _filter = value;
-            StartOver();
-        }
-    }
+    /// <summary>The kind of items that shows.</summary>
+    private protected HistoryFilter Filter => _folder is null ? _filter : HistoryFilter.Pinned;
 
-    /// <summary>As if the user had chosen this filter, or a folder of pinned items.</summary>
-    private protected abstract void ShowKind(HistoryFilter filter, string? folder);
-
-    /// <summary>The folder that shows, where one can show in place of a filter.</summary>
-    private protected virtual string? ChosenFolder => null;
-
-    /// <summary>To the next filter, or to the one before.</summary>
-    /// <returns>Its name.</returns>
-    private protected abstract string ChangeFilter(int step);
+    private protected string? ChosenFolder => _folder;
 
     /// <summary>The pinned items offer "New snippet" (DESIGN.md §7.1).</summary>
-    private protected virtual bool OffersSnippet => Filter == HistoryFilter.Pinned;
+    private protected bool OffersSnippet => _folder is null && _filter == HistoryFilter.Pinned;
+
+    /// <summary>Nothing around the rows says which folder they are in.</summary>
+    internal bool NamesFolders => _folder is null && (Searching || _filter != HistoryFilter.Pinned);
+
+    IEnumerable<FolderPill> Pills => _pills.Children.OfType<FolderPill>();
+
+    /// <summary>Lights up this filter, or none while a folder shows.</summary>
+    private protected abstract void MarkFilter(HistoryFilter? filter);
+
+    /// <summary>What was chosen is lit up and comes into view, whether with the mouse or with the keys.</summary>
+    private protected void MarkChoice()
+    {
+        MarkFilter(_folder is null ? _filter : null);
+        foreach (var pill in Pills) pill.IsChosen = pill.Folder == _folder;
+    }
+
+    /// <summary>A filter was chosen, or a folder.</summary>
+    private protected void ShowOnly(HistoryFilter filter, string? folder = null)
+    {
+        if (filter == _filter && folder == _folder) return;
+        (_filter, _folder, _newName) = (filter, folder, null);
+        MarkChoice();
+        StartOver();
+    }
+
+    /// <summary>To the next filter or folder, or to the one before.</summary>
+    void ChangePlace(int step)
+    {
+        var (filters, pills) = (Enum.GetValues<HistoryFilter>(), Pills.ToList());
+        var at = _folder is null ? (int)_filter : filters.Length + pills.FindIndex(pill => pill.Folder == _folder);
+        var next = Math.Clamp(at + step, 0, filters.Length + pills.Count - 1);
+        if (next < filters.Length)
+        {
+            ShowOnly(filters[next]);
+            Narration.Say(_list, Loc.S("Filter_" + filters[next]));
+            return;
+        }
+        var chosen = pills[next - filters.Length];
+        ShowOnly(_filter, chosen.Folder);
+        Narration.Say(_list, AutomationProperties.GetName(chosen.Button));
+    }
+
+    /// <summary>A button for every folder. There is no line for them while there are none.</summary>
+    void ShowFolders()
+    {
+        var folders = Model.Folders.Select(name => (Name: name, Model.History.In(name).Count)).ToList();
+        var isGone = _folder is not null && !Exists(_folder);
+        if (isGone && Exists(_newName)) (_folder, _newName) = (_newName, null);
+        // Its last item has left it.
+        else if (isGone) (_filter, _folder, _startsOver) = (HistoryFilter.All, null, true);
+        if (!isGone && folders.SequenceEqual(_folders)) return;
+        _folders = folders;
+        // Those that stay keep the focus, and the menu that can be open on one of them.
+        foreach (var pill in Pills.Where(pill => !Exists(pill.Folder)).ToList()) _pills.Children.Remove(pill);
+        for (var i = 0; i < folders.Count; i++)
+        {
+            var (name, count) = folders[i];
+            if (Pills.FirstOrDefault(p => p.Folder == name) is not { } pill)
+            {
+                _pills.Children.Insert(i, NewPill(name, count));
+                continue;
+            }
+            pill.Count = count;
+            var at = _pills.Children.IndexOf(pill);
+            if (at != i) _pills.Children.Move((uint)at, (uint)i);
+        }
+        _folderLine.Visibility = folders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (isGone) MarkChoice();
+
+        bool Exists(string? folder) => folders.Exists(f => f.Name == folder);
+
+        FolderPill NewPill(string name, int count)
+        {
+            var pill = new FolderPill(name, count);
+            pill.Button.Checked += (_, _) => ShowOnly(_filter, name);
+            pill.Button.Ended += () => ShowOnly(_filter);
+            pill.Dropped += () => PinIn(name);
+            return pill;
+        }
+    }
 
     // ------------------------------------------------------------------ kinds, devices and dates (DESIGN.md §9.4, §11.5)
 
@@ -194,7 +264,7 @@ public abstract partial class HistoryWindow
     internal void ClearFilters()
     {
         SetScope(HistoryScope.All);
-        ShowKind(HistoryFilter.All, null);
+        ShowOnly(HistoryFilter.All);
         _search.Focus(FocusState.Programmatic);
     }
 }

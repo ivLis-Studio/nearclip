@@ -377,12 +377,12 @@ def again(run):
 def pages(run):
     """All pages of the settings."""
     app = run.begin()
-    for page in ("general", "devices", "privacy", "history", "about"):
+    for page in ci.PAGES:
         app.run("--show", f"settings:{page}")
         app.expect("NavGeneral")
         if page == "devices":
             app.expect(name="✓ " + app.text("Allowed"))
-        if page == "about":
+        if page == "general":
             app.expect(name=app.text("About_Version", ci.VERSION))
         ci.whole_page(run, f"settings-{page}")
 

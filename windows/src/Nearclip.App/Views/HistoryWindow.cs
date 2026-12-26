@@ -30,6 +30,8 @@ public abstract partial class HistoryWindow : Window
     Button _filterButton = null!;
     ToggleButton _keepButton = null!;
     Panel _chips = null!;
+    Panel _pills = null!;
+    UIElement _folderLine = null!;
     DropOverlay _dropOverlay = null!;
     Button _backButton = null!;
 
@@ -66,15 +68,18 @@ public abstract partial class HistoryWindow : Window
 
     /// <summary>The parts of the look are there: they show the history from now on.</summary>
     /// <param name="chips">For the filters by kind, device and date that are on.</param>
+    /// <param name="pills">For the buttons of the folders.</param>
+    /// <param name="folderLine">Has them in it, and only shows when there are some.</param>
     /// <param name="keepButton">Has the window stay open.</param>
     /// <param name="backButton">From what was copied around an item to what had been found.</param>
-    private protected void Use(Grid root, AutoSuggestBox search, Button filterButton, Panel chips, ListView list, EmptyHistory empty, LockedView locked, PickBar pickBar,
-        DropOverlay dropOverlay, ToggleButton keepButton, Button settingsButton, Button moreButton, Button backButton)
+    private protected void Use(Grid root, AutoSuggestBox search, Button filterButton, Panel chips, Panel pills, UIElement folderLine, ListView list, EmptyHistory empty,
+        LockedView locked, PickBar pickBar, DropOverlay dropOverlay, ToggleButton keepButton, Button settingsButton, Button moreButton, Button backButton)
     {
-        (_root, _search, _filterButton, _chips, _list, _keepButton) = (root, search, filterButton, chips, list, keepButton);
+        (_root, _search, _filterButton, _chips, _pills, _folderLine, _list, _keepButton) = (root, search, filterButton, chips, pills, folderLine, list, keepButton);
         (_empty, _locked, _pickBar, _dropOverlay, _backButton) = (empty, locked, pickBar, dropOverlay, backButton);
         root.PreviewKeyDown += Root_PreviewKeyDown;
         root.PreviewKeyUp += Root_PreviewKeyUp;
+        root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => StopChoosing()), handledEventsToo: true);
         search.Loaded += (_, _) =>
         {
             FollowSearch();
@@ -84,10 +89,12 @@ public abstract partial class HistoryWindow : Window
         filterButton.Click += (_, _) => ShowFilters();
         keepButton.Checked += (_, _) => ShowPin();
         keepButton.Unchecked += (_, _) => ShowPin();
-        settingsButton.Click += (_, _) => Leave(() => Host.ShowSettings("window"));
+        // With the dot on it, it is about the new version (DESIGN.md §12.3).
+        settingsButton.Click += (_, _) => Leave(() => Host.ShowSettings(Host.Updates.New is null ? "window" : "general"));
+        NewsDot.Follow(settingsButton, Loc.S("SettingsTitle"));
         moreButton.Flyout = _menu;
         FillMenu();
-        foreach (var (button, name) in new (ButtonBase, string)[] { (filterButton, "FilterButton"), (keepButton, "KeepOpen"), (settingsButton, "SettingsTitle"), (moreButton, "More") })
+        foreach (var (button, name) in new (ButtonBase, string)[] { (filterButton, "FilterButton"), (keepButton, "KeepOpen"), (moreButton, "More") })
             Name(button, Loc.S(name));
         MakeBackButton();
         list.ItemClick += List_ItemClick;
@@ -99,6 +106,7 @@ public abstract partial class HistoryWindow : Window
         empty.Attach(this);
         pickBar.Attach(this);
         locked.Unlock += Unlock;
+        root.Children.Add(_workshop);
         TakeDrops();
         Model.Changed += OnModelChanged;
         StartOver();
@@ -139,9 +147,6 @@ public abstract partial class HistoryWindow : Window
     /// <summary>Gives the list other rows. From now on it follows what changes in them.</summary>
     private protected virtual void ShowRows(ObservableCollection<ClipGroup> groups) => _list.ItemsSource = groups[0];
 
-    /// <summary>The filters and folders to choose from can be other ones now.</summary>
-    private protected virtual void ShowChoices() { }
-
     /// <summary>What there is to say besides the items: the state of the connection, a notice, a deletion that can be taken back.</summary>
     private protected abstract void ShowNews();
 
@@ -165,19 +170,21 @@ public abstract partial class HistoryWindow : Window
     internal bool StaysOpen => _keepButton.IsChecked == true;
 
     /// <summary>A click on the icon in the notification area: opens or closes the history.</summary>
-    internal void Toggle(Native.RECT? icon) => Toggle(() => ComeAtIcon(icon));
-
-    /// <summary>The shortcut: opens or closes the history on the screen the user is on. When it stays open and the keys are elsewhere, it gets them back first.</summary>
-    public void Toggle()
-    {
-        if (IsOpen && StaysOpen && !Host.ShowsHistory(Native.GetForegroundWindow())) TakeKeys();
-        else Toggle(Come);
-    }
-
-    void Toggle(Action come)
+    internal void Toggle(Native.RECT? icon)
     {
         if (IsOpen) Hide();
-        else come();
+        else ComeAtIcon(icon);
+    }
+
+    /// <summary>The shortcut would close it. When it stays open and the keys are elsewhere, it gets them back first.</summary>
+    internal bool ClosesNext => IsOpen && (!StaysOpen || Host.ShowsHistory(Native.GetForegroundWindow()));
+
+    /// <summary>The shortcut: opens or closes the history on the screen the user is on.</summary>
+    public void Toggle()
+    {
+        if (ClosesNext) Hide();
+        else if (IsOpen) TakeKeys();
+        else Come();
     }
 
     /// <summary>Before the window shows: the history from its beginning, whatever the last visit was about.</summary>
@@ -189,6 +196,7 @@ public abstract partial class HistoryWindow : Window
         _query = "";
         Model.HistoryShown(this);
         ApplyLock();
+        MarkChoice();
         StartOver();
     }
 
@@ -221,7 +229,7 @@ public abstract partial class HistoryWindow : Window
     public void Hide()
     {
         if (!IsOpen) return;
-        _isUp = _draggingOut = _escIsSpent = false;
+        _isUp = _draggingOut = _escIsSpent = _willChoose = false;
         // Changes of keywords are saved, and what is still in the field counts too.
         _keywords?.Add();
         // Only a draft waits for the next time. With App lock on there must be nothing to read in it then.
@@ -250,6 +258,7 @@ public abstract partial class HistoryWindow : Window
         _dropOverlay.Visibility = Visibility.Collapsed;
         EndPicking();
         SetScope(HistoryScope.All);
+        ShowOnly(HistoryFilter.All);
     }
 
     /// <summary>Closes the history for something else of Nearclip.</summary>
@@ -262,7 +271,9 @@ public abstract partial class HistoryWindow : Window
     /// <summary>The user turned to something else.</summary>
     void LoseKeys()
     {
-        if (!IsOpen || StaysOpen || _keepOpen || _busy || _draggingOut || DateTime.UtcNow - _shownAt <= TimeSpan.FromMilliseconds(300)) return;
+        if (!IsOpen || DateTime.UtcNow - _shownAt <= TimeSpan.FromMilliseconds(300)) return;
+        StopChoosing();
+        if (StaysOpen || _keepOpen || _busy || _draggingOut) return;
         // A press outside may start dragging something onto the history: wait for the button to come up.
         if (Native.MouseButtonDown()) _ = WatchForDropAsync();
         // The large view of an item belongs to it.
@@ -345,13 +356,13 @@ public abstract partial class HistoryWindow : Window
         _isStale |= isChanged;
         // The row that is being dragged stays, or Windows would not say what became of it.
         if (_draggingOut) return;
-        ShowChoices();
+        ShowFolders();
         var turn = ++_turn;
         if (await Model.FindAsync(new HistoryQuestion(Filter, _query, _scope, ChosenFolder)) is not { } items || turn != _turn || _draggingOut) return;
         _items = items;
         Show(_startsOver);
         (_isStale, _startsOver) = (false, false);
-        while (!_isStale && _waiting.TryDequeue(out var press)) Do(press);
+        while (!_isStale && _waiting.TryDequeue(out var act)) act();
     }
 
     void Show(bool startOver)
@@ -501,12 +512,13 @@ public abstract partial class HistoryWindow : Window
 
     private protected virtual void BringIntoView(object row) => _list.ScrollIntoView(row);
 
-    void GoTo(object row)
+    /// <param name="more">What there is to say besides its name.</param>
+    void GoTo(object row, string more = "")
     {
         SelectRow(row);
         // The focus stays in the search box while the keys move the selection, so screen readers would not hear which row it is.
         _list.UpdateLayout();
-        if (_list.ContainerFromItem(row) is ListViewItem { ContentTemplateRoot: { } view }) Narration.Say(_list, AutomationProperties.GetName(view));
+        if (_list.ContainerFromItem(row) is ListViewItem { ContentTemplateRoot: { } view }) Narration.Say(_list, AutomationProperties.GetName(view) + more);
     }
 
     // ------------------------------------------------------------------ the menu in the corner
@@ -525,7 +537,7 @@ public abstract partial class HistoryWindow : Window
         _resume = Add("Resume", "\uE768", ResumeSyncing);
         _menu.Items.Add(new MenuFlyoutSeparator());
         _files = Add("Files_Title", "\uE8CB", () => Leave(Host.ShowTransfers));
-        Add("Settings_Ellipsis", "\uE713", () => Leave(() => Host.ShowSettings("general")));
+        Add("Settings_Ellipsis", "\uE713", () => Leave(() => Host.ShowSettings()));
         Add("Quit", "\uE7E8", Host.Quit);
 
         MenuFlyoutItem Add(string text, string glyph, Action click)

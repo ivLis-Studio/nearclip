@@ -18,8 +18,8 @@ public abstract partial class HistoryWindow
         public bool IsPlain => !Ctrl && !Shift && !Alt;
     }
 
-    /// <summary>What was pressed for an item while the search was still looking.</summary>
-    readonly Queue<KeyPress> _waiting = [];
+    /// <summary>What the keys are to do with an item that the search is still looking for.</summary>
+    readonly Queue<Action> _waiting = [];
 
     /// <summary>To the next item: 1, to the one before: -1, anything else: 0. Between items next to each other only the arrow keys alone go there.</summary>
     int StepOf(KeyPress press) => press.Key switch
@@ -53,7 +53,7 @@ public abstract partial class HistoryWindow
             return;
         }
         // The snippet editor (a dialog in this window) handles its own keys, and so does the one for keywords.
-        if (_keepOpen || EditorTakes(e)) return;
+        if (_keepOpen || EditorTakes(e) || HoldTakes(e)) return;
         // A button reached with Tab is pressed.
         if (e.Key is VirtualKey.Enter or VirtualKey.Space && focused is ButtonBase { FocusState: FocusState.Keyboard }) return;
         // One of several choices leads to the next.
@@ -68,8 +68,8 @@ public abstract partial class HistoryWindow
         // What can be read in the search box counts: a letter typed a moment ago, and a syllable that is still being put together (DESIGN.md §10.2).
         if (focused is TextBox search) Find(search.Text);
         // AltGr types a character, and comes as Ctrl and Alt.
-        var press = new KeyPress(e.Key, Keyboard.IsDown(VirtualKey.Control) && !Keyboard.IsDown(VirtualKey.RightMenu), Keyboard.IsDown(VirtualKey.Shift), Keyboard.IsDown(VirtualKey.Menu));
-        if (_isStale && IsForItems(press)) _waiting.Enqueue(press);
+        var press = new KeyPress(e.Key, Keyboard.IsDown(VirtualKey.Control) && !Keyboard.IsDown(VirtualKey.RightMenu), IsMeant(VirtualKey.Shift), IsMeant(VirtualKey.Menu));
+        if (_isStale && IsForItems(press)) _waiting.Enqueue(() => Do(press));
         else if (!Do(press)) return;
         e.Handled = true;
     }
@@ -111,7 +111,7 @@ public abstract partial class HistoryWindow
                 Hide();
                 break;
             case VirtualKey.PageDown or VirtualKey.PageUp when ctrl:
-                Narration.Say(_list, ChangeFilter(key == VirtualKey.PageDown ? 1 : -1));
+                ChangePlace(key == VirtualKey.PageDown ? 1 : -1);
                 break;
             case VirtualKey.Enter when Picking:
                 CopyPicked(other: alt);

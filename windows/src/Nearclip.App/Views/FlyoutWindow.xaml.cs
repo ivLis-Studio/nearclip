@@ -18,7 +18,7 @@ using Windows.Graphics;
 namespace Nearclip.App.Views;
 
 /// <summary>The history as a popup in the style of Win+V (DESIGN.md §5 Windows): 360 × 520, see-through (§11.13), above the icon in the notification area, or in the middle of the
-/// screen. Its rows stand below each other, by day. Pinned items can be in folders, whose rows open and close them (§9.5).</summary>
+/// screen. Its rows stand below each other, by day. Where only pinned items show, their folders have rows that open and close them (§9.5).</summary>
 public sealed partial class FlyoutWindow : HistoryWindow
 {
     const double LogicalWidth = 360, LogicalHeight = 520;
@@ -44,7 +44,10 @@ public sealed partial class FlyoutWindow : HistoryWindow
         KeepFocusIn(DialogLayer);
         new PointerDrag(this).Attach(Header, TakeWindow, (right, down) => AppWindow.Move(new PointInt32(_grab.X + right, _grab.Y + down)), DropWindow);
         Earlier.Used += () => Search.Focus(FocusState.Programmatic);
-        Use(Root, Search, FilterButton, Chips, List, Empty, Locked, Picks, DropArea, KeepOpenButton, SettingsButton, MoreButton, AroundBackButton);
+        Filters.GettingFocus += (_, e) => _tabbedAt = e.FocusState == FocusState.Keyboard && !Tree.IsWithin(e.OldFocusedElement, Filters) ? Environment.TickCount64 : 0;
+        // The buttons in it take these events for themselves.
+        FolderLine.AddHandler(UIElement.DragOverEvent, new DragEventHandler(FolderLine_DragOver), handledEventsToo: true);
+        Use(Root, Search, FilterButton, Chips, Folders, FolderLine, List, Empty, Locked, Picks, DropArea, KeepOpenButton, SettingsButton, MoreButton, AroundBackButton);
     }
 
     // ------------------------------------------------------------------ opening and closing
@@ -103,6 +106,7 @@ public sealed partial class FlyoutWindow : HistoryWindow
     void Present(RectInt32 rect, bool fromBelow)
     {
         Prepare();
+        FolderLine.ChangeView(0, null, null, disableAnimation: true);
         AppWindow.MoveAndResize(rect);
         Appear();
         Motion.Appear(Root, fromBelow ? 14 : -10);
@@ -117,7 +121,7 @@ public sealed partial class FlyoutWindow : HistoryWindow
 
     private protected override void ShowContent(bool shows)
     {
-        foreach (var part in new FrameworkElement[] { SearchArea, Filters, Banners, ListArea })
+        foreach (var part in new FrameworkElement[] { SearchArea, FilterArea, Banners, ListArea })
             part.Visibility = shows ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -146,13 +150,14 @@ public sealed partial class FlyoutWindow : HistoryWindow
 
     // ------------------------------------------------------------------ the rows
 
-    /// <summary>Of a search the best ones first, whatever day they are from.</summary>
+    /// <summary>By day, with the pinned items at their time (DESIGN.md §12.1). Of a search the best ones come first, whatever day they are from.</summary>
     private protected override HistoryList Arrange(IHistoryItems items, int room) =>
-        Searching ? HistoryList.Plain(items.All, room) : IsAround ? HistoryList.ByDay(items, room) : HistoryList.ByFolder(items, Model.IsFolderOpen, Filter == HistoryFilter.Pinned, room);
+        Searching ? HistoryList.Plain(items.All, room) : ChosenFolder is { } folder ? HistoryList.Plain(items.In(folder), room) :
+            Filter == HistoryFilter.Pinned ? HistoryList.ByFolder(items, Model.IsFolderOpen, room) : HistoryList.ByDay(items, room);
 
     private protected override void ShowRows(ObservableCollection<ClipGroup> groups)
     {
-        if (Searching)
+        if (groups is [{ Title.Length: 0 }])
         {
             base.ShowRows(groups);
             return;
@@ -163,37 +168,32 @@ public sealed partial class FlyoutWindow : HistoryWindow
 
     void NewSnippet_Click(object sender, RoutedEventArgs e) => NewSnippet();
 
-    void List_DragItemsStarting(object sender, DragItemsStartingEventArgs e) => e.Cancel = e.Items.FirstOrDefault() is not ClipItem item || !Pack(e.Data, item);
-
     /// <summary>Where the user goes on in another app, the history closes.</summary>
-    void List_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
-    {
-        EndDrag();
-        HideUnlessViewing();
-    }
+    private protected override void DragEnds(bool isTaken) => HideUnlessViewing();
 
-    // ------------------------------------------------------------------ the filters by kind
+    // ------------------------------------------------------------------ the filters and folders
+
+    /// <summary>When the Tab key brought the focus to the filters; 0: that was a click, or it went from one of them to the next.</summary>
+    long _tabbedAt;
+
+    private protected override void MarkFilter(HistoryFilter? filter) => Filters.SelectedItem = filter is { } chosen ? Filters.Items[(int)chosen] : null;
 
     void Filters_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        var chosen = sender.SelectedItem;
-        var filter = chosen == FilterText ? HistoryFilter.Text : chosen == FilterLinks ? HistoryFilter.Links : chosen == FilterImages ? HistoryFilter.Images :
-            chosen == FilterPinned ? HistoryFilter.Pinned : HistoryFilter.All;
-        // The first one is chosen while the window is only being made.
-        if (filter != Filter) Filter = filter;
+        if (sender.SelectedItem is not { } chosen) return;
+        // While a folder shows none of them is chosen. Then the bar chooses its first one as soon as it gets the focus, and nobody has asked for that.
+        if (ChosenFolder is not null && Environment.TickCount64 - _tabbedAt < 200) DispatcherQueue.TryEnqueue(MarkChoice);
+        else ShowOnly((HistoryFilter)sender.Items.IndexOf(chosen));
     }
 
-    private protected override void ShowKind(HistoryFilter filter, string? folder) => Filters.SelectedItem = filter switch
+    /// <summary>The wheel does nothing while an item is being dragged. So the folders beyond an end of the line come when the item is near that.</summary>
+    void FolderLine_DragOver(object sender, DragEventArgs e)
     {
-        HistoryFilter.Text => FilterText,
-        HistoryFilter.Links => FilterLinks,
-        HistoryFilter.Images => FilterImages,
-        HistoryFilter.Pinned => FilterPinned,
-        _ => FilterAll,
-    };
-
-    private protected override string ChangeFilter(int step) =>
-        (Filters.SelectedItem = Filters.Items[Math.Clamp(Filters.Items.IndexOf(Filters.SelectedItem) + step, 0, Filters.Items.Count - 1)]).Text;
+        const double near = 28, step = 12;
+        var x = e.GetPosition(FolderLine).X;
+        var way = x < near ? -step : x > FolderLine.ActualWidth - near ? step : 0;
+        if (_dragged is not null && way != 0) FolderLine.ChangeView(FolderLine.HorizontalOffset + way, null, null, disableAnimation: true);
+    }
 
     // ------------------------------------------------------------------ what there is to say
 
@@ -220,11 +220,14 @@ public sealed partial class FlyoutWindow : HistoryWindow
         Show(NoticeCard, Model.Notice is not null);
         NoticeBar.IsOpen = Model.Notice is not null;
         SayDeleted(DeletedText);
-        // One of the three is at the bottom.
-        var deleted = !Picking && Model.DeletedText is not null && !Model.IsLocked;
-        Show(Picks, Picking);
-        Show(DeletedBar, deleted);
-        Show(Footer, !Picking && !deleted);
+        if (_willChoose)
+        {
+            Hold.Say(HoldPastes);
+            // Larger text makes the footer higher. The list keeps its height all the same.
+            Hold.MinHeight = Math.Max(Hold.MinHeight, Footer.ActualHeight);
+        }
+        FrameworkElement last = _willChoose ? Hold : Picking ? Picks : Model.DeletedText is not null && !Model.IsLocked ? DeletedBar : Footer;
+        foreach (var line in new FrameworkElement[] { Hold, Picks, DeletedBar, Footer }) Show(line, line == last);
         BuildDeviceStack();
 
         static void Show(UIElement element, bool shows) => element.Visibility = shows ? Visibility.Visible : Visibility.Collapsed;

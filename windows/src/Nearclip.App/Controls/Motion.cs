@@ -46,8 +46,9 @@ internal static class Motion
         visual.StartAnimation("Translation", slide);
     }
 
-    /// <summary>The element shows for 1.2 s and then fades away.</summary>
-    public static void Flash(UIElement element)
+    /// <summary>The element shows for a moment and then fades away.</summary>
+    /// <param name="seconds">All of that.</param>
+    public static void Flash(UIElement element, double seconds = 1.7)
     {
         element.Visibility = Visibility.Visible;
         var visual = ElementCompositionPreview.GetElementVisual(element);
@@ -56,7 +57,7 @@ internal static class Motion
         fade.InsertKeyFrame(0.7f, 1f);
         if (IsOn) fade.InsertKeyFrame(1f, 0f);
         else fade.InsertKeyFrame(1f, 0f, visual.Compositor.CreateStepEasingFunction());
-        fade.Duration = TimeSpan.FromMilliseconds(1700);
+        fade.Duration = TimeSpan.FromSeconds(seconds);
         visual.StartAnimation("Opacity", fade);
     }
 }
