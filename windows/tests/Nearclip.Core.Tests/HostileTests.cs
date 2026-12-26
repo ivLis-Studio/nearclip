@@ -308,7 +308,8 @@ public sealed class HostileTests : IDisposable
         using (var scanner = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             Assert.Throws<IOException>(a.Restart);
-            _ = Task.Delay(300, TestContext.Current.CancellationToken).ContinueWith(_ => scanner.Dispose(), TaskScheduler.Default);
+            // On a thread of its own: the pool can be busy with other tests for longer than Nearclip waits.
+            new Thread(() => { Thread.Sleep(300); scanner.Dispose(); }) { IsBackground = true }.Start();
             a.Restart();
         }
         Assert.Equal(id, a.Id);
