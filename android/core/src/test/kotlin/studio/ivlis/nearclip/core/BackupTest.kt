@@ -504,7 +504,7 @@ class BackupTest : EngineTest() {
         b.engine.setTitle(link.id, "Example")
         b.engine.storeImageText("Invoice", image.id)
         b.engine.setFolder(listOf(link.id, image.id), "Work")
-        assertTrue(peer.drain().none { it.str("t") in listOf("clip", "title", "imgtext", "folder", "pin") })
+        assertTrue(peer.drain(want = listOf(link.id, image.id)).none { it.str("t") in listOf("clip", "title", "imgtext", "folder", "pin") })
         b.restart()
         assertTrue(b.history().all { it.restoredAt > 0 && it.keptHere })
 

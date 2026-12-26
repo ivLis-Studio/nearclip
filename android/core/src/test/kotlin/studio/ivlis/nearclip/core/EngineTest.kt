@@ -265,6 +265,12 @@ abstract class EngineTest {
             return generateSequence { read() ?: JsonObject(emptyMap()) }.takeWhile { it.str("t") != "pong" }.toList()
         }
 
+        /** Everything it has sent when it is through with these clips of its history. They go out behind all else, also behind the answer to a ping. */
+        fun drain(want: List<String>): List<JsonObject> {
+            send(Msg.want(want, mark = 1))
+            return generateSequence { read() ?: JsonObject(emptyMap()) }.takeWhile { it.str("t") != "wanted" }.toList() + drain()
+        }
+
         /** Everything the engine sends until it closes the session. */
         fun untilClosed(): List<JsonObject> {
             val out = ArrayList<JsonObject>()
