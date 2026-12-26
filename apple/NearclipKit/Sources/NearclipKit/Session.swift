@@ -404,6 +404,11 @@ final class PeerSession: Hashable {
         peerId = h.id
         peerHello = frame
         peerEph = h.e
+        // Anybody who is close can connect over Bluetooth. It is only for members (§16.10).
+        if route == .nearby, h.mode != "member" {
+            sendPlain(Wire.jsonBytes(["t": "error", "code": "bad_request"]), thenClose: true)
+            return
+        }
         let z = try eph.sharedSecret(withX963: h.e)
         switch h.mode {
         case "member":

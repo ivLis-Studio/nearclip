@@ -9,7 +9,7 @@ struct DialCandidate {
     var address: Endpoint?
     /// The request line for a bridge: "NCTN1 <token> <ip>:<port>\n" for the tailnet, "NCBT1 <token> <member>\n" for Bluetooth.
     var proxyRequest: String?
-    /// Start delay; the ones through a bridge start after the LAN ones.
+    /// Start delay; the ones through the tailnet start after the LAN ones.
     var delay: TimeInterval
     var route: PeerRoute
     /// Over the peer-to-peer Wi-Fi of the system.
@@ -88,6 +88,8 @@ final class FramedConnection {
     var route: PeerRoute {
         if let winner { return winner.route }
         if let relayed { return relayed }
+        // Bluetooth is never in a race with other ways.
+        if candidates.first?.route == .nearby { return .nearby }
         if let h = remoteHost, TailnetAddress.contains(h) { return .remote }
         return .lan
     }

@@ -1015,13 +1015,31 @@ public final class NearclipNode: @unchecked Sendable {
 
     /// `handover`: dial with a previous group's key; by default when the member is seen advertising that group.
     private func dialMember(peerId: String?, candidates: [DialCandidate], handover: GroupKeys? = nil) {
-        guard running, !paused, !candidates.isEmpty else { return }
-        var keys = handover
+        guard running, !paused else { return }
+        // Bluetooth has no part in the race on the networks: somebody else can answer at an address that the member had, and would win it.
+        let near = candidates.filter { $0.route == .nearby }, others = candidates.filter { $0.route != .nearby }
+        if let pid = peerId, !near.isEmpty {
+            queue.asyncAfter(deadline: .now() + Self.nearbyDelay) { [weak self] in self?.dialNearby(pid, near, handover) }
+        }
+        guard !others.isEmpty else { return }
         if let pid = peerId {
             guard !isConnected(pid), dialing[pid] == nil else { return }
             dialing[pid] = Date()
-            if keys == nil, let gt = discovered[pid]?.gt, gt != groupTag { keys = handoverKeys(for: pid).first { $0.tag == gt } }
         }
+        dial(peerId, others, handover)
+    }
+
+    /// Dials over Bluetooth, unless that is being done already or there is a connection by now.
+    private func dialNearby(_ id: String, _ candidates: [DialCandidate], _ handover: GroupKeys?) {
+        // Another one can have answered in its place. Then it is still missing.
+        guard running, !paused, store.members[id]?.removed == false,
+              !sessions.contains(where: { !$0.conn.isClosed && ($0.peerId == id || $0.route == .nearby && $0.peerId == nil && $0.expectedPeerId == id) }) else { return }
+        dial(id, candidates, handover)
+    }
+
+    private func dial(_ peerId: String?, _ candidates: [DialCandidate], _ handover: GroupKeys?) {
+        var keys = handover
+        if keys == nil, let pid = peerId, let gt = discovered[pid]?.gt, gt != groupTag { keys = handoverKeys(for: pid).first { $0.tag == gt } }
         let conn = FramedConnection(candidates: candidates, queue: queue)
         let s = PeerSession(role: .client, mode: .member, connection: conn, node: self, handover: keys)
         s.expectedPeerId = peerId
@@ -1110,7 +1128,8 @@ public final class NearclipNode: @unchecked Sendable {
     private func networkChanged() {
         guard running, !paused else { return }
         let now = Date()
-        for s in online.values where now.timeIntervalSince(s.lastReceived) > 20 { s.close() }
+        // A long text over Bluetooth takes longer than that, and has nothing to do with the network.
+        for s in online.values where s.route != .nearby && now.timeIntervalSince(s.lastReceived) > 20 { s.close() }
         backoff = [:]
         if listener == nil { startListener(port: config.port) }
         if config.bonjour && browser == nil { startBrowser() }
@@ -1255,8 +1274,10 @@ public final class NearclipNode: @unchecked Sendable {
         guard !s.retired else { s.close(); return }
         guard let pid = s.peerId else { return }
         s.peerProof = msg.proof
-        if let expected = s.expectedPeerId, expected != pid { dialing[expected] = nil }
-        dialing[pid] = nil
+        if s.route != .nearby {
+            if let expected = s.expectedPeerId, expected != pid { dialing[expected] = nil }
+            dialing[pid] = nil
+        }
         if s.route == .nearby, s.role == .client, let port = s.conn.localPort { nearby.met?(port, pid) }
         var eps = (msg.addrs ?? []).filter { !$0.h.isEmpty && $0.p > 0 && $0.p < 65536 }
         if let a = s.dialedEndpoint {
@@ -1317,6 +1338,8 @@ public final class NearclipNode: @unchecked Sendable {
             if (existing.route == .nearby) != (s.route == .nearby) {
                 guard existing.route == .nearby else {
                     s.bye("duplicate")
+                    // Who calls over Bluetooth has lost the other connection. As long as this side has not noticed that, it would turn all the calls away.
+                    if s.role == .server { prove(existing) }
                     return false
                 }
                 online[pid] = s
@@ -1425,7 +1448,7 @@ public final class NearclipNode: @unchecked Sendable {
         for (id, t) in transfers where t.sessions.contains(key) { dropTransfer(id, session: s, reason: "disconnected") }
         endCatchUp(of: s)
         failLinks(of: s)
-        if s.role == .client, s.mode == .member {
+        if s.role == .client, s.mode == .member, s.route != .nearby {
             if let pid = s.expectedPeerId { dialing[pid] = nil }
             if let pid = s.peerId { dialing[pid] = nil }
         }

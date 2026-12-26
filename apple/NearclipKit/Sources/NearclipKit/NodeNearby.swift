@@ -35,7 +35,7 @@ struct Nearby {
 }
 
 extension NearclipNode {
-    /// Candidates over Bluetooth start this much later than the ones on a network.
+    /// Bluetooth starts this much later than the networks.
     static let nearbyDelay: TimeInterval = 2
     /// The largest text or image that goes over it, and what an inventory lists.
     static let nearbyLimit = 200_000
@@ -47,6 +47,8 @@ extension NearclipNode {
     private static let nearbyMemory: TimeInterval = 30
     /// Of two devices that have just seen each other the one with the greater id lets the other one call first (§4.5). Two connections at once are a burden for Bluetooth.
     private static let nearbyTurn: TimeInterval = 3
+    /// A member that calls over Bluetooth has lost its connection on a network. This one ends when nobody answers on it for so long, and does not wait for the silence of §3.
+    private static let nearbyProof: TimeInterval = 5
     private static let peerToPeerType = "_nearclip-p2p._tcp"
     private static let peerToPeerTime: TimeInterval = 60
 
@@ -114,6 +116,15 @@ extension NearclipNode {
     private func isClose(_ id: String, _ now: Date) -> Bool { nearby.seen[id].map { now.timeIntervalSince($0.last) <= Self.nearbyMemory } ?? false }
     private func callsFirst(_ id: String) -> Bool { deviceId < id }
 
+    /// Asks whether somebody is still at the other end. A connection on which nobody answers is over.
+    func prove(_ s: PeerSession) {
+        let asked = Date()
+        s.sendJSON(SimpleMsg(t: "ping"))
+        queue.asyncAfter(deadline: .now() + Self.nearbyProof) { [weak s] in
+            if let s, !s.conn.isClosed, s.lastReceived < asked { s.fail(.timeout) }
+        }
+    }
+
     func nearbyCandidates(for id: String) -> [DialCandidate] {
         var out: [DialCandidate] = []
         let now = Date()
@@ -122,7 +133,7 @@ extension NearclipNode {
         }
         if let bridge = nearby.bridge, online[id] == nil, isClose(id, now), let seen = nearby.seen[id], callsFirst(id) || now.timeIntervalSince(seen.since) >= Self.nearbyTurn,
            let port = NWEndpoint.Port(rawValue: bridge.port) {
-            out.append(DialCandidate(endpoint: .hostPort(host: "127.0.0.1", port: port), address: nil, proxyRequest: "NCBT1 \(bridge.token) \(id)\n", delay: Self.nearbyDelay, route: .nearby))
+            out.append(DialCandidate(endpoint: .hostPort(host: "127.0.0.1", port: port), address: nil, proxyRequest: "NCBT1 \(bridge.token) \(id)\n", delay: 0, route: .nearby))
         }
         return out
     }

@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import NearclipKit
 
@@ -142,9 +143,13 @@ final class NearbyTests: PeerTestCase {
 
     /// The history goes one item after another, and what is copied meanwhile comes in between.
     func testANewCopyDoesNotWaitForTheHistory() throws {
-        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), radio = Radio()
+        // Over Bluetooth they hear the addresses of each other, which one Mac can reach.
+        var hasNetwork = true
+        let a = try peer("Mac", platform: "test") { $0.lanDial = hasNetwork }, b = try peer("Phone", platform: "test") { $0.lanDial = hasNetwork }, radio = Radio()
         pair(a, b)
-        part(a, b)
+        hasNetwork = false
+        try a.restart()
+        try b.restart()
         let old = try (0..<12).map { try XCTUnwrap(a.node.sendText("\($0) " + String(repeating: "x", count: 15_000))) }
         radio.pause = 0.003
         radio.add(a); radio.add(b)
@@ -190,6 +195,74 @@ final class NearbyTests: PeerTestCase {
         a.node.queue.sync { a.node.nearby.seen = [:] }
         a.node.noteNearby(b.node.deviceId)
         b.waitUntil("the text") { b.clip(text.id)?.clip.text == text.clip.text }
+    }
+
+    /// A router gives an address to another device after a while, and some programs for a VPN accept every connection that is made.
+    func testSomebodyElseAtTheAddressOfAMember() throws {
+        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), radio = Radio()
+        pair(a, b)
+        part(a, b)
+        // It takes connections and says nothing.
+        let other = try NWListener(using: .tcp, on: .any), queue = DispatchQueue(label: "other")
+        var taken: [NWConnection] = []
+        other.newConnectionHandler = { taken.append($0); $0.start(queue: queue) }
+        other.start(queue: queue)
+        a.waitUntil("the other one") { (other.port?.rawValue ?? 0) > 0 }
+        let address = Endpoint(h: "127.0.0.1", p: Int(try XCTUnwrap(other.port).rawValue))
+        for (p, q) in [(a, b), (b, a)] { p.node.queue.sync { p.node.store.state.endpoints[q.node.deviceId] = [address] } }
+        radio.add(a); radio.add(b)
+        waitForBridges(a, b)
+        a.node.noteNearby(b.node.deviceId)
+        b.node.noteNearby(a.node.deviceId)
+        for (p, q) in [(a, b), (b, a)] { p.waitUntil("over Bluetooth", timeout: 10) { self.route(p, q) == .nearby } }
+        XCTAssertFalse(queue.sync { taken.isEmpty })
+        other.cancel()
+    }
+
+    /// A phone leaves the Wi-Fi, and the Mac does not notice that.
+    func testANetworkOnWhichNobodyAnswersGivesWay() throws {
+        let a = try peer("Mac", platform: "test"), b = try peer("Phone", platform: "test"), radio = Radio()
+        pair(a, b)
+        // The phone somewhere else, with all it has. The one that is here says nothing more.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nearclip-test-\(UUID().uuidString)")
+        try b.node.queue.sync {
+            b.node.store.state.endpoints = [:]
+            b.node.store.saveNow()
+            try FileManager.default.copyItem(at: b.dir, to: dir)
+        }
+        let there = try Peer("Phone", dir: dir) { ($0.platform, $0.lanDial) = ("test", false) }
+        b.node.queue.suspend()
+        defer { b.node.queue.resume(); there.node.stop(); try? FileManager.default.removeItem(at: dir) }
+        there.node.start()
+        radio.add(a); radio.add(there)
+        waitForBridges(a, there)
+        there.node.noteNearby(a.node.deviceId)
+        there.waitUntil("over Bluetooth", timeout: 40) { self.route(there, a) == .nearby }
+        a.waitUntil("over Bluetooth") { self.route(a, there) == .nearby }
+        try settle(there, a); try settle(a, there)
+    }
+
+    /// Anybody who is close can connect. It is only for members.
+    func testNobodyPairsOverBluetooth() throws {
+        let a = try peer("Mac", platform: "test"), radio = Radio(), queue = DispatchQueue(label: "stranger")
+        radio.add(a)
+        waitForBridges(a)
+        _ = a.node.createTicket()
+        let port = try XCTUnwrap(a.node.queue.sync { a.node.nearby.listener?.port })
+        for mode in ["pair-qr", "pair-code"] {
+            let stranger = FramedConnection(candidates: [DialCandidate(endpoint: .hostPort(host: "127.0.0.1", port: port), address: nil, proxyRequest: nil, delay: 0, route: .lan)], queue: queue)
+            var answer: [String: Any]?
+            stranger.onReady = {
+                stranger.send(Wire.jsonBytes(["t": "hello", "v": 1, "mode": mode, "id": newNearclipId(), "e": Base64URL.encode(EphemeralKey().publicX963),
+                                              "n": Base64URL.encode(NCCrypto.random(16)), "nm": "Stranger", "pf": "cli"]))
+            }
+            stranger.onFrame = { answer = try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            queue.sync { stranger.start() }
+            a.waitUntil("an answer") { queue.sync { answer != nil } }
+            XCTAssertEqual(queue.sync { answer?["code"] as? String }, "bad_request", mode)
+            queue.sync { stranger.close() }
+        }
+        XCTAssertEqual(a.count { if case .pairPrompt = $0 { return true }; return false }, 0)
     }
 
     /// Over the peer-to-peer Wi-Fi of the system, which one Mac also has with itself.

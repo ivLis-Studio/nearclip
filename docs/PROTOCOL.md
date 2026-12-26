@@ -1541,8 +1541,8 @@ another way for the bytes of section 3, so everything on it is encrypted as alwa
 * A device advertises a connectable GATT service with the UUID `nearby_service(groupKey, day)` (`spec/devices.py`). It changes every day, so that nobody can follow a device by it. With it goes its tag
   `nearby_tag(groupKey, day, deviceId)`, 8 hex digits: as the service data of that UUID (the 4 bytes), or as the local name where the system offers nothing else (Apple).
 * It looks for the services of yesterday, today and tomorrow, and finds the member by the tag. One without a tag is connected to find out.
-* Phones and tablets only do any of this while the app is open, except that Android also advertises, at low power, while its background service runs. Computers look while a member is not connected.
-  A device looks and advertises only while its setting is on and it has other members.
+* Phones and tablets only do any of this while the app is open, except that Android also advertises, at low power, while its background service runs and a member is missing. Computers look while a
+  member is not connected. A device looks and advertises only while its setting is on and it has other members.
 
 **The connection.** The one that looks is the client. The service has two characteristics:
 
@@ -1556,10 +1556,12 @@ another way for the bytes of section 3, so everything on it is encrypted as alwa
   A value with nothing behind the counter, or an empty one, ends the connection: an advertiser cannot do that itself on every system. The client then disconnects.
 * The apps connect it to the engine like the tailnet (10.1): the bridge for Bluetooth listens on a port of the loopback address. A line `NCBT1 <token> <member id>\n` asks for a connection to a member that
   was found, with the answers of 10.1, and what others open arrives at the engine's own loopback listener.
-* Such a session has the route `nearby`. The dialing policy of 4.5 applies, and its candidates start 2 s after those of a network. Of two devices that have just seen each other the one with the greater
-  `deviceId` waits 3 s, so that the other one calls first. The 15 s for the handshake begin when the connection stands.
-* When a member has another session, the one over Bluetooth is closed as `duplicate`, whoever opened it (4.4). When the same device calls a second time, the newer session stays: an advertiser tells
-  connections apart by who calls. A member that is only connected this way is still dialed on networks like one that is not connected.
+* Such a session has the route `nearby`. The dialing policy of 4.5 applies, but it is dialed on its own, 2 s after the networks: somebody else can answer at an address that the member had, and would
+  win a race with it. Of two devices that have just seen each other the one with the greater `deviceId` waits 3 s, so that the other one calls first. The 15 s for the handshake begin when the
+  connection stands. It is only for members: a `hello` for pairing is answered with the error `bad_request`.
+* When a member has another session, the one over Bluetooth is closed as `duplicate`, whoever opened it (4.4). A device that is called this way then asks with a `ping` on the other session, and ends
+  that when nothing comes for 5 s: whoever calls over Bluetooth has lost it. When the same device calls a second time, the newer session stays: an advertiser tells connections apart by who calls. A
+  member that is only connected this way is still dialed on networks like one that is not connected.
 * A device without a tag is a guess. When the `hello` says that it is another member, the engine tells the bridge, which remembers it as that one.
 
 **What goes over it.** Texts and images of at most 200,000 bytes that were copied in the last hour, also when they are passed on from another device. HTML and RTF only when the text and they stay within that size
