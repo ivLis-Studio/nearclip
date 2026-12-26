@@ -71,6 +71,8 @@ jobs:
           for notes in "docs/releases/$version/play"/whatsnew-*; do
             [[ ! -f "$notes" ]] || (( $(LC_ALL=C.UTF-8 wc -m < "$notes") <= 500 )) || { echo "::error::$notes has more than 500 characters"; exit 1; }
           done
+          # So does App Review. jq adds a line break.
+          (( $(jq -r .shared.reviewNotes docs/store/app-store.json | LC_ALL=C.UTF-8 wc -m) <= 4001 )) || { echo "::error::The reviewNotes in docs/store/app-store.json have more than 4000 characters"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           stores="${INPUT_STORES:-none}"
           if [[ "$AUTO_UPLOAD" == true ]]; then
