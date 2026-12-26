@@ -292,7 +292,7 @@ final class NearclipFlowTests: XCTestCase {
         sleep(1)
         let editor = app.textViews["snippet.text"]
         tap(app.buttons["history.newSnippet"].firstMatch) { editor.exists }
-        editor.tap()
+        tap(editor) { hasCursor(editor) }
         editor.typeText("See you on ")
         app.buttons["snippet.insert.date"].tap()
         XCTAssertTrue(became("value == 'See you on {date}'", editor), editor.value as? String ?? "")
@@ -354,15 +354,21 @@ final class NearclipFlowTests: XCTestCase {
         sleep(1)
     }
 
-    /// Moves the settings up until this one can be touched, slowly, so that nothing is jumped over.
+    /// Moves the settings up until all of this one can be touched, slowly, so that nothing is jumped over. A touch right at the lower edge of the screen belongs to the system.
     @discardableResult
     private func reveal(_ setting: String) -> XCUIElement {
         let element = app.descendants(matching: .any)[setting].firstMatch
+        var last = CGRect.null
         for _ in 0..<12 {
-            if element.exists && element.isHittable { return element }
+            if element.exists && element.isHittable {
+                // At the end of the list nothing moves any more.
+                let frame = element.frame
+                if frame.maxY < app.frame.maxY - 30 || frame == last { return element }
+                last = frame
+            }
             app.swipeUp(velocity: .slow)
         }
-        XCTFail("no \(setting) in the settings")
+        if !element.exists { XCTFail("no \(setting) in the settings") }
         return element
     }
 
@@ -1035,7 +1041,7 @@ final class NearclipFlowTests: XCTestCase {
         newSnippet.tap()
         let editor = app.textViews["snippet.text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        editor.tap()
+        tap(editor) { hasCursor(editor) }
         editor.typeText("See you at 7")
         shot("72-new-snippet")
         app.buttons["snippet.save"].tap()

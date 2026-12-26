@@ -26,9 +26,9 @@ struct HomeView: View {
     @State private var room = HistoryList.firstRoom
     /// The whole history shows around an item that was found, which is lit up for a moment (DESIGN.md §11.7).
     @State private var before: FoundBefore?
-    @State private var glowing: String?
+    @State private var glowing: Marked?
     /// This row is to stay in the middle until the list stands still or is touched.
-    @State private var centered: Centered?
+    @State private var centered: Marked?
     /// Where the list stands. It changes with every frame, so no view looks at it.
     @State private var stand = Stand()
     /// The rule that fills a folder, in a sheet (DESIGN.md §11.4).
@@ -53,7 +53,8 @@ struct HomeView: View {
         var item: ClipItem?
     }
 
-    private struct Centered: Equatable {
+    /// A row, each time another one, also when it is the same row again.
+    private struct Marked: Equatable {
         let id: String
         private let time = UUID()
         init(_ id: String) { self.id = id }
@@ -95,12 +96,12 @@ struct HomeView: View {
 
     /// The field of the search opens or closes meanwhile. Until that is done the list does not move, which takes a slow phone several seconds, and at the end iOS can put it back to its
     /// top. So this goes on until the list has stood still for a while.
-    private func center(_ id: String, _ proxy: ScrollViewProxy) {
-        let row = Centered(id), most = ScrollWatch.isPossible ? 40 : 2
+    private func center(_ row: Marked, _ proxy: ScrollViewProxy) {
+        let most = ScrollWatch.isPossible ? 40 : 2
         centered = row
         func bring(_ step: Int, stoodAt last: CGFloat?, for still: Int) {
             guard centered == row else { return }
-            withAnimation(step == 0 ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            withAnimation(step == 0 ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(row.id, anchor: .center) }
             let offset = stand.offset, still = !stand.isAtTop && offset == last ? still + 1 : 0
             guard step < most, still < 8 else { centered = nil; return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { bring(step + 1, stoodAt: offset, for: still) }
@@ -136,7 +137,7 @@ struct HomeView: View {
         return HistoryList(before == nil ? model.items(filter: filter, query: query) : model.items, order, onlyPinned: filter == .pinned, room: room, of: model)
     }
 
-    private func rows(_ shown: HistoryList, _ model: AppModel, center: @escaping (String) -> Void) -> some View {
+    private func rows(_ shown: HistoryList, _ model: AppModel, center: @escaping (Marked) -> Void) -> some View {
         List {
             if !isSearching {
                 if EarlierHistoryNote.isNeeded(model) {
@@ -201,7 +202,12 @@ struct HomeView: View {
         .onChange(of: query) { if before == nil || !query.isEmpty { startOver() } }
         .onChange(of: filter) { if before == nil || filter != .all { startOver() } }
         .onChange(of: model.scope) { if before == nil || model.scope.isActive { startOver() } }
-        .onChange(of: glowing) { if let glowing { center(glowing) } }
+        .onChange(of: glowing) {
+            guard let row = glowing else { return }
+            center(row)
+            // From now on, because a slow phone may have taken longer than this to get here.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { withAnimation(.easeOut(duration: 0.5)) { if glowing == row { glowing = nil } } }
+        }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
         // While the bar below changes its height, iOS does not draw the list behind it.
@@ -293,7 +299,7 @@ struct HomeView: View {
     private func row(_ item: ClipItem, isInFolder: Bool) -> some View {
         ClipRowView(env: env, item: item, picked: picked.map { $0.contains(where: item.ids.contains) }, query: query, namesFolder: !isInFolder, actions: menuActions,
                     onTap: { if picked == nil { env.copy(item) } else { togglePick(item) } })
-            .listRowBackground(glowing == item.id ? Brand.iris.opacity(0.3) : nil)
+            .listRowBackground(glowing?.id == item.id ? Brand.iris.opacity(0.3) : nil)
     }
 
     /// A folder with the number of its items. Each device remembers which ones are closed (DESIGN.md §9.5).
@@ -392,9 +398,7 @@ struct HomeView: View {
 
     /// Brings a row into the middle and lights it up.
     private func glow(_ id: String) {
-        glowing = nil
-        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { glowing = id } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { withAnimation(.easeOut(duration: 0.5)) { if glowing == id { glowing = nil } } }
+        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { glowing = Marked(id) } }
     }
 
     @ToolbarContentBuilder
