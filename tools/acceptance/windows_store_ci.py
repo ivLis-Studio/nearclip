@@ -375,15 +375,13 @@ def again(run):
 
 
 def pages(run):
-    """All pages of the settings."""
+    """All pages of the settings. The pictures show what stands further down."""
     app = run.begin()
     for page in ci.PAGES:
         app.run("--show", f"settings:{page}")
         app.expect("NavGeneral")
-        if page == "devices":
-            app.expect(name="✓ " + app.text("Allowed"))
-        if page == "general":
-            app.expect(name=app.text("About_Version", ci.VERSION))
+        for said in {"devices": ["✓ " + app.text("Allowed")], "general": [app.text("About_Version", ci.VERSION)]}.get(page, []):
+            wait(said, lambda: app.find(name=said, anywhere=True))
         ci.whole_page(run, f"settings-{page}")
 
 
