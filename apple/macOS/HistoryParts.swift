@@ -62,6 +62,61 @@ struct FilterButton: View {
     }
 }
 
+/// A folder of pinned items: a click shows what is in it, another one everything again. A row or card dropped on it is pinned there.
+struct FolderButton: View {
+    let model: AppModel
+    let state: PanelState
+    let name: String
+    let fill: (RuleDraft) -> Void
+    @State private var isTarget = false
+
+    var body: some View {
+        let isOn = state.folder == name, isWaiting = state.dragged != nil, count = String(model.count(in: name))
+        Button { state.folder = isOn ? nil : name } label: {
+            HStack(spacing: 5) {
+                Image(systemName: isTarget ? "pin.fill" : "folder.fill").font(.system(size: 11)).frame(width: 14)
+                Text(verbatim: name).font(.system(size: 12, weight: isOn || isTarget ? .semibold : .regular))
+                Text(verbatim: count).font(.system(size: 11, weight: .medium).monospacedDigit()).opacity(0.6)
+            }
+            .foregroundStyle(isTarget ? AnyShapeStyle(.white) : isOn || isWaiting ? AnyShapeStyle(Brand.iris) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(isTarget ? Brand.irisFill : isOn ? Brand.iris.opacity(0.14) : Color.primary.opacity(0.05)))
+            .overlay { if isWaiting && !isTarget { Capsule().strokeBorder(Brand.iris, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])) } }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .animation(.snappy(duration: 0.18), value: isTarget)
+        .animation(.easeOut(duration: 0.15), value: isWaiting)
+        .onDrop(of: [.item, .text, .image, .url], isTargeted: $isTarget) { _ in drop() }
+        .contextMenu { FolderActions(model: model, name: name, fill: fill) { state.naming = .rename(name) } }
+        .accessibilityLabel(Text("Folder \(name), items: \(count)"))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityIdentifier("history.folder")
+    }
+
+    private func drop() -> Bool {
+        guard let item = state.flat(model).first(where: { $0.id == state.dragged }), item.clip.clip.isPinnable else { return false }
+        state.dragged = nil
+        model.move([item], to: name)
+        model.show(String(localized: "Pinned in \(name)"), symbol: "pin.fill", tone: .success)
+        return true
+    }
+}
+
+/// There is a new version of Nearclip (DESIGN.md §12.3).
+struct NewsDot: View {
+    let version: String
+
+    var body: some View {
+        Circle()
+            .fill(Brand.iris)
+            .frame(width: 7, height: 7)
+            .accessibilityElement()
+            .accessibilityLabel(Text("Nearclip \(version) is available"))
+    }
+}
+
 /// Neither a click elsewhere nor choosing something closes the window any more (DESIGN.md §11.6).
 struct KeepOpenButton: View {
     let state: PanelState
@@ -175,6 +230,22 @@ struct SyncStatus: View {
     }
 }
 
+/// What letting go of the shortcut does (DESIGN.md §12.5).
+struct HoldHint: View {
+    let model: AppModel
+
+    var body: some View {
+        let pastes = MacSystem.canPaste && model.settings.pasteAfterChoosing
+        Label(pastes ? "Let go to paste" : "Let go to copy", systemImage: pastes ? "text.insert" : "doc.on.doc")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Brand.iris)
+            .lineLimit(1)
+            // As high as the footer it stands in for.
+            .frame(minHeight: 16)
+            .accessibilityIdentifier("history.hold")
+    }
+}
+
 /// "3 deleted" with Undo, for as long as the deletion can be taken back (DESIGN.md §9.9).
 struct UndoBar: View {
     let model: AppModel
@@ -214,6 +285,7 @@ struct SelectionKeeper: ViewModifier {
         content
             .onChange(of: state.lists) { state.selectFirst(model) }
             .onChange(of: model.scope) { state.follow(model.scope) }
+            .onChange(of: model.folders) { state.follow(model.folders) }
             // The search took longer than the list could wait, and something else can be the first one now.
             .onChange(of: model.finder.arrivals) { if !state.isBrowsing { state.selectFirst(model) } }
             .onChange(of: state.shown(model).stops) { old, new in
@@ -242,7 +314,7 @@ struct PanelDialogs: View {
                 dialog(ItemShortcutEditor(shortcuts: shortcuts, item: item) { state.shortcutItem = nil })
             }
             if let naming = state.naming {
-                dialog(FolderNameEditor(model: model, naming: naming, saved: state.endPicking) { state.naming = nil })
+                dialog(FolderNameEditor(model: model, naming: naming, saved: saved) { state.naming = nil })
             }
             if let text = state.qrText {
                 dialog(qrCode(text)).onTapGesture { state.qrText = nil }
@@ -253,6 +325,12 @@ struct PanelDialogs: View {
         .animation(.easeOut(duration: 0.15), value: state.naming)
         .animation(.easeOut(duration: 0.15), value: state.qrText)
         .onChange(of: state.hasDialog) { _, open in if !open { state.focusToken += 1 } }
+    }
+
+    /// The items are in the folder now, or it has another name.
+    private func saved(_ naming: FolderNaming, _ name: String) {
+        if case .new = naming { state.endPicking() }
+        state.follow(naming, name)
     }
 
     private func dialog(_ content: some View) -> some View {

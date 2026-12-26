@@ -11,6 +11,8 @@ on:
         description: The release that the APK is installed over
         required: true
         default: v1.9.0
+      newer:
+        description: A run of release.yml that made a higher version, to try the update to it (optional)
       only:
         description: What to check, for a second run after a fix
         type: choice
@@ -68,7 +70,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15]
+        # The first one is macOS 27.
+        os: [xcode-27, macos-26, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -86,7 +89,16 @@ jobs:
         run: |
           gh run download "$RELEASE_RUN" -n apple-MAC_OS -D "$RUNNER_TEMP/released"
           ditto -x -k "$(find "$RUNNER_TEMP/released" -name 'Nearclip-macOS.zip')" "$RUNNER_TEMP/app"
-      - run: python3 -u tools/acceptance/mac_ci.py --app "$RUNNER_TEMP/app/Nearclip.app" --shots "$RUNNER_TEMP/mac-shots"
+      - env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          NEWER: ${{ inputs.newer }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$NEWER" ]; then
+            gh run download "$NEWER" -n apple-MAC_OS -D "$RUNNER_TEMP/newer"
+            ditto -x -k "$(find "$RUNNER_TEMP/newer" -name 'Nearclip-macOS.zip')" "$RUNNER_TEMP/newer-app"
+          fi
+          python3 -u tools/acceptance/mac_ci.py --app "$RUNNER_TEMP/app/Nearclip.app" ${NEWER:+--newer "$RUNNER_TEMP/newer-app/Nearclip.app"} --shots "$RUNNER_TEMP/mac-shots"
       - uses: actions/upload-artifact@v6
         if: always()
         with:

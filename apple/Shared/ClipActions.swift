@@ -6,7 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-// What a person can do with an item of the history (DESIGN.md §8.1, §8.2).
+// What a person can do with an item of the history (DESIGN.md §8.1, §8.2, §12.4).
 
 extension AppModel {
     // MARK: Ways to copy
@@ -104,6 +104,9 @@ extension AppModel {
             found += SystemAddress.find(in: text).map { TextTools.Action(kind: .address, value: $0) }
         }
         var out: [ClipAction] = []
+        #if os(iOS)
+        out += BankAccount.find(in: text).flatMap { account in PaymentApp.allCases.filter(\.isInstalled).map { .pay(account, with: $0) } }
+        #endif
         for action in found {
             switch action.kind {
             case .url: if let url = URL(string: action.value) { out.append(.open(url)) }
@@ -146,6 +149,9 @@ enum ClipAction: Hashable, Identifiable {
     case map(String)
     case open(URL)
     case event(EventDraft)
+    #if os(iOS)
+    case pay(BankAccount, with: PaymentApp)
+    #endif
 
     var id: Self { self }
 
@@ -157,7 +163,18 @@ enum ClipAction: Hashable, Identifiable {
         case .map: return String(localized: "Open in Maps")
         case .open(let url): return String(localized: "Open \(url.host() ?? url.absoluteString)")
         case .event(let event): return String(localized: "Add to calendar · \(event.when)")
+        #if os(iOS)
+        case .pay(_, let app): return String(localized: "Send money with \(app.name)")
+        #endif
         }
+    }
+
+    /// Under the title.
+    var detail: String? {
+        #if os(iOS)
+        if case .pay(let account, _) = self { return account.bankName + " " + account.number }
+        #endif
+        return nil
     }
 
     var symbol: String {
@@ -167,10 +184,13 @@ enum ClipAction: Hashable, Identifiable {
         case .map: return "map"
         case .open: return "safari"
         case .event: return "calendar.badge.plus"
+        #if os(iOS)
+        case .pay: return "wonsign.circle"
+        #endif
         }
     }
 
-    /// What this device opens for it; nil for a call on another device and for a calendar event.
+    /// What this device opens for it; nil for a call on another device, a calendar event and a payment.
     var url: URL? {
         switch self {
         case .call(let number): return URL(string: "tel:" + number)
@@ -181,6 +201,9 @@ enum ClipAction: Hashable, Identifiable {
             return c?.url
         case .open(let url): return url
         case .callOn, .event: return nil
+        #if os(iOS)
+        case .pay: return nil
+        #endif
         }
     }
 }
@@ -246,49 +269,68 @@ struct ClipMenuActions {
     var split: ((ClipItem) -> Void)?
 }
 
-/// The menu of an item, in one order on every device (DESIGN.md §8.1). A view of its own, so that the text is only looked
-/// through when the menu opens.
-struct ClipMenu<Share: View>: View {
+/// The menu of an item, in one order on every device (DESIGN.md §12.4): first what is used often, and the rest under "More". A view of its own, so that
+/// the text is only looked through when the menu opens.
+struct ClipMenu<Own: View>: View {
     let model: AppModel
     let item: ClipItem
     let actions: ClipMenuActions
-    @ViewBuilder let share: Share
+    /// What only this system has: sharing on a phone, the shortcut of a pinned item on a Mac.
+    @ViewBuilder let own: Own
 
     var body: some View {
         let clip = item.clip.clip
         let content = ClipContent.of(clip)
         let masked = model.isMasked(item)
         let pastesAsRule = actions.pastesAsRule()
-        let pieces = actions.split == nil || masked ? 0 : model.pieces(of: item).count
         if pastesAsRule { pasteButton }
         Button("Copy", systemImage: "doc.on.doc") { actions.copy(item) }
         if !pastesAsRule { pasteButton }
-        Button("View larger", systemImage: "arrow.up.left.and.arrow.down.right") { actions.viewLarge(item) }
-        if item.clip.hasFormats {
-            Button("Copy as plain text", systemImage: "textformat") { actions.copyOther(item) { model.copyPlain(item) } }
-        }
-        if case .link = content, let clean = clip.text.flatMap(TextTools.cleanLink) {
-            Button("Copy without tracking", systemImage: "link") { actions.copyOther(item) { model.copyHere(clean) } }
-        }
-        if case .color(let text) = content, let color = TextTools.color(text) {
-            Menu("Copy as", systemImage: "paintpalette") {
-                ForEach([color.hex, color.rgb, color.hsl], id: \.self) { value in
-                    Button { actions.copyOther(item) { model.copyHere(value) } } label: { Text(verbatim: value) }
-                }
-            }
-        }
-        if clip.isImage {
-            Button("Copy text", systemImage: "text.viewfinder") { model.copyText(from: item) }
-            QRActions(model: model, item: item, open: actions.open)
-        }
+        #if os(iOS)
+        viewLarger
+        #endif
         if clip.isSensitive {
             Button(masked ? "Show" : "Hide", systemImage: masked ? "eye" : "eye.slash") { model.setRevealed(item, masked) }
         }
         if clip.isSnippet {
             Button("Edit", systemImage: "pencil") { actions.edit(item) }
         }
-        ForEach(model.textActions(item)) { action in
-            Button { perform(action) } label: { Label { Text(verbatim: action.title) } icon: { Image(systemName: action.symbol) } }
+        if clip.isImage {
+            Button("Copy text", systemImage: "text.viewfinder") { model.copyText(from: item) }
+            QRActions(model: model, item: item, open: actions.open)
+        }
+        forContent(content)
+        SendClipMenu(model: model, item: item)
+        RetryClipMenu(item: item, model: model)
+        if clip.isPinnable {
+            Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
+        }
+        #if os(iOS)
+        if !masked { own }
+        #endif
+        more(content, masked)
+        Divider()
+        Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.deleteWithUndo([item]) }
+    }
+
+    @ViewBuilder
+    private var pasteButton: some View {
+        if let paste = actions.paste { Button("Paste right away", systemImage: "text.insert") { paste(item) } }
+    }
+
+    private var viewLarger: some View {
+        Button("View larger", systemImage: "arrow.up.left.and.arrow.down.right") { actions.viewLarge(item) }
+    }
+
+    /// What one does with a color, a link, or something in a text.
+    @ViewBuilder
+    private func forContent(_ content: ClipContent) -> some View {
+        if case .color(let text) = content, let color = TextTools.color(text) {
+            Menu("Copy as", systemImage: "paintpalette") {
+                ForEach([color.hex, color.rgb, color.hsl], id: \.self) { value in
+                    Button { actions.copyOther(item) { model.copyHere(value) } } label: { Text(verbatim: value) }
+                }
+            }
         }
         if case .link(let url) = content {
             Button("Open Link", systemImage: "safari") { actions.open(url) }
@@ -301,44 +343,74 @@ struct ClipMenu<Share: View>: View {
                 }
             }
         }
-        if model.qrText(item) != nil {
-            Button("Show QR code", systemImage: "qrcode") { actions.showQR(item) }
-        }
-        SendClipMenu(model: model, item: item)
-        RetryClipMenu(item: item, model: model)
-        if clip.isPinnable {
-            Button(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin") { model.togglePin(item) }
-        }
-        if item.pinned { FolderMenu(model: model, items: [item], newFolder: actions.newFolder) }
-        if clip.isPinnable {
-            Button(item.keywords.isEmpty ? "Add keywords…" : "Edit keywords…", systemImage: "tag") { actions.editKeywords(item) }
-        }
-        if !masked { share }
-        if model.canSelect(item) {
-            Button("Select", systemImage: "checkmark.circle") { actions.select(item) }
-        }
-        if pieces > 1, let split = actions.split {
-            Button("Split and paste in order (\(pieces.formatted()))", systemImage: "list.number") { split(item) }
-        }
-        if let showAround = actions.showAround() {
-            Button("Show what was copied around it", systemImage: "clock.arrow.circlepath") { showAround(item) }
-        }
-        Divider()
-        Button("Delete from All Devices", systemImage: "trash", role: .destructive) { model.deleteWithUndo([item]) }
-        if !model.recentCopies(of: item).isEmpty {
-            Button("Take back from all devices", systemImage: "arrow.uturn.backward", role: .destructive) { model.takeBack(item) }
+        ForEach(model.textActions(item)) { action in
+            Button { perform(action) } label: {
+                Label { Text(verbatim: action.title) } icon: { Image(systemName: action.symbol) }
+                if let detail = action.detail { Text(verbatim: detail) }
+            }
         }
     }
 
+    // MARK: More
+
     @ViewBuilder
-    private var pasteButton: some View {
-        if let paste = actions.paste { Button("Paste right away", systemImage: "text.insert") { paste(item) } }
+    private func more(_ content: ClipContent, _ masked: Bool) -> some View {
+        let clip = item.clip.clip
+        let clean = cleanLink(content), showAround = actions.showAround(), copies = model.recentCopies(of: item)
+        #if os(macOS)
+        let isEmpty = false
+        #else
+        let isEmpty = !item.clip.hasFormats && clean == nil && model.qrText(item) == nil && !clip.isPinnable && !model.canSelect(item) && showAround == nil && copies.isEmpty
+        #endif
+        if !isEmpty {
+            Menu("More", systemImage: "ellipsis.circle") {
+                #if os(macOS)
+                viewLarger
+                #endif
+                if item.clip.hasFormats {
+                    Button("Copy as plain text", systemImage: "textformat") { actions.copyOther(item) { model.copyPlain(item) } }
+                }
+                if let clean {
+                    Button("Copy without tracking", systemImage: "link") { actions.copyOther(item) { model.copyHere(clean) } }
+                }
+                if model.qrText(item) != nil {
+                    Button("Show QR code", systemImage: "qrcode") { actions.showQR(item) }
+                }
+                if item.pinned { FolderMenu(model: model, items: [item], newFolder: actions.newFolder) }
+                if clip.isPinnable {
+                    Button(item.keywords.isEmpty ? "Add keywords…" : "Edit keywords…", systemImage: "tag") { actions.editKeywords(item) }
+                }
+                #if os(macOS)
+                own
+                #endif
+                if model.canSelect(item) {
+                    Button("Select", systemImage: "checkmark.circle") { actions.select(item) }
+                }
+                let pieces = actions.split == nil || masked ? 0 : model.pieces(of: item).count
+                if pieces > 1, let split = actions.split {
+                    Button("Split and paste in order (\(pieces.formatted()))", systemImage: "list.number") { split(item) }
+                }
+                if let showAround {
+                    Button("Show what was copied around it", systemImage: "clock.arrow.circlepath") { showAround(item) }
+                }
+                if !copies.isEmpty {
+                    Divider()
+                    Button("Take back from all devices", systemImage: "arrow.uturn.backward", role: .destructive) { model.takeBack(item) }
+                }
+            }
+            .accessibilityIdentifier("item.more")
+        }
     }
+
+    private func cleanLink(_ content: ClipContent) -> String? { if case .link = content { return item.clip.clip.text.flatMap(TextTools.cleanLink) } else { return nil } }
 
     private func perform(_ action: ClipAction) {
         switch action {
         case .callOn(let number, let device): model.open("tel:" + number, on: device.id)
         case .event(let event): actions.addEvent(event)
+        #if os(iOS)
+        case .pay(let account, let app): model.pay(account, with: app)
+        #endif
         default: if let url = action.url { actions.open(url) }
         }
     }

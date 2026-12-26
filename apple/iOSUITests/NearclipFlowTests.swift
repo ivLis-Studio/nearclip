@@ -211,12 +211,30 @@ final class NearclipFlowTests: XCTestCase {
         row.press(forDuration: 1.2)
     }
 
+    /// What stands under "More" in the menu of an item (DESIGN.md §12.4).
+    private static let more = ["Copy as plain text", "Copy without tracking", "Show QR code", "Move to folder", "Add keywords…", "Edit keywords…", "Select", "Show what was copied around it", "Take back"]
+
+    /// Opens what is under "More" in the open menu. The home screen has a button of that name, too.
+    private func openMore() -> Bool {
+        let more = app.buttons.matching(NSPredicate(format: "label == 'More'"))
+        guard app.buttons["Delete from All Devices"].firstMatch.waitForExistence(timeout: 8), let entry = more.allElementsBoundByIndex.last(where: \.isHittable) else { return false }
+        entry.tap()
+        return true
+    }
+
     /// Opens the menu of an item and chooses an entry; `name` keeps a picture of the menu.
     private func choose(_ title: String, in row: XCUIElement, picture name: String? = nil, thenWait pause: UInt32 = 1) {
-        openMenu(of: row)
+        func open() {
+            openMenu(of: row)
+            if Self.more.contains(title), !openMore() {
+                openMenu(of: row)
+                XCTAssertTrue(openMore(), "no More in the menu")
+            }
+        }
+        open()
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         if !entry.waitForExistence(timeout: 8) {
-            openMenu(of: row)
+            open()
             XCTAssertTrue(entry.waitForExistence(timeout: 8), "no \(title) in the menu")
         }
         sleep(1)
@@ -724,6 +742,38 @@ final class NearclipFlowTests: XCTestCase {
         for _ in 0..<4 where !(link.exists && link.isHittable) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(became("label CONTAINS 'Code'", link), link.label)
         shot("130-in-closed-folder")
+    }
+
+    /// What is new in 1.10 (DESIGN.md §12.4, §12.6), on the app that testOnboardingPairSyncAndSend has paired. When it gets the name of this test, the peer of
+    /// tools/acceptance/ios_ci.py sends the account of somebody.
+    func testWhatIsNewIn110() throws {
+        executionTimeAllowance = 600
+        app.launchArguments = language()
+        app.launchEnvironment["NC_PAY"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["home.devices"].waitForExistence(timeout: 10))
+        stopWaitingForAnimations()
+        send("testWhatIsNewIn110")
+        let account = row("신한은행 110-234-567890")
+        XCTAssertTrue(account.waitForExistence(timeout: 30), "nothing from the peer")
+        openMenu(of: account)
+        let toss = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Send money with Toss'")).firstMatch
+        XCTAssertTrue(toss.waitForExistence(timeout: 8), "no app to send money with")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Send money with KakaoPay'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["Select"].exists, "the first level has everything")
+        shot("140-menu")
+        XCTAssertTrue(openMore(), "no More in the menu")
+        XCTAssertTrue(app.buttons["Select"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("141-menu-more")
+        // Out of the submenu, and out of the menu.
+        for _ in 0..<3 where app.buttons["Select"].exists || toss.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap(); sleep(1) }
+
+        // A simulator has no such app, so the number is on the clipboard and a notice says so.
+        choose("Send money with Toss", in: account, thenWait: 0)
+        XCTAssertTrue(became("label CONTAINS 'The account number is copied'", toast, timeout: 10), toast.label)
+        shot("142-not-there")
+        XCTAssertEqual(UIPasteboard.general.string, "110234567890")
     }
 
     /// A history of some months (DESIGN.md §11.2): nine thousand items come from the peer when the app connects, and the history still opens, finds and scrolls at once.

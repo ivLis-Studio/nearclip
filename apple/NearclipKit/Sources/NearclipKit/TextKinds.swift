@@ -10,9 +10,9 @@ public enum TextKind: String, Codable, CaseIterable, Sendable {
 public enum TextKinds {
     /// Something longer is a text that mentions a phone number, and not a phone number.
     private static let short = 300
-    private static let ends = CharacterSet(charactersIn: " \t\r\n")
+    static let ends = CharacterSet(charactersIn: " \t\r\n")
 
-    private static func regex(_ pattern: String) -> NSRegularExpression { try! NSRegularExpression(pattern: pattern) }
+    static func regex(_ pattern: String) -> NSRegularExpression { try! NSRegularExpression(pattern: pattern) }
 
     /// Banks of Korea write their numbers with hyphens in many ways, so the text has to say that it is about an account.
     private static let bank = regex("은행|뱅크|농협|신협|수협|축협|새마을금고|우체국|계좌|통장|입금|송금")
@@ -20,7 +20,7 @@ public enum TextKinds {
     private static let name = "(?:국민|신한|우리|하나|기업|산업|씨티|제일|대구|부산|경남|광주|전북|제주|저축|토스|KB|NH|IBK|SC|KDB)"
     private static let nameBefore = regex(name + #"[ :]{0,3}\z"#)
     private static let nameAfter = regex("[ (]{0,3}" + name)
-    private static let number = regex("(?<![0-9A-Za-z-])[0-9]{2,6}(?:-[0-9]{1,8}){1,3}(?![0-9A-Za-z-])|(?<![0-9A-Za-z-])[0-9]{10,16}(?![0-9A-Za-z-])")
+    static let number = regex("(?<![0-9A-Za-z-])[0-9]{2,6}(?:-[0-9]{1,8}){1,3}(?![0-9A-Za-z-])|(?<![0-9A-Za-z-])[0-9]{10,16}(?![0-9A-Za-z-])")
     private static let iban = regex("(?<![0-9A-Za-z])[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![0-9A-Za-z])")
 
     /// A link alone. Any other text is one, and can also be a color or have an address, a number or a date in it.
@@ -38,7 +38,7 @@ public enum TextKinds {
     }
 
     /// Without the white space around it.
-    private static func isLong(_ text: String) -> Bool {
+    static func isLong(_ text: String) -> Bool {
         let all = text.unicodeScalars
         guard let first = all.firstIndex(where: { !ends.contains($0) }), let last = all.lastIndex(where: { !ends.contains($0) }) else { return false }
         return all[first...last].prefix(short + 1).count > short
@@ -52,11 +52,13 @@ public enum TextKinds {
         let rest = TextTools.withoutPhoneNumbers(text), ns = rest as NSString
         let said = bank.firstMatch(in: rest, range: whole) != nil
         return number.matches(in: rest, range: whole).contains { m in
-            guard (10...16).contains(ns.substring(with: m.range).utf8.filter { $0 != UInt8(ascii: "-") }.count) else { return false }
+            guard isNumber(ns.substring(with: m.range)) else { return false }
             return said || nameBefore.firstMatch(in: rest, range: NSRange(location: 0, length: m.range.location)) != nil
                 || nameAfter.firstMatch(in: rest, options: .anchored, range: NSRange(location: m.range.upperBound, length: ns.length - m.range.upperBound)) != nil
         }
     }
+
+    static func isNumber(_ text: String) -> Bool { (10...16).contains(text.utf8.filter { $0 != UInt8(ascii: "-") }.count) }
 
     private static func isIBAN(_ text: String) -> Bool {
         let s = text.utf8.filter { $0 != UInt8(ascii: " ") }

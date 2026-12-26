@@ -119,8 +119,20 @@ let keyCodes: [String: Int] = [
 let modifierKeys: [(name: String, code: Int, flag: CGEventFlags)] = [("ctrl", kVK_Control, .maskControl), ("opt", kVK_Option, .maskAlternate), ("shift", kVK_Shift, .maskShift),
                                                                      ("cmd", kVK_Command, .maskCommand)]
 
+/// Modifier keys that stay down over several commands.
+var kept: CGEventFlags = []
+
+func keep(_ names: [String]) {
+    for key in modifierKeys where names.contains(key.name) != kept.contains(key.flag) {
+        let isDown = names.contains(key.name)
+        if isDown { kept.insert(key.flag) } else { kept.remove(key.flag) }
+        post(key.code, isDown, [])
+        pause(0.03)
+    }
+}
+
 func post(_ code: Int, _ down: Bool, _ flags: CGEventFlags) {
-    let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
+    let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down), flags = flags.union(kept)
     // Arrow keys bring these along on a real keyboard.
     event?.flags = (kVK_LeftArrow...kVK_UpArrow).contains(code) ? flags.union([.maskSecondaryFn, .maskNumericPad]) : flags
     event?.post(tap: .cghidEventTap)
@@ -375,7 +387,7 @@ func answer(_ command: Fields) throws -> Any {
     }
     let pid = pid_t(command["pid"] as? Int ?? 0), held = command["holding"] as? [String] ?? []
     let action = try word("do")
-    if ["keys", "type", "move", "click", "drag", "scroll", "input"].contains(action) { try needRunner() }
+    if ["keys", "keep", "type", "move", "click", "drag", "scroll", "input"].contains(action) { try needRunner() }
     switch action {
     case "state":
         let screen = NSScreen.screens.first, frame = screen?.frame ?? .zero, front = NSWorkspace.shared.frontmostApplication
@@ -397,6 +409,7 @@ func answer(_ command: Fields) throws -> Any {
             try press(chord, gap: gap, lead: command["lead"] as? Double ?? 0.05)
             pause(gap)
         }
+    case "keep": keep(held)
     case "type": type(try word("text"))
     case "move": mouse(.mouseMoved, try point("at"))
     case "click": click(try point("at"), right: command["right"] as? Bool ?? false, count: command["count"] as? Int ?? 1, held)

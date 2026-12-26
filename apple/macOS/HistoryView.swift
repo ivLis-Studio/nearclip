@@ -8,6 +8,7 @@ struct HistoryView: View {
     @Bindable var state: PanelState
     let queue: PasteQueueController
     let shortcuts: Shortcuts
+    let settings: MacSettings
     let actions: PanelActions
     @State private var dropTargeted = false
     static let searchHint = String(localized: "Search (phone, yesterday…)")
@@ -48,6 +49,7 @@ struct HistoryView: View {
                         .padding(.horizontal, 12)
                         .padding(.top, 8)
                         .padding(.bottom, 8)
+                    if !model.folders.isEmpty { folderLine.padding(.bottom, 8) }
                 }
                 .opacity(state.keywords == nil ? 1 : 0)
                 .allowsHitTesting(state.keywords == nil)
@@ -75,7 +77,9 @@ struct HistoryView: View {
             Divider().opacity(0.5)
             VStack(spacing: 8) {
                 if let deletion = model.pendingDeletion { UndoBar(model: model, deletion: deletion) }
-                if state.picked != nil {
+                if state.willChoose {
+                    HoldHint(model: model).frame(maxWidth: .infinity, alignment: .leading)
+                } else if state.picked != nil {
                     PickBar(model: model, state: state, actions: actions)
                 } else if model.pendingDeletion == nil {
                     footer
@@ -86,11 +90,12 @@ struct HistoryView: View {
         }
         .frame(width: HistoryPanelController.size.width, height: HistoryPanelController.size.height)
         .overlay {
-            if dropTargeted { DropOverlay() }
+            if dropTargeted && state.dragged == nil { DropOverlay() }
         }
         .overlay(alignment: .top) { PanelDialogs(model: model, state: state, shortcuts: shortcuts).padding(.top, state.qrText == nil ? 40 : 0) }
-        // Text, images and files dropped here are sent like a new copy; files as a copied batch (DESIGN.md §7.1).
+        // Text, images and files dropped here are sent like a new copy; files as a copied batch (DESIGN.md §7.1). A row that comes back is none.
         .onDrop(of: [.fileURL, .image, .plainText, .url], isTargeted: $dropTargeted) { providers in
+            guard state.dragged == nil else { return false }
             Task { if let dropped = await Dropped.load(providers) { model.send(dropped) } }
             return true
         }
@@ -125,9 +130,10 @@ struct HistoryView: View {
             .help("Transfers")
             .accessibilityLabel("Transfers")
             KeepOpenButton(state: state).font(.system(size: 13))
-            Button { actions.settings(.window) } label: { Image(systemName: "gearshape").font(.system(size: 14)).foregroundStyle(.secondary) }
+            Button { actions.settings(settings.newVersion == nil ? .window : .general) } label: { Image(systemName: "gearshape").font(.system(size: 14)).foregroundStyle(.secondary) }
                 .buttonStyle(.plain)
-                .help(Text("Settings"))
+                .overlay(alignment: .topTrailing) { if let version = settings.newVersion { NewsDot(version: version).offset(x: 3, y: -3).allowsHitTesting(false) } }
+                .help(settings.newVersion.map { Text("Nearclip \($0) is available") } ?? Text("Settings"))
                 .accessibilityLabel(Text("Settings"))
                 .accessibilityIdentifier("history.settings")
             MoreMenu(model: model, queue: queue, actions: actions)
@@ -139,9 +145,22 @@ struct HistoryView: View {
     private var filterBar: some View {
         HStack(spacing: 4) {
             ForEach(HistoryFilter.allCases) { f in
-                FilterButton(title: f.title, isOn: state.filter == f) { withAnimation(.easeOut(duration: 0.15)) { state.filter = f } }
+                FilterButton(title: f.title, isOn: state.folder == nil && state.filter == f) { withAnimation(.easeOut(duration: 0.15)) { state.filter = f } }
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    /// The folders of pinned items, as along the bottom of the screen (DESIGN.md §12.1). More than there is room for go on beyond the edge.
+    private var folderLine: some View {
+        ScrollViewReader { line in
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) { ForEach(model.folders, id: \.self) { FolderButton(model: model, state: state, name: $0, fill: actions.fill) } }
+                    .padding(.horizontal, 12)
+                    .background(RowScroller.Probe(scroller: state.folderLine))
+            }
+            .scrollIndicators(.never)
+            .onChange(of: state.folder) { if let folder = state.folder { withAnimation(.snappy(duration: 0.2)) { line.scrollTo(folder) } } }
         }
     }
 
@@ -187,7 +206,7 @@ struct HistoryView: View {
                         case .folder(let folder, let id):
                             FolderRow(model: model, state: state, folder: folder, id: id, fill: actions.fill)
                         case .row(let item, let place, let inFolder):
-                            ClipRow(model: model, state: state, item: item, place: place, shortcuts: shortcuts, actions: actions)
+                            ClipRow(model: model, state: state, item: item, place: place, inFolder: inFolder, shortcuts: shortcuts, actions: actions)
                                 .padding(.leading, inFolder ? 14 : 0)
                         }
                     }
@@ -435,6 +454,8 @@ struct ClipRow: View {
     let item: ClipItem
     /// Among all rows, for the ⌘1–⌘9 hints.
     let place: Int
+    /// Under the header of its folder.
+    let inFolder: Bool
     let shortcuts: Shortcuts
     let actions: PanelActions
     @State private var hovering = false
@@ -477,7 +498,11 @@ struct ClipRow: View {
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onHover { hovering = $0 }
         .onTapGesture { clicked(item, state, model, actions) }
-        .onDrag { model.dragProvider(item) }
+        .onDrag {
+            state.dragged = item.id
+            return model.dragProvider(item)
+        }
+        .modifier(DragEnd(actions: actions))
         .contextMenu {
             ClipMenu(model: model, item: item, actions: actions.menu) { ItemShortcutMenu(shortcuts: shortcuts, item: item) { state.shortcutItem = $0 } }
         }
@@ -520,8 +545,7 @@ struct ClipRow: View {
             Text(verbatim: Format.relative(sc.orderingTs))
                 .lineLimit(1)
                 .layoutPriority(3)
-            // The results of a search are not in their folders, and what is in a closed one stands at its time.
-            if let folder = item.folder, !state.typed.isEmpty || state.around != nil || !model.isOpen(folder) {
+            if let folder = item.folder, !inFolder, folder != state.folder {
                 Image(systemName: "folder.fill")
                     .font(.system(size: 9))
                     .foregroundStyle(Brand.iris)

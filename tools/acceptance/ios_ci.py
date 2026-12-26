@@ -113,6 +113,10 @@ try:
         peer.send(cmd='send_text',text=project)
         peer.send(cmd='send_text',text='Call me at 415-555-0199')
     threading.Thread(target=nineteen,daemon=True).start()
+    # And testWhatIsNewIn110.
+    def ten():
+        if asked('testWhatIsNewIn110'):peer.send(cmd='send_text',text='신한은행 110-234-567890 홍길동')
+    threading.Thread(target=ten,daemon=True).start()
     def months():
         if not asked('testWithALongHistory'):return
         peer.send(cmd='fill',count=9000,days=25)
@@ -149,6 +153,7 @@ try:
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn17',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn18',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn19',
+        '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWhatIsNewIn110',
         '-only-testing:NearclipiOSUITests/NearclipFlowTests/testWithALongHistory',
         '-parallel-testing-enabled','NO','-maximum-concurrent-test-simulator-destinations','1',
         '-test-timeouts-enabled','YES','-default-test-execution-time-allowance','300','-maximum-test-execution-time-allowance','600',

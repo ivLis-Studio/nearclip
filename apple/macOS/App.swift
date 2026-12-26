@@ -103,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onLinkOpened = { [weak self] url, device in self?.toast.opened(url, from: device) }
         shortcuts.onPress = { [weak self] owner in
             switch owner {
-            case .history: self?.panel.toggle(anchor: nil)
+            case .history: self?.shortcuts.keys(of: .history).map { self?.panel.pressed($0) }
             case .queue: self?.queue.toggle()
             case .item(let id): self?.paste(item: id)
             }
@@ -132,6 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if !settings.onboardingDone, !shares.isAwaited {
             windows.showOnboarding()
         }
+        #if !APPSTORE
+        // How an update went shows where it was started (DESIGN.md §12.3).
+        if windows.updater.state != .idle { windows.showSettings(.general) }
+        windows.updater.start()
+        #endif
         // Sending from other apps (DESIGN.md §9.15).
         shares.start(model: model, windows: windows)
         NSApp.servicesProvider = ServicesMenu(model: model, windows: windows)

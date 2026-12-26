@@ -45,6 +45,8 @@ final class HistoryPanelController {
     private var eventMonitor: Any?
     private var dropWait: Timer?
     private var leaving: DispatchWorkItem?
+    /// The keys of the shortcut since it opened the window, until they are up, and how often they were found up (DESIGN.md §12.5).
+    private var hold: (keys: KeyCombination, timer: Timer, looks: Int)?
     private var dragWatch: Timer?
     /// Something was chosen. The window only shows that for a moment, and the app in front has the keys already.
     private var isDone = false
@@ -99,7 +101,7 @@ final class HistoryPanelController {
             closeKeywords: { [weak self] in self?.endKeywords() })
         popup.hasShadow = true
         popup.animationBehavior = .utilityWindow
-        popup.contentView = Self.surface(for: NSHostingView(rootView: HistoryView(model: model, state: state, queue: queue, shortcuts: shortcuts, actions: actions)), cornerRadius: 18)
+        popup.contentView = Self.surface(for: NSHostingView(rootView: HistoryView(model: model, state: state, queue: queue, shortcuts: shortcuts, settings: settings, actions: actions)), cornerRadius: 18)
         relay.alphaValue = 0
         relay.ignoresMouseEvents = true
         large = LargeViewController(model: model, state: state, actions: actions)
@@ -174,6 +176,13 @@ final class HistoryPanelController {
 
     var isVisible: Bool { state.isUp }
 
+    /// The shortcut. Pressed again while its other keys are still down, it goes to the next item (DESIGN.md §12.5).
+    func pressed(_ keys: KeyCombination) {
+        guard hold == nil else { return browse(1) }
+        toggle(anchor: nil)
+        if state.isUp { startHold(keys) }
+    }
+
     /// A window that stays without having the keys gets them back first (DESIGN.md §11.6).
     func toggle(anchor: NSView?) {
         guard state.isUp else { return show(anchor: anchor) }
@@ -209,6 +218,7 @@ final class HistoryPanelController {
     func hide() {
         dropWait?.invalidate()
         dropWait = nil
+        endHold()
         guard state.isUp else { return }
         // What is still in the field counts too.
         state.keywords?.add()
@@ -366,14 +376,14 @@ final class HistoryPanelController {
 
     /// The wheel of a mouse only knows up and down. A trackpad moves the cards and the folders sideways by itself.
     private func turn(_ e: NSEvent) -> Bool {
-        guard state.isBar, !state.hasDialog, e.phase.isEmpty, e.momentumPhase.isEmpty, abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX) else { return false }
+        guard !state.hasDialog, e.phase.isEmpty, e.momentumPhase.isEmpty, abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX) else { return false }
         let turned = -e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 46), folders = state.folderLine
-        if e.locationInWindow.y > HistoryBar.height(settings) - HistoryBar.upperLine, folders.end > 0 {
+        if state.isBar ? e.locationInWindow.y > HistoryBar.height(settings) - HistoryBar.upperLine : folders.contains(e.locationInWindow), folders.end > 0 {
             folders.move(to: min(max(folders.offset + turned, 0), folders.end))
-        } else {
-            state.wheel += turned
+            return true
         }
-        return true
+        if state.isBar { state.wheel += turned }
+        return state.isBar
     }
 
     /// True when nobody else is to get the key.
@@ -386,6 +396,7 @@ final class HistoryPanelController {
         #endif
         // While locked only Escape works; dialogs keep their own keys.
         if model.locked || state.hasDialog {
+            endHold()
             guard Int(e.keyCode) == kVK_Escape else { return false }
             if state.hasDialog { state.closeDialog() } else { hide() }
             return true
@@ -393,6 +404,10 @@ final class HistoryPanelController {
         if state.qrText != nil {
             guard Int(e.keyCode) == kVK_Escape else { return !flags.contains(.command) }
             state.qrText = nil
+            return true
+        }
+        if hold != nil, let by = steps(e, flags) {
+            if by != 0 { browse(by) }
             return true
         }
         if isOnControl, [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(e.keyCode)) { return false }
@@ -403,8 +418,8 @@ final class HistoryPanelController {
         let wasBrowsing = state.isBrowsing
         state.isBrowsing = false
         switch Int(e.keyCode) {
-        case kVK_LeftArrow where state.isBar && flags == .command: state.changePlace(-1, model); return true
-        case kVK_RightArrow where state.isBar && flags == .command: state.changePlace(1, model); return true
+        case kVK_LeftArrow where flags == .command: state.changePlace(-1, model); return true
+        case kVK_RightArrow where flags == .command: state.changePlace(1, model); return true
         case kVK_DownArrow where !state.isBar, kVK_RightArrow where state.isBar && flags.isEmpty: move(1); state.isBrowsing = true; return true
         case kVK_UpArrow where !state.isBar, kVK_LeftArrow where state.isBar && flags.isEmpty: move(-1); state.isBrowsing = true; return true
         case kVK_LeftArrow where !state.isBar && flags.isEmpty && state.typed.isEmpty:
@@ -534,6 +549,52 @@ final class HistoryPanelController {
         state.selection = stops[min(max(i + delta, 0), stops.count - 1)]
     }
 
+    // MARK: Choosing with the keys held (DESIGN.md §12.5)
+
+    /// How far this key goes while the ones of the shortcut are down: ⇧ goes back, and so do two of the arrows.
+    private func steps(_ e: NSEvent, _ flags: NSEvent.ModifierFlags) -> Int? {
+        switch Int(e.keyCode) {
+        case hold?.keys.code: return e.isARepeat ? 0 : flags.contains(.shift) ? -1 : 1
+        case kVK_DownArrow, kVK_RightArrow: return 1
+        case kVK_UpArrow, kVK_LeftArrow: return -1
+        default: return nil
+        }
+    }
+
+    /// The next item, or the one before. From now on letting go chooses.
+    private func browse(_ by: Int) {
+        guard state.isUp, !isDone, !model.locked, !state.hasDialog, state.qrText == nil, state.keywords == nil, state.picked == nil else { return }
+        move(by)
+        state.isBrowsing = true
+        state.willChoose = selectedItem != nil
+    }
+
+    /// Looks at the keys many times a second. A window that is only being made does not get every event.
+    private func startHold(_ keys: KeyCombination) {
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.lookAtHold() } }
+        RunLoop.main.add(timer, forMode: .common)
+        hold = (keys, timer, 0)
+    }
+
+    private func lookAtHold() {
+        guard let hold else { return }
+        // The mouse chooses by itself.
+        guard NSEvent.pressedMouseButtons == 0 else { return endHold() }
+        self.hold?.looks = NSEvent.modifierFlags.isSuperset(of: ShortcutFormat.flags(from: hold.keys.modifiers)) ? 0 : hold.looks + 1
+        // Somebody quick has let go before the window was there, and the second press is still on its way.
+        guard let looks = self.hold?.looks, looks > (state.willChoose ? 0 : 3) else { return }
+        let item = state.willChoose ? selectedItem : nil
+        // Whoever only opened the window goes on in it as always.
+        endHold()
+        if let item { choose(item, other: false) }
+    }
+
+    private func endHold() {
+        hold?.timer.invalidate()
+        hold = nil
+        if state.willChoose { state.willChoose = false }
+    }
+
     // MARK: Keywords (DESIGN.md §10.1)
 
     private func editKeywords(of item: ClipItem) {
@@ -611,8 +672,8 @@ final class HistoryPanelController {
 
     private func paste() {
         step()
-        // The app in front has the keys again by then.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { MacSystem.pasteIntoFrontApp() }
+        // The app in front has the keys again by then. Those of the shortcut may still be on their way up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { MacSystem.pasteIntoFrontAppWhenReleased {} }
     }
 
     /// The item says that it was copied, while the app in front has the keys already. Then the window goes.
@@ -641,19 +702,19 @@ final class HistoryPanelController {
     // MARK: Dragging a card to another app (DESIGN.md §10.4)
 
     /// A card that leaves the row is on its way to another app. The place for it may be under this window, like the text field of a chat at the lower
-    /// edge of the screen, so the window goes out of the way.
+    /// edge of the screen, so the window goes out of the way. The popup stays where it is.
     private func followDrag() {
         guard dragWatch == nil, state.isUp else { return }
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self else { return timer.invalidate() }
                 let isHeld = NSEvent.pressedMouseButtons & 1 != 0
-                if isHeld, !self.isAside, self.state.dragged != nil, !self.barPlace.insetBy(dx: -26, dy: -26).contains(NSEvent.mouseLocation) { self.stepAside() }
+                if isHeld, self.state.isBar, !self.isAside, self.state.dragged != nil, !self.barPlace.insetBy(dx: -26, dy: -26).contains(NSEvent.mouseLocation) { self.stepAside() }
                 guard !isHeld else { return }
                 timer.invalidate()
                 self.dragWatch = nil
                 // Before macOS 26 nobody says how it ended.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if self.dragWatch == nil, self.state.dragged != nil || self.isAside { self.endDrag(taken: nil) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + (self.state.isBar ? 1.2 : 0.3)) { if self.dragWatch == nil, self.state.dragged != nil || self.isAside { self.endDrag(taken: nil) } }
             }
         }
         // Also while the system is busy with the drag.

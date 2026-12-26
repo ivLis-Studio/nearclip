@@ -60,6 +60,7 @@ jobs:
           PLAY_READY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
           APPLE_READY: ${{ secrets.ASC_KEY_P8 != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_ID != '' }}
           MS_READY: ${{ secrets.MS_TENANT_ID != '' && secrets.MS_CLIENT_ID != '' && secrets.MS_CLIENT_SECRET != '' && secrets.MS_SELLER_ID != '' }}
+          UPDATE_READY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
         run: |
           version="${INPUT_VERSION:-$GITHUB_REF_NAME}"
           version="${version#v}"
@@ -85,6 +86,9 @@ jobs:
           fi
           if [[ "$SELECTED_ONLY" != true || ",$stores," == *,google-play,* ]]; then
             [[ "$ANDROID_READY" == true ]] || missing+=("Android signing")
+          fi
+          if [[ "$SELECTED_ONLY" != true ]]; then
+            [[ "$UPDATE_READY" == true ]] || missing+=("Update signing")
           fi
           IFS=, read -ra targets <<< "$stores"
           for target in "${targets[@]}"; do
@@ -369,6 +373,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
@@ -380,6 +385,12 @@ jobs:
           mkdir -p upload
           find artifacts \( -name 'Nearclip-Android.apk' -o -name 'Nearclip-iOS.ipa' -o -name 'Nearclip-macOS.zip' -o -name 'Nearclip-Windows-*.zip' \) -exec cp {} upload/ \;
           (cd upload && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # The apps for computers only replace themselves with what is signed (docs/PROTOCOL.md 17.2), and only this key does.
+          key=$(grep -o 'MFkw[^"]*' apple/NearclipKit/Sources/NearclipKit/AppRelease.swift)
+          grep -rqF "$key" windows/src/Nearclip.Core || { echo "::error::The apps for Mac and Windows wait for different keys"; exit 1; }
+          openssl dgst -sha256 -sign <(echo "$UPDATE_SIGNING_KEY") -out "$RUNNER_TEMP/signature" upload/SHA256SUMS.txt
+          openssl dgst -sha256 -verify <(base64 -d <<< "$key" | openssl pkey -pubin -inform DER) -signature "$RUNNER_TEMP/signature" upload/SHA256SUMS.txt
+          base64 "$RUNNER_TEMP/signature" > upload/SHA256SUMS.txt.sig
           notes="docs/releases/$VERSION.md"
           [ -f "$notes" ] || notes=/dev/null
           if draft=$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null); then

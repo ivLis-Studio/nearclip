@@ -235,6 +235,8 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSLocalNetworkUsageDescription: Nearclip finds and connects to your other devices on this Wi-Fi.
         NSBonjourServices: [_nearclip._tcp, _nearclip-p2p._tcp]
+        # Whether an app for sending money is there (DESIGN.md §12.6).
+        LSApplicationQueriesSchemes: [supertoss, kakaotalk]
         NSBluetoothAlwaysUsageDescription: Nearclip uses Bluetooth to reach your other devices close by when they share no network.
         NSCameraUsageDescription: Nearclip uses the camera to scan the pairing code shown on your other device.
         NSFaceIDUsageDescription: Nearclip uses Face ID to unlock your history when App lock is on.

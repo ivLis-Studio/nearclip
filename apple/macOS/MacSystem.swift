@@ -91,6 +91,9 @@ enum MacSystem {
         #endif
     }
 
+    /// Whether this edition looks for new versions of itself. The App Store takes care of its own (DESIGN.md §12.3).
+    static var updatesItself: Bool { offersPaste }
+
     /// Whether it may do so now.
     static var canPaste: Bool { offersPaste && (isAccessibilityTrusted || CGPreflightPostEventAccess()) }
 

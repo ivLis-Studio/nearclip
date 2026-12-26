@@ -72,8 +72,7 @@ struct FolderRow: View {
 struct FolderNameEditor: View {
     let model: AppModel
     let naming: FolderNaming
-    /// The items are in the folder now.
-    var saved: () -> Void
+    var saved: (FolderNaming, String) -> Void
     var onClose: () -> Void
     @State private var name = ""
     @FocusState private var focused: Bool
@@ -107,7 +106,7 @@ struct FolderNameEditor: View {
     private func save() {
         guard !GroupRules.folderName(name).isEmpty else { return }
         naming.save(name, in: model)
-        if case .new = naming { saved() }
+        saved(naming, name)
         onClose()
     }
 }

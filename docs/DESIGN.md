@@ -397,7 +397,7 @@ catalogs of the four apps.
 
 ### 8.1 Item actions
 
-One order everywhere, leaving out what does not apply. Existing actions keep their labels.
+One order everywhere, leaving out what does not apply. Existing actions keep their labels. Since 1.10 they stand on two levels, in the order of 12.4.
 
 1. Copy
 2. `copy_plain`: text items that carry HTML or RTF. Computers also: Shift+Enter in the history panel.
@@ -919,7 +919,7 @@ its ids. Every new control has an accessibility label, works with the keyboard o
 * Under the filters stands one line with a button per folder and its number of items, the same buttons as in 10.4, when there are folders. It scrolls sideways when there are more than there is room
   for, also with the wheel, and the chosen one comes into view. A click shows what is in the folder, another one ends that. A right click has the menu of the folder. An item dragged onto a button is pinned
   there (`folder_pinned`).
-* ⌘← ⌘→ (Ctrl+PageUp and Ctrl+PageDown on Windows) go through the filters and the folders, as in 10.4.
+* ⌘← ⌘→ (Ctrl+PageUp and Ctrl+PageDown on Windows) go through the filters and the folders, as in 10.4. In both looks the window opens with All: the filter and the folder of the last visit do not stay.
 * The filter Pinned is as before: what is in no folder first, with the button for a new snippet, then a group per folder that can be closed.
 * Phones keep the pinned items at the top.
 
@@ -941,10 +941,10 @@ They have the pages of 10.6 with the same names, sentences and order, the search
 
 * Only for the Mac app and the Windows ZIP from GitHub. The editions from a store say nothing about updates, because the store installs them.
 * Nearclip looks for a new version a minute after it was started and then once a day, and when the page General opens. `update_auto` with `update_auto_info` turns the daily look off.
-* When there is one, the gear in the history window has a dot in the accent color, in both looks, with `update_available` as its tip and for screen readers. The menu of the menu bar or tray icon has
-  `update_to`. The page General has a dot in the list of pages and begins with a card: `update_available`, `update_info`, the button `update_now` and a link `update_notes` to the page of the version.
-* **One button.** It downloads (`update_loading` with "12 / 26 MB", a bar and Cancel), checks and installs (`update_installing`). While a file is being sent or received it waits first (`update_waits`). Then
-  Nearclip starts again, with the settings open at General when the update was started there, and says `update_done` in place of the card.
+* When there is one, the gear in the history window has a dot in the accent color, in both looks, with `update_available` as its tip and for screen readers, and opens General. The menu of the menu bar or tray icon has
+  `update_to`, which does the same as the button there. The page General has a dot in the list of pages and begins with a card: `update_available`, `update_info`, the button `update_now` and a link `update_notes` to the page of the version.
+* **One button.** It downloads (`update_loading` with "12 / 26 MB", a bar and Cancel), checks and installs (`update_installing`). Then Nearclip starts again with the settings open at General, which say `update_done` in
+  place of the card. Files on their way between devices go on where they were.
 * When something goes wrong, nothing has changed and the version that was there goes on running. The card says `update_failed`, `update_untrusted`, or that Nearclip cannot be replaced where it is (Mac: move it to
   the Applications folder, Windows: `update_folder`), and offers "Try again" and `update_by_hand`, which opens the page of the version.
 * Pasting in order, a search, an editor that is open: nothing of that is lost without a click on the button, because nothing happens by itself.
@@ -972,7 +972,7 @@ The menu of an item (8.1) shows what is used often. The rest stands under `menu_
 
 * The history shortcut opens the window as before. While its modifier keys stay down, pressing the letter again selects the next item, with Shift the one before, and the arrow keys work too. Letting go chooses the selected item
   like Enter: it is copied or pasted as set in 10.5. Quick users press ⌃⌘V V and let go: that is the copy before the last one.
-* Letting go without having pressed anything again leaves the window open, as before. So does the shortcut in an open window once its keys were up: that closes it.
+* Letting go without having pressed anything again leaves the window open, as before, and the shortcut closes it once its keys were up.
 * While an item is about to be chosen, the last line of the popup, and the place for news in the row at the bottom of the screen, say `hold_copy` or `hold_paste`. Esc closes the window without choosing. A click ends it
   too.
 * A key that stays down and repeats counts once. Nothing happens while App lock is locked. When nothing is in the list, the window stays open.

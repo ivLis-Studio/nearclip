@@ -1,7 +1,7 @@
 import XCTest
 @testable import NearclipKit
 
-/// The cases of spec/kinds.json and spec/meaning.json (PROTOCOL.md §16.4 to §16.7).
+/// The cases of spec/kinds.json and spec/meaning.json (PROTOCOL.md §16.4 to §16.7, §17.1).
 final class TextKindsTests: XCTestCase {
     func testKindsAndPieces() throws {
         let spec = try specVectors("kinds.json")
@@ -12,6 +12,14 @@ final class TextKindsTests: XCTestCase {
         for v in try XCTUnwrap(spec["pieces"] as? [[String: Any]]) {
             let text = try XCTUnwrap(v["in"] as? String)
             XCTAssertEqual(TextKinds.pieces(text), v["out"] as? [String], text)
+        }
+    }
+
+    func testAccounts() throws {
+        for v in try XCTUnwrap(specVectors("kinds.json")["accounts"] as? [[String: Any]]) {
+            let text = try XCTUnwrap(v["in"] as? String)
+            let found = BankAccount.find(in: text).map { ["bank": $0.bank, "number": $0.number, "toss": $0.tossLink?.absoluteString ?? "", "kakaopay": $0.kakaoPayLink?.absoluteString ?? ""] }
+            XCTAssertEqual(found, v["out"] as? [[String: String]], text)
         }
     }
 

@@ -8,6 +8,9 @@ final class WindowManager: NSObject, NSWindowDelegate {
     let monitor: PasteboardMonitor
     let shortcuts: Shortcuts
     let macSettings: MacSettings
+    #if !APPSTORE
+    let updater: Updater
+    #endif
     let nav = SettingsNavigation()
     /// Shows the history as the settings say (DESIGN.md §10.4).
     var openHistory: () -> Void = {}
@@ -24,6 +27,9 @@ final class WindowManager: NSObject, NSWindowDelegate {
         self.monitor = monitor
         self.shortcuts = shortcuts
         self.macSettings = macSettings
+        #if !APPSTORE
+        updater = Updater(settings: macSettings)
+        #endif
         super.init()
         observeChanges { [weak self] in
             guard let self else { return }

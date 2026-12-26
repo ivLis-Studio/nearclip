@@ -622,7 +622,7 @@ struct KeysPage: View {
     var body: some View {
         let pastes = MacSystem.offersPaste && model.settings.pasteAfterChoosing, isBar = settings.look == .bar
         Block(title: "Anywhere", footer: "To change one, click it and press the new keys. Esc cancels.") {
-            SettingRow(.historyKeys) { ShortcutRecorder(shortcuts: shortcuts, owner: .history) }
+            SettingRow(.historyKeys, detail: holdInfo) { ShortcutRecorder(shortcuts: shortcuts, owner: .history) }
             SettingRow(.queueKeys) { ShortcutRecorder(shortcuts: shortcuts, owner: .queue, isOptional: true) }
         }
         Block(title: "In the history window") {
@@ -635,7 +635,7 @@ struct KeysPage: View {
             line(String(localized: "Keywords"), ["⌘", "K"])
             line(String(localized: "Pin"), ["⌘", "P"])
             line(String(localized: "Delete from All Devices"), ["⌘", "⌫"])
-            if isBar { line(String(localized: "Next or previous filter"), ["⌘", "→", "←"]) }
+            line(String(localized: "Next or previous filter"), ["⌘", "→", "←"])
             line(String(localized: "Settings"), ["⌘", ","])
         }
         let items = model.items.filter { shortcuts.keys(of: $0) != nil }
@@ -656,6 +656,14 @@ struct KeysPage: View {
         }
     }
 
+    /// Going through the items while the keys are held (DESIGN.md §12.5).
+    private var holdInfo: String? {
+        shortcuts.keys(of: .history).map { keys in
+            let all = keys.text, letter = ShortcutFormat.keyName(keys.code)
+            return String(localized: "Hold \(String(all.dropLast(letter.count))) and press \(letter) again to go to the next item. Let go to choose it.")
+        }
+    }
+
     private func line(_ what: String, _ keys: [String]) -> some View {
         HStack {
             Text(verbatim: what).font(.system(size: 13))
@@ -673,15 +681,20 @@ struct KeysPage: View {
 
 struct GeneralPage: View {
     let model: AppModel
+    let windows: WindowManager
     @State private var opensAtLogin = MacSystem.opensAtLogin
     @State private var loginError = false
     @State private var showLicenses = false
 
     var body: some View {
+        #if !APPSTORE
+        UpdateCard(updater: windows.updater).onAppear(perform: windows.updater.lookAgain)
+        #endif
         Block {
             SwitchRow(.atLogin, isOn: Binding(get: { opensAtLogin }, set: { on in if MacSystem.setOpensAtLogin(on) { opensAtLogin = on } else { loginError = true } }))
             // macOS only offers a share extension after the user turned it on (DESIGN.md §9.15).
             SettingRow(.shareMenu) { Button("Open System Settings") { MacSystem.openShareExtensions() }.accessibilityIdentifier("settings.shareMenu") }
+            if MacSystem.updatesItself { SwitchRow(.looksForUpdates, isOn: Bindable(windows.macSettings).looksForUpdates) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in opensAtLogin = MacSystem.opensAtLogin }
         .alert("Couldn't change the login item", isPresented: $loginError) {
@@ -702,7 +715,7 @@ struct GeneralPage: View {
                 Text(verbatim: String(localized: "Version \(MacSystem.appVersion)")).font(.system(size: 12)).foregroundStyle(.tertiary)
             }
             #if !APPSTORE
-            UpdateView()
+            UpdateStatus(updater: windows.updater)
             #endif
             HStack(spacing: 18) {
                 Label("Direct device-to-device", systemImage: "arrow.left.arrow.right")

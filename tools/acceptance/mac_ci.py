@@ -6,7 +6,7 @@ Chrome to copy from and paste into, and real peers on 127.0.0.1. Accessibility f
 
 On a Mac that somebody uses only the looks run: an app with a clipboard of its own, worked through Accessibility without keys and mouse.
 """
-import argparse, base64, http.server, json, math, os, plistlib, queue, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, traceback
+import argparse, base64, hashlib, http.server, json, math, os, plistlib, queue, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, traceback
 from pathlib import Path
 from urllib.parse import quote
 
@@ -15,6 +15,8 @@ sys.path.insert(0, str(ROOT))
 from tools.interop.run import Peer, free_port, history_ids, is_clip, local_uri, pair_qr, query
 
 ON_RUNNER = "CI" in os.environ
+# What signs the sums of a release (docs/PROTOCOL.md 17.2), where somebody has it.
+RELEASE_KEY = os.environ.get("UPDATE_SIGNING_KEY")
 CATALOG = json.loads((ROOT / "apple/Shared/Localizable.xcstrings").read_text("utf-8"))["strings"]
 LOCALES = {"en": "en_US", "ko": "ko_KR"}
 
@@ -178,6 +180,11 @@ desktop = Desktop()
 def keys(*chords, gap=0.12, lead=0.05):
     """keys("cmd+a", "delete"), with so many seconds between two keys, and between ⌘ and what follows it."""
     desktop("keys", chords=chords, gap=gap, lead=lead)
+
+
+def keep(*names):
+    """These modifier keys stay down until this comes again without them."""
+    desktop("keep", holding=names)
 
 
 def click(point, right=False, holding=(), count=1):
@@ -617,7 +624,7 @@ class App:
         self.path, self.shots, self.board = path, shots, board
         self.bundle = plistlib.loads((path / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
         self.folder = Path(tempfile.mkdtemp(prefix="nearclip-app-"))
-        self.ticket, self.log, self.queue_log = self.folder / "ticket.txt", self.folder / "app.log", self.folder / "queue.log"
+        self.ticket, self.log, self.queue_log, self.env = self.folder / "ticket.txt", self.folder / "app.log", self.folder / "queue.log", {}
         self.port, self.suite = free_port(), f"studio.ivlis.nearclip.acceptance.{self.folder.name}"
         self.process = self.pid = None
         # How often it had to be killed.
@@ -629,7 +636,7 @@ class App:
         self.stop()
         self.texts = {key: entry.get("localizations", {}).get(language, {}).get("stringUnit", {}).get("value", key) for key, entry in CATALOG.items()}
         env = {"NC_STATE_DIR": str(self.folder / "state"), "NC_PORT": str(self.port), "NC_DEFAULTS_SUITE": self.suite, "NC_TICKET_FILE": str(self.ticket), "NC_SHOW": show}
-        env["NC_QUEUE_LOG"] = str(self.queue_log)
+        env |= {"NC_QUEUE_LOG": str(self.queue_log), **self.env}
         if self.board:
             env["NC_PASTEBOARD"] = self.board
         arguments = ["-AppleLanguages", f"({language})", "-AppleLocale", LOCALES[language]]
@@ -793,14 +800,20 @@ class App:
                 continue  # Another menu was still closing.
         raise AssertionError(f"no menu of {target}")
 
+    # What stands under "More" in the menu of an item.
+    MORE = ("View larger", "Copy as plain text", "Copy without tracking", "Show QR code", "Move to folder", "Add keywords…", "Edit keywords…", "Set shortcut…", "Change shortcut…",
+            "Remove shortcut", "Select", "Split and paste in order (%@)", "Show what was copied around it", "Take back from all devices")
+
     def choose(self, *titles):
         """Clicks entries of the open menu: one, or a submenu and then what is in it. Accessibility reaches what is in it at once."""
         def click_entry(title):
             entry = wait(f"entry '{title}'", lambda: next((e for e in self.elements() if e.role == "MenuItem" and e.title == title and (e.height > 0 or self.board)), None))
             time.sleep(0.25)
             self.click(entry)
-        if len(titles) > 1 and not self.board:
-            self.open_submenu(lambda: click_entry(titles[0]))
+        if any(re.fullmatch(re.escape(plain(self.texts[key])).replace("%@", ".+"), titles[0]) for key in self.MORE):
+            titles = self.text("More"), *titles
+        for title in titles[:-1] if not self.board else ():
+            self.open_submenu(lambda: click_entry(title))
         click_entry(titles[-1])
         self.menu_closed()
 
@@ -891,9 +904,14 @@ class App:
         self.gone(card, 5)
 
 
+def is_signed(app):
+    """Whether it is signed like a release, and not only for this computer."""
+    return re.search(r"TeamIdentifier=\w{10}", subprocess.run(["codesign", "-dv", str(app)], capture_output=True, text=True, timeout=30).stderr) is not None
+
+
 class Run:
-    def __init__(self, path, cli, shots):
-        self.path, self.cli, self.shots = path, cli, shots
+    def __init__(self, path, cli, shots, newer=None):
+        self.path, self.cli, self.shots, self.newer = path, cli, shots, newer
         self.app = App(path, shots)
         self.peers, self.failures, self.copies = [], [], 0
         # The apps that are only looked at, by language, each with its devices.
@@ -2213,18 +2231,285 @@ def sorting(run):
     desktop("copy", text=new)
     wait("the new link in the folder", lambda: folder(new) == "Code", 20)
     history = app.history()
-    header = app.expect("folder.header")
-    assert header.name == app.text("Folder %@, items: %@, closed", "Code", 2), header
+    button = app.expect("history.folder")
+    assert button.name == app.text("Folder %@, items: %@", "Code", 2), button
     row = app.row("github.com/swiftlang")
     assert "Code" in row.name, f"the row does not say where it is: {row}"
     park()
     app.shot("sorted", history)
+    app.press("Pinned")
+    header = app.expect("folder.header")
+    assert header.name == app.text("Folder %@, items: %@, closed", "Code", 2), header
     keys("esc")
     app.gone(history)
     app.click("sorting.rule")
     desktop("act", n=app.expect("sorting.delete").n, action="AXPress")
     app.saying("No rules yet")
     assert folder(new) == "Code", "the folder was emptied with its rule"
+
+
+def folders(run):
+    """The popup begins with what was copied last, also when much is pinned. The folders stand in one line above it: a click shows one, a row that is dropped on one is pinned
+    there, and the keys go through all of them."""
+    app, phone, names = run.begin(), run.phone, ("Clients", "Errands", "Family", "Recipes", "Travel", "Work")
+    run.receive(phone, "Oldest")
+    for n, name in enumerate(names):
+        phone.mark()
+        phone.send(cmd="snippet", text=f"Pinned {n + 1}")
+        phone.send(cmd="folder", ids=[phone.expect("snippet", named("snippet"))["id"]], name=name)
+    run.receive(phone, "Newest")
+    history = app.history()
+    wait("the folders", lambda: len([e for e in app.elements() if e.id == "history.folder"]) == len(names))
+    app.row("Newest")
+    shown = [e.name for e in app.rows()]
+    assert shown[0].startswith("Newest") and shown[1].startswith("Pinned 6") and names[-1] in shown[1], shown
+    park()
+    app.shot("folders", history)
+
+    def button(name):
+        return next(e for e in app.elements() if e.id == "history.folder" and e.name.startswith(app.text("Folder %@, items: %@", name, "")[:-1]))
+    app.click(button("Errands"))
+    wait("one item", lambda: [e.name.startswith("Pinned 2") for e in app.rows()] == [True])
+    app.click(button("Errands"))
+    app.row("Newest")
+    phone.mark()
+    desktop("drag", at=app.row("Newest").center, to=button("Clients").center)
+    phone.expect("the folder of the row", named("folder", name="Clients"))
+    app.saying("Pinned in %@", "Clients")
+    app.shot("folder-dropped", history)
+    # Past five filters to the last folder, which comes into view.
+    keys(*["cmd+right"] * (4 + len(names)))
+    wait("the last folder", lambda: button("Work").selected)
+    app.still()
+    last = button("Work")
+    assert history.left < last.left and last.left + last.width < history.left + history.width, f"{last} is not in {history}"
+    app.shot("folder-last", history)
+    # The last item leaves it.
+    app.menu(app.row("Pinned 6"))
+    app.choose(app.text("Unpin"))
+    app.row("Newest")
+    assert app.expect(name=app.text("All"), role="Button").selected, "an empty folder still shows"
+    app.menu(button("Clients"))
+    app.choose(app.text("Rename folder…"))
+    app.expect("folder.save")
+    keys("esc")
+    keys("esc")
+    app.gone(history)
+
+
+def holding(run):
+    """The keys of the shortcut stay down and each V goes to the next item. Letting go copies or pastes it. Esc ends it, and somebody who only opened the window goes on in it."""
+    app, phone = run.app, run.phone
+    try:
+        for look, pastes in ((None, False), (None, True), ("bar", False)):
+            app.stop()
+            app.set(look=look, pasteAfterChoosing=pastes or None)
+            app = run.begin()
+            for text in ("Third", "Second", "First"):
+                run.receive(phone, text)
+            suffix = "-bar" if look else "-pastes" if pastes else ""
+            with TextEdit() as notes:
+                def written(text):
+                    wait(f"'{text}' in TextEdit", lambda: notes.written() == text)
+
+                def ends():
+                    wait("end of the window", lambda: not app.windows(), 5)
+                # As quick as somebody who does it all day.
+                keys("ctrl+cmd+v+v", gap=0.05)
+                if pastes:
+                    written("Second")
+                else:
+                    wait("the second item", lambda: desktop.text() == "Second")
+                    ends()
+                    keys("cmd+v")
+                    written("Second")
+                ends()
+                # Slowly, too far, and back.
+                keep("ctrl", "cmd")
+                keys("v")
+                history = app.window(holding="history.scope")
+                app.still()
+                assert not app.find("history.hold"), "it says that letting go chooses something"
+                keys("v", "v", gap=0.4)
+                app.saying("Let go to paste" if pastes else "Let go to copy")
+                app.shot(f"held{suffix}", history)
+                if not look:
+                    run.screen(f"held-screen{suffix}")
+                on, back = ("right", "left") if look else ("down", "up")
+                keys("shift+v", on, back, on, gap=0.3)
+                keep()
+                if pastes:
+                    written("SecondThird")
+                else:
+                    wait("the third item", lambda: desktop.text() == "Third")
+                ends()
+                before = desktop.text()
+                keep("ctrl", "cmd")
+                keys("v", "v", "esc", gap=0.3)
+                keep()
+                ends()
+                time.sleep(0.5)
+                assert desktop.text() == before and notes.written() == ("SecondThird" if pastes else "Second"), "Esc has chosen something"
+                keys("ctrl+cmd+v")
+                app.typing_in("history.search")
+                time.sleep(0.6)
+                assert app.windows(), "the window closed when the keys came up"
+                keys("ctrl+cmd+v")
+                ends()
+    finally:
+        keep()
+        app.stop()
+        app.set(look=None, pasteAfterChoosing=None)
+
+
+class Releases:
+    """What GitHub says about a new version, and its files, on a server of this computer."""
+
+    def __init__(self, folder):
+        self.folder, self.cut, self.slow, server = folder, False, False, self
+        self.key = folder / "key.pem"
+        if RELEASE_KEY:
+            self.key.write_text(RELEASE_KEY)
+        else:
+            subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", self.key], check=True, timeout=30)
+        self.public = base64.b64encode(subprocess.run(["openssl", "ec", "-in", self.key, "-pubout", "-outform", "DER"], check=True, capture_output=True, timeout=30).stdout).decode()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                name = self.path.strip("/")
+                data = server.answer() if name == "latest" else (folder / name).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                is_app = name.endswith(".zip")
+                for start in range(0, len(data) // 2 if server.cut and is_app else len(data), 1 << 18):
+                    self.wfile.write(data[start:start + (1 << 18)])
+                    if server.slow and is_app:
+                        time.sleep(0.2)
+
+            def handle(self):
+                try:
+                    super().handle()
+                except ConnectionError:
+                    pass  # Cancelled.
+
+            def log_message(self, *_):
+                pass
+        self.http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.address = f"http://127.0.0.1:{self.http.server_port}"
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+    def answer(self):
+        files = [{"name": file.name, "size": file.stat().st_size, "browser_download_url": f"{self.address}/{file.name}"} for file in self.folder.glob("*.*") if file != self.key]
+        return json.dumps({"tag_name": f"v{self.version}", "draft": False, "prerelease": False, "html_url": f"{self.address}/notes", "assets": files}).encode()
+
+    def offer(self, app, version, says=None, signer=None):
+        """Puts this app into the version, with this number in it, or another one when `says` has one. An app with the number is taken as it is."""
+        self.version = version
+        with tempfile.TemporaryDirectory(prefix="nearclip-version-") as folder:
+            new = Path(folder) / "Nearclip.app"
+            subprocess.run(["ditto", app, new], check=True, timeout=120)
+            info = plistlib.loads((new / "Contents/Info.plist").read_bytes())
+            if info["CFBundleShortVersionString"] != (says or version):
+                (new / "Contents/Info.plist").write_bytes(plistlib.dumps(info | {"CFBundleShortVersionString": says or version}))
+                subprocess.run(["codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements,identifier", new], check=True, capture_output=True, timeout=120)
+            zip = self.folder / "Nearclip-macOS.zip"
+            zip.unlink(missing_ok=True)
+            subprocess.run(["ditto", "-c", "-k", "--keepParent", new, zip], check=True, timeout=120)
+        sums = self.folder / "SHA256SUMS.txt"
+        sums.write_text(f"{hashlib.sha256(zip.read_bytes()).hexdigest()}  {zip.name}\n")
+        made = subprocess.run(["openssl", "dgst", "-sha256", "-sign", signer or self.key, sums], check=True, capture_output=True, timeout=30).stdout
+        (self.folder / "SHA256SUMS.txt.sig").write_bytes(base64.encodebytes(made))
+
+
+def updating(run):
+    """A new version: the dot, the card, everything that must not be installed, and the one that takes the place of the app and starts again. The app of a release only takes
+    one that is signed like itself (--newer), with the key of the releases."""
+    is_release = is_signed(run.path)
+    if is_release and not RELEASE_KEY:
+        return print("  not tried: only the key of the releases can sign for this app", flush=True)
+    folder = Path(tempfile.mkdtemp(prefix="nearclip-update-"))
+    place, served = folder / "Applications", folder / "served"
+    place.mkdir(), served.mkdir()
+    subprocess.run(["ditto", run.path, place / "Nearclip.app"], check=True, timeout=120)
+    run.app.stop()
+    app, releases = App(place / "Nearclip.app", run.shots), Releases(served)
+    app.env = {"NC_UPDATE_FEED": releases.address + "/latest", "NC_UPDATE_KEY": releases.public}
+
+    def version(path=app.path):
+        return plistlib.loads((path / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+    old, newer, new = version(), run.newer or run.path, version(run.newer) if run.newer else "99.0.0"
+    try:
+        releases.offer(newer, new)
+        app.start(show="settings:general")
+        window = app.window(app.text("Nearclip Settings"))
+        app.expect("update.now", timeout=20)
+        assert app.expect("update.title").name == app.text("Nearclip %@ is available", new)
+        park()
+        app.shot("update", window)
+        # What is wrong with it is said, and this version stays.
+        other = folder / "other.pem"
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", other], check=True, timeout=30)
+        for title, app_in_it, how in (("another-key", newer, {"signer": other}), ("old-version", newer, {"says": "1.0.0"}), *([("signed-by-anybody", run.path, {})] if is_release else ())):
+            releases.offer(app_in_it, new, **how)
+            app.click(app.find("update.now") or app.expect("update.again"))
+            wait("the end of the download", lambda: not app.find("update.cancel"), 60)
+            app.saying("The download couldn’t be verified, so it was deleted.", timeout=60)
+            app.shot(f"update-{title}", window)
+            assert app.running and version() == old, title
+        releases.offer(newer, new)
+        releases.cut = True
+        app.click("update.again")
+        app.saying("The update didn’t work. This version stays as it is.", timeout=60)
+        releases.cut, releases.slow = False, True
+        app.click("update.again")
+        app.expect("update.cancel")
+        time.sleep(1.5)
+        app.shot("update-loading", window)
+        app.click("update.cancel")
+        app.expect("update.now")
+        releases.slow = False
+        place.chmod(0o555)
+        app.click("update.now")
+        app.saying("Move Nearclip to the Applications folder and try again.")
+        place.chmod(0o755)
+        assert version() == old and [file.name for file in place.iterdir()] == ["Nearclip.app"], f"left behind: {list(place.iterdir())}"
+        # The history leads there as well, and so does the icon in the menu bar.
+        history = app.history()
+        gear = app.expect("history.settings")
+        assert gear.help == app.text("Nearclip %@ is available", new), gear
+        park()
+        app.shot("update-dot", history)
+        app.click(gear)
+        app.gone(history)
+        click(app.expect(role="MenuBarItem").center, right=True)
+        entry = wait("entry in the menu", lambda: app.entries().get(app.text("Update to %@", new)))
+        run.screen("update-menu")
+        before = app.pid
+        click(entry.center)
+
+        def successor():
+            """What runs from this folder now. A release does not hand the settings of a test on."""
+            found = subprocess.run(["pgrep", "-f", f"{app.path}/Contents/MacOS/Nearclip"], capture_output=True, text=True, timeout=20).stdout.split()
+            return next((int(pid) for pid in found if int(pid) != before), None)
+        app.pid = wait("the new version", successor, 90, 0.5)
+        app.process = None
+        assert version() == new
+        if not is_release:
+            app.saying("Updated to %@", new, timeout=20)
+            park()
+            app.shot("update-done", app.window(app.text("Nearclip Settings")))
+            assert not app.find("update.now"), "it offers the version that it is"
+        assert [file.name for file in place.iterdir()] == ["Nearclip.app"], f"left behind: {list(place.iterdir())}"
+        assert subprocess.run(["codesign", "--verify", "--deep", "--strict", app.path], capture_output=True, timeout=60).returncode == 0
+    except Exception:
+        run.evidence("updating")
+        print("  it shows:", *app.elements(), sep="\n    ", flush=True)
+        raise
+    finally:
+        place.chmod(0o755)
+        app.stop()
+        releases.http.shutdown()
 
 
 def taking_back(run):
@@ -2251,7 +2536,7 @@ def taking_back(run):
 
 def whole_history(run):
     """A Mac that was added without the history of the other devices gets it later, and stays quick with ten thousand items in it."""
-    if re.search(r"TeamIdentifier=\w{10}", subprocess.run(["codesign", "-dv", str(run.path)], capture_output=True, text=True, timeout=30).stderr):
+    if is_signed(run.path):
         return print("  A signed app keeps its keys in the keychain, where the command line cannot put them.", flush=True)
     run.app.stop()
     app, other = App(run.path, run.shots), run.peer("Archive", "win")
@@ -2740,6 +3025,13 @@ def look(run, language, dark):
         app.menu([row for row in app.rows() if row.name.startswith(title)][place])
         shot(f"menu-{what}", app.still()[0])
         app.close_menu()
+    if ON_RUNNER:
+        # Both levels of the menu of a text, as they stand on the screen.
+        app.press("All")
+        app.menu(app.row(address))
+        app.open_submenu(lambda: app.click(app.entries()[app.text("More")]))
+        run.screen(f"{prefix}-menu-more-screen")
+        app.close_menu()
 
     app.press("Pinned")
     reply = samples["replies"][0]
@@ -2971,7 +3263,7 @@ STEPS = {
     "choosing": lambda run: choosing(run, True), "choosing-untrusted": lambda run: choosing(run, False),
     "keywords": keywords, "korean": korean, "bottom": bottom, "displays": displays, "full-screen": full_screen, "finding": finding, "previews": previews,
     "meaning": meaning, "around": around, "staying": staying, "splitting": splitting, "entering": entering, "sorting": sorting, "taking-back": taking_back,
-    "whole-history": whole_history,
+    "whole-history": whole_history, "folders": folders, "holding": holding, "updating": updating,
     "sharing": sharing, "sharing-alone": sharing_alone, "sharing-often": sharing_often, "services": services,
     "sharing-lost": sharing_lost,
     # While these wait for the clipboard to be cleared, the looks have one of their own.
@@ -2992,6 +3284,7 @@ def too_late(*_):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", type=Path)
+    parser.add_argument("--newer", type=Path, help="a newer version, signed like the app, for the step \"updating\"")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "nearclip-mac-shots")
     parser.add_argument("--only", default="", help="names of steps or their beginnings, separated by commas")
@@ -3010,7 +3303,7 @@ def main():
             # The steps answer the question too.
             traceback.print_exc()
 
-    run = Run(app, cli, args.shots)
+    run = Run(app, cli, args.shots, args.newer)
     run.started = time.time()
     only = [name for name in args.only.split(",") if name]
     try:

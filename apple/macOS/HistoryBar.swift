@@ -42,7 +42,7 @@ struct HistoryBar: View {
                         .frame(height: Self.height(settings), alignment: .top)
                         .frame(maxWidth: .infinity)
                         .background { BarSurface(shape: Self.shape) }
-                        .overlay { if isDropTarget { DropOverlay() } }
+                        .overlay { if isDropTarget && state.dragged == nil { DropOverlay() } }
                         // Text, images and files dropped here are sent like a new copy (DESIGN.md §7.1). A card that comes back is none.
                         .onDrop(of: [.fileURL, .image, .plainText, .url], isTargeted: $isDropTarget) { providers in
                             guard state.dragged == nil else { return false }
@@ -150,7 +150,8 @@ private struct UpperLine: View {
                     withAnimation(.snappy(duration: 0.26)) { settings.smallCards.toggle() }
                 }
                 KeepOpenButton(state: state).font(.system(size: 13.5, weight: .medium)).frame(width: 30, height: 30)
-                BarButton(symbol: "gearshape", title: "Settings") { actions.settings(.window) }
+                BarButton(symbol: "gearshape", title: "Settings", tip: settings.newVersion.map { Text("Nearclip \($0) is available") }) { actions.settings(settings.newVersion == nil ? .window : .general) }
+                    .overlay(alignment: .topTrailing) { if let version = settings.newVersion { NewsDot(version: version).padding(4).allowsHitTesting(false) } }
                     .accessibilityIdentifier("history.settings")
                 MoreMenu(model: model, queue: queue, actions: actions).frame(width: 30, height: 30)
             }
@@ -210,7 +211,9 @@ private struct UpperLine: View {
     private var news: some View {
         let access = MacSystem.clipboardAccess
         let _ = state.openToken
-        if let deletion = model.pendingDeletion {
+        if state.willChoose {
+            HoldHint(model: model).fixedSize()
+        } else if let deletion = model.pendingDeletion {
             UndoBar(model: model, deletion: deletion).fixedSize()
         } else if let notice = model.notice {
             Label { Text(verbatim: notice.text) } icon: { Image(systemName: notice.symbol) }
@@ -283,6 +286,8 @@ private struct KeyHints: View {
 private struct BarButton: View {
     let symbol: String
     let title: LocalizedStringKey
+    /// In place of the title.
+    var tip: Text?
     let action: () -> Void
     @State private var isHovered = false
 
@@ -297,50 +302,8 @@ private struct BarButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(Text(title))
+        .help(tip ?? Text(title))
         .accessibilityLabel(Text(title))
-    }
-}
-
-/// A folder of pinned items. A card dropped on it is pinned there.
-private struct FolderButton: View {
-    let model: AppModel
-    let state: PanelState
-    let name: String
-    let fill: (RuleDraft) -> Void
-    @State private var isTarget = false
-
-    var body: some View {
-        let isOn = state.folder == name, isWaiting = state.dragged != nil, count = String(model.count(in: name))
-        Button { state.folder = name } label: {
-            HStack(spacing: 5) {
-                Image(systemName: isTarget ? "pin.fill" : "folder.fill").font(.system(size: 11)).frame(width: 14)
-                Text(verbatim: name).font(.system(size: 12, weight: isOn || isTarget ? .semibold : .regular))
-                Text(verbatim: count).font(.system(size: 11, weight: .medium).monospacedDigit()).opacity(0.6)
-            }
-            .foregroundStyle(isTarget ? AnyShapeStyle(.white) : isOn || isWaiting ? AnyShapeStyle(Brand.iris) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(Capsule().fill(isTarget ? Brand.irisFill : isOn ? Brand.iris.opacity(0.14) : Color.primary.opacity(0.05)))
-            .overlay { if isWaiting && !isTarget { Capsule().strokeBorder(Brand.iris, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])) } }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .animation(.snappy(duration: 0.18), value: isTarget)
-        .animation(.easeOut(duration: 0.15), value: isWaiting)
-        .onDrop(of: [.item, .text, .image, .url], isTargeted: $isTarget) { _ in drop() }
-        .contextMenu { FolderActions(model: model, name: name, fill: fill) { state.naming = .rename(name) } }
-        .accessibilityLabel(Text("Folder \(name), items: \(count)"))
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .accessibilityIdentifier("history.folder")
-    }
-
-    private func drop() -> Bool {
-        guard let item = state.flat(model).first(where: { $0.id == state.dragged }), item.clip.clip.isPinnable else { return false }
-        state.dragged = nil
-        model.move([item], to: name)
-        model.show(String(localized: "Pinned in \(name)"), symbol: "pin.fill", tone: .success)
-        return true
     }
 }
 
@@ -384,6 +347,8 @@ final class RowScroller {
 
     private var scroll: NSScrollView? { probe?.enclosingScrollView }
     var offset: CGFloat { -goal.since.timeIntervalSinceNow < 0.25 ? goal.x : scroll?.contentView.bounds.minX ?? 0 }
+    /// Whether this place in the window is on it.
+    func contains(_ place: NSPoint) -> Bool { scroll.map { $0.convert($0.bounds, to: nil).contains(place) } ?? false }
     /// How far it can go.
     var end: CGFloat { scroll.map { max(($0.documentView?.frame.width ?? 0) - $0.contentView.bounds.width, 0) } ?? 0 }
 

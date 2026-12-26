@@ -27,7 +27,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .keeping: return "How long the history stays, and a copy of it."
         case .privacy: return "What stays out of the history, and what is hidden."
         case .keys: return "Keys that work anywhere, and keys in the history window."
-        case .general: return "Opening at login, the Share menu and updates."
+        case .general: return MacSystem.updatesItself ? "Opening at login, the Share menu and updates." : "Opening at login and the Share menu."
         }
     }
 
@@ -138,7 +138,7 @@ struct SettingsView: View {
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
             .padding(.bottom, 10)
             ForEach(SettingsPage.allCases) { page in
-                PageRow(page: page, isOn: nav.typed.isEmpty && nav.page == page) { nav.show(page) }
+                PageRow(page: page, isOn: nav.typed.isEmpty && nav.page == page, news: page == .general ? windows.macSettings.newVersion : nil) { nav.show(page) }
             }
             Spacer(minLength: 0)
             HStack(spacing: 9) {
@@ -159,6 +159,8 @@ struct SettingsView: View {
     private struct PageRow: View {
         let page: SettingsPage
         let isOn: Bool
+        /// A version that can be had there.
+        let news: String?
         let action: () -> Void
         @State private var isHovered = false
 
@@ -168,6 +170,7 @@ struct SettingsView: View {
                     Image(systemName: page.symbol).font(.system(size: 13, weight: .medium)).frame(width: 22)
                     Text(verbatim: page.title).font(.system(size: 13, weight: isOn ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.85)
                     Spacer(minLength: 0)
+                    if let news { NewsDot(version: news) }
                 }
                 .foregroundStyle(isOn ? AnyShapeStyle(Brand.iris) : AnyShapeStyle(.primary.opacity(0.8)))
                 .padding(.horizontal, 9)
@@ -247,7 +250,7 @@ struct SettingsView: View {
                 case .keeping: KeepingPage(model: model, nav: nav)
                 case .privacy: PrivacyPage(model: model)
                 case .keys: KeysPage(model: model, settings: windows.macSettings, shortcuts: windows.shortcuts)
-                case .general: GeneralPage(model: model)
+                case .general: GeneralPage(model: model, windows: windows)
                 }
             }
             .frame(maxWidth: 620, alignment: .leading)
@@ -346,7 +349,7 @@ struct SettingsItem: Identifiable {
     static let encryption = SettingsItem(id: "encryption", page: .privacy, title: String(localized: "Encryption"),
                                          detail: String(localized: "Your devices talk to each other directly on your local network. Everything is end-to-end encrypted with keys that only your devices hold — there is no server and no account."))
 
-    static let historyKeys = SettingsItem(id: "historyKeys", page: .keys, title: String(localized: "Show history"), words: "shortcut hotkey 핫키")
+    static let historyKeys = SettingsItem(id: "historyKeys", page: .keys, title: String(localized: "Show history"), words: "shortcut hotkey hold next 핫키 누른 채 다음 항목")
     static let queueKeys = SettingsItem(id: "queueKeys", page: .keys, title: String(localized: "Paste in order"),
                                         detail: String(localized: "Press it, copy several things, then paste as usual. Each paste takes the next one."), words: "shortcut hotkey queue 핫키 여러 개")
     static let itemKeys = SettingsItem(id: "itemKeys", page: .keys, title: String(localized: "Pinned items"), words: "shortcut hotkey 핫키")
@@ -354,10 +357,12 @@ struct SettingsItem: Identifiable {
     static let atLogin = SettingsItem(id: "atLogin", page: .general, title: String(localized: "Open at login"), words: "start launch 시작 부팅 자동 실행")
     static let shareMenu = SettingsItem(id: "shareMenu", page: .general, title: String(localized: "Share menu"),
                                         detail: String(localized: "Turn on Nearclip there once, then you can send from any app."), words: "extension 확장")
+    static let looksForUpdates = SettingsItem(id: "looksForUpdates", page: .general, title: String(localized: "Look for updates once a day"),
+                                              detail: String(localized: "Nearclip only asks GitHub for the newest version. It never installs anything by itself."), words: "version automatic check 버전 자동 새 버전")
     static let about = SettingsItem(id: "about", page: .general, title: String(localized: "About"), words: "version update license 버전 업데이트 라이선스 오픈소스")
 
     static let all = [tiles, remote, nearby, check, name, ownRule, leave, look, choose, cardSize, linkPreviews, rememberApp, pause, images, sendFiles, photoLocation, cleanLinks, autoApply, toasts,
                       openLinks, receiveFiles, receiveWifi, receiveMobile, filesFolder, storage, retentionText, retentionImages, sorting, searchImages, backup, clear, sensitive, clearSensitive,
-                      hideInCapture, appLock, ignored, access, encryption, historyKeys, queueKeys, itemKeys, atLogin, shareMenu, about]
-        .filter { MacSystem.offersPaste || $0.id != choose.id }
+                      hideInCapture, appLock, ignored, access, encryption, historyKeys, queueKeys, itemKeys, atLogin, shareMenu, looksForUpdates, about]
+        .filter { (MacSystem.offersPaste || $0.id != choose.id) && (MacSystem.updatesItself || $0.id != looksForUpdates.id) }
 }

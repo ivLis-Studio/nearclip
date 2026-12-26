@@ -13492,7 +13492,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "최신 버전입니다"
+            "value": "최신 버전이에요"
           }
         },
         "zh-Hans": {
@@ -13532,7 +13532,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "업데이트를 확인하지 못했습니다. 나중에 다시 시도해주세요."
+            "value": "업데이트를 확인하지 못했어요. 나중에 다시 시도하세요."
           }
         },
         "zh-Hans": {
@@ -13563,46 +13563,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Suche nach Updates fehlgeschlagen. Versuche es später erneut."
-          }
-        }
-      }
-    },
-    "Download version %@": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 버전 다운로드"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下载版本 %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "バージョン%@をダウンロード"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下載版本 %@"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Descargar la versión %@"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Version %@ herunterladen"
           }
         }
       }
@@ -29447,46 +29407,6 @@
         }
       }
     },
-    "Waiting until a file has arrived…": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "파일 전송이 끝나기를 기다리고 있어요…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ファイルの転送が終わるのを待っています…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在等待文件传输完成…"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在等待檔案傳輸完成…"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esperando a que termine una transferencia…"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wartet, bis eine Datei übertragen ist …"
-          }
-        }
-      }
-    },
     "The update didn’t work. This version stays as it is.": {
       "localizations": {
         "ko": {
@@ -29883,6 +29803,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ ließ sich nicht öffnen. Die Kontonummer ist kopiert."
+          }
+        }
+      }
+    },
+    "Opening at login and the Share menu.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인할 때 열기와 공유 메뉴예요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログイン時に開く、共有メニューです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录时打开和共享菜单。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登入時開啟和分享選單。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir al iniciar sesión y el menú Compartir."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnen bei der Anmeldung und das Menü „Teilen“."
           }
         }
       }

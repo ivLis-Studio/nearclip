@@ -91,8 +91,8 @@ struct ClipCard: View {
     }
 }
 
-/// Tells how the drag of a card ended. Before macOS 26 nobody knows.
-private struct DragEnd: ViewModifier {
+/// Tells how the drag of a row or card ended. Before macOS 26 nobody knows.
+struct DragEnd: ViewModifier {
     let actions: PanelActions
 
     func body(content: Content) -> some View {

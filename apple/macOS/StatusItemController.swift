@@ -81,6 +81,9 @@ final class StatusItemController: NSObject {
             menu.addItem(pause)
         }
         menu.addItem(.separator())
+        #if !APPSTORE
+        if let version = windows.macSettings.newVersion { add(String(localized: "Update to \(version)"), #selector(update)) }
+        #endif
         add(String(localized: "Settings…"), #selector(openSettings), ",")
         add(String(localized: "Quit Nearclip"), #selector(quit), "q")
         item.menu = menu
@@ -95,6 +98,12 @@ final class StatusItemController: NSObject {
     @objc private func pause(_ sender: NSMenuItem) { model.setPaused(true, for: sender.tag > 0 ? TimeInterval(sender.tag) : nil) }
     @objc private func resume() { model.setPaused(false) }
     @objc private func openSettings() { windows.showSettings() }
+    #if !APPSTORE
+    @objc private func update() {
+        windows.showSettings(.general)
+        windows.updater.update()
+    }
+    #endif
     @objc private func quit() { NSApp.terminate(nil) }
 
     /// Brief accent tint when a clip is sent or received.

@@ -1588,8 +1588,9 @@ before or after the number, or else the only one that the text names. A number w
 | App | Installed when | Opens |
 |---|---|---|
 | Toss | `viva.republica.toss` · `supertoss:` | `supertoss://send?bank=<name>&accountNo=<digits>&origin=qr` with the names of `TOSS` in `spec/kinds.py` |
+| KakaoPay | `com.kakao.talk` · `kakaotalk:` | `https://link.kakaopay.com/t/money/to/bank?bank_code=<code>&bank_account_number=<digits>` |
 
-These links are the ones of the QR codes that the app makes itself for receiving money. They are not documented, so the number is on the clipboard as well.
+These are the links of QR codes for receiving money. Both were tried on a phone, but nobody promises that they stay, so the number is on the clipboard as well.
 
 ### 17.2 Updates of direct downloads
 
@@ -1599,9 +1600,9 @@ neither a draft nor a prerelease and `tag_name` is `v` and three numbers. It is 
 The files are `Nearclip-macOS.zip`, `Nearclip-Windows-x64.zip` and `Nearclip-Windows-arm64.zip` of that release. Only `https` addresses are followed. Nothing in the answer is trusted, and nothing of a download runs before all of
 this holds:
 
+* `SHA256SUMS.txt` of the release has a valid signature in `SHA256SUMS.txt.sig` (ECDSA P-256 with SHA-256, DER in Base64) by the key whose public half is in the apps, and the ZIP has the SHA-256 that stands there next to its name, once.
+  Before that the ZIP is not opened. On Windows no path in it leaves its folder.
 * **Mac:** the app in the ZIP has a valid signature, down to every file in it, with a Developer ID of the team 7NT8ZLSW2P and the identifier `studio.ivlis.nearclip`.
-* **Windows:** `SHA256SUMS.txt` of the release has a valid signature in `SHA256SUMS.txt.sig` (ECDSA P-256 with SHA-256, DER in Base64) by the key whose public half is in the app, and the ZIP has the SHA-256 that stands there next to its name.
-  No path in the ZIP leaves its folder.
-* **Both:** the version in the app that was downloaded is the one of the release and newer than the one that runs. So nobody can pass off an old version, which has a valid signature too, as a new one.
+* The version in the app that was downloaded is the one of the release and newer than the one that runs. So nobody can pass off an old version, which is signed too, as a new one.
 
 The old version is moved aside first and comes back when the new one cannot take its place.

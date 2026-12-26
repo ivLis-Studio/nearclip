@@ -56,6 +56,7 @@ Set them with `gh secret set NAME --repo ivLis-Studio/nearclip` (paste the value
 | `ASC_DISTRIBUTION_P12_B64`, `ASC_INSTALLER_P12_B64`, `ASC_SIGNING_PASSWORD` | For accounts without cloud signing, use base64-encoded Apple Distribution and Mac Installer Distribution PKCS#12 identities with a shared export password. The installer is imported only on the Mac job. The temporary keychain is removed after archive and export, including on failure. The API key still handles App Store Connect. |
 | `DEVELOPER_ID_P12_B64`, `DEVELOPER_ID_P12_PASSWORD` | optional: the "Developer ID Application" certificate exported as .p12, base64. Without it the direct-download Mac app is signed ad hoc, as with apple/scripts/build-release.sh on a Mac without the certificate. |
 | `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | a Microsoft Entra application added in Partner Center › Account settings › User management › Microsoft Entra applications with the Manager role |
+| `UPDATE_SIGNING_KEY` | `~/.config/nearclip/update-signing-key.pem`, an ECDSA P-256 key. The Mac app and the Windows ZIP from GitHub only replace themselves with a version whose `SHA256SUMS.txt` is signed with it (PROTOCOL.md 17.2). Its public half is in the apps, so with another key the versions that are out there never update themselves again: keep a copy |
 | `MS_SELLER_ID` | Partner Center › Account settings › Legal info › Developer › Seller ID |
 
 Store identifiers are in the workflow: App Store app 6826568136 (one record for iPhone, iPad and Mac), Google Play
@@ -96,7 +97,8 @@ build directly. Avoid uploading an already used build number.
   then sets "What's new" in every listing language from docs/releases/<version>/microsoft (or play), and `msstore submission
   publish` submits the draft when asked. If only the texts fail, the package is still released and the job shows a warning.
 
-Every job keeps its outputs as workflow artifacts, and the last job attaches the direct downloads to the draft GitHub release.
+Every job keeps its outputs as workflow artifacts, and the last job attaches the direct downloads to the draft GitHub release, with `SHA256SUMS.txt` and its signature. When the draft is
+published, the apps from GitHub offer it within a day. A version without both files is offered to nobody.
 
 Publishing that draft creates its tag. With `RELEASE_ON_TAG=true` this would start a second run that uploads the same build
 numbers again, so set the variable to `false` while publishing a release that was built by a manual run, and back afterwards.

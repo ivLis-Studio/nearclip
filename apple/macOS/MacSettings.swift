@@ -1,4 +1,5 @@
 import Foundation
+import NearclipKit
 import Observation
 
 /// What only the Mac app has to remember, in the same defaults as AppSettings.
@@ -21,6 +22,16 @@ final class MacSettings {
     /// Where the card of "Paste in order" is, as parts of the free space on its screen: (1, 0) is the bottom right corner.
     var queuePlace: CGPoint { didSet { defaults.set([queuePlace.x, queuePlace.y], forKey: "queuePlace") } }
 
+    // Updates of the direct download (DESIGN.md §12.3). Nobody ever sets these in the edition from the App Store.
+    var looksForUpdates: Bool { didSet { defaults.set(looksForUpdates, forKey: "looksForUpdates") } }
+    /// What the last look found, when it was.
+    var release: AppRelease? { didSet { save(release, "release") } }
+    @ObservationIgnored var lastLook: Date { didSet { defaults.set(lastLook, forKey: "lastLook") } }
+    /// The version that this app has made way for.
+    @ObservationIgnored var updatedTo: String? { didSet { defaults.set(updatedTo, forKey: "updatedTo") } }
+    /// Newer than this one. The gear and the page General have a dot then.
+    var newVersion: String? { release.flatMap { release in AppVersion(MacSystem.appVersion).map { release.version > $0 } == true ? release.version.description : nil } }
+
     init(defaults: UserDefaults) {
         self.defaults = defaults
         look = defaults.string(forKey: "look").flatMap(Look.init) ?? .popup
@@ -31,6 +42,10 @@ final class MacSettings {
         itemKeys = Self.load("itemKeys", from: defaults) ?? []
         let place = defaults.array(forKey: "queuePlace") as? [Double] ?? []
         queuePlace = place.count == 2 ? CGPoint(x: min(max(place[0], 0), 1), y: min(max(place[1], 0), 1)) : CGPoint(x: 1, y: 0)
+        looksForUpdates = defaults.object(forKey: "looksForUpdates") as? Bool ?? true
+        release = Self.load("release", from: defaults)
+        lastLook = defaults.object(forKey: "lastLook") as? Date ?? .distantPast
+        updatedTo = defaults.string(forKey: "updatedTo")
     }
 
     /// Nothing is stored as empty data, which is something else than a setting that was never touched.

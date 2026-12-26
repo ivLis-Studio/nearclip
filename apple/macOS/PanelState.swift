@@ -14,7 +14,7 @@ final class PanelState {
     /// What can be read in the search field, with the syllable that is still being put together. This is what is looked for (DESIGN.md §10.2).
     var typed = "" { didSet { if typed != oldValue { startOver() } } }
     var filter: HistoryFilter = .all { didSet { folder = nil; startOver() } }
-    /// A folder that shows in place of a filter, along the bottom.
+    /// A folder that shows in place of a filter (DESIGN.md §10.4, §12.1).
     var folder: String? { didSet { startOver() } }
     var selection: String?
     /// Goes up with every other list: its first item gets selected then, unless the way to an item led to it.
@@ -50,7 +50,9 @@ final class PanelState {
     var keywords: KeywordDraft?
     /// What the chosen item says while the window goes away (DESIGN.md §10.5).
     var said: Said?
-    /// The card that is being dragged, along the bottom.
+    /// The keys of the shortcut are still down, and letting go of them chooses the selected item (DESIGN.md §12.5).
+    var willChoose = false
+    /// The row or card that is being dragged.
     var dragged: String?
     /// How far the wheel of a mouse has turned, for the row of cards.
     var wheel: CGFloat = 0
@@ -71,7 +73,8 @@ final class PanelState {
     /// Everything the last visit left behind.
     func reset() {
         query = ""
-        (isBrowsing, staysOpen) = (false, false)
+        filter = .all
+        (isBrowsing, staysOpen, willChoose) = (false, false, false)
         (qrText, keywords, said, dragged) = (nil, nil, nil, nil)
         closeDialog()
         endPicking()
@@ -131,20 +134,27 @@ final class PanelState {
         return model.items(filter: folder == nil ? filter : .pinned, query: typed)
     }
 
+    /// Pinned items stand at their time, and by folder where only they show (DESIGN.md §12.1).
     private func make(_ items: [ClipItem], _ room: Int, _ model: AppModel) -> HistoryList {
-        // A search shows every match, also in folders that are closed.
-        let order: HistoryList.Order = around != nil && !isBar ? .days : isBar ? .plain("") : typed.isEmpty ? .usual
-            : .plain(filter == .pinned ? String(localized: "Pinned") : String(localized: "Results"))
-        return HistoryList(isBar ? cards(items, model) : items, order, onlyPinned: filter == .pinned, room: room, of: model)
+        let items = folder.map { name in items.filter { $0.folder == name } } ?? items
+        let isByFolder = filter == .pinned && folder == nil && typed.isEmpty && around == nil
+        if isBar, isByFolder {
+            let pinned = model.byFolder(items)
+            return HistoryList(pinned.loose + pinned.folders.flatMap(\.items), .plain(""), onlyPinned: true, room: room, of: model)
+        }
+        return HistoryList(items, isByFolder ? .usual : isBar ? .plain("") : order, onlyPinned: isByFolder, room: room, of: model)
     }
 
-    /// The cards along the bottom: pinned ones stand at their time, and by folder where only they show.
-    private func cards(_ items: [ClipItem], _ model: AppModel) -> [ClipItem] {
-        if let folder { return items.filter { $0.folder == folder } }
-        guard filter == .pinned, typed.isEmpty, around == nil else { return items }
-        let pinned = model.byFolder(items)
-        return pinned.loose + pinned.folders.flatMap(\.items)
+    private var order: HistoryList.Order {
+        // A search shows every match, also in folders that are closed.
+        if around == nil, !typed.isEmpty { return .plain(filter == .pinned ? String(localized: "Pinned") : String(localized: "Results")) }
+        return around == nil ? folder.map { .plain($0) } ?? .days : .days
     }
+
+    /// The last item has left the folder that shows.
+    func follow(_ folders: [String]) { if let folder, !folders.contains(folder) { self.folder = nil } }
+    /// The folder that shows has another name now.
+    func follow(_ naming: FolderNaming, _ name: String) { if case .rename(let old) = naming, folder == old { folder = GroupRules.folderName(name) } }
 
     // MARK: Around an item (DESIGN.md §11.7)
 

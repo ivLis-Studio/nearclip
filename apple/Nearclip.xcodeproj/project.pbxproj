@@ -28,6 +28,7 @@
 		1CDB9F0962CB3DC200601DD8 /* NearclipFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9783437598AC5F7D8DE60D0 /* NearclipFlowTests.swift */; };
 		1D23C44A984DE161BABFBE90 /* QuickRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 698884BB834C5B20630E4CF5 /* QuickRequests.swift */; };
 		1D5D724EA345A3A2F665F5FB /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AC215835B8FEFED5910C39A7 /* PrivacyInfo.xcprivacy */; };
+		1E56799A61241B19D406A4FD /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62C7EC8F4CA2966620E27662 /* Updater.swift */; };
 		1EEE42D6428C4BCAC49777AC /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = D855A09E60DC9709CE7EDF2C /* App.swift */; };
 		203B8C912EA5F0574DB1B0D7 /* SendCodeIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCDDA1CC9A03C5E2FA75BC8 /* SendCodeIntent.swift */; };
 		21A8CF1E47D4BE0CEDE75461 /* WidgetFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA915358877FF0B6D1CFFE27 /* WidgetFeed.swift */; };
@@ -130,6 +131,7 @@
 		801AE23546B53170D5A467B0 /* CalendarFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5593E87F320B58FB907C017 /* CalendarFile.swift */; };
 		80EEA9161B4A9A4CF116715A /* StatusItemController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DDACED0E3F710FB04FCD465 /* StatusItemController.swift */; };
 		81148FA1972962F35EEDC37C /* NearclipApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785267A00EE47872FBF39D9D /* NearclipApp.swift */; };
+		8133F8FD595E3589A2EAD7B3 /* PaymentApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 923C3C6410E21E4CAB2B8FF1 /* PaymentApp.swift */; };
 		82118F18555B0D20DE9BF310 /* RecentWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D9ACE0BAAE5626BF22DAFB /* RecentWidget.swift */; };
 		83227F5F895AC474FD4C5DBA /* Observe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74C4024E0539DECB1414799 /* Observe.swift */; };
 		834DD077041CE9CC30DE814B /* Thumbnails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C1280C9250B841816265EE1 /* Thumbnails.swift */; };
@@ -197,6 +199,7 @@
 		BD8DB6054C4EEA968B7870E2 /* HistoryScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 464F349D64E386F21A1F411C /* HistoryScope.swift */; };
 		BDBCAE26AAB5013126D76084 /* AppShortcuts.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 04E0D9C7B23A71AE3333681E /* AppShortcuts.xcstrings */; };
 		BE1DCFF4F84B8F9129F13CB0 /* HistoryBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAE8753663A18111AB413BAF /* HistoryBar.swift */; };
+		BF379D033445C99DB2D72EC9 /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62C7EC8F4CA2966620E27662 /* Updater.swift */; };
 		BF3C9A31243D21A781732C87 /* SettingsParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20B6E1D1EBD8B33CFD6CD8B2 /* SettingsParts.swift */; };
 		BFBD21F0D3D3B78C260B4BF7 /* WindowManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E325BAAA0B3E26334FF44B11 /* WindowManager.swift */; };
 		C18EA718EC236641A3315639 /* QuickAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = B506ACBF9AD77CC9C1108B41 /* QuickAccess.swift */; };
@@ -373,6 +376,7 @@
 		5DDACED0E3F710FB04FCD465 /* StatusItemController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItemController.swift; sourceTree = "<group>"; };
 		617B209E6A396846377B4D3F /* NearclipWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearclipWidgetsBundle.swift; sourceTree = "<group>"; };
 		61F983888113DB98787E549F /* FolderViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderViews.swift; sourceTree = "<group>"; };
+		62C7EC8F4CA2966620E27662 /* Updater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updater.swift; sourceTree = "<group>"; };
 		6328DB15CAA04DEDA295ED28 /* NearclipKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = NearclipKit; path = NearclipKit; sourceTree = SOURCE_ROOT; };
 		63BC6CDDF1D61A9FFA87875C /* RecentWidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentWidgetViews.swift; sourceTree = "<group>"; };
 		642CFE021022A091BC115C9C /* NearclipAppStore.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NearclipAppStore.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -401,6 +405,7 @@
 		8C6A7833E9EAEE8423E7960D /* THIRD_PARTY_NOTICES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = THIRD_PARTY_NOTICES.txt; path = ../../tailnet/notices/THIRD_PARTY_NOTICES.txt; sourceTree = "<group>"; };
 		8D61289C43EF318E61627B0A /* QuickAccess.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = QuickAccess.xcstrings; sourceTree = "<group>"; };
 		8FC60E14C21E271C810CFA70 /* NearclipiOSUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = NearclipiOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		923C3C6410E21E4CAB2B8FF1 /* PaymentApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentApp.swift; sourceTree = "<group>"; };
 		947091B2D15034EEE0157FEA /* SharedContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedContent.swift; sourceTree = "<group>"; };
 		95EB40C5034884176FB3B14E /* NearclipShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NearclipShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		967D929DD5B66C7DD66FCE8E /* ShareHandover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShareHandover.swift; path = ../NearclipKit/Sources/NearclipKit/ShareHandover.swift; sourceTree = "<group>"; };
@@ -670,6 +675,7 @@
 				5DDACED0E3F710FB04FCD465 /* StatusItemController.swift */,
 				8C1280C9250B841816265EE1 /* Thumbnails.swift */,
 				DE17CDD430EB6F55936D5065 /* ToastController.swift */,
+				62C7EC8F4CA2966620E27662 /* Updater.swift */,
 				8318E4E2DB22265F3F81FC47 /* UpdateView.swift */,
 				E325BAAA0B3E26334FF44B11 /* WindowManager.swift */,
 			);
@@ -691,6 +697,7 @@
 				70F8FF1747A8C5B41408CEC8 /* Nearclip.entitlements */,
 				785267A00EE47872FBF39D9D /* NearclipApp.swift */,
 				E64797528974FC9115215AA0 /* OnboardingView.swift */,
+				923C3C6410E21E4CAB2B8FF1 /* PaymentApp.swift */,
 				AC215835B8FEFED5910C39A7 /* PrivacyInfo.xcprivacy */,
 				5BCDDA1CC9A03C5E2FA75BC8 /* SendCodeIntent.swift */,
 				E9858A5D9CED9D8A5FD806EB /* SettingsSections.swift */,
@@ -1221,6 +1228,7 @@
 				834DD077041CE9CC30DE814B /* Thumbnails.swift in Sources */,
 				0870DE8B0E8E16DA66E9413A /* ToastController.swift in Sources */,
 				C5A7D77E565DD49D2C569A54 /* UpdateView.swift in Sources */,
+				1E56799A61241B19D406A4FD /* Updater.swift in Sources */,
 				BFBD21F0D3D3B78C260B4BF7 /* WindowManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1305,6 +1313,7 @@
 				37B922B499E66E1EEB908BD6 /* Thumbnails.swift in Sources */,
 				4A03FADE98E81C5AEBBCEFA2 /* ToastController.swift in Sources */,
 				9831C9C7FBEEDDC85C38A985 /* UpdateView.swift in Sources */,
+				BF379D033445C99DB2D72EC9 /* Updater.swift in Sources */,
 				75EEC6E6BA833B72E4DBBAE9 /* WindowManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1344,6 +1353,7 @@
 				021B53CB24140C0902B55FC8 /* NearclipShortcuts.swift in Sources */,
 				01E973D8C0E1C7A80154573E /* OnboardingView.swift in Sources */,
 				AECA7F7D3000D970AA8F5C11 /* OpenSourceNotices.swift in Sources */,
+				8133F8FD595E3589A2EAD7B3 /* PaymentApp.swift in Sources */,
 				72BFA26665E9D623C2AA2368 /* QRActions.swift in Sources */,
 				911B171AE6CE1EC69D4BFACE /* QRCode.swift in Sources */,
 				599CB43F3EF0AA336680D315 /* QuickLinks.swift in Sources */,
