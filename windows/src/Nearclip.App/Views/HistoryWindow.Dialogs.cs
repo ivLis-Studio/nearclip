@@ -32,10 +32,12 @@ public abstract partial class HistoryWindow
         return agrees;
     }
 
-    /// <summary>The menu that something was opened from gives the focus back to where that was before. It stays in this part instead, for as long as that shows.</summary>
+    /// <summary>The menu that something was opened from gives the focus back to where that was before, and its second level gives it to the entry that it belongs to. It stays in this
+    /// part instead, for as long as that shows.</summary>
     private protected void KeepFocusIn(UIElement part) => part.LosingFocus += (_, e) =>
     {
-        if (part.Visibility == Visibility.Visible && Tree.IsWithin(e.NewFocusedElement, _root) && !Tree.IsWithin(e.NewFocusedElement, part)) e.TryCancel();
+        var goesBack = e.NewFocusedElement is MenuFlyoutSubItem || (Tree.IsWithin(e.NewFocusedElement, _root) && !Tree.IsWithin(e.NewFocusedElement, part));
+        if (goesBack && part.Visibility == Visibility.Visible) e.TryCancel();
     };
 
     // ------------------------------------------------------------------ folders for pinned items (DESIGN.md §9.5)

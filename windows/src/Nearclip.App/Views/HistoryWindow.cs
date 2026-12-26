@@ -130,6 +130,9 @@ public abstract partial class HistoryWindow : Window
     /// <summary>When Nearclip quits, this window can be closed for good while the large view still has to do with it.</summary>
     public bool IsOpen => _isUp && AppWindow is { IsVisible: true };
 
+    /// <summary>It has the keys, and neither the large view nor another app.</summary>
+    bool IsInFront => IsOpen && Native.GetForegroundWindow() == WindowHelper.Hwnd(this);
+
     /// <summary>All windows that belong to it.</summary>
     internal virtual IEnumerable<Window> Windows => [this];
 
@@ -370,8 +373,7 @@ public abstract partial class HistoryWindow : Window
         var selected = startOver ? null : _list.SelectedItem;
         var place = selected is null ? -1 : _rows.IndexOf(selected);
         // A row that takes the focus brings the history to the front, so this is only for when it is there. The large view may be instead.
-        var isInFront = IsOpen && Native.GetForegroundWindow() == WindowHelper.Hwnd(this);
-        var focus = startOver || !isInFront ? FocusState.Unfocused : (FocusManager.GetFocusedElement(Content.XamlRoot) as ListViewItem)?.FocusState ?? FocusState.Unfocused;
+        var focus = startOver || !IsInFront ? FocusState.Unfocused : (FocusManager.GetFocusedElement(Content.XamlRoot) as ListViewItem)?.FocusState ?? FocusState.Unfocused;
         Fill(startOver);
         var goal = startOver && _leadsTo is { } id ? _flat.Find(i => i.Ids.Contains(id)) : null;
         if (startOver) _leadsTo = null;
@@ -413,6 +415,7 @@ public abstract partial class HistoryWindow : Window
     /// <summary>A row is built, or given up for another one.</summary>
     void FollowRows(ListViewBase sender, ContainerContentChangingEventArgs e)
     {
+        if (!e.ItemContainer.CanDrag) LetDrag(e.ItemContainer);
         // The same item once more in the same view would count as no change, although its place can be another one.
         if (e.InRecycleQueue)
         {

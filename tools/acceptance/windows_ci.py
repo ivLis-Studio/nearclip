@@ -2105,11 +2105,12 @@ def folder_line(run):
     wait("two items in the last folder", lambda: app.folders()[-1].name == app.text("FolderA11y", "Work", 2))
     at = focused()
     assert at and at.name == app.text("FolderA11y", "Clients", 2), f"the focus went to {at}"
-    keys("right", pause=0.4)
-    at = focused()
-    assert at and at.name == app.text("FolderA11y", "Errands", 1), f"the arrow keys lead to {at}"
-    if not app.is_chosen("Folder", at.name):
-        keys("space")
+    for key, name in (("right", "Errands"), ("right", "Family"), ("left", "Errands")):
+        keys(key, pause=0.4)
+        at = focused()
+        assert at and at.name == app.text("FolderA11y", name, 1), f"the arrow keys lead to {at}"
+    chosen("Clients", 2)
+    keys("space")
     chosen("Errands")
     keys("space")
     wait("the filter from before", lambda: app.is_chosen("FilterPinned"))
@@ -2566,6 +2567,71 @@ def choosing(run):
         keys("enter")
         written("Cherry")
     assert clipboard.text() == "Cherry"
+
+
+def clicking(run):
+    """A click on an item chooses it, however the hand does it: with Alt, with a pointer that moves a little, twice, and as soon as there is something to click. While items are being selected it selects. In
+    the popup, and along the bottom with cards of both sizes."""
+    clipboard = run.clipboard
+    for look, small in (("popup", False), ("bar", False), ("bar", True)):
+        app = run.begin(showToasts=False, look=look, smallCards=small)
+        for text in ("Fifth", "Fourth", "Third", "Second", "First"):
+            run.receive(run.phone, text)
+        with desktop.Notepad() as notepad:
+            def place(text):
+                """Opens the history. The middle of this item."""
+                app.shortcut()
+                return app.row(text).center
+
+            def copied(text):
+                """The program in front has the keys again, and nothing else."""
+                wait(f"'{text}' on the clipboard", lambda: clipboard.text() == text)
+                app.gone()
+                wait("Notepad in front", lambda: notepad.in_front)
+                assert not notepad.text(), notepad.text()
+            desktop.click(*place("Second"))
+            copied("Second")
+            desktop.click(*place("Third"), holding="alt")
+            wait("'Third' in Notepad", lambda: notepad.text() == "Third")
+            app.gone()
+            keys("ctrl+a", "delete")
+            desktop.click(*place("Fourth"), slip=(3, 2))
+            copied("Fourth")
+            # The second one of a double click comes while the item still says that it is copied.
+            x, y = place("Fifth")
+            for _ in range(2):
+                desktop.click(x, y)
+            copied("Fifth")
+            if look == "popup":
+                # Who knows where the item is does not wait.
+                x, y = place("Second")
+                keys("esc")
+                app.gone()
+                keys("win+alt+v", pause=0)
+                wait("the items", app.items, step=0.01)
+                desktop.click(x, y)
+                copied("Second")
+            before = clipboard.text()
+            desktop.click(*place("Third"), holding="ctrl")
+            for text, count in (("Fourth", 2), ("✓ 1, Third", 1)):
+                app.click(app.row(text))
+                app.expect("PickCount", app.text("SelectedCount", count))
+            keys("esc", "esc")
+            copied(before)
+
+
+def touching(run):
+    """A finger chooses an item as well, where Windows takes such input. In both looks."""
+    for look in ("popup", "bar"):
+        app = run.begin(showToasts=False, look=look)
+        for text in ("Second", "First"):
+            run.receive(run.phone, text)
+        app.history()
+        if not desktop.tap(*app.row("Second").center):
+            print("  there is no touch input here", flush=True)
+            return
+        wait("'Second' on the clipboard", lambda: run.clipboard.text() == "Second")
+        app.gone()
 
 
 def holding(run):
@@ -3271,6 +3337,90 @@ def around(run):
     app.settings(look="bar")
     app.start()
     look("around-bottom", 0)
+
+
+def after_menus(run):
+    """What is chosen in the menu of an item, on either of its levels (DESIGN.md §12.4), leaves the cursor in the search or gives it to what opens, so that one can go on typing. A menu that was opened
+    with the keys gives the focus back to the row, if that is still there. In both looks."""
+    for look in ("popup", "bar"):
+        app, phone = run.begin(showToasts=False, look=look), run.phone
+        keep_in_folder(phone, "Errands", "Stamps")
+        for text in ("Eggs", "Milk"):
+            run.receive(phone, text)
+        app.gone()
+        window = app.history()
+
+        def choose(text, *entries):
+            app.menu(app.row(text))
+            for entry in entries:
+                app.choose(entry)
+
+        def searches(after):
+            """The menu is gone, and the search has the cursor. The rows can still change for a moment."""
+            wait(f"the cursor in the search after {after}", lambda: not app.entries() and (box := app.find("TextBox")) and box.focused, 3)
+            time.sleep(0.7)
+        app.menu(app.row("Milk"))
+        app.more()
+        app.close_menu()
+        searches("Esc")
+        choose("Milk", "Pin")
+        searches("pinning")
+        choose("Milk", "FolderMove")
+        run.shot(f"menu-folders-{look}")
+        app.click(app.expect(name="Errands", kind="MenuItem"))
+        app.folder("Errands", 2)
+        searches("moving it to a folder")
+        choose("Milk", "FolderMove", "FolderNew")
+        app.expect("PrimaryButton")
+        desktop.type_text("Kitchen")
+        keys("enter")
+        app.folder("Kitchen", 1)
+        searches("a new folder")
+        choose("Milk", "KeywordsAdd")
+        desktop.type_text("fridge")
+        keys("enter")
+        app.expect(name=app.text("KeywordsRemove", "fridge"), kind="Button")
+        keys("enter")
+        searches("its keywords")
+        choose("Milk", "ShortcutSet")
+        app.expect("PrimaryButton")
+        keys("ctrl+alt+m", pause=0.3)
+        wait("Save", lambda: app.expect("PrimaryButton").enabled)
+        keys("esc")
+        searches("its shortcut")
+        choose("Milk", "ViewLarge")
+        view = app.window(app.text("ViewLarge"))
+        time.sleep(0.5)
+        keys("esc")
+        wait("end of the large view", lambda: not view.visible)
+        assert window.visible, "the history closed with the large view"
+        searches("the large view")
+        choose("Milk", "Select")
+        app.expect("PickCount", app.text("SelectedCount", 1))
+        searches("selecting it")
+        keys("esc")
+        choose("Eggs", "TakeBack")
+        wait("end of the item", lambda: not any(name.startswith("Eggs") for name in app.items()))
+        searches("taking it back")
+
+        app.search("milk")
+        app.row("Milk").raw.SetFocus()
+        keys("menu", pause=0.5)
+        app.expect(name=app.text("More"), kind="MenuItem")
+        keys("esc", pause=0.5)
+        assert app.row("Milk").focused, "the row does not have the focus after Esc"
+        # The row that the menu belongs to is gone once everything around it shows.
+        keys("menu", pause=0.5)
+        seen = []
+        for entry, key in (("More", "right"), ("ShowAround", "enter")):
+            level = wait("a level of the menu", lambda: [name for name in app.entries() if name not in seen])
+            seen += level
+            keys(*["down"] * level.index(app.text(entry)), key)
+        app.expect("AroundBackButton")
+        searches("what was copied around it")
+        choose("Milk", "DeleteEverywhere")
+        app.expect("DeletedText")
+        searches("deleting it")
 
 
 def staying(run):
@@ -4044,8 +4194,13 @@ def tour(run, name, language, theme):
     row = app.history()
     park()
     run.shot(f"{name}-bottom", row)
-    # With large text the list does not have that card yet.
-    desktop.scroll(*center(row), -30)
+
+    def scrolled():
+        """With large text the wheel does not get there in one go, as the list goes on making cards meanwhile."""
+        desktop.scroll(*center(row), -30)
+        time.sleep(0.5)
+        return any(name.startswith(COLOR) for name in app.items())
+    wait("the card far back", scrolled)
     app.row(COLOR)
     park()
     run.shot(f"{name}-bottom-scrolled", row)
@@ -4422,9 +4577,9 @@ def main():
         # The steps after it need these devices.
         step("pairing", pairing, everywhere=True)
         for function in (toasts, pasting, filling, many, fresh, busy, rapid, interrupted, administrator, arranging, steering, shortcuts, history, selecting, keyboard,
-                         viewing, filtering, folders, folder_line, undoing, ending, scrolling, titles, keywords, previews, choosing, holding, codes, calendar, pausing, settings, looking_up,
-                         expiring, rules, receiving, backups, sharing, checking, snippets, searching, capturing, locked, along_the_bottom, meaning, around, staying, splitting,
-                         entering, sorting, taking_back, whole_history, through, largest_text):
+                         viewing, filtering, folders, folder_line, undoing, ending, scrolling, titles, keywords, previews, choosing, clicking, touching, holding, codes, calendar, pausing,
+                         settings, looking_up, expiring, rules, receiving, backups, sharing, checking, snippets, searching, capturing, locked, along_the_bottom, meaning, around, after_menus,
+                         staying, splitting, entering, sorting, taking_back, whole_history, through, largest_text):
             step(function.__name__, function)
         step("tour-dark", tour, "dark", "en-US", "dark")
         step("tour-korean", tour, "korean", "ko-KR", "light")

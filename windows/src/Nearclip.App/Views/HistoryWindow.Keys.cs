@@ -57,7 +57,11 @@ public abstract partial class HistoryWindow
         // A button reached with Tab is pressed.
         if (e.Key is VirtualKey.Enter or VirtualKey.Space && focused is ButtonBase { FocusState: FocusState.Keyboard }) return;
         // One of several choices leads to the next.
-        if (e.Key is VirtualKey.Left or VirtualKey.Right && focused is RadioButton { FocusState: FocusState.Keyboard }) return;
+        if (e.Key is VirtualKey.Left or VirtualKey.Right && focused is RadioButton { FocusState: FocusState.Keyboard })
+        {
+            e.Handled = FocusBeside(focused, e.Key == VirtualKey.Right ? 1 : -1);
+            return;
+        }
         if (_typing is { NeedsKeys: true }) return;
         // Enter that is still down, as it has just closed a dialog, chooses nothing.
         if (e.Key == VirtualKey.Enter && e.KeyStatus.WasKeyDown)

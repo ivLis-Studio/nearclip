@@ -37,7 +37,6 @@ public sealed partial class ClipCardView : UserControl, IClipView
         (Marks.Folder, Marks.KeywordPill, Marks.Keywords) = (FolderPill, KeywordPill, Keywords);
         (Caption.App, Caption.Main) = (AppPart, TimeText);
         _countdown = new CountdownText(this, Countdown);
-        HistoryWindow.LetDrag(this);
     }
 
     public ClipItem? Item { get => (ClipItem?)GetValue(ItemProperty); set => SetValue(ItemProperty, value); }

@@ -113,6 +113,15 @@ public abstract partial class HistoryWindow
         Narration.Say(_list, AutomationProperties.GetName(chosen.Button));
     }
 
+    /// <summary>From the button of a folder to the next one, or to the one before. WinUI would look for it along the stops of the Tab key, and the folders of the popup are one stop.</summary>
+    /// <returns>False: this is not a folder, or there is none beside it.</returns>
+    bool FocusBeside(object focused, int step)
+    {
+        var buttons = Pills.Select(pill => pill.Button).ToList();
+        var at = buttons.FindIndex(focused.Equals);
+        return at >= 0 && buttons.ElementAtOrDefault(at + step)?.Focus(FocusState.Keyboard) == true;
+    }
+
     /// <summary>A button for every folder. There is no line for them while there are none.</summary>
     void ShowFolders()
     {

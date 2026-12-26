@@ -63,9 +63,28 @@ public abstract partial class HistoryWindow
         if (Tree.Around(e.OriginalSource).OfType<ListViewItem>().FirstOrDefault() is not { } row) return;
         var menu = row.Content switch { ClipItem item => ClipMenu.For(item), FolderRow folder => ClipMenu.For(folder), _ => null };
         if (menu is null) return;
-        if (e.TryGetPosition(row, out var pointer)) menu.ShowAt(row, pointer);
+        menu.Closed += (_, _) => KeepCursor();
+        if (e.TryGetPosition(row, out var pointer))
+        {
+            // A right click gives the focus to the row, which can be gone when the menu gives it back. The search is still there.
+            _search.Focus(FocusState.Programmatic);
+            menu.ShowAt(row, pointer);
+        }
         else menu.ShowAt(row);
         e.Handled = true;
+    }
+
+    /// <summary>The menu of a row has given the focus back. When the row that had it is gone, Windows has taken the first button of the window instead.</summary>
+    void KeepCursor()
+    {
+        if (!IsInFront) return;
+        var isLost = FocusManager.GetFocusedElement(Content.XamlRoot) switch
+        {
+            null or ButtonBase => true,
+            ListViewItem row => _list.IndexFromContainer(row) < 0,
+            _ => false,
+        };
+        if (isLost) PutCursor();
     }
 
     /// <summary>Brings back what another device replaced on the clipboard (DESIGN.md §8.3).</summary>

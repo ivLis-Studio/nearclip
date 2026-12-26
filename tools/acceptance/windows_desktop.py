@@ -27,6 +27,7 @@ def _declare(lib, result, *signatures):
 
 _declare(user32, w.BOOL, ("SetProcessDpiAwarenessContext", w.LPVOID), ("IsWindowVisible", w.HWND), ("EnumWindows", _EnumProc, w.LPARAM),
          ("EnumChildWindows", w.HWND, _EnumProc, w.LPARAM),
+         ("InitializeTouchInjection", w.UINT, w.DWORD), ("InjectTouchInput", w.UINT, w.LPVOID),
          ("PostMessageW", w.HWND, w.UINT, w.WPARAM, w.LPARAM), ("OpenClipboard", w.HWND), ("CloseClipboard",), ("EmptyClipboard",),
          ("SystemParametersInfoW", w.UINT, w.UINT, w.LPVOID, w.UINT), ("EnumDisplaySettingsW", w.LPCWSTR, w.DWORD, w.LPVOID),
          ("EnumDisplayDevicesW", w.LPCWSTR, w.DWORD, w.LPVOID, w.DWORD), ("IsWindow", w.HWND))
@@ -292,6 +293,15 @@ class _Input(ctypes.Structure):
     _fields_ = [("type", w.DWORD), ("u", _Union)]
 
 
+class _Pointer(ctypes.Structure):
+    _fields_ = [("type", w.DWORD), ("id", w.UINT), ("frame", w.UINT), ("flags", w.UINT), ("device", w.HANDLE), ("window", w.HWND), ("at", w.POINT), ("others", w.POINT * 3),
+                ("time", w.DWORD), ("history", w.UINT), ("data", w.INT), ("keys", w.DWORD), ("counter", ctypes.c_uint64), ("button", w.INT)]
+
+
+class _Touch(ctypes.Structure):
+    _fields_ = [("pointer", _Pointer), ("flags", w.UINT), ("mask", w.UINT), ("contact", w.RECT), ("raw", w.RECT), ("orientation", w.UINT), ("pressure", w.UINT)]
+
+
 KEYS = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "space": 0x20, "back": 0x08, "menu": 0x5D,
         "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "pageup": 0x21, "pagedown": 0x22, "end": 0x23, "home": 0x24, "delete": 0x2E,
         "insert": 0x2D, "plus": 0xBB, "minus": 0xBD, "comma": 0xBC, "hangul": 0x15, "f2": 0x71}
@@ -372,7 +382,8 @@ def move(x, y):
         time.sleep(0.015)
 
 
-def click(x, y, button="left", holding=""):
+def click(x, y, button="left", holding="", slip=(0, 0)):
+    """slip: how far the pointer moves before the button comes up again."""
     held = [KEYS[key] for key in holding.split("+") if key]
     down, up = {"left": (2, 4), "right": (8, 16)}[button]
     move(x, y)
@@ -382,6 +393,8 @@ def click(x, y, button="left", holding=""):
     _note("click")
     _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, down, 0, None))))
     time.sleep(0.09)  # as long as a finger takes
+    if any(slip):
+        move(x + slip[0], y + slip[1])
     _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, up, 0, None))))
     time.sleep(0.05)
     for code in reversed(held):
@@ -403,6 +416,18 @@ def drag(start, end, before_drop=lambda: None, by=()):
     finally:
         _send(_Input(0, _Union(mouse=_Mouse(0, 0, 0, 4, 0, None))))
     time.sleep(0.3)
+
+
+def tap(x, y):
+    """A finger touches the screen for a moment. False: this Windows takes no such input."""
+    finger = _Touch(_Pointer(type=2, at=(x, y)), mask=1, contact=(x - 3, y - 3, x + 3, y + 3))  # PT_TOUCH, TOUCH_MASK_CONTACTAREA
+    user32.InitializeTouchInjection(1, 3)  # one finger, and no picture of it: TOUCH_FEEDBACK_NONE
+    for flags in (0x10006, 0x20006, 0x20006, 0x20006, 0x40000):  # it comes down, is still there, and is gone
+        finger.pointer.flags = flags
+        if not user32.InjectTouchInput(1, ctypes.byref(finger)):
+            return False
+        time.sleep(0.02)
+    return True
 
 
 def let_go():

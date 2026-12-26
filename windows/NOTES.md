@@ -757,6 +757,13 @@ What is where stands in the README under History, Item menu and Choosing with th
 - `SelectorBar` chooses its first item by itself when the Tab key brings the focus there and none is chosen, which is so while a folder shows. Nothing turns that off, so the popup takes it back (`_tabbedAt`).
 - A row is dragged like a card now, and no longer by the list. What hangs on the pointer is made in the same place for both, with empty space above it, where Windows writes the name of the folder. The wheel does
   nothing meanwhile, so the line of folders moves when the item comes near one of its ends.
+- It is the `ListViewItem` that has `CanDrag`, and never something in it. Whatever has `CanDrag` captures the pointer while a mouse button is down. When something in a list item releases it, the list item drops the
+  click: no `ItemClick`, no selection and no focus, only `Tapped`. With `CanDrag` of its own it clicks first and releases the pointer then, as with `CanDragItems` of the list. The content of the cards has had
+  `CanDrag` since 1.8, so by the same rule a click with the mouse cannot have chosen a card until now. No step had ever clicked one.
+- A menu gives the focus back to what had it when the menu opened, and when that is gone to the first button of the window. What an entry does can put it elsewhere before that, but not from the second level: as that
+  closes, it always gives the focus to its own entry in the first level. So the search gets the focus before the mouse opens the menu of a row (`List_ContextRequested`), a dialog and the line for keywords do not let
+  go of it (`KeepFocusIn`), and when a row is gone whose menu was opened with the keys, the cursor goes to the search (`KeepCursor`).
+- With the arrow keys a `RadioButton` looks for the next one along the stops of the Tab key. The folders of the popup are a single stop, so the app goes from one to the next itself (`FocusBeside`).
 - The history takes a moment to open, and somebody quick has let go by then. Alt that goes up alone in the program in front opens a menu there, which would take what is pasted, and no window can come to the front
   while one is open. So the hidden window of Nearclip gets the keys as soon as the shortcut arrives, before the history is made.
 - Every press of the letter and the news that the keys are up come through one queue of messages. So nothing overtakes, also while the window that opens keeps the UI thread busy. Until the rows are there both wait.
@@ -771,7 +778,12 @@ Verified on the Mac: the type check and the XAML check of the whole app, the tex
 485 of 1.9 and for both levels of the menu, with eight kinds of items in seven languages), and the held keys (393) with a keyboard that gives away its combinations as Windows does, a window that takes up to half a
 second to open, and forty rounds at random.
 
-Steps on the runner: `folder_line` and `holding`, and pictures in every tour (`-held`, `-folder`, `-pinned`, `-menu-more`, `-bottom-held`). The steps that expected pinned items at the top expect them at their time now.
+Steps on the runner: `folder_line`, `holding`, `clicking`, `touching` and `after_menus`, and pictures in every tour (`-held`, `-folder`, `-pinned`, `-menu-more`, `-bottom-held`). The steps that expected pinned items at the
+top expect them at their time now.
 
-Open: none of this has run on Windows yet. To look at first: the filters while Tab goes past them, the picture under the pointer, what Windows does with Win+Alt and an arrow key, and whether the hidden window always gets
-the keys, also from a program with more rights. After that fingers, contrast themes, and Windows 10.
+Seen on the runner (Windows Server 2025): the line of folders with a row dropped on one of them, with the wheel, Ctrl+PageUp and Ctrl+PageDown, and Tab past the filters, the keys held over the popup, both levels of the
+menu, `along_the_bottom`, and the tours in Korean, in dark, scaled and with a contrast theme. Found there and changed since: the click on a row, the cursor after the second level, and the arrow keys from folder to
+folder, see above.
+
+Open: `clicking`, `touching` and `after_menus` have not run yet, nor has `holding` from its first click on. That leaves what Windows does with Win+Alt and an arrow key, and whether the hidden window gets the keys from a
+program with more rights as well. After that Windows 10.

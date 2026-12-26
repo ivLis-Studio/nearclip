@@ -286,7 +286,7 @@ and `promo/make.sh`. All of it goes to the Store with a release ([docs/RELEASING
 The job `windows-ui` of `.github/workflows/validate.yml` builds the x64 Debug app and works it on the desktop of a GitHub
 runner (Windows Server 2025): `tools/acceptance/windows_ci.py` starts it with a data folder of its own, pairs it with C# CLI
 peers on 127.0.0.1, uses real mouse and keyboard input and the real clipboard, and finds the controls with UI Automation. It
-covers pairing and merging, toasts and Undo, pasting in order into Notepad and Edge, shortcuts of pinned items, the history with its menus, keys,
+covers pairing and merging, toasts and Undo, pasting in order into Notepad and Edge, shortcuts of pinned items, the history with clicks, its menus, keys,
 selection, filters by kind, device and date, folders and their rules, dragging, and large view, choosing with the keys of the shortcut held, the row of cards along the bottom of the screen, a window that is kept open,
 what was copied around an item, splitting a text, entering a code, taking back, keywords and the search, previews of links (also from the
 internet), copying and pasting with the setting either way, typing Korean with the input method of Windows where it is installed, QR codes, pausing (also from the

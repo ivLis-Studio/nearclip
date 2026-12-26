@@ -33,7 +33,6 @@ public sealed partial class ClipRowView : UserControl, IClipView
         SnippetTagText.Text = Loc.S("Snippet_Tag");
         (Caption.Main, Caption.App, Caption.Dot, Caption.Folder, Caption.Keywords) = (CaptionDevice, CaptionApp, CaptionDot, FolderText, Keywords);
         _countdown = new CountdownText(this, Countdown);
-        HistoryWindow.LetDrag(this);
     }
 
     public ClipItem? Item { get => (ClipItem?)GetValue(ItemProperty); set => SetValue(ItemProperty, value); }

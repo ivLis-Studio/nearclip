@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Nearclip.App.Controls;
@@ -34,12 +35,13 @@ public abstract partial class HistoryWindow
     /// <summary>What an item looks like while it is being dragged is made here, outside of the window.</summary>
     readonly Canvas _workshop = new() { Width = 0, Height = 0, Margin = new Thickness(-4000, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false };
 
-    /// <summary>A row or a card can be dragged from now on.</summary>
-    internal static void LetDrag(UIElement view)
+    /// <summary>The row of an item can be dragged from now on. The row itself, and not the view in it: what can be dragged holds the pointer while a mouse button is down, and a row
+    /// drops its click when something in it lets go of the pointer.</summary>
+    void LetDrag(SelectorItem row)
     {
-        view.CanDrag = true;
-        view.DragStarting += (_, e) => Host.History?.BeginDrag((view as IClipView)?.Item, e);
-        view.DropCompleted += (_, e) => Host.History?.EndDrag(e.DropResult);
+        row.CanDrag = true;
+        row.DragStarting += (_, e) => BeginDrag(row.Content as ClipItem, e);
+        row.DropCompleted += (_, e) => EndDrag(e.DropResult);
     }
 
     async void BeginDrag(ClipItem? item, DragStartingEventArgs e)

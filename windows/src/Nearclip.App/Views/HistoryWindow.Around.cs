@@ -45,8 +45,6 @@ public abstract partial class HistoryWindow
         Go(new Place("", HistoryFilter.All, null, HistoryScope.All, item.Id, at + HistoryList.FirstRoom));
         _around = found;
         Refresh();
-        // The menu gives the cursor back to the row that it belongs to, which is gone.
-        _search.Focus(FocusState.Programmatic);
     }
 
     /// <summary>Back to what was found, and to its place in the list.</summary>
