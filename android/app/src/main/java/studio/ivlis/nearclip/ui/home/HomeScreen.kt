@@ -345,9 +345,19 @@ fun HomeScreen(
     var lit by remember { mutableStateOf<String?>(null) }
     // Another list begins at its top. The one from before the user was on another screen is where it was.
     var listedFor by rememberSaveable { mutableStateOf("") }
+    /** The one that was on the screen until now. */
+    val listed = remember { arrayOfNulls<HistoryList>(1) }
     SideEffect {
+        val isNew = listed[0] !== shown
+        listed[0] = shown
         val asked = shown?.question?.toString()
-        if (asked == null || asked == listedFor) return@SideEffect
+        if (asked == null) return@SideEffect
+        if (asked == listedFor) {
+            // At its top it stays there, whatever comes in above the first line: the first copy of a new day, or the first pinned item.
+            val isAtTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+            if (isNew && isAtTop && !listState.isScrollInProgress) listState.requestScrollToItem(0)
+            return@SideEffect
+        }
         listedFor = asked
         when (val to = place) {
             null -> listState.requestScrollToItem(0)
@@ -554,6 +564,7 @@ fun HomeScreen(
                     else -> EmptyState(R.drawable.ic_content_paste, stringResource(R.string.empty_title), stringResource(R.string.empty_body))
                 }
             }
+            if (shown.rows.isEmpty() && !shown.isAll) item("searching") { Reading(Modifier.fillParentMaxHeight(0.5f)) }
             items(shown.rows.size, key = { shown.rows[it].key }, contentType = { shown.rows[it]::class }) { index ->
                 val row = shown.rows[index]
                 if (row is HistoryRow.Folder) FolderHeader(
@@ -685,7 +696,7 @@ fun HomeScreen(
 /** So long after it was copied, something can be taken back (DESIGN §11.11). */
 private const val TAKE_BACK_MS = 60 * 60_000L
 
-/** While a large history is read from the disk. Most of the time that is over before anybody sees this. */
+/** While a large history is read from the disk, or long texts are looked through. Most of the time that is over before anybody sees this. */
 @Composable
 private fun Reading(modifier: Modifier = Modifier) {
     var takesLong by remember { mutableStateOf(false) }

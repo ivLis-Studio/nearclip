@@ -1,5 +1,8 @@
 package studio.ivlis.nearclip
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -11,6 +14,7 @@ import studio.ivlis.nearclip.core.model.ClipKind
 import studio.ivlis.nearclip.core.model.ClipText
 import studio.ivlis.nearclip.core.model.ItemKind
 import studio.ivlis.nearclip.ui.ClipLook
+import studio.ivlis.nearclip.ui.home.ClipFacts
 import studio.ivlis.nearclip.ui.home.ClipGroups
 import studio.ivlis.nearclip.ui.home.Days
 import studio.ivlis.nearclip.ui.home.Found
@@ -178,6 +182,18 @@ class HistoryListTest {
         assertEquals(ClipLook.Text(filler.trim().take(400)), ClipLook.of(clips[0]))
     }
 
+    /** What the texts of a large history are is found out before anybody asks. Whoever searches meanwhile does not stand in line behind that (DESIGN §11.2). */
+    @Test
+    fun aSearchComesBeforeWhatNobodyHasAskedForYet() = runBlocking {
+        val many = List(25_000) { clip("many $it", "Dinner at 7 on December 24, call 010-1234-${1000 + it % 9000} or write to someone$it@example.com") }
+        val long = List(8) { clip("long $it", "Nothing here. ".repeat(10_000) + "the end of $it") }
+        val preparing = launch(Dispatchers.Default) { ClipFacts.prepare(many) }
+        val found = HistorySearch(long) { it.searchFields("Mac", null, "Image") }.find("end of 5", today)
+        assertEquals(setOf("long 5"), found.hits.keys)
+        assertTrue(preparing.isActive, "it had to wait for all of them")
+        preparing.cancelAndJoin()
+    }
+
     private val wiki = "https://ko.wikipedia.org/wiki/%EB%8C%80%ED%95%9C%EB%AF%BC%EA%B5%AD"
 
     @Test
@@ -191,6 +207,15 @@ class HistoryListTest {
             " https://예시.kr/%EA%B8%B8\n" to "https://예시.kr/길", "http://192.168.0.1:8080/%EA%B8%B8" to "http://192.168.0.1:8080/길",
             "%EA%B8%B8" to "%EA%B8%B8", "See https://example.com/%EA%B8%B8" to "See https://example.com/%EA%B8%B8",
         )) assertEquals(ClipLook.Text(shown), ClipLook.of(clip("a", text)))
+    }
+
+    /** A line from Numbers or Excel has tabs in it, which are hardly wider than a hair in a list. */
+    @Test
+    fun theCellsOfATableStayApart() {
+        val line = clip("a", "\tRobin Ashby\t(415) 555-0132\t\t8ABC214\t\nnext\tone")
+        assertEquals(ClipLook.Text("Robin Ashby   (415) 555-0132      8ABC214\nnext   one"), ClipLook.of(line))
+        val image = Clip(id = "b", ts = 1, src = "mac", kind = ClipKind.IMAGE, sha = "ab", groupId = "g", imageText = "Name\tPhone")
+        assertEquals("Name   Phone", search("phone", image).hits.getValue("b").line)
     }
 
     @Test

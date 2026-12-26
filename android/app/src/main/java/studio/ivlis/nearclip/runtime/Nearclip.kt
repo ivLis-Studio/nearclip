@@ -219,6 +219,8 @@ class Nearclip private constructor(val app: Application) {
     val receivedFiles: ReceivedFiles
     /** Backup and restore (DESIGN §9.11). */
     val backups: Backups
+    /** "Nearby over Bluetooth" (DESIGN §11.12). */
+    val bluetooth: BluetoothRadio
 
     /** The history as rows. Null while it is still being read (DESIGN §4.4, §11.2). */
     val rows: StateFlow<ClipGroups?>
@@ -288,6 +290,7 @@ class Nearclip private constructor(val app: Application) {
         sweeper.look()
         receivedFiles = ReceivedFiles(app, engine, settings, scope)
         backups = Backups(app, engine, settings, scope)
+        bluetooth = BluetoothRadio(app, engine, settings.state, processVisible, scope)
         Notifications.ensureChannels(app)
         codes.refresh()
         scope.launch { engine.events.collect { onEvent(it) } }

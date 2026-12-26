@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -258,6 +259,8 @@ fun SettingsRow(
     checked: Boolean? = null,
     /** Something else has to be on for this to matter: grayed out. */
     enabled: Boolean = true,
+    /** Stands behind the title. */
+    mark: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Surface(
@@ -284,7 +287,10 @@ fun SettingsRow(
                 Spacer(Modifier.width(18.dp))
             }
             Column(Modifier.weight(1f).alpha(alpha)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = titleColor)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = titleColor)
+                    mark?.invoke()
+                }
                 if (summary != null) {
                     Spacer(Modifier.height(2.dp))
                     Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

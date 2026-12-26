@@ -19,6 +19,8 @@ import studio.ivlis.nearclip.core.model.AutoFolder
 import studio.ivlis.nearclip.core.model.ItemKind
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.pairing.PairingUri
+import studio.ivlis.nearclip.core.store.FileStore
+import studio.ivlis.nearclip.core.store.Store
 import studio.ivlis.nearclip.ui.MainActivity
 import studio.ivlis.nearclip.ui.Routes
 import studio.ivlis.nearclip.ui.SendActivity
@@ -67,6 +69,18 @@ class ScreensTest : WithComputer() {
 
     override fun text(id: Int, vararg values: Any): String = spoken.getString(id, *values)
 
+    /** It takes a moment for each long text. Otherwise the history of the computer is here before anybody can see that it comes. */
+    @Volatile private var isSlow = false
+
+    override fun diskOf(dir: File): Store = FileStore(dir).let { disk ->
+        object : Store by disk {
+            override fun readFile(name: String): ByteArray {
+                if (isSlow) Thread.sleep(150)
+                return disk.readFile(name)
+            }
+        }
+    }
+
     /** A moment after the last change, so that nothing is moving any more. */
     private fun picture(name: String) {
         Thread.sleep(900)
@@ -110,7 +124,8 @@ class ScreensTest : WithComputer() {
                 Filling(now - 64 * 60_000, words.shopping, app = words.notes), Filling(now - 72 * 60_000, words.receipt),
                 Filling(yesterday(17), words.phone, src = pc.deviceId), Filling(yesterday(14), words.account, app = words.notes), Filling(yesterday(11), words.driver), Filling(yesterday(10), "#1F7A5C"),
                 Filling(now - 9 * 86_400_000L, "#2F6DB5"),
-            ) + List(1_500) { i -> Filling(now - 20 * 86_400_000L - i * 60_000L, "Line ${i + 1} of the log") },
+            ) + List(1_500) { i -> Filling(now - 20 * 86_400_000L - i * 60_000L, "Line ${i + 1} of the log") } +
+                List(20) { i -> Filling(now - 25 * 86_400_000L - i * 60_000L, "Page ${i + 1} of the report. ".repeat(200)) },
         )
         val made = listOf(
             AutoFolder(UUID.randomUUID().toString(), words.colors, now - 2, kinds = listOf(ItemKind.COLOR)),
@@ -139,10 +154,13 @@ class ScreensTest : WithComputer() {
             picture("04-settings-history")
         }
         open {
+            isSlow = true
             tap(text(R.string.history_get))
-            if (happens { (runtime.historyProgress.value?.received ?: 0) > 0 }) shot("$folder/05-getting-the-history")
-            waitUntil("nothing says that it is here") { shows(text(R.string.history_got)) }
+            waitUntil("nothing comes") { (runtime.historyProgress.value?.received ?: 0) > 0 }
+            shot("$folder/05-getting-the-history")
+            waitUntil("nothing says that it is here", seconds = 60) { shows(text(R.string.history_got)) }
             picture("06-the-history-is-here")
+            isSlow = false
         }
     }
 
@@ -150,6 +168,7 @@ class ScreensTest : WithComputer() {
     private fun history(words: Words) {
         for (id in rules) computer.sortHistory(id)
         waitUntil("the folders are open") { runtime.settings.value.closedFolders.containsAll(listOf(words.colors, words.receipts)) }
+        waitUntil("the folders are not filled") { runtime.engine.state.value.history.count { it.folder.isNotEmpty() } == 4 }
         open {
             waitUntil("the folders do not show") { shows(words.colors) && shows(words.receipts) }
             waitUntil("it says for ever that the history is here") { !shows(text(R.string.history_got)) }

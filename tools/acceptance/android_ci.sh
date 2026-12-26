@@ -6,7 +6,11 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 out="$1"; mkdir -p "$out"; failed=()
 apk=android/app/build/outputs/apk; tests=android/app/src/androidTest/java/studio/ivlis/nearclip
+# The log of the system pushes out what the app wrote otherwise, before it is read at the end.
+adb logcat -G 16M
 adb install -r -g $apk/debug/app-debug.apk && adb install -r -t $apk/androidTest/debug/app-debug-androidTest.apk || exit 1
+# That allows everything. NearbySectionTest looks at what happens without the permissions for Bluetooth, which Android has since version 12.
+for name in SCAN CONNECT ADVERTISE; do adb shell pm revoke studio.ivlis.nearclip android.permission.BLUETOOTH_$name > /dev/null 2>&1; done
 
 open_app() {
   adb shell am start -W -n studio.ivlis.nearclip/.ui.MainActivity >/dev/null

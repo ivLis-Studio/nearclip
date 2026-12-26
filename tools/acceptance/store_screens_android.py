@@ -45,12 +45,19 @@ class Emulator:
     def shell(self, command, check=False, timeout=300):
         return self.adb("shell", command, check=check, timeout=timeout)
 
+    def be_root(self, timeout=120):
+        """What adb talks to on the emulator starts again for this, and right after the first start of Android sometimes also by itself. Then nobody answers for a moment."""
+        end = time.time() + timeout
+        while self.shell("id -u").strip() != "0":
+            if time.time() > end:
+                raise RuntimeError("adb cannot be root on this emulator")
+            self.adb("root", check=False)
+            time.sleep(1)
+
     def speak(self, locale):
         """The whole system in this language, so that the keyboard has it, too. Android starts again for it, which is quicker than the emulator, and has a new status bar then."""
-        self.adb("root")
-        time.sleep(2)
-        self.adb("wait-for-device")
-        self.shell(f"setprop persist.sys.locale '{locale}'; setprop sys.boot_completed 0; setprop ctl.restart zygote")
+        self.be_root()
+        self.shell(f"setprop persist.sys.locale '{locale}'; setprop sys.boot_completed 0; setprop ctl.restart zygote", check=True)
         self.wait_for_start()
 
     def wait_for_start(self, timeout=300):
@@ -64,15 +71,30 @@ class Emulator:
     def look(self, size, density, zone):
         """Large and light, and in the afternoon."""
         self.shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0")
+        # On a slow emulator Android says of its own parts that they do not respond, and that stays above everything else. One that is there already goes, and no other comes.
+        self.shell("settings put global hide_error_dialogs 1; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
         self.shell("settings put system screen_off_timeout 1800000; svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; settings put system accelerometer_rotation 0")
         self.shell("cmd overlay enable-exclusive com.android.internal.systemui.navbar.gestural; cmd uimode night no; settings put system font_scale 1.0")
         self.shell(f"wm size {size[0]}x{size[1]}; wm density {density}; cmd alarm set-timezone {zone}", check=True)
-        time.sleep(3)
-        self.clean_status_bar()
+
+    def top_of_screen(self):
+        """The pixels where the status bar is."""
+        pixels = subprocess.run([self.adb_path, "-s", self.serial, "exec-out", "screencap"], capture_output=True, timeout=60).stdout
+        return pixels[:len(pixels) // 20]
 
     def clean_status_bar(self):
-        """Ten o'clock, full battery, full signal, and nothing else. A busy system does not hear all of it, so this comes again before the pictures. The mobile network keeps the kind it is shown
-        with first, and that is none."""
+        """Ten o'clock, full battery, full signal, and nothing else. The program that shows the bar starts again for this: when it hears of it while it starts or changes its size, it mixes the
+        real symbols with these, and that stays. The mobile network keeps the kind it is shown with first, and that is none."""
+        old, seen, end = self.shell("pidof com.android.systemui").strip(), None, time.time() + 60
+        self.shell(f"kill {old}")
+        while time.time() < end:
+            if self.shell("pidof com.android.systemui").strip() not in ("", old) and "StatusBar" in self.shell("dumpsys window windows"):
+                # It is ready when nothing more comes up.
+                now = self.top_of_screen()
+                if now == seen:
+                    break
+                seen = now
+            time.sleep(1)
         commands = ("enter", "clock -e hhmm 1000", "battery -e level 100 -e plugged false -e powersave false", "network -e wifi show -e level 4 -e fully true",
                     "network -e mobile show -e slot 0 -e datatype not -e level 4 -e fully true", "notifications -e visible false",
                     "status -e location hide -e bluetooth hide -e volume hide -e alarm hide -e mute hide -e speakerphone hide -e cast hide -e hotspot hide")
@@ -80,9 +102,11 @@ class Emulator:
 
     def own_look(self, zone, locale):
         """As it was before, and Nearclip without the history of the pictures."""
-        self.shell("am broadcast -a com.android.systemui.demo -e command exit; settings put global sysui_demo_allowed 0")
+        self.shell("am broadcast -a com.android.systemui.demo -e command exit")
         self.shell(f"pm clear {APP}; wm size reset; wm density reset; cmd alarm set-timezone {zone}")
         self.speak(locale)
+        # Android writes these down a little later, and the last ones from before a restart can be lost.
+        self.shell("settings put global sysui_demo_allowed 0; settings delete global hide_error_dialogs")
 
 
 class Answers(threading.Thread):
@@ -94,7 +118,7 @@ class Answers(threading.Thread):
     def run(self):
         while not self.over:
             files = self.emulator.shell(f"ls {FOLDER}").split()
-            for wish in ("invite", "first", "connected", "sent", "second"):
+            for wish in ("bar", "invite", "first", "connected", "sent", "second"):
                 if wish in files:
                     self.emulator.shell(f"rm {FOLDER}/{wish}")
                     try:
@@ -104,6 +128,9 @@ class Answers(threading.Thread):
                         self.failure = f"{wish}: {problem}"
                         print("FAIL", self.failure, flush=True)
             time.sleep(0.3)
+
+    def bar(self):
+        self.emulator.clean_status_bar()
 
     def invite(self):
         """The host of the emulator has this address there."""
@@ -132,7 +159,6 @@ class Answers(threading.Thread):
         port = next(name.removeprefix("port-") for name in self.emulator.shell(f"ls {FOLDER}").split() if name.startswith("port-"))
         here = self.emulator.adb("forward", "tcp:0", f"tcp:{port}").strip()
         self.demo.connect("127.0.0.1", int(here))
-        self.emulator.clean_status_bar()
 
 
 def size_of(png):
@@ -160,6 +186,7 @@ def take(kind, language, out, emulator, cli):
         wrong = []
         for picture, expected in wanted.items():
             path = target / f"{picture}.png"
+            path.unlink(missing_ok=True)
             subprocess.run([emulator.adb_path, "-s", emulator.serial, "pull", f"{FOLDER}/{picture}.png", str(path)], capture_output=True)
             if not path.exists() or size_of(path) != expected:
                 wrong.append(picture)
@@ -178,6 +205,13 @@ def take(kind, language, out, emulator, cli):
 
 
 def main():
+    def works(language):
+        try:
+            return take(options.device, language, options.out, emulator, options.cli)
+        except (RuntimeError, subprocess.TimeoutExpired) as problem:
+            print("FAIL", options.device, language, problem, flush=True)
+            return False
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--device", choices=DEVICES, required=True)
     parser.add_argument("--languages", default=",".join(PLAN["languages"]))
@@ -194,7 +228,7 @@ def main():
     emulator.adb("install", "-r", "-t", str(test))
     zone, locale = (emulator.shell(f"getprop {name}").strip() for name in ("persist.sys.timezone", "persist.sys.locale"))
     try:
-        failed = [language for language in options.languages.split(",") if not any(take(options.device, language, options.out, emulator, options.cli) for _ in range(2))]
+        failed = [language for language in options.languages.split(",") if not any(works(language) for _ in range(2))]
     finally:
         emulator.own_look(zone, locale)
     if failed:

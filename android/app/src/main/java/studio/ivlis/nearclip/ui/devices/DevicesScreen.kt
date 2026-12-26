@@ -162,6 +162,7 @@ fun DevicesScreen(
                     )
                 }
             }
+            item("nearby") { NearbySection(rt, isMissing = !snapshot.paused && others.any { it.id !in snapshot.online }, Modifier.padding(top = 12.dp)) }
             item("add") {
                 Button(
                     onClick = onAddDevice,
@@ -305,6 +306,7 @@ private fun DeviceRow(
         !online -> Format.lastSeen(context, lastSeen, now)
         route == PeerRoute.REMOTE -> stringResource(R.string.connected_remote)
         route == PeerRoute.LAN -> stringResource(R.string.connected_same_network)
+        route == PeerRoute.NEARBY -> stringResource(R.string.connected_nearby)
         else -> stringResource(R.string.connected)
     }
     val model = m.model?.takeIf { it.isNotBlank() } ?: Format.platformName(context, m.platform)

@@ -16,9 +16,17 @@ import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.runtime.Nearclip
 import studio.ivlis.nearclip.ui.MainActivity
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.TimeZone
 
 /** For tests that use the app like somebody in front of it. Its settings and history are afterwards what they were. */
 abstract class OnScreen {
+    init {
+        // The app runs in this process, and for it, it is noon. When a test goes on over midnight, what it copied "yesterday" would not be from yesterday any more.
+        TimeZone.setDefault(TimeZone.getTimeZone(ZoneOffset.ofHours(12 - Instant.now().atOffset(ZoneOffset.UTC).hour)))
+    }
+
     protected val instrumentation = InstrumentationRegistry.getInstrumentation()!!
     protected val context = instrumentation.targetContext!!
     protected val runtime = Nearclip.get(context)
@@ -39,6 +47,7 @@ abstract class OnScreen {
             Thread.sleep(800)
         }
         runtime.settings.update { original }
+        TimeZone.setDefault(null)
     }
 
     /** This item goes with the end of the test. */
@@ -47,15 +56,15 @@ abstract class OnScreen {
     /** Items that were copied some time ago. They go with the end of the test, too. */
     protected fun filled(items: List<NearclipEngine.Filling>): List<Clip> = runtime.engine.fill(items).map { made(checkNotNull(runtime.engine.clip(it))) }
 
-    /** Whether this happens within ten seconds. What is seen in the middle of an animation counts too. */
-    protected fun happens(condition: () -> Boolean): Boolean {
-        val end = System.nanoTime() + 10_000_000_000L
+    /** Whether this happens within ten seconds, or within as many as something takes on a slow emulator. What is seen in the middle of an animation counts too. */
+    protected fun happens(seconds: Int = 10, condition: () -> Boolean): Boolean {
+        val end = System.nanoTime() + seconds * 1_000_000_000L
         while (System.nanoTime() < end) if (condition()) return true else Thread.sleep(50)
         return false
     }
 
-    protected fun waitUntil(message: String, condition: () -> Boolean) {
-        if (happens(condition)) return
+    protected fun waitUntil(message: String, seconds: Int = 10, condition: () -> Boolean) {
+        if (happens(seconds, condition)) return
         shot("failed/${javaClass.simpleName}-${System.currentTimeMillis()}")
         fail(message)
     }
@@ -72,7 +81,7 @@ abstract class OnScreen {
 
     protected fun open(intent: Intent = Intent(context, MainActivity::class.java), block: () -> Unit) {
         ActivityScenario.launch<MainActivity>(intent).use {
-            waitUntil("Nearclip does not open") { instrumentation.uiAutomation.rootInActiveWindow?.packageName == context.packageName }
+            waitUntil("Nearclip does not open", seconds = 60) { instrumentation.uiAutomation.rootInActiveWindow?.packageName == context.packageName }
             Thread.sleep(1_500)
             block()
         }

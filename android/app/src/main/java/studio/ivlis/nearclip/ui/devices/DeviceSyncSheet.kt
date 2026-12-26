@@ -62,6 +62,7 @@ import studio.ivlis.nearclip.core.model.DeviceRule
 import studio.ivlis.nearclip.core.model.GroupRules
 import studio.ivlis.nearclip.core.model.MemberRecord
 import studio.ivlis.nearclip.core.model.SyncPolicy
+import studio.ivlis.nearclip.core.tailnet.PeerRoute
 import studio.ivlis.nearclip.ui.components.SectionHeader
 import studio.ivlis.nearclip.ui.components.SettingsGroup
 import studio.ivlis.nearclip.ui.components.SettingsRow
@@ -92,6 +93,10 @@ fun DeviceSyncSheet(device: MemberRecord, snapshot: EngineSnapshot, engine: Near
                 Spacer(Modifier.height(8.dp))
             } else {
                 Text(device.name, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.headlineSmall)
+                if (snapshot.routes[device.id] == PeerRoute.NEARBY) {
+                    Spacer(Modifier.height(8.dp))
+                    Hint(stringResource(R.string.nearby_waits))
+                }
                 SectionHeader(stringResource(R.string.sync_settings))
                 PolicyGroup(device.id, engine)
                 SectionHeader(stringResource(R.string.rules_title, device.name))

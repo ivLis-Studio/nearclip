@@ -46,6 +46,21 @@ class EarlierHistoryTest : WithComputer() {
         }
     }
 
+    /** The title of a new day comes in above everything else. A list that is at its top stays there, and what was just copied is not behind the buttons. */
+    @Test
+    fun theFirstCopyOfADayIsSeen() {
+        computer.fill(List(30) { i -> Filling(now - 30 * 3_600_000L - i * 60_000L, "Before $i $stamp") })
+        join()
+        waitUntil("the history does not come along") { before() == 30 }
+        open {
+            waitUntil("it is not in the list") { row("Before 0 $stamp") != null }
+            val buttons = box(button(text(R.string.filter_all))!!)
+            computer.sendText("Just now $stamp")
+            waitUntil("it does not arrive") { has(runtime.engine, "Just now $stamp") }
+            waitUntil("it is behind the buttons") { row("Just now $stamp")?.let { box(it).top > buttons.bottom } == true }
+        }
+    }
+
     /** The button of website/public/pair/index.html, and the address in the QR code itself. */
     @Test
     fun thePageBehindTheCodeOpensNearclip() {

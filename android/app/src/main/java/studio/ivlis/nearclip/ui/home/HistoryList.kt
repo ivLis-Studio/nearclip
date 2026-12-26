@@ -127,19 +127,19 @@ data class Question(
         val dayOf = DayOf()
         var chosen = if (source == null && days == null) clips
             else clips.filter { c -> (source == null || c.src == source) && days?.has(dayOf(c.orderingTs), today) != false }
-        if (kind != null) {
-            ClipFacts.prepare(chosen)
-            // A sensitive one does not tell what it is.
-            chosen = chosen.filter { !it.isSensitive && kind in ClipFacts.kinds(it) }
-        }
+        // A sensitive one does not tell what it is.
+        if (kind != null) chosen = chosen.whichAre { !it.isSensitive && kind in ClipFacts.kinds(it) }
         return when (filter) {
             HistoryFilter.All -> chosen
-            HistoryFilter.Text -> chosen.filter { it.isText && !ClipFacts.isLink(it) }
-            HistoryFilter.Links -> chosen.filter { it.isText && ClipFacts.isLink(it) }
+            HistoryFilter.Text -> chosen.whichAre { it.isText && !ClipFacts.isLink(it) }
+            HistoryFilter.Links -> chosen.whichAre { it.isText && ClipFacts.isLink(it) }
             HistoryFilter.Images -> chosen.filter { it.isImage }
             HistoryFilter.Pinned -> chosen.filter { it.pinned }
         }
     }
+
+    /** What an item is may have to be found out first, and somebody waits for the answer. */
+    private suspend fun List<Clip>.whichAre(what: (Clip) -> Boolean): List<Clip> = inParallel(work = what).let { fits -> filterIndexed { i, _ -> fits[i] } }
 }
 
 /** What a list depends on besides the question, in the language of [context]. A new one stands for a change. [nameOf]: the device an item was copied on. */

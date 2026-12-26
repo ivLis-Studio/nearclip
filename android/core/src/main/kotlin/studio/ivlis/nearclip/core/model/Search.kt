@@ -40,9 +40,7 @@ object Search {
     private fun folded(t: String, i: Int): Char {
         val c = t[i]
         return when {
-            c < '\u0080' -> small(c)
-            // Letters of East Asia have no capitals, and Android takes its time to say so.
-            c in '\u2E80'..'\uA63F' || c in '\uAC00'..'\uD7FF' -> c
+            isSimple(c) -> small(c)
             c in '\uFF01'..'\uFF5E' -> small(c - 0xFEE0)
             // The one capital whose small letter is two characters.
             c == '\u0130' -> c
@@ -52,6 +50,10 @@ object Search {
     }
 
     private fun small(c: Char) = if (c in 'A'..'Z') c + 32 else c
+
+    /** Nearly every letter of most texts: only A to Z have capitals here. Those of East Asia have none, and Android takes its time to say so. */
+    @Suppress("NOTHING_TO_INLINE")
+    private inline fun isSimple(c: Char) = c < '\u0080' || c in '\u2E80'..'\uA63F' || c in '\uAC00'..'\uD7FF'
 
     private const val LEADS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
     private const val VOWELS = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
@@ -105,6 +107,8 @@ object Search {
                 i++
                 continue
             }
+            // Only Korean letters can stand for something else.
+            if (c < 'ㄱ') return -1
             val pair = pair(c)
             i = when {
                 pair != null -> if (begins(pair[0], t, i) && begins(pair[1], t, i + 1)) i + 2 else -1
@@ -119,12 +123,22 @@ object Search {
     /** The first place in [t] that [w] stands for, or null. [w] is folded, [t] composed. */
     internal fun locate(w: String, t: String): IntRange? {
         if (w.isEmpty()) return null
+        val first = w[0]
+        val capital = if (first in 'a'..'z') first - 32 else first
         // A letter that only stands for itself rules out most places at once.
-        val isOpen = isConsonant(w[0]) || w.length == 1 && isSyllable(w[0])
-        for (i in 0..t.length - w.length) {
-            if (!isOpen && folded(t, i) != w[0]) continue
-            val end = end(w, t, i)
-            if (end >= 0) return i until end
+        val isOpen = isConsonant(first) || w.length == 1 && isSyllable(first)
+        val letters = CharArray(minOf(LETTERS_AT_ONCE, t.length))
+        var from = 0
+        while (from + w.length <= t.length) {
+            val count = minOf(letters.size, t.length - from)
+            t.toCharArray(letters, 0, from, from + count)
+            for (k in 0 until count) {
+                val c = letters[k]
+                if (c != first && c != capital && !isOpen && (isSimple(c) || folded(t, from + k) != first)) continue
+                val end = end(w, t, from + k)
+                if (end >= 0) return from + k until end
+            }
+            from += count
         }
         return null
     }

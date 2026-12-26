@@ -17,6 +17,8 @@ data class EngineConfig(
     val port: Int = DEFAULT_PORT,
     val keepAliveMs: Long = 15_000,
     val idleTimeoutMs: Long = 45_000,
+    /** Over Bluetooth a long text is one frame, which can take a slow phone a minute, and the system says itself when a connection is lost (PROTOCOL §16.10). */
+    val nearbyIdleTimeoutMs: Long = 120_000,
     val tickMs: Long = 5_000,
     val dialIntervalMs: Long = 20_000,
     val maxBackoffMs: Long = 300_000,

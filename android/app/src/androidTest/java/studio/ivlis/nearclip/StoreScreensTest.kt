@@ -2,17 +2,23 @@ package studio.ivlis.nearclip
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import studio.ivlis.nearclip.ui.MainActivity
 import studio.ivlis.nearclip.ui.Routes
+import java.util.TimeZone
+import java.util.concurrent.TimeoutException
+import kotlin.math.abs
 
 /**
  * The screenshots of the phone and the tablet for the pictures of the stores (promo/screens.json). tools/acceptance/store_screens_android.py runs this and is the other
@@ -20,6 +26,11 @@ import studio.ivlis.nearclip.ui.Routes
  */
 @RunWith(AndroidJUnit4::class)
 class StoreScreensTest : OnScreen() {
+    init {
+        // The script gives the whole emulator a time zone, and makes the history for that.
+        TimeZone.setDefault(null)
+    }
+
     private val arguments = InstrumentationRegistry.getArguments()
 
     private fun given(name: String): String = checkNotNull(arguments.getString(name)) { "$name is not given" }
@@ -37,7 +48,42 @@ class StoreScreensTest : OnScreen() {
 
     private fun picture(name: String) {
         Thread.sleep(1_500)
+        waitUntil("the status bar is not clean") { isStatusBarClean() }
         shell("screencap -p $FOLDER/$name.png")
+    }
+
+    /**
+     * Whether there is only ten o'clock, the Wi-Fi, the full signal of the mobile network and the battery: five signs and three symbols that do not touch, from the edge on. Now and then
+     * Android shows the Wi-Fi twice, a mobile network without internet, or everything further in.
+     */
+    private fun isStatusBarClean(): Boolean {
+        val screen = checkNotNull(instrumentation.uiAutomation.takeScreenshot()).copy(Bitmap.Config.ARGB_8888, false)
+        val density = context.resources.displayMetrics.density
+        val background = Color.green(screen.getPixel(0, 0))
+        val row = IntArray(screen.width)
+        // How many pixels in each column belong to something.
+        val used = IntArray(screen.width)
+        for (y in 0 until (30 * density).toInt()) {
+            screen.getPixels(row, 0, screen.width, 0, y, screen.width, 1)
+            for (x in row.indices) if (abs(Color.green(row[x]) - background) > 60) used[x]++
+        }
+        val starts = used.indices.filter { used[it] > 0 && (it == 0 || used[it - 1] == 0) }
+        if (starts.size != 8 || starts[0] >= 24 * density) return false
+        // The full signal is a triangle, half of a square. Without internet only its outline is left.
+        val signal = used.slice(starts[6] until starts[7]).filter { it > 0 }
+        return signal.sum() > 0.4 * signal.size * signal.size
+    }
+
+    /** The script sees to it while the home screen is in front: the symbols get their color when something with another background comes up. It does not always work at once. */
+    private fun cleanStatusBar() {
+        repeat(8) {
+            goHome()
+            ask("bar")
+            var isClean = false
+            open { isClean = happens(5) { isStatusBarClean() } }
+            if (isClean) return
+        }
+        fail("the status bar does not get clean")
     }
 
     /** The others do not look for anybody themselves. */
@@ -47,15 +93,22 @@ class StoreScreensTest : OnScreen() {
         waitUntil("not all of them are connected") { runtime.engine.state.value.let { it.onlineCount == it.otherMembers.size } }
     }
 
-    /** Brings up the keyboard. In some languages it asks for its layout first, and without an answer it takes the usual one. */
+    /**
+     * Brings up the keyboard. In some languages it asks for its layout first, and without an answer it takes the usual one. In a language it did not have before, on an emulator
+     * that has just started again, it can take many seconds.
+     */
     private fun openKeyboard() {
-        checkNotNull(field()).performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        Thread.sleep(2_500)
         val automation = instrumentation.uiAutomation
         automation.serviceInfo = automation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
-        val keyboard = checkNotNull(automation.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) { "there is no keyboard" }
-        // What can be tapped and has a text is a button below the question. Keys have a description.
-        find(keyboard.root) { it.isClickable && !it.text.isNullOrEmpty() && it.contentDescription == null }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        waitUntil("the keyboard has no keys", seconds = 60) {
+            // What is on its way is there when nothing changes for a second.
+            try { automation.waitForIdle(1_000, 5_000) } catch (_: TimeoutException) {}
+            val keyboard = automation.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.root
+            // What can be tapped and has a text is a button below the question. Keys have a description.
+            val answer = find(keyboard) { it.isClickable && !it.text.isNullOrEmpty() && it.contentDescription == null }
+            (if (keyboard == null) field() else answer)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            answer == null && find(keyboard) { it.isClickable && !it.contentDescription.isNullOrEmpty() } != null
+        }
     }
 
     @Test
@@ -66,6 +119,7 @@ class StoreScreensTest : OnScreen() {
         Build::class.java.getField("MODEL").apply { isAccessible = true }.set(null, given("model"))
         runtime.engine.start()
         runtime.engine.rename(given("name"))
+        cleanStatusBar()
         ask("invite")
         open(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(shell("cat $FOLDER/link").trim()))) {
             waitUntil("the address opens nothing") { shows(text(R.string.pair_import_history)) }

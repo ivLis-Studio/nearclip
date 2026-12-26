@@ -103,7 +103,7 @@ class RecentWidget : AppWidgetProvider() {
             val look = if (page != null) ClipLook.of(c) else null
             // What the page is called, and where it is (DESIGN §9.7).
             if (look is ClipLook.Link) return page + "\n" + look.address
-            return Format.legible(c.body?.start.orEmpty()).trim().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString("\n").take(200)
+            return Format.legible(c.body?.start.orEmpty()).trim().lines().map { Format.spaced(it.trim()) }.filter { it.isNotEmpty() }.take(2).joinToString("\n").take(200)
         }
     }
 }

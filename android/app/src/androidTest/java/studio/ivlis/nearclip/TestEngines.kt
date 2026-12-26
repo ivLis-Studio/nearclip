@@ -9,11 +9,12 @@ import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.store.FileStore
+import studio.ivlis.nearclip.core.store.Store
 import java.io.File
 
-/** An engine of its own in [dir], reachable from this device only. [version]: of the app that it says it is. */
-fun testEngine(dir: File, name: String, platform: String = Platform.CLI, model: String? = null, version: String? = null): NearclipEngine = NearclipEngine(
-    FileStore(dir),
+/** An engine of its own in [dir], reachable from this device only. [version]: of the app that it says it is. [store]: another way to use that folder. */
+fun testEngine(dir: File, name: String, platform: String = Platform.CLI, model: String? = null, version: String? = null, store: Store = FileStore(dir)): NearclipEngine = NearclipEngine(
+    store,
     EngineConfig(platform, name, model, version, port = 0, tickMs = 200, dialIntervalMs = 500, localAddresses = { listOf("127.0.0.1") }),
 )
 

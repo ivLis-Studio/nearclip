@@ -139,6 +139,30 @@ class IdentityTest : EngineTest() {
         }
     }
 
+    /** The phone gets the new key from one device, and what the other one has seen of it on the network is from before that. */
+    @Test
+    fun whoeverHasTheNewKeyAlreadyIsMetWithThat() {
+        val a = Node("Mac")
+        val lost = Node("Lost")
+        val c = Node("Phone")
+        val d = Node("Windows")
+        for (n in listOf(lost, c, d)) pairQr(a, n)
+        known(a, c, d)
+        c.leaves(a)
+        val old = a.tag
+        a.engine.removeMember(lost.id)
+        d.until("the new key") { d.tag != old && d isUp a }
+        a.leaves(d)
+        c.start()
+        meet(c, d)
+        // At another address than before, which the phone does not know.
+        a.start()
+        a.engine.onServiceDiscovered(DiscoveredService(c.id, "Phone", Platform.CLI, old, false, listOf(c.endpoint)))
+        a.until("connected") { a isUp c }
+        a.until("nobody waits any more") { a.waiting.isEmpty() && a.saved().oldKeys.isEmpty() }
+        delivers(a, c); delivers(c, a)
+    }
+
     @Test
     fun whoeverHasTheLostDeviceGetsNothingFromTheOneThatRemovedIt() {
         val a = Node("Mac")
@@ -442,10 +466,72 @@ class IdentityTest : EngineTest() {
             meet(c, b)
             assertEquals(a.engine.snapshot().groupId, c.engine.snapshot().groupId, worthMore)
             assertFalse(c.tag in apart, "changed once more")
-            for (n in listOf(b, c)) assertEquals(ids(a, b, c, x), n.active())
+            // Whoever was not paired with one of the two comes back later, through the one that it was paired with.
+            for (n in listOf(b, c)) n.until("three members") { n.active() == ids(a, b, c) }
             meet(a, b)
             delivers(a, b); delivers(b, c)
+            for (n in listOf(a, b, c, x)) n.until("everybody") { n.active() == ids(a, b, c, x) && n.tag == a.tag }
             for (n in listOf(a, b, c, x)) n.stop()
+        }
+    }
+
+    /**
+     * One has moved to another group, and the other one has removed somebody from the one they had together. What the removed device told the one that moved, before that heard of it, does not
+     * reach the other one, and it does not come back as somebody else.
+     */
+    @Test
+    fun whatTheOneThatMovedWasToldDoesNotCount() {
+        val a = Node("Mac")
+        val b = Node("Windows")
+        val c = Node("Phone")
+        val lost = Node("Lost")
+        for (n in listOf(lost, b, c)) pairQr(a, n)
+        known(a, b, c, lost)
+        val right = assertNotNull(a.record(c.id)?.key)
+        for (n in listOf(lost, b, c)) n.leaves(a)
+        // One that does not exist, which only the Mac was told of.
+        val before = Thief(lost)
+        val (ghost, other) = List(2) { Identity.generate() }
+        val (ghostId, otherId) = List(2) { newId() }
+        fun madeUp(id: String, key: String) = MemberRecord(id, "Ghost", "cli", addedAt = 5, updatedAt = 5, key = key)
+        before.calls(a).connected().let { it.send(Msg.members(listOf(madeUp(otherId, other.key)))); it.drain(); it.close() }
+        a.until("it is gone") { lost.id !in a.engine.snapshot().online }
+        a.engine.removeMember(lost.id)
+        a.stop()
+
+        val x = Node("iPhone")
+        val y = Node("iPad")
+        pairQr(x, y)
+        b.start()
+        merge(x, b)
+        b.until("moved") { b.active() == ids(a, b, c, lost, x, y) }
+        for (n in listOf(x, y)) n.stop()
+        lost.start()
+        meet(lost, b)
+        lost.leaves(b)
+        val inside = Thief(lost)
+        val soon = System.currentTimeMillis() + NearclipEngine.DAY
+        inside.calls(b).connected().let {
+            it.send(Msg.members(listOf(madeUp(ghostId, ghost.key), assertNotNull(b.record(c.id)).copy(addedAt = soon, updatedAt = soon, key = ghost.key))))
+            it.drain()
+            assertTrue(ghostId in b.active() && b.record(c.id)?.key == ghost.key, "Windows cannot know better")
+            it.close()
+        }
+
+        a.start()
+        meet(a, b)
+        assertEquals(x.saved().groupId, a.engine.snapshot().groupId)
+        for (n in listOf(a, b)) {
+            n.until("the members") { n.active() == ids(a, b, c, x) }
+            assertEquals(right, n.record(c.id)?.key, n.name)
+            for (thief in listOf(before, inside)) for ((id, identity) in listOf(lost.id to thief.identity, ghostId to ghost, otherId to other, c.id to ghost))
+                assertFalse(thief.hears(n, id, identity).hasKey(), n.name)
+        }
+        c.start(); x.start(); y.start()
+        meet(c, a); meet(x, b); meet(y, x)
+        for (n in listOf(a, b, c, x, y)) {
+            n.until("everybody") { n.active() == ids(a, b, c, x, y) && n.tag == a.tag }
+            assertEquals(right, n.record(c.id)?.key, n.name)
         }
     }
 

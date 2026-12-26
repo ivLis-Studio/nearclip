@@ -44,6 +44,8 @@ import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.FileStore
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -59,6 +61,9 @@ abstract class EngineTest {
     private val raws = ArrayList<RawPeer>()
     /** Files and directories a test made; deleted after it. */
     protected val temps = ArrayList<File>()
+
+    /** One that nobody has on 127.0.0.1. What an engine gets for all addresses can belong to another program there, which would answer in its place. */
+    private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
     inner class Node(
         val name: String,
@@ -82,7 +87,7 @@ abstract class EngineTest {
                 FileStore(dir),
                 tune(
                     EngineConfig(
-                        platform = Platform.CLI, defaultName = name, port = 0, tickMs = 200, dialIntervalMs = 500,
+                        platform = Platform.CLI, defaultName = name, port = freePort(), tickMs = 200, dialIntervalMs = 500,
                         localAddresses = { listOf("127.0.0.1") }, repairGraceMs = 0,
                     ),
                 ),
@@ -191,13 +196,13 @@ abstract class EngineTest {
      * A member that speaks the protocol itself (PROTOCOL §4.1, §6) with the group key from [node]'s state, so a test sees
      * exactly what the engine sends and can send what another implementation would. Its welcome advertises [features] and says
      * that it is version [app]. [identity]: what it shows to be (§16.2). [key]: another group key to use. [tag]: the one it says it has now, of another
-     * group when it has [moved].
+     * group when it has [moved]. [port]: where it connects when that is not the listener of the node.
      */
     protected inner class RawPeer(
         node: Node, features: List<String>, app: String? = null, val id: String = newId(), identity: Identity? = null, key: ByteArray? = null, tag: String? = null,
-        moved: Boolean = false, device: (MemberRecord) -> MemberRecord = { it },
+        moved: Boolean = false, port: Int = node.engine.port, device: (MemberRecord) -> MemberRecord = { it },
     ) {
-        private val conn = Conn(Socket("127.0.0.1", node.engine.port))
+        private val conn = Conn(Socket("127.0.0.1", port))
         private val channel: SecureChannel
         /** The indexes of the image chunks seen so far. */
         val indexes = ArrayList<Int>()

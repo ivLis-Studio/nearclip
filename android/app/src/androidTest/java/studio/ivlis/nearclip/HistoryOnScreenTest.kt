@@ -109,8 +109,9 @@ class HistoryOnScreenTest : OnScreen() {
 
     @Test
     fun tenThousandItemsScrollAndAreSearched() {
+        waitUntil("the history is not read", seconds = 60) { !runtime.engine.state.value.isReading }
         // Items of somebody who uses this device would have to make room.
-        assumeTrue("there is a history", runtime.engine.state.value.let { !it.isReading && it.history.size < 100 })
+        assumeTrue("there is a history", runtime.engine.state.value.history.size < 100)
         filled(
             List(9_800) { i -> Filling(now - i * 240_000L, "Number $i of $stamp. " + (if (i % 7 == 0) "Call 010-1234-${1000 + i % 9000}" else "The quick brown fox jumps over the lazy dog.")) } +
                 List(20) { i -> Filling(now - i * 90_000_000L, "Long $i. " + "All work and no play makes Jack a dull boy. ".repeat(20_000) + "The end of $i") },
@@ -122,12 +123,17 @@ class HistoryOnScreenTest : OnScreen() {
             times["scrolling"] = longestFrame { repeat(25) { scroll(); Thread.sleep(60) } }
             waitUntil("the list does not move") { row("Number 0 of") == null && row(" of $stamp") != null }
             times["typing"] = longestFrame { times["search"] = ms { for (query in listOf("n", "nu", "numb", "number 77", "number 7777")) type(query); waitUntil("it is not found") { row("Number 7777 of") != null } } }
-            times["search in long texts"] = ms { type("end of 13"); waitUntil("the end of a long text is not found") { row("Long 13.") != null } }
+            times["search in long texts"] = ms {
+                type("end of 13")
+                // The first answer comes without them. A slow emulator takes its time for the megabytes, and the list is not complete before that.
+                waitUntil("the search does not end", seconds = 60) { runtime.finder.last?.let { it.question.query == "end of 13" && it.isAll } == true }
+            }
+            waitUntil("the end of a long text is not found") { row("Long 13.") != null }
             times["kind"] = longestFrame { type("phone"); waitUntil("the numbers are not found") { row("Call 010-1234") != null } }
             type("")
             scrollUntil("the whole list does not come back") { row("Number 0 of") != null }
             while (scroll(back = true)) Thread.sleep(200)
-            times["frames of a copy"] = longestFrame { times["copy"] = ms { made(runtime.engine.sendText("Just now $stamp").clip!!); scrollUntil("a new copy does not show") { row("Just now") != null } } }
+            times["frames of a copy"] = longestFrame { times["copy"] = ms { made(runtime.engine.sendText("Just now $stamp").clip!!); waitUntil("a new copy does not show") { row("Just now") != null } } }
             choose("Just now", R.string.action_delete)
             waitUntil("it does not go") { row("Just now") == null }
         }

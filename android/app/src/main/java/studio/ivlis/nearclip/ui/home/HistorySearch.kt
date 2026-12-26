@@ -98,7 +98,7 @@ fun foundLine(text: String, at: IntRange): String {
     val end = text.indexOfAny(LINE_ENDS, at.last).let { if (it < 0) text.length else it }
     val from = text.offsetByCodePoints(at.first, -minOf(16, text.codePointCount(start, at.first)))
     val to = text.offsetByCodePoints(at.last + 1, minOf(40, text.codePointCount(at.last + 1, end)))
-    return (if (from > start) "…" else "") + text.substring(from, to).trim() + (if (to < end) "…" else "")
+    return (if (from > start) "…" else "") + Format.spaced(text.substring(from, to).trim()) + (if (to < end) "…" else "")
 }
 
 private val LINE_ENDS = charArrayOf('\n', '\r')

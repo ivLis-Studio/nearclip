@@ -20,13 +20,16 @@ import studio.ivlis.nearclip.core.model.ItemKind
 import studio.ivlis.nearclip.core.model.Platform
 import studio.ivlis.nearclip.core.model.TextKinds
 import studio.ivlis.nearclip.core.model.newId
+import studio.ivlis.nearclip.core.pairing.PairingUri
 import studio.ivlis.nearclip.core.proto.Wire
 import studio.ivlis.nearclip.core.proto.arr
 import studio.ivlis.nearclip.core.proto.objects
 import studio.ivlis.nearclip.core.proto.str
 import studio.ivlis.nearclip.core.store.FileStore
+import studio.ivlis.nearclip.core.store.Store
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -75,6 +78,31 @@ class LargeHistoryTest : EngineTest() {
         assertEquals(true, a.stored(old.id)?.pinned)
         assertNull(a.stored(new!!.id))
         assertEquals(5_001, ids(RawPeer(a, Msg.FEATURES).next("inv"), "dels").size)
+    }
+
+    /** Another engine can have the folder by then. The session can end while this one writes for the last time, and that changes something once more. */
+    @Test
+    fun nothingIsWrittenAfterTheEnd() {
+        class Slow(private val disk: Store, val written: AtomicInteger = AtomicInteger()) : Store by disk {
+            override fun write(name: String, content: String) {
+                Thread.sleep(20)
+                disk.write(name, content)
+                written.incrementAndGet()
+            }
+        }
+        val a = Node("Mac")
+        // It does not happen every time.
+        val ended = List(8) { i ->
+            val store = Slow(FileStore(Files.createTempDirectory("nearclip-test-").toFile().also(temps::add)))
+            val engine = NearclipEngine(store, EngineConfig(Platform.CLI, "Phone $i", port = 0, tickMs = 200, dialIntervalMs = 500, localAddresses = { listOf("127.0.0.1") }))
+            engine.start()
+            engine.joinWithUri(PairingUri.parse(a.engine.createTicket().uri)!!)
+            a.until("connected") { engine.deviceId in a.engine.snapshot().online }
+            engine.shutdown()
+            store to store.written.get()
+        }
+        Thread.sleep(700)
+        for ((store, last) in ended) assertEquals(last, store.written.get())
     }
 
     // ---- from 1.8 ----

@@ -11,6 +11,7 @@ import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.proto.Plain
 import studio.ivlis.nearclip.core.proto.SecureChannel
 import studio.ivlis.nearclip.core.proto.Wire
+import studio.ivlis.nearclip.core.tailnet.PeerRoute
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -85,17 +86,20 @@ internal class MemberSession(
     val tag: String,
     private val handshake: Handshake,
     val dialed: Endpoint?,
-    /** Accepted from the tailnet bridge's loopback forwarder (its remote address is meaningless). */
-    val viaTailnet: Boolean = false,
-    /** The session runs over the tailnet (PROTOCOL §10.3). */
-    val remote: Boolean = false,
+    /** Accepted from a bridge on this device, the tailnet's or the one for Bluetooth (its remote address is meaningless). */
+    val relayed: Boolean = false,
+    /** What the session runs over (PROTOCOL §10.3, §16.10). */
+    val route: PeerRoute = PeerRoute.LAN,
     /** Set when it was opened with a key this device does not use any more. It only hands over the current one (§5.3, §16.2). */
     val old: OldKey? = null,
 ) {
     private class Out(val plain: ByteArray, val final: Boolean)
 
-    /** What waits until no other message is to be sent: messages that are made when it is their turn, and after them the [data] of the image [clipId]. */
-    private class Job(val messages: (() -> List<JsonObject>)?, val clipId: String? = null, val data: (() -> ByteArray)? = null)
+    /**
+     * What waits until no other message is to be sent: messages that are made when it is their turn, and after them the [data] of the image [clipId]. [isCopy]: an image
+     * that was copied now, which does not wait for the history.
+     */
+    private class Job(val messages: (() -> List<JsonObject>)?, val clipId: String? = null, val data: (() -> ByteArray)? = null, val isCopy: Boolean = false)
 
     val sid: Long = counter.incrementAndGet()
     @Volatile var closed = false
@@ -163,6 +167,11 @@ internal class MemberSession(
     private val pictures = LinkedHashMap<String, () -> JsonObject?>()
     /** The image whose chunks are being written. */
     private var sending: String? = null
+    /**
+     * Over Bluetooth the next clip of the history follows when the peer has said that the last one is there (PROTOCOL §16.10): the connection to the bridge takes megabytes
+     * at once, and a new copy would wait behind all of that.
+     */
+    private var awaitsPong = false
     private var byeQueued = false
     private var started = false
     private var writerThread: Thread? = null
@@ -205,7 +214,16 @@ internal class MemberSession(
             jobs.removeAll { it.clipId == clipId }
             val ahead = atOnce && sending != clipId
             if (ahead) control.addLast(Out(Plain.json(message()), final = false))
-            jobs.addLast(Job(if (ahead) null else ({ listOf(message()) }), clipId, data))
+            val job = Job(if (ahead) null else ({ listOf(message()) }), clipId, data, isCopy = atOnce)
+            if (atOnce && route == PeerRoute.NEARBY) jobs.addFirst(job) else jobs.addLast(job)
+            wake.signalAll()
+        }
+    }
+
+    /** The peer has everything that was sent before the ping. */
+    fun pong() {
+        lock.withLock {
+            awaitsPong = false
             wake.signalAll()
         }
     }
@@ -273,13 +291,13 @@ internal class MemberSession(
     }
 
     /** An image on its way out. It is in memory, because a decrypted copy on the disk would stay there. */
-    private inner class Cursor(val clipId: String, private val data: ByteArray) {
+    private inner class Cursor(val clipId: String, val isCopy: Boolean, private val data: ByteArray) {
         private var index = 0
         private var sent = 0
 
         /** Writes the next chunk; returns false once the image is complete. */
         fun writeNext(): Boolean {
-            val length = minOf(Plain.CHUNK_SIZE, data.size - sent)
+            val length = minOf(if (route == PeerRoute.NEARBY) Nearby.PIECE else Plain.CHUNK_SIZE, data.size - sent)
             writePlain(Plain.chunk(clipId, index++, data, sent, length))
             sent += length
             return sent < data.size
@@ -288,6 +306,12 @@ internal class MemberSession(
 
     private fun writeLoop() {
         var cursor: Cursor? = null
+        fun due() = jobs.peekFirst()?.takeIf { it.isCopy || !awaitsPong }
+        fun askForPong() {
+            if (route != PeerRoute.NEARBY) return
+            lock.withLock { awaitsPong = true }
+            writePlain(Plain.json(Msg.PING))
+        }
         try {
             while (true) {
                 var item: Out? = null
@@ -295,11 +319,11 @@ internal class MemberSession(
                 var picture: (() -> JsonObject?)? = null
                 lock.withLock {
                     if (cursor == null) sending = null
-                    while (!closed && control.isEmpty() && cursor == null && jobs.isEmpty() && pictures.isEmpty()) wake.await()
+                    while (!closed && control.isEmpty() && cursor == null && due() == null && pictures.isEmpty()) wake.await()
                     if (closed) return
                     item = control.pollFirst()
                     if (item == null && cursor == null) {
-                        job = jobs.pollFirst()?.also { sending = it.clipId }
+                        job = due()?.also { sending = it.clipId; jobs.removeFirst() }
                         if (job == null) picture = pictures.keys.firstOrNull()?.let(pictures::remove)
                     }
                 }
@@ -310,12 +334,15 @@ internal class MemberSession(
                     writePlain(out.plain)
                     if (out.final) return
                 } else if (nextJob != null) {
-                    if (nextJob.clipId != null && nextJob.data != null) cursor = runCatching { Cursor(nextJob.clipId, nextJob.data.invoke()) }.getOrNull()
+                    if (nextJob.clipId != null && nextJob.data != null) cursor = runCatching { Cursor(nextJob.clipId, nextJob.isCopy, nextJob.data.invoke()) }.getOrNull()
                     // An image whose file is gone does not come.
-                    if (cursor != null || nextJob.data == null) nextJob.messages?.invoke()?.forEach { writePlain(Plain.json(it)) }
+                    val messages = if (cursor != null || nextJob.data == null) nextJob.messages?.invoke().orEmpty() else emptyList()
+                    messages.forEach { writePlain(Plain.json(it)) }
+                    if (cursor == null && messages.isNotEmpty()) askForPong()
                 } else if (cur != null) {
                     if (!cur.writeNext()) {
                         cursor = null
+                        if (!cur.isCopy) askForPong()
                         engine.onBlobSent(this, cur.clipId)
                     }
                 } else {

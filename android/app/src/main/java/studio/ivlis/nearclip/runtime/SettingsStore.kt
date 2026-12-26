@@ -59,6 +59,8 @@ data class AppSettings(
     val receiveMobile: Long? = 10_000_000,
     /** Where received files go, null for Nearclip's own storage (DESIGN §9.13). */
     val filesFolder: FilesFolder? = null,
+    /** "Nearby over Bluetooth" (DESIGN §11.12, PROTOCOL §16.10). */
+    val nearby: Boolean = false,
 ) {
     val clearsSensitive: Boolean get() = detectSensitive && clearSensitive
 
@@ -109,6 +111,7 @@ class SettingsStore(context: Context) {
         receiveWifi = prefs.getLong(RECEIVE_WIFI, 30_000_000).takeIf { it >= 0 },
         receiveMobile = prefs.getLong(RECEIVE_MOBILE, 10_000_000).takeIf { it >= 0 },
         filesFolder = prefs.getString(FILES_FOLDER, null)?.let { FilesFolder(it, prefs.getString(FILES_FOLDER_NAME, null).orEmpty(), prefs.getLong(FILES_FOLDER_SINCE, 0)) },
+        nearby = prefs.getBoolean(NEARBY, false),
     )
 
     @Synchronized
@@ -148,6 +151,7 @@ class SettingsStore(context: Context) {
             putString(FILES_FOLDER, next.filesFolder?.uri)
             putString(FILES_FOLDER_NAME, next.filesFolder?.name)
             putLong(FILES_FOLDER_SINCE, next.filesFolder?.since ?: 0)
+            putBoolean(NEARBY, next.nearby)
         }
         _state.value = next
     }
@@ -226,6 +230,7 @@ class SettingsStore(context: Context) {
         const val FILES_FOLDER = "filesFolder"
         const val FILES_FOLDER_NAME = "filesFolderName"
         const val FILES_FOLDER_SINCE = "filesFolderSince"
+        const val NEARBY = "nearby"
         const val UNFINISHED_FILE = "unfinishedFile"
         const val UNFINISHED_BACKUP = "unfinishedBackup"
         const val CLIPBOARD_SECRET = "clipboardSecret"

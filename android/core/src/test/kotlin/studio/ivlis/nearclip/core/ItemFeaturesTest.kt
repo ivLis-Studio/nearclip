@@ -2,7 +2,6 @@ package studio.ivlis.nearclip.core
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import studio.ivlis.nearclip.core.crypto.B64u
 import studio.ivlis.nearclip.core.crypto.Crypto
@@ -12,7 +11,6 @@ import studio.ivlis.nearclip.core.engine.Msg
 import studio.ivlis.nearclip.core.engine.NearclipEngine
 import studio.ivlis.nearclip.core.engine.Persistence
 import studio.ivlis.nearclip.core.engine.StorageUsage
-import studio.ivlis.nearclip.core.model.Clip
 import studio.ivlis.nearclip.core.model.LinkPicture
 import studio.ivlis.nearclip.core.model.newId
 import studio.ivlis.nearclip.core.proto.arr
@@ -354,13 +352,15 @@ class ItemFeaturesTest : EngineTest() {
         val store = FileStore(a.dir)
         for (name in listOf("png", "txt", "link", "html")) store.writeFile("${newId()}.$name", ByteArray(10))
         a.start()
+        // They go on the thread that writes, right after the history was read.
+        a.engine.save()
         assertEquals(kept, a.sideFiles())
         assertEquals(3, a.history().size)
         // A part of the history that cannot be read is no reason to delete what belongs to it.
         a.stop()
         a.dir.listFiles { _, name -> name.startsWith(Persistence.CLIPS) && name.endsWith(".json") }!!.forEach { it.writeBytes(it.readBytes().copyOf(20)) }
         a.start()
-        Thread.sleep(300)
+        a.engine.save()
         assertEquals(kept, a.sideFiles())
     }
 }

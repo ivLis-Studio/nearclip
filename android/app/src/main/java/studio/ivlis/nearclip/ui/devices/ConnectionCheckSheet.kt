@@ -156,7 +156,13 @@ private fun FindingRow(finding: Finding, suggestRemote: Boolean, onFix: () -> Un
         }
         Finding.Kind.CONNECTED -> {
             title = name
-            detail = stringResource(if (finding.route == PeerRoute.REMOTE) R.string.connected_remote else R.string.connected_same_network)
+            detail = stringResource(
+                when (finding.route) {
+                    PeerRoute.REMOTE -> R.string.connected_remote
+                    PeerRoute.NEARBY -> R.string.connected_nearby
+                    else -> R.string.connected_same_network
+                },
+            )
         }
     }
     val (icon, tint) = when (finding.kind.tone) {

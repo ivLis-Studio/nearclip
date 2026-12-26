@@ -2,6 +2,7 @@ package studio.ivlis.nearclip.core.engine
 
 import studio.ivlis.nearclip.core.model.Endpoint
 import studio.ivlis.nearclip.core.proto.Framing
+import studio.ivlis.nearclip.core.tailnet.PeerRoute
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -13,15 +14,15 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** One way to reach a peer during a dial race (PROTOCOL §4.5, §10.3). */
 internal data class DialCandidate(
-    /** TCP target: the peer itself, or the tailnet bridge proxy (127.0.0.1:proxyPort). */
+    /** TCP target: the peer itself, or a bridge on this device (127.0.0.1:proxyPort). */
     val connectTo: Endpoint,
-    /** The peer address this candidate stands for (remembered when it wins). */
-    val address: Endpoint,
-    /** "NCTN1 <token> <ip>:<port>\n" when dialing through the tailnet bridge. */
+    /** The peer address this candidate stands for (remembered when it wins). Over Bluetooth there is none. */
+    val address: Endpoint?,
+    /** The line for a bridge: "NCTN1 <token> <ip>:<port>\n" for the tailnet, "NCBT1 <token> <member id>\n" for Bluetooth (§16.10). */
     val proxyRequest: String? = null,
     /** Tailnet candidates start after the LAN candidates. */
     val delayMs: Long = 0,
-    val remote: Boolean = false,
+    val route: PeerRoute = PeerRoute.LAN,
 )
 
 /** A TCP connection with u32-length framing. Reads happen on one thread, writes are serialized. */
@@ -87,14 +88,14 @@ internal class Conn(val socket: Socket) {
          */
         fun connectFirst(endpoints: List<Endpoint>, timeoutMs: Int, pool: ExecutorService): Pair<Socket, Endpoint> {
             val (s, c) = race(endpoints.map { DialCandidate(it, it) }, timeoutMs, pool)
-            return s to c.address
+            return s to c.connectTo
         }
 
         private const val PROXY_TIMEOUT_MS = 15_000
 
         /**
          * Starts every candidate (after its delay) in parallel and returns the first connection that opens —
-         * for proxied candidates, once the tailnet bridge answered 0. The others are closed.
+         * for proxied candidates, once the bridge answered 0. The others are closed.
          * Throws [IOException] when none is reachable.
          */
         fun race(candidates: List<DialCandidate>, timeoutMs: Int, pool: ExecutorService): Pair<Socket, DialCandidate> {
@@ -115,7 +116,7 @@ internal class Conn(val socket: Socket) {
                                 s.soTimeout = PROXY_TIMEOUT_MS
                                 s.getOutputStream().apply { write(c.proxyRequest.toByteArray(Charsets.US_ASCII)); flush() }
                                 val status = s.getInputStream().read()
-                                if (status != 0) throw IOException("tailnet dial failed ($status)")
+                                if (status != 0) throw IOException("${c.route.wire} dial failed ($status)")
                                 s.soTimeout = 0
                             } catch (e: Exception) {
                                 try { s.close() } catch (_: Exception) {}

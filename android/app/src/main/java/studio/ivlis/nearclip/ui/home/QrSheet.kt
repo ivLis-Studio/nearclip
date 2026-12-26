@@ -73,7 +73,7 @@ fun QrSheet(text: String, onDismiss: () -> Unit) {
             Text(stringResource(R.string.qr_hint), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             Text(
-                Format.legible(text).trim().lineSequence().first(),
+                Format.spaced(Format.legible(text).trim().lineSequence().first()),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.Black.copy(alpha = 0.65f),
                 maxLines = 1,
