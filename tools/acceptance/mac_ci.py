@@ -1840,7 +1840,8 @@ def along_the_bottom(run):
         phone.expect("the folder of the card", phone_folder)
         app.saying("Pinned in %@", "Work")
         run.screen("bottom-dropped")
-        # The keys are still those of the row.
+        # The keys are still those of the row. Before macOS 26 it has to take them again, in less time than a hand needs to get to them.
+        time.sleep(0.8)
         keys("cmd+right")
         wait("the filter for texts", lambda: app.expect(name=app.text("Text"), role="Button").selected)
         keys("cmd+left")
@@ -2281,6 +2282,7 @@ def folders(run):
     phone.expect("the folder of the row", named("folder", name="Clients"))
     app.saying("Pinned in %@", "Clients")
     app.shot("folder-dropped", history)
+    time.sleep(0.8)
     # Past five filters to the last folder, which comes into view.
     keys(*["cmd+right"] * (4 + len(names)))
     wait("the last folder", lambda: button("Work").selected)
@@ -2306,6 +2308,7 @@ def folders(run):
         history = app.history()
         desktop("drag", at=app.row("Newest").center, to=[history.left - 80, history.top + 200])
         wait("the text in TextEdit", lambda: notes.written() == "Newest")
+        time.sleep(0.8)
         keys("cmd+right")
         wait("the filter for texts", lambda: app.expect(name=app.text("Text"), role="Button").selected)
         keys("esc")
