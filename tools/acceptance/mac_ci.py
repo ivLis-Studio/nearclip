@@ -6,7 +6,7 @@ Chrome to copy from and paste into, and real peers on 127.0.0.1. Accessibility f
 
 On a Mac that somebody uses only the looks run: an app with a clipboard of its own, worked through Accessibility without keys and mouse.
 """
-import argparse, base64, hashlib, http.server, json, math, os, plistlib, queue, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, traceback
+import argparse, base64, hashlib, http.server, json, math, os, plistlib, queue, random, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time, traceback
 from pathlib import Path
 from urllib.parse import quote
 
@@ -2301,10 +2301,11 @@ def changing(run):
     """A long list takes the place of a short one, and the other way round, with the pointer over it. Anything that is animated in this moment hangs a window of SwiftUI on macOS 27 where scroll bars
     take room, as they do with a mouse and on a runner."""
     app, phone, pc = run.begin(), *run.peers
-    for n in range(12):
-        run.receive(phone, f"Line {n + 1}")
+    # The two of the short list are the last ones of the long one: they come from beyond its end.
     for n in range(2):
         run.receive(pc, f"https://example.com/{n + 1}")
+    for n in range(12):
+        run.receive(phone, f"Line {n + 1}")
     history = app.history()
 
     def shows(count):
@@ -2313,15 +2314,16 @@ def changing(run):
         desktop("move", at=rows[len(rows) // 2].center)
         time.sleep(0.1)
 
-    def press(key):
-        """As a screen reader does it, with the pointer where it is."""
-        desktop("act", n=app.expect(name=app.text(key), role="Button").n, action="AXPress")
     shows(0)
-    for _ in range(25):
-        press("Links")
-        shows(2)
-        press("All")
-        shows(0)
+    # As a screen reader presses them, quicker than anybody, and with the pointer on its way over the list.
+    seen = app.elements()
+    links, everything = (next(e for e in seen if e.role == "Button" and e.name == app.text(key)) for key in ("Links", "All"))
+    for n in range(80):
+        if n % 3:
+            desktop("move", at=[history.left + random.uniform(40, history.width - 40), history.top + random.uniform(170, history.height - 60)])
+        desktop("act", n=(everything if n % 2 else links).n, action="AXPress")
+        time.sleep(random.uniform(0.03, 0.4))
+    shows(0)
     for _ in range(4):
         for device, count in ((pc.name, 2), (app.text("All devices"), 0)):
             app.menu(app.expect("history.scope"))
@@ -2529,6 +2531,8 @@ def updating(run):
 
         def successor():
             """What runs from this folder now. A release does not hand the settings of a test on."""
+            # Until its parent asks how it ended, a process is still there for the one that waits for its end. That is only so in this test.
+            app.process.poll()
             found = subprocess.run(["pgrep", "-f", f"{app.path}/Contents/MacOS/Nearclip"], capture_output=True, text=True, timeout=20).stdout.split()
             return next((int(pid) for pid in found if int(pid) != before), None)
         app.pid = wait("the new version", successor, 90, 0.5)

@@ -161,20 +161,14 @@ struct HistoryView: View {
         let margin: CGFloat = 12
         return ScrollViewReader { line in
             ScrollView(.horizontal) {
-                HStack(spacing: 4) {
-                    ForEach(model.folders, id: \.self) { name in
-                        FolderButton(model: model, state: state, name: name, fill: actions.fill)
-                            // The one that was chosen comes into view with room beside it, and not up to the edge of the window.
-                            .padding(.horizontal, margin)
-                            .id("chosen/" + name)
-                            .padding(.horizontal, -margin)
-                    }
+                // Each of them has room at both sides, which the next one uses as well. So the one that is chosen does not come into view at the very edge of the window.
+                HStack(spacing: 4 - 2 * margin) {
+                    ForEach(model.folders, id: \.self) { FolderButton(model: model, state: state, name: $0, fill: actions.fill).padding(.horizontal, margin) }
                 }
-                .padding(.horizontal, margin)
                 .background(RowScroller.Probe(scroller: state.folderLine))
             }
             .scrollIndicators(.never)
-            .onChange(of: state.folder) { if let folder = state.folder { withAnimation(.snappy(duration: 0.2)) { line.scrollTo("chosen/" + folder) } } }
+            .onChange(of: state.folder) { if let folder = state.folder { withAnimation(.snappy(duration: 0.2)) { line.scrollTo(folder) } } }
         }
     }
 
