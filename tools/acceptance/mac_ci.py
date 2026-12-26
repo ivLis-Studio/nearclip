@@ -957,6 +957,8 @@ class Run:
     def receive(self, peer, text, **fields):
         """A text copied on another device arrives on this clipboard."""
         peer.send(cmd="send_text", text=text, **fields)
+        # The same text can be there already, and two copies of one millisecond have no order.
+        time.sleep(0.1)
         wait(f"'{text}' on the clipboard", lambda: desktop.text() == text)
 
     def sent(self):
