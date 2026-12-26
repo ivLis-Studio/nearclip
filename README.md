@@ -37,13 +37,13 @@ https://github.com/user-attachments/assets/9a1a9f0b-0bbd-4262-9057-8b8ceb28529c
 
 <p align="center"><sub>50 seconds · turn the sound on · <a href="https://ivlis-studio.github.io/nearclip/#film">Watch on the website</a></sub></p>
 
-## New in 1.9
+## New in 1.10
 
-**Search for what you remember**: “phone number yesterday” finds it, and one more click shows what else you copied
-around that time. Rules sort what you copy into folders by themselves, and what you copied by mistake can be **taken
-back** from all your devices. A new device can get the whole history, which now has room for 10,000 texts and links. Point
-the camera of your phone at the QR code, and it leads from the install to the connection. See the
-[1.9 release notes](docs/releases/1.9.0.md).
+The history window begins with **what you copied last**, with your folders in one line above it. Hold ⌃⌘V (Win+Alt+V on
+Windows), press **V again** for the next item and let go to copy or paste it. On your phone, a copied **account number**
+of a Korean bank opens Toss or KakaoPay with everything filled in. Menus are shorter, the settings on Windows have a search,
+and the Mac and Windows downloads **update themselves** with one click. See the
+[1.10 release notes](docs/releases/1.10.0.md).
 
 ## Copy on one. Paste on any other.
 
@@ -112,7 +112,8 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
   can ask for kinds, words, the app and the device, and all your devices share the rules.
 - **A popup, or a row of cards.** On a computer the history opens as a small window or along the bottom of the screen. The
   item you pick is copied, or pasted right into the app you were using. ⌥ or Alt does the other one, just that once. With
-  the pin pressed the window stays open while you click one item after another into your document.
+  the pin pressed the window stays open while you click one item after another into your document. Or keep the shortcut
+  held, press V again until you are at the right item, and let go.
 - **Text in images.** Search your history for the words in a screenshot, or copy the text out of any image. It is
   recognized on your own devices (Vision on Apple devices, Windows.Media.Ocr on Windows, Tesseract on Android), which
   share the result with each other. QR codes in images open or copy the same way. Nothing is uploaded.
@@ -123,8 +124,9 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 - **What each device gets.** Only links for the office PC, and only during working hours: set it once on any device and all
   of them keep to it.
 - **Backup.** History and pinned items in one file, encrypted with a password, to restore on any of your devices.
-- **More than copying.** Call a number, write an email, open a map or add a date to your calendar right from a clip. Pick
-  several clips and copy them as one. Copy without formatting, without link tracking, or a color as HEX, RGB or HSL.
+- **More than copying.** Call a number, write an email, open a map or add a date to your calendar right from a clip. On
+  phones, an account number of a Korean bank opens Toss or KakaoPay with the bank and number filled in. Pick several clips
+  and copy them as one. Copy without formatting, without link tracking, or a color as HEX, RGB or HSL.
 - **Connection check.** Finds out why a device is not connected and shows the button that fixes it. The device list shows
   the battery of connected phones and laptops.
 - **Verification codes, where you type them.** When a text message (on Android, KakaoTalk too) brings a 4–8 digit code,
@@ -162,7 +164,8 @@ No Electron, no web views: each app uses its platform's own controls, fonts and 
 ### Mac
 
 1. Install from the [**Mac App Store**](https://apps.apple.com/app/id6826568136?platform=mac), or download **Nearclip-macOS.zip** from
-   [Releases](https://github.com/ivLis-Studio/nearclip/releases/latest), unzip it and move Nearclip to Applications.
+   [Releases](https://github.com/ivLis-Studio/nearclip/releases/latest), unzip it and move Nearclip to Applications. The
+   download tells you about new versions and updates itself with one click.
 2. Open Nearclip. It lives in the menu bar, and
    <kbd>⌃⌘V</kbd> opens your history.
 3. The first time Nearclip reads the clipboard, macOS asks: choose **Always Allow** (System Settings › Privacy & Security
@@ -180,6 +183,7 @@ Or download it directly from GitHub:
 1. Download **Nearclip-Windows-x64.zip** (**Nearclip-Windows-arm64.zip** for Snapdragon PCs) from
    [Releases](https://github.com/ivLis-Studio/nearclip/releases/latest), unzip it anywhere and run `Nearclip.exe`.
 2. The ZIP isn't code-signed yet, so SmartScreen may say **"Windows protected your PC"**: click **More info › Run anyway**.
+   From then on Nearclip tells you about new versions and updates itself with one click.
 3. When the firewall asks, allow Nearclip on **private networks**. Onboarding and Settings show the firewall status and
    an *Allow…* button.
 
@@ -327,7 +331,7 @@ only, no Visual Studio needed).
 <details>
 <summary><b>What has been verified</b></summary>
 
-- **Engines**: Swift 275 tests, Kotlin 297 tests, C# 597 tests, Go bridge tests: every value in `spec/` (protocol, verification
+- **Engines**: Swift 280 tests, Kotlin 299 tests, C# 697 tests, Go bridge tests: every value in `spec/` (protocol, verification
   codes, links, colors, phone numbers, dates, photo locations, folder names, rules, pages of links, searches, kinds of text, identities, backups)
   plus real localhost pairing/sync scenarios, damaged and hostile data from other devices, and the tailnet dialing/discovery logic. The
   functions that all three engines share were also compared with each other on random input.
@@ -342,6 +346,11 @@ only, no Visual Studio needed).
   connects. New with 1.9: members that were off while a device was removed, two that each removed one, the whole history, folders that fill
   themselves, and taking back. With 1.8 on some of the devices 1,959 further runs pass, and a device keeps everything it has when it goes
   to 1.9, back to 1.8 and to 1.9 again.
+- **1.10 in the real apps**: the Mac app on macOS 15, 26 and 27 and the Windows app on a hosted Windows desktop, worked with real keys and a
+  real mouse: picking items while the keys stay held, dropping them on the folders above the list, clicking cards along the bottom of the
+  screen, and every page and the search of the settings on Windows. The downloads for the Mac and for Windows replaced themselves with a newer
+  version and refused files that were not signed, not whole or not newer. The iPhone app ran in the simulator, the Android app on Android 8,
+  10, 14, 16 and 17, there with and without the permission for the local network. The links to Toss and KakaoPay were opened on a real phone.
 - **1.9 in the real apps**: the Mac app on macOS 15 and 26 and the Windows app on a hosted Windows desktop, worked with real keys and a real
   mouse: searching for "phone number" and "yesterday", the history around an item, a folder that fills itself, the cells of a table pasted in
   order, a code from the phone entered into Safari and Edge, the history that stays open, and 9,000 items in it. The iPhone app ran in the
@@ -382,9 +391,10 @@ only, no Visual Studio needed).
   apps listed a peer that was not reachable over the LAN as *Connected · Remote* and received its clip. **Against the
   real Tailscale service**: the macOS app and the Android app signed in, listed each other as *Connected · Remote* after
   the LAN path was taken away, and synced both ways over a direct WireGuard path.
-- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 to 1.9 and verification codes from real SMS and KakaoTalk
+- **Not verified yet**: real phones and a real Windows PC in this pass (the features of 1.6 to 1.10 and verification codes from real SMS and KakaoTalk
   on Samsung and Pixel phones among them); Bluetooth between real devices; Windows on ARM64; two genuinely different networks (NAT traversal
-  across the internet and the DERP fallback); iPhone and Windows against the real Tailscale service; battery use.
+  across the internet and the DERP fallback); iPhone and Windows against the real Tailscale service; battery use, which
+  was only counted on an emulator; the links to Toss and KakaoPay on an iPhone; iOS 27.
 
 </details>
 

@@ -61,7 +61,7 @@
 <section class="policy" id="en" lang="en" aria-labelledby="en-title">
   <div class="wrap">
     <h1 id="en-title">Privacy Policy</h1>
-    <p class="meta">Effective December 26, 2026 · Nearclip for Mac, Windows, Android, iPhone and iPad, by ivLis STUDIO</p>
+    <p class="meta">Effective December 27, 2026 · Nearclip for Mac, Windows, Android, iPhone and iPad, by ivLis STUDIO</p>
     <ul class="glance">
       <li>No server<span>There is no Nearclip cloud. Clips go from your device to your device.</span></li>
       <li>No account<span>Nothing to sign up for. Your devices pair with each other directly.</span></li>
@@ -82,10 +82,13 @@
 
     <h2>History protection and updates in 1.2 and later</h2>
     <p>Local history is encrypted with a separate device key. Verification codes expire after three minutes, including pinned codes. Copied card numbers, API keys and other sensitive text are cleared from the clipboard after three minutes (you can turn this off) and deleted from history after ten. Cleanup only touches the clipboard while the code or text is still on it; background limits may delay it. Removing a device changes the group key; your other devices get the new one by themselves, also when they were off at that moment.</p>
-    <p>Opening update information in the Mac or Android app may request release metadata from GitHub. GitHub receives the normal network request, including your IP address; no clipboard content or device list is included. Results are cached for up to a day unless you explicitly retry. Store builds use their store’s update mechanism.</p>
+    <p>The Mac app and the Windows app that you download from GitHub ask GitHub once a day whether there is a newer version, and download it from there when you press Update. You can turn the daily question off in Settings › General. The Android app asks only when you open its update information. GitHub receives an ordinary network request with your IP address; it contains nothing about your device, your clipboard or your other devices. The editions from a store never ask: the store updates them.</p>
 
     <h2>Previews of links (optional, off by default)</h2>
     <p>If you turn on "Show previews of links", the device on which you copy a link opens that page once to read its title and the address of its picture, and then loads the picture. The website, and the server it names for the picture, then receive an ordinary request with your IP address and language, as if you had opened the link yourself, but without cookies or anything that identifies Nearclip's user. Links that look as if they work only once, such as sign-in and password-reset links, and addresses inside a private network are never opened. The title and a small copy of the picture are stored with the link and sent to your other devices, which contact neither of them.</p>
+    <h2>Sending money from an account number</h2>
+    <p>On a phone, the menu of a copied text with an account at a Korean bank offers the payment apps that are installed, Toss or KakaoPay. When you choose one, Nearclip opens it with the bank and the number filled in and puts the number on the clipboard of that phone. Nothing happens before you choose it, and Nearclip learns nothing of what you do there. KakaoPay is opened through a web address, so if you have turned off that KakaoTalk opens such addresses, your browser opens KakaoPay's page with the bank and the number instead.</p>
+
     <h2>Backups you make</h2>
     <p>A backup is one file that you save where you like. It holds your history and pinned items, encrypted with the password you choose. It contains no keys, no device list, no verification codes and no sensitive text. We never receive it, and nobody can open it without the password.</p>
     <h2>Remote connection (optional, off by default)</h2>
@@ -100,7 +103,7 @@
     <h2>Permissions</h2>
     <ul class="list">
       <li><b>Clipboard</b> — to send what you copy and to put received clips on the clipboard.</li>
-      <li><b>Local network</b> — to find and connect to your devices. On Windows, the firewall asks once.</li>
+      <li><b>Local network</b> — to find and connect to your devices. On Windows, the firewall asks once. Android asks from version 17 on and calls this permission "Nearby devices".</li>
       <li><b>Bluetooth</b> (optional) — only while "Nearby over Bluetooth" is on, to reach your own devices close by. On Android the system calls this permission "Nearby devices".</li>
       <li><b>Camera</b> (phones, optional) — only to scan a pairing QR code. No image is saved or sent.</li>
       <li><b>Notifications</b> (Android) — to keep the connection alive in the background and show what arrived.</li>
@@ -128,7 +131,7 @@
 <section class="policy alt" id="ko" lang="ko" aria-labelledby="ko-title">
   <div class="wrap">
     <h1 id="ko-title">개인정보 처리방침</h1>
-    <p class="meta">시행일 2026년 12월 26일 · ivLis STUDIO의 Mac, Windows, Android, iPhone·iPad용 Nearclip</p>
+    <p class="meta">시행일 2026년 12월 27일 · ivLis STUDIO의 Mac, Windows, Android, iPhone·iPad용 Nearclip</p>
     <ul class="glance">
       <li>서버 없음<span>Nearclip 클라우드는 없어요. 클립은 내 기기에서 내 기기로 가요.</span></li>
       <li>계정 없음<span>가입할 것이 없어요. 기기끼리 직접 연결해요.</span></li>
@@ -149,10 +152,13 @@
 
     <h2>1.2 이상 버전의 기록 보호와 업데이트 확인</h2>
     <p>로컬 기록은 기기별 별도 키로 암호화됩니다. 인증번호는 고정 여부와 관계없이 3분 후 만료됩니다. 복사한 카드 번호나 API 키 같은 민감한 텍스트는 3분 뒤 클립보드에서(설정에서 끌 수 있음), 10분 뒤 기록에서 지웁니다. 클립보드는 그 번호나 텍스트가 여전히 남아 있을 때만 정리하며, 백그라운드 제한으로 정리가 늦어질 수 있습니다. 기기를 제거하면 그룹 키를 바꾸며, 다른 기기는 그때 꺼져 있었더라도 새 키를 저절로 받습니다.</p>
-    <p>Mac 또는 Android 앱에서 업데이트 정보를 열면 GitHub에 릴리스 정보를 요청할 수 있습니다. GitHub는 IP 주소를 포함한 일반적인 네트워크 요청을 받지만, 클립보드 내용이나 기기 목록은 전달되지 않습니다. 명시적으로 다시 확인하지 않으면 결과를 최대 하루 동안 재사용합니다. 스토어 설치본의 업데이트는 해당 스토어에서 관리합니다.</p>
+    <p>GitHub에서 직접 내려받은 Mac 앱과 Windows 앱은 하루에 한 번 GitHub에 새 버전이 있는지 물어보고, ‘업데이트’를 누르면 GitHub에서 내려받아요. 하루에 한 번 확인하는 건 설정 › 일반에서 끌 수 있어요. Android 앱은 업데이트 정보를 열었을 때만 물어봐요. GitHub는 IP 주소가 담긴 일반적인 요청을 받지만, 기기 정보나 클립보드 내용, 다른 기기에 관한 건 들어 있지 않아요. 스토어에서 설치한 앱은 스토어가 업데이트하므로 물어보지 않아요.</p>
 
     <h2>링크 미리보기 (선택, 기본값 꺼짐)</h2>
     <p>‘링크 미리보기’를 켜면 링크를 복사한 기기가 그 페이지를 한 번 열어 제목과 사진 주소를 읽고, 사진을 내려받아요. 이때 웹사이트와 웹사이트가 사진 주소로 알려 준 서버는 직접 링크를 열었을 때처럼 IP 주소와 언어가 담긴 일반적인 요청을 받아요. 쿠키나 사용자를 식별하는 정보는 보내지 않아요. 로그인이나 비밀번호 재설정처럼 한 번만 열릴 수 있는 링크와 사설 네트워크 안의 주소는 열지 않아요. 읽은 제목과 작게 줄인 사진은 링크와 함께 저장되어 내 다른 기기로 전달되며, 다른 기기는 어디에도 접속하지 않아요.</p>
+    <h2>계좌번호에서 송금</h2>
+    <p>휴대폰에서 은행 계좌번호가 든 텍스트의 메뉴를 열면, 설치된 송금 앱(토스, 카카오페이)이 보여요. 하나를 고르면 은행과 계좌번호를 채운 채로 그 앱을 열고, 계좌번호를 그 휴대폰의 클립보드에 넣어요. 고르기 전에는 아무 일도 일어나지 않고, 앱에서 무엇을 했는지 Nearclip은 알 수 없어요. 카카오페이는 웹 주소로 열기 때문에, 카카오톡이 그런 주소를 열지 않도록 꺼 두었다면 브라우저가 은행과 계좌번호를 담아 카카오페이 페이지를 열어요.</p>
+
     <h2>직접 만드는 백업</h2>
     <p>백업은 원하는 곳에 저장하는 파일 하나예요. 기록과 고정 항목이 직접 정한 비밀번호로 암호화되어 들어 있어요. 키, 기기 목록, 인증번호, 민감한 텍스트는 들어가지 않아요. 개발자는 백업을 받지 않으며, 비밀번호 없이는 아무도 열 수 없어요.</p>
     <h2>원격 연결 (선택, 기본값 꺼짐)</h2>
@@ -167,7 +173,7 @@
     <h2>권한</h2>
     <ul class="list">
       <li><b>클립보드</b> — 복사한 내용을 보내고, 받은 클립을 클립보드에 넣기 위해 써요.</li>
-      <li><b>로컬 네트워크</b> — 내 기기를 찾고 연결하기 위해 써요. Windows에선 방화벽이 한 번 물어봐요.</li>
+      <li><b>로컬 네트워크</b> — 내 기기를 찾고 연결하기 위해 써요. Windows에선 방화벽이 한 번 물어봐요. Android는 17부터 물어보고, 이 권한을 ‘근처 기기’라고 불러요.</li>
       <li><b>블루투스</b>(선택) — ‘블루투스로 가까이서 연결’을 켰을 때만, 가까이 있는 내 기기와 연결하는 데 써요. Android에서는 이 권한을 ‘근처 기기’라고 불러요.</li>
       <li><b>카메라</b>(휴대폰, 선택) — 연결용 QR 코드를 스캔할 때만 써요. 사진은 저장하거나 보내지 않아요.</li>
       <li><b>알림</b>(Android) — 백그라운드 연결을 유지하고 도착한 내용을 보여 주기 위해 써요.</li>
