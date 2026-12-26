@@ -49,10 +49,16 @@ def detect():
 
 def free_port():
     """A port that nobody uses on 127.0.0.1. A program that picks one for all addresses can get one that another program (the Tailscale
-    app, for example) already has there, and connections to 127.0.0.1 would go to that one."""
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    app, for example) already has there, and connections to 127.0.0.1 would go to that one. It is none of those that the system gives to
+    connections: one of them could have it when the program starts again."""
+    while True:
+        with socket.socket() as s:
+            port = random.randrange(20000, 32000)
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
 
 class Peer:
     def __init__(self, impl, cmd, name, state=None, tailnet=False, port=0, extra=()):
