@@ -2553,6 +2553,12 @@ def updating(run):
         place.chmod(0o755)
         app.stop()
         releases.http.shutdown()
+        # The system knows another app by this name now, and asks once more whether it may look for devices in the network.
+        run.app.start()
+        for _ in range(25):
+            if answer_system():
+                break
+            time.sleep(0.2)
 
 
 def taking_back(run):

@@ -151,8 +151,8 @@ final class PanelState {
         return around == nil ? folder.map { .plain($0) } ?? .days : .days
     }
 
-    /// The last item has left the folder that shows.
-    func follow(_ folders: [String]) { if let folder, !folders.contains(folder) { self.folder = nil } }
+    /// The last item has left the folder that shows: everything does then, whatever filter the keys came by on their way to it.
+    func follow(_ folders: [String]) { if let folder, !folders.contains(folder) { filter = .all } }
     /// The folder that shows has another name now.
     func follow(_ naming: FolderNaming, _ name: String) { if case .rename(let old) = naming, folder == old { folder = GroupRules.folderName(name) } }
 
