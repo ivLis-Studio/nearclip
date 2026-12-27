@@ -1,0 +1,33 @@
+Everything new since 1.5, in one update.
+
+HISTORY WINDOW AND PASTING
+• The last copy first: the history window begins with what you copied last. Pinned items are in one line of folder buttons above it, and an item you drop on a button is pinned there.
+• Pick with the keys held: hold ⌃⌘V and press V again for the next item, then let go to copy it.
+• The history along the bottom of the screen: one wide row of cards instead of the popup, if you like.
+• Keep the history window open and use one item after another, or split several lines and paste them in order.
+• Paste in order: copy several things on your Mac, paste as usual and they go in one after another.
+• Shortcuts for pinned items bring up a text you use often.
+
+FINDING AND SORTING
+• Search for what you remember: type “phone number” or “yesterday” and see the items that fit, with what you copied right before and after them.
+• Search finds the text in images. It is read on your own devices.
+• Keywords: give an item your own words, like “account” for a bank number, and search finds it by them. They look the same on all your devices.
+• Folders that fill themselves: set a rule, and links or colors you copy go into their folder.
+• Previews of links: the title and the picture of the page, on all your devices. Turn it on in Settings.
+
+BETWEEN YOUR DEVICES
+• Open a link on another device: choose “Open on…” and it appears in that device’s browser.
+• The whole history: a new device can get everything you copied before it was added, and there is room for 10,000 texts and links.
+• Take back: what you copied by mistake goes away on all your devices, and from their clipboards too.
+• Choose what each device gets and when. Set it once and all your devices keep to it.
+• Send from the share menu, the Services menu and Shortcuts on the Mac.
+• One QR code: point the camera of your phone at it, from the install to the connection.
+• Nearby over Bluetooth (beta): texts, codes and small images go to devices close by without a network. Turn it on in Settings.
+
+BACKUP AND PROTECTION
+• Back up history and pinned items in one file locked with a password, and restore it on any device.
+• Copied card numbers and API keys are cleared from the clipboard after 3 minutes.
+• Hide Nearclip in screen sharing and recordings.
+
+FIXED
+• Merging two groups now works while a device is away, and the connection request on the Mac shows its buttons again. Please update all your devices.

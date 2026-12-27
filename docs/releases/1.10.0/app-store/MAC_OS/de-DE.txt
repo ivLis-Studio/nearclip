@@ -1,0 +1,33 @@
+Alles Neue seit 1.5 in einem Update.
+
+VERLAUFSFENSTER UND EINSETZEN
+• Das zuletzt Kopierte zuerst: Der Verlauf beginnt mit dem, was du zuletzt kopiert hast. Fixierte Einträge stehen darüber in einer Zeile mit Ordnern, und ein Eintrag, den du auf einen Ordner ziehst, wird dort fixiert.
+• Auswählen bei gehaltenen Tasten: Halte ⌃⌘V und drücke V noch einmal für den nächsten Eintrag. Loslassen kopiert ihn.
+• Verlauf am unteren Bildschirmrand: auf Wunsch eine breite Reihe von Karten statt des Popups.
+• Lass das Verlaufsfenster offen und nutze einen Eintrag nach dem anderen, oder teile mehrere Zeilen auf und setze sie der Reihe nach ein.
+• Der Reihe nach einsetzen: Kopiere auf dem Mac mehreres, setze wie gewohnt ein, und alles kommt nacheinander an.
+• Tastenkürzel für fixierte Einträge holen oft benutzte Texte hervor.
+
+FINDEN UND ORDNEN
+• Suche nach dem, was du noch weißt: Gib „Telefonnummer“ oder „gestern“ ein, und du siehst die passenden Einträge, samt dem, was du davor und danach kopiert hast.
+• Die Suche findet Text in Bildern. Gelesen wird er nur auf deinen Geräten.
+• Schlagwörter: Gib einem Eintrag eigene Wörter, etwa „Konto“ für eine Bankverbindung, und die Suche findet ihn darüber. Sie sind auf allen deinen Geräten gleich.
+• Ordner, die sich selbst füllen: Lege eine Regel fest, und kopierte Links oder Farben landen in ihrem Ordner.
+• Vorschau von Links: Titel und Bild der Seite auf allen deinen Geräten. Einschalten kannst du sie in den Einstellungen.
+
+ZWISCHEN DEINEN GERÄTEN
+• Links auf einem anderen Gerät öffnen: Wähle „Öffnen auf …“, und der Link erscheint dort im Browser.
+• Der ganze Verlauf: Ein neues Gerät kann alles bekommen, was du vorher kopiert hast, und es ist Platz für 10.000 Texte und Links.
+• Zurückholen: Was du aus Versehen kopiert hast, verschwindet von allen Geräten und auch aus ihren Zwischenablagen.
+• Lege fest, was ein Gerät erhält und wann. Einmal eingestellt, halten sich alle deine Geräte daran.
+• Sende auf dem Mac über das Teilen-Menü, das Dienste-Menü und Kurzbefehle.
+• Ein QR-Code: Richte die Kamera deines Telefons darauf, von der Installation bis zur Verbindung.
+• In der Nähe über Bluetooth (Beta): Texte, Codes und kleine Bilder erreichen Geräte in der Nähe ohne Netzwerk. Du schaltest es in den Einstellungen ein.
+
+SICHERUNG UND SCHUTZ
+• Sichere Verlauf und fixierte Einträge in einer Datei mit Passwort und stelle sie auf jedem Gerät wieder her.
+• Kopierte Kartennummern und API-Schlüssel verschwinden nach 3 Minuten aus der Zwischenablage.
+• Nearclip bei Bildschirmfreigabe und Aufnahmen ausblenden.
+
+BEHOBEN
+• Zwei Gruppen lassen sich jetzt auch zusammenführen, wenn ein Gerät nicht verbunden ist, und die Verbindungsanfrage auf dem Mac zeigt ihre Tasten wieder vollständig. Bitte aktualisiere alle Geräte.

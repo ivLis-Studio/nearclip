@@ -1,0 +1,33 @@
+Todo lo nuevo desde la 1.5, en una sola actualización.
+
+HISTORIAL Y PEGADO
+• Lo último, primero: el historial empieza por lo último que copiaste. Los elementos fijados están encima, en una línea de carpetas, y lo que arrastras a una carpeta queda fijado en ella.
+• Elegir con las teclas pulsadas: mantén ⌃⌘V y pulsa V otra vez para el siguiente elemento. Al soltar se copia.
+• El historial en la parte inferior de la pantalla: si lo prefieres, una fila ancha de tarjetas en lugar de la ventana emergente.
+• Deja abierta la ventana del historial y usa un elemento tras otro, o divide varias líneas y pégalas en orden.
+• Pegar en orden: copia varias cosas en tu Mac, pega como siempre y entran una tras otra.
+• Atajos para elementos fijados: recupera con una combinación de teclas un texto que usas a menudo.
+
+BUSCAR Y ORDENAR
+• Busca lo que recuerdes: escribe «número de teléfono» o «ayer» y verás los elementos que encajan, con lo que copiaste justo antes y después.
+• La búsqueda encuentra el texto de las imágenes. Se lee en tus propios dispositivos.
+• Palabras clave: pon tus propias palabras a un elemento, como «cuenta» a un número bancario, y la búsqueda lo encuentra por ellas. Se ven igual en todos tus dispositivos.
+• Carpetas que se llenan solas: crea una regla y los enlaces o colores que copies irán a su carpeta.
+• Vista previa de los enlaces: el título y la imagen de la página en todos tus dispositivos. Se activa en Ajustes.
+
+ENTRE TUS DISPOSITIVOS
+• Abre un enlace en otro dispositivo: elige «Abrir en…» y aparecerá en su navegador.
+• Todo el historial: un dispositivo nuevo puede recibir todo lo que copiaste antes de añadirlo, y caben 10,000 textos y enlaces.
+• Retirar: lo que copiaste por error desaparece de todos tus dispositivos y también de sus portapapeles.
+• Elige qué recibe cada dispositivo y cuándo. Lo ajustas una vez y todos tus dispositivos lo respetan.
+• Envía desde el menú Compartir, el menú Servicios y Atajos en la Mac.
+• Un solo código QR: apunta con la cámara del teléfono, desde la instalación hasta la conexión.
+• Cerca por Bluetooth (beta): textos, códigos e imágenes pequeñas llegan a dispositivos cercanos sin red. Actívalo en Ajustes.
+
+RESPALDO Y PROTECCIÓN
+• Respalda el historial y lo fijado en un archivo protegido con contraseña y restáuralo en cualquier dispositivo.
+• Los números de tarjeta y las claves de API copiados se borran del portapapeles a los 3 minutos.
+• Oculta Nearclip al compartir o grabar la pantalla.
+
+CORREGIDO
+• Ahora puedes unir dos grupos aunque un dispositivo no esté conectado, y la solicitud de conexión de la Mac vuelve a mostrar sus botones. Actualiza todos tus dispositivos.
